@@ -1,8 +1,8 @@
 // std/physics/rigid: Box3D's sensor code (from its src/sensor.c, Erin Catto, MIT:
 // LICENSE), in c-like: the same steps in the same order
 // (tests/std_physics_rigid_determinism: the same bits). One module: the
-// folder std/physics/rigid; see rigid.c-l. What Box3D's C still calls
-// keeps its C name (c.b3...).
+// folder std/physics/rigid; see rigid.c-l. In c-like names (step 264:
+// SOURCE.md).
 #module rigid
 
 #import c
@@ -13,6 +13,7 @@
 #import std/bits
 #import std/physics/collision/counted
 #import std/physics/collision
+#import std/physics/space
 #import std/bitset
 #import std/ids
 #import std/slab
@@ -28,48 +29,48 @@
 
 
 // Used to track shapes that hit sensors using time of impact
-typedef struct b3SensorHit {
+struct SensorHit {
     int sensorId;
     int visitorId;
-} b3SensorHit;
+};
 
-typedef struct b3Visitor {
+struct Visitor {
     int shapeId;
     uint16_t generation;
-} b3Visitor;
+};
 
-b3DeclareArray(b3Visitor);
+DECLARE_ARRAY(Visitor);
 
-typedef struct b3Sensor {
-    b3DynamicArray_b3Visitor hits;
-    b3DynamicArray_b3Visitor overlaps1;
-    b3DynamicArray_b3Visitor overlaps2;
+struct Sensor {
+    Array_Visitor hits;
+    Array_Visitor overlaps1;
+    Array_Visitor overlaps2;
     int shapeId;
-} b3Sensor;
+};
 
-typedef struct b3SensorTaskContext {
+struct SensorTaskContext {
     BitSet eventBits;
-} b3SensorTaskContext;
+};
 
-void b3BeginSensors(b3World *world);
-void b3EndSensors(b3World *world);
-void b3DestroySensor(b3World *world, b3Shape *sensorShape);
+void begin_sensors(WorldData *world);
+void end_sensors(WorldData *world);
+void destroy_sensor(WorldData *world, ShapeData *sensorShape);
 
 // --- (src/sensor.h ends) ---
 
-typedef struct b3SensorQueryContext {
-    b3World *world;
-    b3SensorTaskContext *taskContext;
-    b3Sensor *sensor;
-    b3Shape *sensorShape;
+struct SensorQueryContext {
+    WorldData *world;
+    SensorTaskContext *taskContext;
+    Sensor *sensor;
+    ShapeData *sensorShape;
     vec.transform transform;
-} b3SensorQueryContext;
+};
 
-static bool overlap_sensor(b3Shape *sensorShape, vec.transform sensorTransform, b3Shape *visitorShape,
+static bool overlap_sensor(ShapeData *sensorShape, vec.transform sensorTransform, ShapeData *visitorShape,
                              vec.transform visitorTransform) {
     collision.ShapeType type = sensorShape.type;
 
-    collision.ShapeProxy proxy = b3MakeShapeProxy(visitorShape);
+    collision.ShapeProxy proxy = make_shape_proxy(visitorShape);
 
     // Get the visitor shape in the frame of the sensor
     vec.transform relativeTransform = vec.transform_inv_mul(sensorTransform, visitorTransform);
@@ -105,7 +106,7 @@ static bool overlap_sensor(b3Shape *sensorShape, vec.transform sensorTransform, 
             return collision.overlap_sphere(&sensorShape.sphere, vec.transform_identity(), &localProxy);
 
         default:
-            B3_ASSERT(false);
+            ASSERT(false);
             return false;
     }
 }
@@ -131,24 +132,24 @@ static bool sensor_query_callback(int proxyId, uint64_t userData, void *context)
 
     int shapeId = (int)userData;
 
-    b3SensorQueryContext *queryContext = (b3SensorQueryContext *)context;
-    b3Shape *sensorShape = queryContext.sensorShape;
+    SensorQueryContext *queryContext = (SensorQueryContext *)context;
+    ShapeData *sensorShape = queryContext.sensorShape;
     int sensorShapeId = sensorShape.id;
 
     if (shapeId == sensorShapeId) {
         return true;
     }
 
-    b3World *world = queryContext.world;
-    b3Shape *otherShape = b3Array_Get(world.shapes, shapeId);
+    WorldData *world = queryContext.world;
+    ShapeData *otherShape = array_get(world.shapes, shapeId);
 
     // Visitors must be convex.
-    if (b3IsConvex(otherShape.type) == false) {
+    if (is_convex(otherShape.type) == false) {
         return true;
     }
 
     // Are sensor events enabled on the other shape?
-    if ((otherShape.flags & b3_enableSensorEvents) == 0) {
+    if ((otherShape.flags & ENABLE_SENSOR_EVENTS) == 0) {
         return true;
     }
 
@@ -158,16 +159,16 @@ static bool sensor_query_callback(int proxyId, uint64_t userData, void *context)
     }
 
     // Check filter
-    if (b3ShouldShapesCollide(sensorShape.filter, otherShape.filter) == false) {
+    if (should_shapes_collide(sensorShape.filter, otherShape.filter) == false) {
         return true;
     }
 
     // Custom user filter
-    if ((sensorShape.flags & b3_enableCustomFiltering) || (otherShape.flags & b3_enableCustomFiltering)) {
-        b3CustomFilterFcn *customFilterFcn = queryContext.world.customFilterFcn;
+    if ((sensorShape.flags & ENABLE_CUSTOM_FILTERING) || (otherShape.flags & ENABLE_CUSTOM_FILTERING)) {
+        CustomFilterFcn *customFilterFcn = queryContext.world.customFilterFcn;
         if (customFilterFcn != NULL) {
-            b3ShapeId idA = { sensorShapeId + 1, world.worldId, sensorShape.generation };
-            b3ShapeId idB = { shapeId + 1, world.worldId, otherShape.generation };
+            Shape idA = { sensorShapeId + 1, world.worldId, sensorShape.generation };
+            Shape idB = { shapeId + 1, world.worldId, otherShape.generation };
             bool shouldCollide = customFilterFcn(idA, idB, queryContext.world.customFilterContext);
             if (shouldCollide == false) {
                 return true;
@@ -175,7 +176,7 @@ static bool sensor_query_callback(int proxyId, uint64_t userData, void *context)
         }
     }
 
-    vec.transform otherTransform = b3ToRelativeTransform(b3GetBodyTransform(world, otherShape.bodyId), b3Pos_zero);
+    vec.transform otherTransform = to_relative_transform(get_body_transform(world, otherShape.bodyId), pos_zero);
 
     bool overlap = overlap_sensor(sensorShape, queryContext.transform, otherShape, otherTransform);
     if (overlap == false) {
@@ -183,8 +184,8 @@ static bool sensor_query_callback(int proxyId, uint64_t userData, void *context)
     }
 
     // Record the overlap
-    b3Sensor *sensor = queryContext.sensor;
-    b3Visitor *shapeRef = b3Array_Emplace(sensor.overlaps2);
+    Sensor *sensor = queryContext.sensor;
+    Visitor *shapeRef = array_emplace(sensor.overlaps2);
     shapeRef.shapeId = shapeId;
     shapeRef.generation = otherShape.generation;
 
@@ -193,38 +194,38 @@ static bool sensor_query_callback(int proxyId, uint64_t userData, void *context)
 
 // By shape, then generation: a whole order, so equal ones are the same
 // (any sort keeps them as Box3D's QSORT did)
-static bool visitor_less(const b3Visitor *a, const b3Visitor *b) {
+static bool visitor_less(const Visitor *a, const Visitor *b) {
     if (a.shapeId != b.shapeId) return a.shapeId < b.shapeId;
     return a.generation < b.generation;
 }
 
 static void sensor_task(int startIndex, int endIndex, int workerIndex, void *context) {
 
-    b3World *world = (b3World *)context;
-    B3_ASSERT((int)workerIndex < world.workerCount);
-    b3SensorTaskContext *taskContext = world.sensorTaskContexts.data + workerIndex;
+    WorldData *world = (WorldData *)context;
+    ASSERT((int)workerIndex < world.workerCount);
+    SensorTaskContext *taskContext = world.sensorTaskContexts.data + workerIndex;
 
-    B3_ASSERT(startIndex < endIndex);
+    ASSERT(startIndex < endIndex);
 
     bvh.Tree *trees = world.broadPhase.trees;
     for (int sensorIndex = startIndex; sensorIndex < endIndex; ++sensorIndex) {
-        b3Sensor *sensor = b3Array_Get(world.sensors, sensorIndex);
-        b3Shape *sensorShape = b3Array_Get(world.shapes, sensor.shapeId);
+        Sensor *sensor = array_get(world.sensors, sensorIndex);
+        ShapeData *sensorShape = array_get(world.shapes, sensor.shapeId);
 
         // Swap overlap arrays
-        b3DynamicArray_b3Visitor temp = sensor.overlaps1;
+        Array_Visitor temp = sensor.overlaps1;
         sensor.overlaps1 = sensor.overlaps2;
         sensor.overlaps2 = temp;
-        b3Array_Clear(sensor.overlaps2);
+        array_clear(sensor.overlaps2);
 
         // Append sensor hits
-        b3Array_Append(sensor.overlaps2, sensor.hits.data, sensor.hits.count);
+        array_append(sensor.overlaps2, sensor.hits.data, sensor.hits.count);
 
         // Clear the hits
-        b3Array_Clear(sensor.hits);
+        array_clear(sensor.hits);
 
-        b3Body *body = b3Array_Get(world.bodies, sensorShape.bodyId);
-        if (body.setIndex == b3_disabledSet || (sensorShape.flags & b3_enableSensorEvents) == 0) {
+        BodyData *body = array_get(world.bodies, sensorShape.bodyId);
+        if (body.setIndex == DISABLED_SET || (sensorShape.flags & ENABLE_SENSOR_EVENTS) == 0) {
             if (sensor.overlaps1.count != 0) {
                 // This sensor is dropping all overlaps because it has been disabled.
                 taskContext.eventBits.set(sensorIndex);
@@ -232,9 +233,9 @@ static void sensor_task(int startIndex, int endIndex, int workerIndex, void *con
             continue;
         }
 
-        vec.transform transform = b3ToRelativeTransform(b3GetBodyTransformQuick(world, body), b3Pos_zero);
+        vec.transform transform = to_relative_transform(get_body_transform_quick(world, body), pos_zero);
 
-        b3SensorQueryContext queryContext = {
+        SensorQueryContext queryContext = {
             .world = world,
             .taskContext = taskContext,
             .sensor = sensor,
@@ -242,8 +243,8 @@ static void sensor_task(int startIndex, int endIndex, int workerIndex, void *con
             .transform = transform,
         };
 
-        B3_ASSERT(sensorShape.sensorIndex == sensorIndex);
-        b3AABB queryBounds = sensorShape.aabb;
+        ASSERT(sensorShape.sensorIndex == sensorIndex);
+        space.Box queryBounds = sensorShape.aabb;
 
         // Query all trees
         bvh.query(trees + 0, queryBounds, sensorShape.filter.maskBits, false, sensor_query_callback,
@@ -254,12 +255,12 @@ static void sensor_task(int startIndex, int endIndex, int workerIndex, void *con
                              &queryContext);
 
         // Sort the overlaps to enable finding begin and end events.
-        [b3Visitor, visitor_less]sort.sort(sensor.overlaps2.data[0..sensor.overlaps2.count]);
+        [Visitor, visitor_less]sort.sort(sensor.overlaps2.data[0..sensor.overlaps2.count]);
 
         // Remove duplicates from overlaps2 (sorted). Duplicates are possible due to the hit events appended earlier.
         int uniqueCount = 0;
         int overlapCount = sensor.overlaps2.count;
-        b3Visitor *overlapData = sensor.overlaps2.data;
+        Visitor *overlapData = sensor.overlaps2.data;
         for (int i = 0; i < overlapCount; ++i) {
             if (uniqueCount == 0 || overlapData[i].shapeId != overlapData[uniqueCount - 1].shapeId) {
                 overlapData[uniqueCount] = overlapData[i];
@@ -275,8 +276,8 @@ static void sensor_task(int startIndex, int endIndex, int workerIndex, void *con
             taskContext.eventBits.set(sensorIndex);
         } else {
             for (int i = 0; i < count1; ++i) {
-                b3Visitor *s1 = sensor.overlaps1.data + i;
-                b3Visitor *s2 = sensor.overlaps2.data + i;
+                Visitor *s1 = sensor.overlaps1.data + i;
+                Visitor *s2 = sensor.overlaps2.data + i;
 
                 if (s1.shapeId != s2.shapeId || s1.generation != s2.generation) {
                     // something changed
@@ -289,13 +290,13 @@ static void sensor_task(int startIndex, int endIndex, int workerIndex, void *con
 
 }
 
-void b3BeginSensors(b3World *world) {
+void begin_sensors(WorldData *world) {
     int sensorCount = world.sensors.count;
     if (sensorCount == 0) {
         return;
     }
 
-    B3_ASSERT(world.workerCount > 0);
+    ASSERT(world.workerCount > 0);
 
     for (int i = 0; i < world.workerCount; ++i) {
         world.sensorTaskContexts.data[i].eventBits.resize(sensorCount);
@@ -303,10 +304,10 @@ void b3BeginSensors(b3World *world) {
 
     // Parallel-for sensors overlaps
     int minRange = 16;
-    b3StageParallelFor(world, b3_taskSensors, sensor_task, sensorCount, minRange, world);
+    stage_parallel_for(world, TASK_SENSORS, sensor_task, sensorCount, minRange, world);
 }
 
-void b3EndSensors(b3World *world) {
+void end_sensors(WorldData *world) {
     int sensorCount = world.sensors.count;
     if (sensorCount == 0) {
         return;
@@ -328,36 +329,36 @@ void b3EndSensors(b3World *world) {
             uint32_t ctz = (uint32_t)bits.lsb(word);
             int sensorIndex = (int)(64 * k + ctz);
 
-            b3Sensor *sensor = b3Array_Get(world.sensors, sensorIndex);
-            b3Shape *sensorShape = b3Array_Get(world.shapes, sensor.shapeId);
-            b3ShapeId sensorId = { sensor.shapeId + 1, world.worldId, sensorShape.generation };
+            Sensor *sensor = array_get(world.sensors, sensorIndex);
+            ShapeData *sensorShape = array_get(world.shapes, sensor.shapeId);
+            Shape sensorId = { sensor.shapeId + 1, world.worldId, sensorShape.generation };
 
             int count1 = sensor.overlaps1.count;
             int count2 = sensor.overlaps2.count;
-            const b3Visitor *refs1 = sensor.overlaps1.data;
-            const b3Visitor *refs2 = sensor.overlaps2.data;
+            const Visitor *refs1 = sensor.overlaps1.data;
+            const Visitor *refs2 = sensor.overlaps2.data;
 
             // overlaps1 can have overlaps that end
             // overlaps2 can have overlaps that begin
             int index1 = 0, index2 = 0;
             while (index1 < count1 && index2 < count2) {
-                const b3Visitor *r1 = refs1 + index1;
-                const b3Visitor *r2 = refs2 + index2;
+                const Visitor *r1 = refs1 + index1;
+                const Visitor *r2 = refs2 + index2;
                 if (r1.shapeId == r2.shapeId) {
                     if (r1.generation < r2.generation) {
                         // end
-                        b3ShapeId visitorId = { r1.shapeId + 1, world.worldId, r1.generation };
-                        b3SensorEndTouchEvent event = {
+                        Shape visitorId = { r1.shapeId + 1, world.worldId, r1.generation };
+                        SensorEndTouchEvent event = {
                             .sensorShapeId = sensorId,
                             .visitorShapeId = visitorId,
                         };
-                        b3Array_Push(world.sensorEndEvents[world.endEventArrayIndex], event);
+                        array_push(world.sensorEndEvents[world.endEventArrayIndex], event);
                         index1 += 1;
                     } else if (r1.generation > r2.generation) {
                         // begin
-                        b3ShapeId visitorId = { r2.shapeId + 1, world.worldId, r2.generation };
-                        b3SensorBeginTouchEvent event = { sensorId, visitorId };
-                        b3Array_Push(world.sensorBeginEvents, event);
+                        Shape visitorId = { r2.shapeId + 1, world.worldId, r2.generation };
+                        SensorBeginTouchEvent event = { sensorId, visitorId };
+                        array_push(world.sensorBeginEvents, event);
                         index2 += 1;
                     } else {
                         // persisted
@@ -366,34 +367,34 @@ void b3EndSensors(b3World *world) {
                     }
                 } else if (r1.shapeId < r2.shapeId) {
                     // end
-                    b3ShapeId visitorId = { r1.shapeId + 1, world.worldId, r1.generation };
-                    b3SensorEndTouchEvent event = { sensorId, visitorId };
-                    b3Array_Push(world.sensorEndEvents[world.endEventArrayIndex], event);
+                    Shape visitorId = { r1.shapeId + 1, world.worldId, r1.generation };
+                    SensorEndTouchEvent event = { sensorId, visitorId };
+                    array_push(world.sensorEndEvents[world.endEventArrayIndex], event);
                     index1 += 1;
                 } else {
                     // begin
-                    b3ShapeId visitorId = { r2.shapeId + 1, world.worldId, r2.generation };
-                    b3SensorBeginTouchEvent event = { sensorId, visitorId };
-                    b3Array_Push(world.sensorBeginEvents, event);
+                    Shape visitorId = { r2.shapeId + 1, world.worldId, r2.generation };
+                    SensorBeginTouchEvent event = { sensorId, visitorId };
+                    array_push(world.sensorBeginEvents, event);
                     index2 += 1;
                 }
             }
 
             while (index1 < count1) {
                 // end
-                const b3Visitor *r1 = refs1 + index1;
-                b3ShapeId visitorId = { r1.shapeId + 1, world.worldId, r1.generation };
-                b3SensorEndTouchEvent event = { sensorId, visitorId };
-                b3Array_Push(world.sensorEndEvents[world.endEventArrayIndex], event);
+                const Visitor *r1 = refs1 + index1;
+                Shape visitorId = { r1.shapeId + 1, world.worldId, r1.generation };
+                SensorEndTouchEvent event = { sensorId, visitorId };
+                array_push(world.sensorEndEvents[world.endEventArrayIndex], event);
                 index1 += 1;
             }
 
             while (index2 < count2) {
                 // begin
-                const b3Visitor *r2 = refs2 + index2;
-                b3ShapeId visitorId = { r2.shapeId + 1, world.worldId, r2.generation };
-                b3SensorBeginTouchEvent event = { sensorId, visitorId };
-                b3Array_Push(world.sensorBeginEvents, event);
+                const Visitor *r2 = refs2 + index2;
+                Shape visitorId = { r2.shapeId + 1, world.worldId, r2.generation };
+                SensorBeginTouchEvent event = { sensorId, visitorId };
+                array_push(world.sensorBeginEvents, event);
                 index2 += 1;
             }
 
@@ -404,11 +405,11 @@ void b3EndSensors(b3World *world) {
 
 }
 
-void b3DestroySensor(b3World *world, b3Shape *sensorShape) {
-    b3Sensor *sensor = b3Array_Get(world.sensors, sensorShape.sensorIndex);
+void destroy_sensor(WorldData *world, ShapeData *sensorShape) {
+    Sensor *sensor = array_get(world.sensors, sensorShape.sensorIndex);
     for (int i = 0; i < sensor.overlaps2.count; ++i) {
-        b3Visitor *ref = sensor.overlaps2.data + i;
-        b3SensorEndTouchEvent event = {
+        Visitor *ref = sensor.overlaps2.data + i;
+        SensorEndTouchEvent event = {
             .sensorShapeId = {
                     .index1 = sensorShape.id + 1,
                     .world0 = world.worldId,
@@ -421,19 +422,19 @@ void b3DestroySensor(b3World *world, b3Shape *sensorShape) {
                 },
         };
 
-        b3Array_Push(world.sensorEndEvents[world.endEventArrayIndex], event);
+        array_push(world.sensorEndEvents[world.endEventArrayIndex], event);
     }
 
     // Destroy sensor
-    b3Array_Destroy(sensor.hits);
-    b3Array_Destroy(sensor.overlaps1);
-    b3Array_Destroy(sensor.overlaps2);
+    array_destroy(sensor.hits);
+    array_destroy(sensor.overlaps1);
+    array_destroy(sensor.overlaps2);
 
-    int movedIndex = b3Array_RemoveSwap(world.sensors, sensorShape.sensorIndex);
-    if (movedIndex != B3_NULL_INDEX) {
+    int movedIndex = array_remove_swap(world.sensors, sensorShape.sensorIndex);
+    if (movedIndex != NULL_INDEX) {
         // Fixup moved sensor
-        b3Sensor *movedSensor = b3Array_Get(world.sensors, sensorShape.sensorIndex);
-        b3Shape *otherSensorShape = b3Array_Get(world.shapes, movedSensor.shapeId);
+        Sensor *movedSensor = array_get(world.sensors, sensorShape.sensorIndex);
+        ShapeData *otherSensorShape = array_get(world.shapes, movedSensor.shapeId);
         otherSensorShape.sensorIndex = sensorShape.sensorIndex;
     }
 }

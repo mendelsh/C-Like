@@ -25,10 +25,10 @@
 /// @param targetDelta the desired translation from the position used to generate the collision planes
 /// @param planes the collision planes
 /// @param count the number of collision planes
-b3PlaneSolverResult b3SolvePlanes(vec.vec3 targetDelta, b3CollisionPlane *planes, int count);
+PlaneSolverResult solve_planes(vec.vec3 targetDelta, CollisionPlane *planes, int count);
 
 /// Clips the velocity against the given collision planes. Planes with zero push or clipVelocity
 /// set to false are skipped.
-vec.vec3 b3ClipVector(vec.vec3 vector, const b3CollisionPlane *planes, int count);
+vec.vec3 clip_vector(vec.vec3 vector, const CollisionPlane *planes, int count);
 
 /**@}*/ // character

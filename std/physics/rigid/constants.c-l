@@ -15,67 +15,67 @@
 /// You can set this value to use different units. This should be done at application startup
 /// and only modified once. Default value is 1.
 /// @warning This must be modified before any calls to Box3D
-#define b3SetLengthUnitsPerMeter collision.set_length_units_per_meter
+#define set_length_units_per_meter collision.set_length_units_per_meter
 
 /// Get the current length units per meter.
-#define b3GetLengthUnitsPerMeter collision.length_units_per_meter
+#define get_length_units_per_meter collision.length_units_per_meter
 
 /// Used to detect bad values. In float mode positions greater than about 16km have precision
 /// problems, so 100km is a safe limit. Large world mode keeps coordinates accurate much farther
 /// from the origin, so the sanity limit widens to keep valid far-field positions from tripping it.
 
 /// Maximum parallel workers. Used for some fixed size arrays.
-#define B3_MAX_WORKERS 32
+#define MAX_WORKERS 32
 
-/// Maximum number of tasks queued per world step. b3EnqueueTaskCallback will never be called
-/// more than this per world step. This is related to B3_MAX_WORKERS. With 32 workers,
+/// Maximum number of tasks queued per world step. EnqueueTaskCallback will never be called
+/// more than this per world step. This is related to MAX_WORKERS. With 32 workers,
 /// the maximum observed task count is 130. This allows an external task system to use a fixed
 /// size array for Box3D task, which may help with creating stable user task pointers.
-#define B3_MAX_TASKS 256
+#define MAX_TASKS 256
 
 /// Maximum number of colors in the constraint graph. Constraints that cannot
 /// find a color are added to the overflow set which are solved single-threaded.
 /// The compound barrel benchmark has minor overflow with 24 colors
-#define B3_GRAPH_COLOR_COUNT 24
+#define GRAPH_COLOR_COUNT 24
 
 
 
 /// Minimum contact point friction weight, lower bound for speculative points. Made small
 /// enough to be washed away by weights that hit 1.
-#define B3_MIN_FRICTION_WEIGHT ( 1e-10f )
+#define MIN_FRICTION_WEIGHT ( 1e-10f )
 
 
 /// Maximum number of simultaneous worlds that can be allocated
-#ifndef B3_MAX_WORLDS
-#define B3_MAX_WORLDS 128
+#ifndef MAX_WORLDS
+#define MAX_WORLDS 128
 #endif
 
 
 /// The maximum rotation of a body per time step. This limit is very large and is used
 /// to prevent numerical problems. You shouldn't need to adjust this.
 /// @warning increasing this to 0.5f * collision.PI or greater will break continuous collision.
-#define B3_MAX_ROTATION ( 0.25f * collision.PI )
+#define MAX_ROTATION ( 0.25f * collision.PI )
 
 /// @warning modifying this can have a significant impact on performance and stability
 
 
 /// The default contact recycling distance.
-#define B3_CONTACT_RECYCLE_DISTANCE ( 10.0f * collision.LINEAR_SLOP )
+#define CONTACT_RECYCLE_DISTANCE ( 10.0f * collision.LINEAR_SLOP )
 
 /// The default contact recycling world angle threshold. For performance this value
 /// is cos(angle/2)^2. This value corresponds to 10 degrees.
-#define B3_CONTACT_RECYCLE_ANGULAR_DISTANCE ( 0.99240388f )
+#define CONTACT_RECYCLE_ANGULAR_DISTANCE ( 0.99240388f )
 
 
 /// Per-shape AABB margin is a fraction of the shape extent (capped by collision.MAX_AABB_MARGIN).
 /// Small shapes get small margins; large shapes are clamped to the cap.
-#define B3_AABB_MARGIN_FRACTION 0.125f
+#define AABB_MARGIN_FRACTION 0.125f
 
 /// The time that a body must be still before it will go to sleep. In seconds.
-#define B3_TIME_TO_SLEEP 0.5f
+#define TIME_TO_SLEEP 0.5f
 
 /// The maximum number of restitution iterations. Needed to avoid a solver overflow.
-#define B3_MAX_RESTITUTION_ITERATIONS 63
+#define MAX_RESTITUTION_ITERATIONS 63
 
 
 /// The maximum number of contact points between two touching shapes.
@@ -86,8 +86,8 @@
 /// WARNING: if you change this you risk breaking ABI and a corrupted runtime.
 
 /// The number of iterations for gyroscopic torques.
-#ifndef B3_GYROSCOPIC_ITERATIONS
-#define B3_GYROSCOPIC_ITERATIONS 1
+#ifndef GYROSCOPIC_ITERATIONS
+#define GYROSCOPIC_ITERATIONS 1
 #endif
 
 
@@ -95,7 +95,7 @@
 
 
 
-/// These generous limits allow for easy hashing. See b3ShapePairKey.
-#define B3_SHAPE_POWER 22
-#define B3_CHILD_POWER ( 64 - 2 * B3_SHAPE_POWER )
-#define B3_MAX_SHAPES ( 1 << B3_SHAPE_POWER )
+/// These generous limits allow for easy hashing. See shape_pair_key.
+#define SHAPE_POWER 22
+#define CHILD_POWER ( 64 - 2 * SHAPE_POWER )
+#define MAX_SHAPES ( 1 << SHAPE_POWER )

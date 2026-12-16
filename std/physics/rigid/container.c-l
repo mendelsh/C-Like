@@ -14,29 +14,29 @@
 
 #include <string.h>
 
-#define b3DeclareArray( T )                                                                                                      \
-    typedef struct b3DynamicArray_##T                                                                                            \
+#define DECLARE_ARRAY( T )                                                                                                      \
+    typedef struct Array_##T                                                                                            \
     {                                                                                                                            \
         struct T* data;                                                                                                          \
         int count;                                                                                                               \
         int capacity;                                                                                                            \
-    } b3DynamicArray_##T
+    } Array_##T
 
-#define b3DeclareArrayNative( T )                                                                                                \
-    typedef struct b3DynamicArray_##T                                                                                            \
+#define DECLARE_ARRAY_NATIVE( T )                                                                                                \
+    typedef struct Array_##T                                                                                            \
     {                                                                                                                            \
         T* data;                                                                                                                 \
         int count;                                                                                                               \
         int capacity;                                                                                                            \
-    } b3DynamicArray_##T
+    } Array_##T
 
 // Define an array.
 // It may be zero initialized:
-// b3Array(int) myArray = { 0 };
-#define b3Array( T ) b3DynamicArray_##T
+// ARRAY(int) myArray = { 0 };
+#define ARRAY( T ) Array_##T
 
 // Alternative to zero initialization
-#define b3Array_Create( a )                                                                                                      \
+#define array_create( a )                                                                                                      \
     do                                                                                                                           \
     {                                                                                                                            \
         ( a ).data = NULL;                                                                                                       \
@@ -45,7 +45,7 @@
     }                                                                                                                            \
     while ( 0 )
 
-#define b3Array_CreateN( a, n )                                                                                                  \
+#define array_create_n( a, n )                                                                                                  \
     do                                                                                                                           \
     {                                                                                                                            \
         ( a ).data = ( n ) > 0 ? counted.grow_bytes( NULL, 0, ( n ) * sizeof( *( a ).data ) ) : NULL;         \
@@ -54,7 +54,7 @@
     }                                                                                                                            \
     while ( 0 )
 
-#define b3Array_Destroy( a )                                                                                                     \
+#define array_destroy( a )                                                                                                     \
     do                                                                                                                           \
     {                                                                                                                            \
         counted.free_bytes( ( a ).data, ( a ).capacity * sizeof( *( a ).data ) );                                                            \
@@ -64,7 +64,7 @@
     }                                                                                                                            \
     while ( 0 )
 
-#define b3Array_Reserve( a, n )                                                                                                  \
+#define array_reserve( a, n )                                                                                                  \
     do                                                                                                                           \
     {                                                                                                                            \
         if ( ( a ).capacity < n )                                                                                                \
@@ -77,16 +77,16 @@
     }                                                                                                                            \
     while ( 0 )
 
-#define b3Array_Resize( a, n )                                                                                                   \
+#define array_resize( a, n )                                                                                                   \
     do                                                                                                                           \
     {                                                                                                                            \
-        b3Array_Reserve( a, n );                                                                                                 \
+        array_reserve( a, n );                                                                                                 \
         ( a ).count = ( n );                                                                                                     \
     }                                                                                                                            \
     while ( 0 )
 
 // Push a new element by value
-#define b3Array_Push( a, value )                                                                                                 \
+#define array_push( a, value )                                                                                                 \
     do                                                                                                                           \
     {                                                                                                                            \
         if ( ( a ).count >= ( a ).capacity )                                                                                     \
@@ -102,21 +102,21 @@
     while ( 0 )
 
 // Get a pointer to an element
-#define b3Array_Get( a, index ) ( B3_ASSERT( 0 <= ( index ) && ( index ) < ( a ).count ), ( a ).data + ( index ) )
+#define array_get( a, index ) ( ASSERT( 0 <= ( index ) && ( index ) < ( a ).count ), ( a ).data + ( index ) )
 
 // Create a new uninitialized element and return a pointer to it
-#define b3Array_Emplace( a )                                                                                                     \
-    ( b3EmplaceHelper( (void**)&( a ).data, &( a ).count, &( a ).capacity, sizeof( *( a ).data ) ) )
+#define array_emplace( a )                                                                                                     \
+    ( emplace_helper( (void**)&( a ).data, &( a ).count, &( a ).capacity, sizeof( *( a ).data ) ) )
 
 // Remove the last element and return it by value.
-#define b3Array_Pop( a ) ( B3_ASSERT( 0 < ( a ).count ), ( a ).data[-1 + ( a ).count--] )
+#define array_pop( a ) ( ASSERT( 0 < ( a ).count ), ( a ).data[-1 + ( a ).count--] )
 
 // Add an uninitialized element and return its index.
-#define b3Array_AddIndex( a )                                                                                                    \
-    ( b3EmplaceHelper( (void**)&( a ).data, &( a ).count, &( a ).capacity, sizeof( *( a ).data ) ), ( a ).count - 1 )
+#define array_add_index( a )                                                                                                    \
+    ( emplace_helper( (void**)&( a ).data, &( a ).count, &( a ).capacity, sizeof( *( a ).data ) ), ( a ).count - 1 )
 
 // Append a contiguous run of values. _n is used to cache the input count while avoiding naming conflicts.
-#define b3Array_Append( a, src, n )                                                                                              \
+#define array_append( a, src, n )                                                                                              \
     do                                                                                                                           \
     {                                                                                                                            \
         int _n = ( n );                                                                                                          \
@@ -138,7 +138,7 @@
     while ( 0 )
 
 // Zero the entire allocated buffer (capacity, not just count).
-#define b3Array_MemZero( a )                                                                                                     \
+#define array_mem_zero( a )                                                                                                     \
     do                                                                                                                           \
     {                                                                                                                            \
         if ( ( a ).capacity > 0 )                                                                                                \
@@ -149,10 +149,10 @@
     while ( 0 )
 
 // Remove and element by swapping with the last element. If the index is the last element it returns
-// B3_NULL_INDEX, otherwise it returns the index of the last element (which is now out of bounds).
-#define b3Array_RemoveSwap( a, index ) b3RemoveHelper( ( a ).data, &( a ).count, ( index ), sizeof( *( a ).data ) )
+// NULL_INDEX, otherwise it returns the index of the last element (which is now out of bounds).
+#define array_remove_swap( a, index ) remove_helper( ( a ).data, &( a ).count, ( index ), sizeof( *( a ).data ) )
 
-inline void *b3EmplaceHelper(void **data, int *count, int *capacity, int elem_size) {
+inline void *emplace_helper(void **data, int *count, int *capacity, int elem_size) {
     if (*count >= *capacity) {
         int oldCapacity = *capacity;
         int oldSize = oldCapacity * elem_size;
@@ -164,8 +164,8 @@ inline void *b3EmplaceHelper(void **data, int *count, int *capacity, int elem_si
     return (char *)*data + (*count)++ * elem_size;
 }
 
-inline int b3RemoveHelper(void *data, int *count, int index, int elementSize) {
-    B3_ASSERT(0 <= index && index < *count && "Array index out of bounds");
+inline int remove_helper(void *data, int *count, int index, int elementSize) {
+    ASSERT(0 <= index && index < *count && "Array index out of bounds");
 
     (*count)--;
     if (index != *count) {
@@ -173,17 +173,17 @@ inline int b3RemoveHelper(void *data, int *count, int index, int elementSize) {
         return *count;
     }
 
-    return B3_NULL_INDEX;
+    return NULL_INDEX;
 }
 
-#define b3Array_Clear( a )                                                                                                       \
+#define array_clear( a )                                                                                                       \
     do                                                                                                                           \
     {                                                                                                                            \
         ( a ).count = 0;                                                                                                         \
     }                                                                                                                            \
     while ( 0 )
 
-#define b3Array_ByteCount( a ) ( ( a ).capacity * (int)sizeof( *( a ).data ) )
+#define array_byte_count( a ) ( ( a ).capacity * (int)sizeof( *( a ).data ) )
 
-b3DeclareArrayNative(int);
-b3DeclareArrayNative(uint64_t);
+DECLARE_ARRAY_NATIVE(int);
+DECLARE_ARRAY_NATIVE(uint64_t);

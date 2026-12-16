@@ -32,7 +32,7 @@ All examples build and run (`docs/check.sh`).
 | [`ode`](#ode) | stepping a system through time: motion (Euler, Verlet, Yoshida 4) and any `y' = f(t, y)` (RK4, RK45 with error control) |
 | [`physics/collision`](#physicscollision) | shapes and how they meet (Box3D's, for any solver): sphere, capsule, convex hull, mesh, height field, compound; mass, bounds, ray and shape casts, GJK distance, time of impact, contact points |
 | [`physics/particles`](#physicsparticles) | forces on point masses for your force function: N-body gravity (exact, threads), uniform gravity, drag, springs; energy and momentum |
-| [`physics/rigid`](#physicsrigid) | rigid bodies in 3D on Box3D: a `World` you step, spheres and boxes that stack, rest, roll, slide and bounce |
+| [`physics/rigid`](#physicsrigid) | rigid bodies in 3D on Box3D: a `World` you step, bodies and shapes that stack, rest, roll, slide and bounce, joints, queries, events; Box3D's API in c-like names |
 | [`physics/space`](#physicsspace) | which points are near which: a grid (spatial hash) built in O(n), `near` and `pairs` within a radius; boxes, rays, and `physics/space/bvh`: a dynamic tree of boxes (query, ray and box casts) |
 | [`gpu`, `window`, `gfx`, `gltf`](#gpu-window-graphics) | Vulkan compute and drawing, windows, 3D, glTF |
 
@@ -843,21 +843,35 @@ Rigid bodies in 3D (float), on [Box3D](https://github.com/erincatto/box3d)
 (Erin Catto's engine, MIT), in c-like (`std/physics/rigid/SOURCE.md`); its
 general parts are physics/space (boxes, the tree) and physics/collision
 (shapes, casts, contact points).
-`rigid.World w = rigid.world(gravity, threads)` (threads 0: one a core,
-up to 8), `w.add(rigid.body(shape, pos, mass))` (its id; mass 0: static),
-`w.step(dt)` (a fixed dt). Shapes: `rigid.sphere(r)`, `rigid.box(half)`.
-A body's fields before `add`: `pos`, `rot` (a quaternion), `vel`, `spin`,
-`friction` (0.6), `restitution` (0). Its state, read from Box3D when
-asked (nothing copied: no cost): `w.pos(id)`, `w.rot(id)`, `w.vel(id)`,
-`w.spin(id)`; `w.set_pos`, `set_rot`, `set_vel`, `set_spin`,
-`set_friction`, `set_restitution`, `w.set_gravity(g)`. Box3D's solver is "soft step" (substeps, soft contacts, warm
-starting): stacks stand and sleep; continuous collision, a broad phase,
-the same results on every platform. Measured (8 cores, `-release`): a
-pyramid of 820 boxes, 0.9 ms a step settling, 0.2 ms standing; 5,050
-boxes, 12.0 ms (Box3D's own build the same; with AVX2 11.0). Each contact
-is a spring: a tall stack sags under its weight (100 rows: 69 cm at the
-default 30 Hz); stiffer holds it (`w.set_contact(120, 10, 3)` with
-`w.substeps = 16`: 4 cm). `examples/pyramid.c-l` measures it.
+
+The easy way in: `rigid.World w = rigid.new_world(gravity, threads)`
+(threads 0: one a core, up to 8), `rigid.Body b = w.add(rigid.solid(shape,
+pos, mass))` (mass 0: static), `w.step(dt)` (a fixed dt; 4 substeps, or
+`w.step(dt, n)`), `w.destroy()`. Shapes: `rigid.ball(r)`,
+`rigid.cuboid(half)`. A solid's fields before `add`: `pos`, `rot` (a
+quaternion), `vel`, `spin`, `friction` (0.6), `restitution` (0).
+
+What `add` gives is Box3D's body, and all of Box3D's API is there in
+c-like names, called on its handles (`rigid.World`, `Body`, `Shape`,
+`Joint` and each kind of joint, `Contact`): `b.position()`, `rotation()`,
+`linear_velocity()`, `angular_velocity()`, `b.set_transform(p, q)`,
+`set_linear_velocity`, `apply_force`, `mass()`, `b.set_friction(f)` (all
+its shapes); `w.set_gravity(g)`, `w.cast_ray(...)`, `w.contact_events()`;
+made from defs: `w.create_body(&def)` (`rigid.default_body_def()`),
+`b.create_sphere_shape(&def, &sphere)`, hulls, capsules, meshes, height
+fields; `w.create_revolute_joint(&def)` gives a `rigid.RevoluteJoint`
+(`j.set_spring_hertz(5)`), ...; `x.destroy()`. One name, a version for
+each handle: `b.position()` and `s.position()` are a body's and a
+shape's.
+
+Box3D's solver is "soft step" (substeps, soft contacts, warm starting):
+stacks stand and sleep; continuous collision, a broad phase, the same
+results on every platform. Measured (8 cores, `-release`): a pyramid of
+820 boxes, 0.9 ms a step settling, 0.2 ms standing; 5,050 boxes, 12.0 ms
+(Box3D's own build the same; with AVX2 11.0). Each contact is a spring: a
+tall stack sags under its weight (100 rows: 69 cm at the default 30 Hz);
+stiffer holds it (`w.set_contact_tuning(120, 10, 3)` and 16 substeps: 4
+cm). `examples/pyramid.c-l` measures it.
 
 ```c
 #include <stdio.h>
@@ -865,20 +879,21 @@ default 30 Hz); stiffer holds it (`w.set_contact(120, 10, 3)` with
 #import std/vec
 
 int main(void) {
-    rigid.World w = rigid.world({{0, -9.81f, 0}});
-    defer w.free();
-    w.add(rigid.body(rigid.box({{10, 0.5f, 10}}), {{0, -0.5f, 0}}, 0));   // the ground (static)
-    rigid.Body b = rigid.body(rigid.sphere(0.5f), {{0, 3, 0}}, 1);
-    b.vel = (vec.vec3){{2, 0, 0}};
-    uint32_t ball = w.add(b);
+    rigid.World w = rigid.new_world({{0, -9.81f, 0}});
+    defer w.destroy();
+    w.add(rigid.solid(rigid.cuboid({{10, 0.5f, 10}}), {{0, -0.5f, 0}}, 0));   // the ground (static)
+    rigid.Solid s = rigid.solid(rigid.ball(0.5f), {{0, 3, 0}}, 1);
+    s.vel = (vec.vec3){{2, 0, 0}};
+    rigid.Body ball = w.add(s);
     for (int f = 0; f < 300; f++) w.step(1 / 60.0f);
-    float y = w.pos(ball).y;
-    printf("on the ground: %s, rolling\n", y > 0.49f && y < 0.51f ? "yes" : "no");
+    float y = ball.position().y;
+    printf("on the ground: %s, rolling: %s\n", y > 0.49f && y < 0.51f ? "yes" : "no",
+           ball.linear_velocity().x > 0.1f ? "yes" : "no");
     return 0;
 }
 ```
 ```output
-on the ground: yes, rolling
+on the ground: yes, rolling: yes
 ```
 
 ## physics/space

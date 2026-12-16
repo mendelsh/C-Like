@@ -1,8 +1,8 @@
 // std/physics/rigid: Box3D's math functions code (from its src/math_functions.c, Erin Catto, MIT:
 // LICENSE), in c-like: the same steps in the same order
 // (tests/std_physics_rigid_determinism: the same bits). One module: the
-// folder std/physics/rigid; see rigid.c-l. What Box3D's C still calls
-// keeps its C name (c.b3...).
+// folder std/physics/rigid; see rigid.c-l. In c-like names (step 264:
+// SOURCE.md).
 #module rigid
 
 #import c
@@ -40,10 +40,10 @@
 // (collision.PI: constants.c-l)
 
 /// Convenience macro to convert from degrees to radians.
-#define B3_DEG_TO_RAD 0.01745329251f
+#define DEG_TO_RAD 0.01745329251f
 
 /// Convenience macro to convert from radians to degrees.
-#define B3_RAD_TO_DEG 57.2957795131f
+#define RAD_TO_DEG 57.2957795131f
 
 
 
@@ -54,22 +54,22 @@
 
 
 /// In single precision mode these types are the same.
-typedef vec.vec3 b3Pos;
+typedef vec.vec3 vec.vec3;
 
 /// In single precision mode these types are the same.
-typedef vec.transform b3WorldTransform;
+typedef vec.transform vec.transform;
 
 
 
 /// Axis aligned bounding box.
 // (std/physics/space: lo, hi)
-typedef space.Box b3AABB;
+typedef space.Box space.Box;
 
 
 
 // Valid in both modes: 0.0f promotes to double, the identity rotation stays float
-const b3Pos b3Pos_zero = { 0.0f, 0.0f, 0.0f };
-const b3WorldTransform b3WorldTransform_identity = { { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f, 1.0f } };
+const vec.vec3 pos_zero = { 0.0f, 0.0f, 0.0f };
+const vec.transform transform_identity = { { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f, 1.0f } };
 
 
 
@@ -100,41 +100,41 @@ const b3WorldTransform b3WorldTransform_identity = { { 0.0f, 0.0f, 0.0f }, { 0.0
 // the types in float mode and the explicit float casts become no-ops.
 
 /// Convert a vector to a world position.
-inline b3Pos b3ToPos(vec.vec3 v) {
-    return (b3Pos){ v.x, v.y, v.z };
+inline vec.vec3 to_pos(vec.vec3 v) {
+    return (vec.vec3){ v.x, v.y, v.z };
 }
 
 /// Lossy conversion of a world position to a float vector.
-inline vec.vec3 b3ToVec3(b3Pos p) {
+inline vec.vec3 to_vec3(vec.vec3 p) {
     return (vec.vec3){ (float)p.x, (float)p.y, (float)p.z };
 }
 
 /// Narrow a world coordinate to float, rounding toward negative infinity. Use with
-/// b3RoundUpFloat to build a conservative float box that always contains the double bounds,
+/// round_up_float to build a conservative float box that always contains the double bounds,
 /// where plain rounding far from the origin could clip. nextafterf is an exact IEEE operation,
 /// so this is cross-platform deterministic. With large world mode off this is a plain conversion.
-inline float b3RoundDownFloat(double x) {
+inline float round_down_float(double x) {
     return (float)x;
 }
 
 /// Narrow a world coordinate to float, rounding toward positive infinity.
-inline float b3RoundUpFloat(double x) {
+inline float round_up_float(double x) {
     return (float)x;
 }
 
 /// a - b, demoted to float. The primary precision boundary operation.
-inline vec.vec3 b3SubPos(b3Pos a, b3Pos b) {
+inline vec.vec3 sub_pos(vec.vec3 a, vec.vec3 b) {
     return (vec.vec3){ (float)(a.x - b.x), (float)(a.y - b.y), (float)(a.z - b.z) };
 }
 
 /// p + d
-inline b3Pos b3OffsetPos(b3Pos p, vec.vec3 d) {
-    return (b3Pos){ p.x + d.x, p.y + d.y, p.z + d.z };
+inline vec.vec3 offset_pos(vec.vec3 p, vec.vec3 d) {
+    return (vec.vec3){ p.x + d.x, p.y + d.y, p.z + d.z };
 }
 
 /// World position interpolation for sweeps and sampling.
-inline b3Pos b3LerpPosition(b3Pos a, b3Pos b, float t) {
-    return (b3Pos){
+inline vec.vec3 lerp_position(vec.vec3 a, vec.vec3 b, float t) {
+    return (vec.vec3){
         (1.0f - t) * a.x + t * b.x,
         (1.0f - t) * a.y + t * b.y,
         (1.0f - t) * a.z + t * b.z,
@@ -142,28 +142,28 @@ inline b3Pos b3LerpPosition(b3Pos a, b3Pos b, float t) {
 }
 
 /// Transform a local point to a world position. Rotation in float, translation in double.
-inline b3Pos b3TransformWorldPoint(b3WorldTransform t, vec.vec3 p) {
+inline vec.vec3 transform_world_point(vec.transform t, vec.vec3 p) {
     vec.vec3 r = vec.quat_rotate(t.q, p);
-    return (b3Pos){ t.p.x + r.x, t.p.y + r.y, t.p.z + r.z };
+    return (vec.vec3){ t.p.x + r.x, t.p.y + r.y, t.p.z + r.z };
 }
 
 /// Transform a world position to a local point. One double subtraction, then float.
-inline vec.vec3 b3InvTransformWorldPoint(b3WorldTransform t, b3Pos p) {
+inline vec.vec3 inv_transform_world_point(vec.transform t, vec.vec3 p) {
     vec.vec3 d = { (float)(p.x - t.p.x), (float)(p.y - t.p.y), (float)(p.z - t.p.z) };
     return vec.quat_inv_rotate(t.q, d);
 }
 
 /// Compose a world transform with a local transform.
-inline b3WorldTransform b3MulWorldTransforms(b3WorldTransform A, vec.transform B) {
-    b3WorldTransform C;
+inline vec.transform mul_world_transforms(vec.transform A, vec.transform B) {
+    vec.transform C;
     C.q = vec.quat_mul(A.q, B.q);
     vec.vec3 r = vec.quat_rotate(A.q, B.p);
-    C.p = (b3Pos){ A.p.x + r.x, A.p.y + r.y, A.p.z + r.z };
+    C.p = (vec.vec3){ A.p.x + r.x, A.p.y + r.y, A.p.z + r.z };
     return C;
 }
 
 /// Relative transform of frame B in frame A. The narrow phase boundary.
-inline vec.transform b3InvMulWorldTransforms(b3WorldTransform A, b3WorldTransform B) {
+inline vec.transform inv_mul_world_transforms(vec.transform A, vec.transform B) {
     vec.transform C;
     C.q = vec.quat_inv_mul(A.q, B.q);
     vec.vec3 d = { (float)(B.p.x - A.p.x), (float)(B.p.y - A.p.y), (float)(B.p.z - A.p.z) };
@@ -172,7 +172,7 @@ inline vec.transform b3InvMulWorldTransforms(b3WorldTransform A, b3WorldTransfor
 }
 
 /// Shift a world transform into the frame of a base position.
-inline vec.transform b3ToRelativeTransform(b3WorldTransform t, b3Pos base) {
+inline vec.transform to_relative_transform(vec.transform t, vec.vec3 base) {
     vec.transform r;
     r.q = t.q;
     r.p = (vec.vec3){ (float)(t.p.x - base.x), (float)(t.p.y - base.y), (float)(t.p.z - base.z) };
@@ -180,9 +180,9 @@ inline vec.transform b3ToRelativeTransform(b3WorldTransform t, b3Pos base) {
 }
 
 /// Promote a float transform to a world transform. Lossless.
-inline b3WorldTransform b3MakeWorldTransform(vec.transform t) {
-    b3WorldTransform w;
-    w.p = b3ToPos(t.p);
+inline vec.transform make_world_transform(vec.transform t) {
+    vec.transform w;
+    w.p = to_pos(t.p);
     w.q = t.q;
     return w;
 }
@@ -191,14 +191,14 @@ inline b3WorldTransform b3MakeWorldTransform(vec.transform t) {
 /// encloses the double precision box. Far from the origin a plain conversion could clip a
 /// shape out of its own box.
 /// In single precision mode the the rounding is a no-op.
-inline b3AABB b3OffsetAABB(b3AABB localBox, b3Pos origin) {
-    b3AABB out;
-    out.lo.x = b3RoundDownFloat(origin.x + localBox.lo.x);
-    out.lo.y = b3RoundDownFloat(origin.y + localBox.lo.y);
-    out.lo.z = b3RoundDownFloat(origin.z + localBox.lo.z);
-    out.hi.x = b3RoundUpFloat(origin.x + localBox.hi.x);
-    out.hi.y = b3RoundUpFloat(origin.y + localBox.hi.y);
-    out.hi.z = b3RoundUpFloat(origin.z + localBox.hi.z);
+inline space.Box offset_box(space.Box localBox, vec.vec3 origin) {
+    space.Box out;
+    out.lo.x = round_down_float(origin.x + localBox.lo.x);
+    out.lo.y = round_down_float(origin.y + localBox.lo.y);
+    out.lo.z = round_down_float(origin.z + localBox.lo.z);
+    out.hi.x = round_up_float(origin.x + localBox.hi.x);
+    out.hi.y = round_up_float(origin.y + localBox.hi.y);
+    out.hi.z = round_up_float(origin.z + localBox.hi.z);
     return out;
 }
 
@@ -225,7 +225,7 @@ inline b3AABB b3OffsetAABB(b3AABB localBox, b3Pos origin) {
 /// position += timeStep * newVelocity
 /// This drives towards a zero position. By using implicit integration we get a stable solution that
 /// doesn't require transcendental functions.
-inline float b3SpringDamper(float hertz, float dampingRatio, float position, float velocity, float timeStep) {
+inline float spring_damper(float hertz, float dampingRatio, float position, float velocity, float timeStep) {
     float omega = 2.0f * collision.PI * hertz;
     float omegaH = omega * timeStep;
     return (velocity - omega * omegaH * position) / (1.0f + 2.0f * dampingRatio * omegaH + omegaH * omegaH);
@@ -257,10 +257,10 @@ inline float b3SpringDamper(float hertz, float dampingRatio, float position, flo
 /// Is this a valid plane? Normal is a unit vector. Not Nan or infinity.
 
 /// Is this a valid world position? Not NaN or infinity.
-bool b3IsValidPosition(b3Pos p);
+bool is_valid_position(vec.vec3 p);
 
 /// Is this a valid world transform? Not NaN or infinity. Rotation is normalized.
-bool b3IsValidWorldTransform(b3WorldTransform t);
+bool is_valid_world_transform(vec.transform t);
 
 /**@}*/ // math
 
@@ -286,7 +286,7 @@ bool b3IsValidWorldTransform(b3WorldTransform t);
 
 
 
-bool b3IsValidPosition(b3Pos p) {
+bool is_valid_position(vec.vec3 p) {
     if (isnan(p.x) || isnan(p.y) || isnan(p.z)) {
         return false;
     }
@@ -298,8 +298,8 @@ bool b3IsValidPosition(b3Pos p) {
     return true;
 }
 
-bool b3IsValidWorldTransform(b3WorldTransform t) {
-    return b3IsValidPosition(t.p) && collision.is_valid_quat(t.q);
+bool is_valid_world_transform(vec.transform t) {
+    return is_valid_position(t.p) && collision.is_valid_quat(t.q);
 }
 
 

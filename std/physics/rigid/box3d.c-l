@@ -32,19 +32,19 @@
 /// may create up to 128 worlds. Each world is completely independent and may be simulated in
 /// parallel.
 /// @return the world id.
-b3WorldId b3CreateWorld(const b3WorldDef *def);
+World create_world(const WorldDef *def);
 
 /// Destroy a world
-void b3DestroyWorld(b3WorldId worldId);
+void destroy(World worldId);
 
 /// Get the current number of worlds
-int b3GetWorldCount(void);
+int get_world_count(void);
 
 /// Get the maximum number of simultaneous worlds that have been created
-int b3GetMaxWorldCount(void);
+int get_max_world_count(void);
 
 /// World id validation. Provides validation for up to 64K allocations.
-bool b3World_IsValid(b3WorldId id);
+bool is_valid(World id);
 
 /// Simulate a world for one time step. This performs collision detection, integration, and
 /// constraint solution. A time step of zero runs the broad-phase and collision, but skips the
@@ -53,46 +53,46 @@ bool b3World_IsValid(b3WorldId id);
 /// @param timeStep The amount of time to simulate, this should be a fixed number. Usually 1/60.
 /// @param subStepCount The number of sub-steps, increasing the sub-step count can increase
 /// accuracy. Usually 4.
-void b3World_Step(b3WorldId worldId, float timeStep, int subStepCount);
+void step(World worldId, float timeStep, int subStepCount);
 
-/// The pull model for tasking. Instead of getting task callbacks from b3World_Step you can call
+/// The pull model for tasking. Instead of getting task callbacks from step you can call
 /// this to kick off a step and get an array of tasks to execute.
-b3TaskBatch b3World_BeginStep(b3WorldId worldId, float timeStep, int subStepCount);
+TaskBatch begin_step(World worldId, float timeStep, int subStepCount);
 
 /// Call this after executing each task batch. The step is done when the batch is empty.
-b3TaskBatch b3World_ContinueStep(b3WorldId worldId);
+TaskBatch continue_step(World worldId);
 
 /// Call this to draw shapes and other debug draw data
-void b3World_Draw(b3WorldId worldId, b3DebugDraw *draw, uint64_t maskBits);
+void draw(World worldId, DebugDraw *draw, uint64_t maskBits);
 
 /// Get the world's bounds. This is the bounding box that covers the current simulation. May have a
 /// small amount of padding.
-b3AABB b3World_GetBounds(b3WorldId worldId);
+space.Box bounds(World worldId);
 
 /// Get the body events for the current time step. The event data is transient. Do not store a
 /// reference to this data.
-b3BodyEvents b3World_GetBodyEvents(b3WorldId worldId);
+BodyEvents body_events(World worldId);
 
 /// Get sensor events for the current time step. The event data is transient. Do not store a
 /// reference to this data.
-b3SensorEvents b3World_GetSensorEvents(b3WorldId worldId);
+SensorEvents sensor_events(World worldId);
 
 /// Get contact events for this current time step. The event data is transient. Do not store a
 /// reference to this data.
-b3ContactEvents b3World_GetContactEvents(b3WorldId worldId);
+ContactEvents contact_events(World worldId);
 
 /// Get the joint events for the current time step. The event data is transient. Do not store a
 /// reference to this data.
-b3JointEvents b3World_GetJointEvents(b3WorldId worldId);
+JointEvents joint_events(World worldId);
 
 /// Overlap test for all shapes that *potentially* overlap the provided AABB.
-bvh.Stats b3World_OverlapAABB(b3WorldId worldId, b3AABB aabb, b3QueryFilter filter, b3OverlapResultFcn *fcn,
+bvh.Stats overlap_box(World worldId, space.Box aabb, QueryFilter filter, OverlapResultFcn *fcn,
                                         void *context);
 
 /// Overlap test for all shapes that overlap the provided shape proxy. The proxy points are relative
 /// to the world origin, which lets the query stay precise far from the world origin.
-bvh.Stats b3World_OverlapShape(b3WorldId worldId, b3Pos origin, const collision.ShapeProxy *proxy,
-                                         b3QueryFilter filter, b3OverlapResultFcn *fcn, void *context);
+bvh.Stats overlap_shape(World worldId, vec.vec3 origin, const collision.ShapeProxy *proxy,
+                                         QueryFilter filter, OverlapResultFcn *fcn, void *context);
 
 /// Cast a ray into the world to collect shapes in the path of the ray.
 /// Your callback function controls whether you get the closest point, any point, or n-points.
@@ -105,45 +105,45 @@ bvh.Stats b3World_OverlapShape(b3WorldId worldId, b3Pos origin, const collision.
 /// @param fcn A user implemented callback function
 /// @param context A user context that is passed along to the callback function
 /// @return traversal performance counters
-bvh.Stats b3World_CastRay(b3WorldId worldId, b3Pos origin, vec.vec3 translation, b3QueryFilter filter,
-                                    b3CastResultFcn *fcn, void *context);
+bvh.Stats cast_ray(World worldId, vec.vec3 origin, vec.vec3 translation, QueryFilter filter,
+                                    CastResultFcn *fcn, void *context);
 
 /// Cast a ray into the world to collect the closest hit. This is a convenience function. Ignores
-/// initial overlap. This is less general than b3World_CastRay() and does not allow for custom
+/// initial overlap. This is less general than cast_ray() and does not allow for custom
 /// filtering. Ignores back-side collision on meshes and height-fields.
-b3RayResult b3World_CastRayClosest(b3WorldId worldId, b3Pos origin, vec.vec3 translation, b3QueryFilter filter);
+RayResult cast_ray_closest(World worldId, vec.vec3 origin, vec.vec3 translation, QueryFilter filter);
 
 /// Cast a shape through the world. Similar to a cast ray except that a shape is cast instead of a
 /// point. The proxy points are relative to the origin and the hit points come back as world
 /// positions, so the cast stays precise far from the world origin. Ignores back-side collision on
 /// meshes and height-fields.
-/// @see b3World_CastRay
-bvh.Stats b3World_CastShape(b3WorldId worldId, b3Pos origin, const collision.ShapeProxy *proxy, vec.vec3 translation,
-                                      b3QueryFilter filter, b3CastResultFcn *fcn, void *context);
+/// @see cast_ray
+bvh.Stats cast_shape(World worldId, vec.vec3 origin, const collision.ShapeProxy *proxy, vec.vec3 translation,
+                                      QueryFilter filter, CastResultFcn *fcn, void *context);
 
 /// Overlap test for all shapes that *potentially* overlap the provided AABB. This only considers static bodies,
-/// so it may be invoked concurrently with b3World_Step. This is not thread-safe with creation and destruction
+/// so it may be invoked concurrently with step. This is not thread-safe with creation and destruction
 /// operations. This is a workaround for The Legend of California and may be removed later if the workaround is no
 /// longer needed. This is not part of a strategy to make concurrent queries thread-safe.
-bvh.Stats b3World_OverlapAABB_Static(b3WorldId worldId, b3AABB aabb, b3QueryFilter filter,
-                                               b3OverlapResultFcn *fcn, void *context);
+bvh.Stats overlap_box_static(World worldId, space.Box aabb, QueryFilter filter,
+                                               OverlapResultFcn *fcn, void *context);
 
 /// Similar for shape overlap.
-bvh.Stats b3World_OverlapShape_Static(b3WorldId worldId, b3Pos origin, const collision.ShapeProxy *proxy,
-                                                b3QueryFilter filter, b3OverlapResultFcn *fcn, void *context);
+bvh.Stats overlap_shape_static(World worldId, vec.vec3 origin, const collision.ShapeProxy *proxy,
+                                                QueryFilter filter, OverlapResultFcn *fcn, void *context);
 
 /// Similar for cast ray.
-bvh.Stats b3World_CastRay_Static(b3WorldId worldId, b3Pos origin, vec.vec3 translation, b3QueryFilter filter,
-                                           b3CastResultFcn *fcn, void *context);
+bvh.Stats cast_ray_static(World worldId, vec.vec3 origin, vec.vec3 translation, QueryFilter filter,
+                                           CastResultFcn *fcn, void *context);
 
 /// Similar for cast shape.
-bvh.Stats b3World_CastShape_Static(b3WorldId worldId, b3Pos origin, const collision.ShapeProxy *proxy,
-                                             vec.vec3 translation, b3QueryFilter filter, b3CastResultFcn *fcn,
+bvh.Stats cast_shape_static(World worldId, vec.vec3 origin, const collision.ShapeProxy *proxy,
+                                             vec.vec3 translation, QueryFilter filter, CastResultFcn *fcn,
                                              void *context);
 
 /// Cast a capsule mover through the world. This is a special shape cast that handles sliding along
 /// other shapes while reducing clipping. This is not a good source of information about what the
-/// mover is touching. Instead use the planes returned by b3World_CollideMover. Ignores back-side
+/// mover is touching. Instead use the planes returned by collide_mover. Ignores back-side
 /// collision on meshes and height-fields.
 /// @param worldId World to cast the mover against
 /// @param origin World position the mover capsule is relative to
@@ -153,79 +153,79 @@ bvh.Stats b3World_CastShape_Static(b3WorldId worldId, b3Pos origin, const collis
 /// @param fcn Optional callback for custom shape filtering
 /// @param context A user context that is passed along to the callback function
 /// @return the translation fraction
-float b3World_CastMover(b3WorldId worldId, b3Pos origin, const collision.Capsule *mover, vec.vec3 translation,
-                                b3QueryFilter filter, b3MoverFilterFcn *fcn, void *context);
+float cast_mover(World worldId, vec.vec3 origin, const collision.Capsule *mover, vec.vec3 translation,
+                                QueryFilter filter, MoverFilterFcn *fcn, void *context);
 
 /// Collide a capsule mover with the world, gathering collision planes that can be fed to
-/// b3SolvePlanes. Useful for kinematic character movement. The mover and the returned planes are
+/// solve_planes. Useful for kinematic character movement. The mover and the returned planes are
 /// relative to the origin. Ignores back-side collision on meshes and height-fields.
-void b3World_CollideMover(b3WorldId worldId, b3Pos origin, const collision.Capsule *mover, b3QueryFilter filter,
-                                  b3PlaneResultFcn *fcn, void *context);
+void collide_mover(World worldId, vec.vec3 origin, const collision.Capsule *mover, QueryFilter filter,
+                                  PlaneResultFcn *fcn, void *context);
 
 /// Enable/disable sleep. If your application does not need sleeping, you can gain some performance
 /// by disabling sleep completely at the world level.
-/// @see b3WorldDef
-void b3World_EnableSleeping(b3WorldId worldId, bool flag);
+/// @see WorldDef
+void enable_sleeping(World worldId, bool flag);
 
 /// Is body sleeping enabled?
-bool b3World_IsSleepingEnabled(b3WorldId worldId);
+bool is_sleeping_enabled(World worldId);
 
 /// Enable/disable continuous collision between dynamic and static bodies. Generally you should keep
 /// continuous collision enabled to prevent fast moving objects from going through static objects.
 /// The performance gain from disabling continuous collision is minor.
-/// @see b3WorldDef
-void b3World_EnableContinuous(b3WorldId worldId, bool flag);
+/// @see WorldDef
+void enable_continuous(World worldId, bool flag);
 
 /// Is continuous collision enabled?
-bool b3World_IsContinuousEnabled(b3WorldId worldId);
+bool is_continuous_enabled(World worldId);
 
 /// Adjust the restitution threshold. It is recommended not to make this value very small
 /// because it will prevent bodies from sleeping. Usually in meters per second.
-/// @see b3WorldDef
-void b3World_SetRestitutionThreshold(b3WorldId worldId, float value);
+/// @see WorldDef
+void set_restitution_threshold(World worldId, float value);
 
 /// Get the restitution speed threshold. Usually in meters per second.
-float b3World_GetRestitutionThreshold(b3WorldId worldId);
+float restitution_threshold(World worldId);
 
 /// Set the number of iterations used by the restitution solver.
-/// @see B3_MAX_RESTITUTION_ITERATIONS
-void b3World_SetRestitutionIterations(b3WorldId worldId, int iterations);
+/// @see MAX_RESTITUTION_ITERATIONS
+void set_restitution_iterations(World worldId, int iterations);
 
 /// Get the number of iterations used by the restitution solver.
-int b3World_GetRestitutionIterations(b3WorldId worldId);
+int restitution_iterations(World worldId);
 
 /// Enable restitution propagation.
-void b3World_EnableRestitutionPropagation(b3WorldId worldId, bool flag);
+void enable_restitution_propagation(World worldId, bool flag);
 
 /// Is restitution propagation enabled?
-bool b3World_IsRestitutionPropagationEnabled(b3WorldId worldId);
+bool is_restitution_propagation_enabled(World worldId);
 
 /// Adjust the hit event threshold. This controls the collision speed needed to generate a
-/// b3ContactHitEvent. Usually in meters per second.
-/// @see b3WorldDef::hitEventThreshold
-void b3World_SetHitEventThreshold(b3WorldId worldId, float value);
+/// ContactHitEvent. Usually in meters per second.
+/// @see WorldDef::hitEventThreshold
+void set_hit_event_threshold(World worldId, float value);
 
 /// Get the hit event speed threshold. Usually in meters per second.
-float b3World_GetHitEventThreshold(b3WorldId worldId);
+float hit_event_threshold(World worldId);
 
 /// Register the custom filter callback. This is optional.
-void b3World_SetCustomFilterCallback(b3WorldId worldId, b3CustomFilterFcn *fcn, void *context);
+void set_custom_filter_callback(World worldId, CustomFilterFcn *fcn, void *context);
 
 /// Register the pre-solve callback. This is optional.
-void b3World_SetPreSolveCallback(b3WorldId worldId, b3PreSolveFcn *fcn, void *context);
+void set_pre_solve_callback(World worldId, PreSolveFcn *fcn, void *context);
 
 /// Set the gravity vector for the entire world. Box3D has no concept of an up direction and this
 /// is left as a decision for the application. Usually in m/s^2.
-/// @see b3WorldDef
-void b3World_SetGravity(b3WorldId worldId, vec.vec3 gravity);
+/// @see WorldDef
+void set_gravity(World worldId, vec.vec3 gravity);
 
 /// Get the gravity vector
-vec.vec3 b3World_GetGravity(b3WorldId worldId);
+vec.vec3 gravity(World worldId);
 
 /// Apply a radial explosion
 /// @param worldId The world id
 /// @param explosionDef The explosion definition
-void b3World_Explode(b3WorldId worldId, const b3ExplosionDef *explosionDef);
+void explode(World worldId, const ExplosionDef *explosionDef);
 
 /// Adjust contact tuning parameters
 /// @param worldId The world id
@@ -233,77 +233,77 @@ void b3World_Explode(b3WorldId worldId, const b3ExplosionDef *explosionDef);
 /// @param dampingRatio The contact bounciness with 1 being critical damping (non-dimensional)
 /// @param contactSpeed The maximum contact constraint push out speed (meters per second)
 /// @note Advanced feature
-void b3World_SetContactTuning(b3WorldId worldId, float hertz, float dampingRatio, float contactSpeed);
+void set_contact_tuning(World worldId, float hertz, float dampingRatio, float contactSpeed);
 
 /// Set the contact point recycling distance. Setting this to zero disables contact point recycling.
 /// Usually in meters.
-void b3World_SetContactRecycleDistance(b3WorldId worldId, float recycleDistance);
+void set_contact_recycle_distance(World worldId, float recycleDistance);
 
 /// Get the contact point recycling distance. Usually in meters.
-float b3World_GetContactRecycleDistance(b3WorldId worldId);
+float contact_recycle_distance(World worldId);
 
 /// Set the maximum linear speed. Usually in m/s.
-void b3World_SetMaximumLinearSpeed(b3WorldId worldId, float maximumLinearSpeed);
+void set_maximum_linear_speed(World worldId, float maximumLinearSpeed);
 
 /// Get the maximum linear speed. Usually in m/s.
-float b3World_GetMaximumLinearSpeed(b3WorldId worldId);
+float maximum_linear_speed(World worldId);
 
 /// Set the tolerance for gyroscopic torque. [0, 1]
 /// @note modifying this only affects new bodies or bodies that get their mass updated.
-void b3World_SetIsotropicInertiaTolerance(b3WorldId worldId, float tolerance);
+void set_isotropic_inertia_tolerance(World worldId, float tolerance);
 
 /// Get the tolerance for gyroscopic torque. [0, 1]
-float b3World_GetIsotropicInertiaTolerance(b3WorldId worldId);
+float isotropic_inertia_tolerance(World worldId);
 
 /// Enable/disable constraint warm starting. Advanced feature for testing. Disabling
 /// warm starting greatly reduces stability and provides no performance gain.
-void b3World_EnableWarmStarting(b3WorldId worldId, bool flag);
+void enable_warm_starting(World worldId, bool flag);
 
 /// Is constraint warm starting enabled?
-bool b3World_IsWarmStartingEnabled(b3WorldId worldId);
+bool is_warm_starting_enabled(World worldId);
 
 /// Enable the SSE2 fallback even when AVX2 is present. This is for testing.
 /// Normally you should use the CMake build settings to disable AVX2.
-void b3World_EnableSSE2Fallback(b3WorldId worldId, bool flag);
+void enable_sse2_fallback(World worldId, bool flag);
 
 /// Get the number of awake bodies
-int b3World_GetAwakeBodyCount(b3WorldId worldId);
+int awake_body_count(World worldId);
 
 /// Get the current world performance profile
-b3Profile b3World_GetProfile(b3WorldId worldId);
+Profile profile(World worldId);
 
 /// Get world counters and sizes
-b3Counters b3World_GetCounters(b3WorldId worldId);
+Counters counters(World worldId);
 
-/// Get max capacity. This can be used with b3WorldDef to avoid run-time allocations and copies
-b3Capacity b3World_GetMaxCapacity(b3WorldId worldId);
+/// Get max capacity. This can be used with WorldDef to avoid run-time allocations and copies
+Capacity max_capacity(World worldId);
 
 /// Set the user data pointer.
-void b3World_SetUserData(b3WorldId worldId, void *userData);
+void set_user_data(World worldId, void *userData);
 
 /// Get the user data pointer.
-void *b3World_GetUserData(b3WorldId worldId);
+void *user_data(World worldId);
 
 /// Set the friction callback. Passing NULL resets to default.
-void b3World_SetFrictionCallback(b3WorldId worldId, b3FrictionCallback *callback);
+void set_friction_callback(World worldId, FrictionCallback *callback);
 
 /// Set the restitution callback. Passing NULL resets to default.
-void b3World_SetRestitutionCallback(b3WorldId worldId, b3RestitutionCallback *callback);
+void set_restitution_callback(World worldId, RestitutionCallback *callback);
 
-/// Set the worker count. Must be in the range [1, B3_MAX_WORKERS]
-void b3World_SetWorkerCount(b3WorldId worldId, int count);
+/// Set the worker count. Must be in the range [1, MAX_WORKERS]
+void set_worker_count(World worldId, int count);
 
 /// Get the worker count.
-int b3World_GetWorkerCount(b3WorldId worldId);
+int worker_count(World worldId);
 
 /// Dump memory stats to log.
-void b3World_DumpMemoryStats(b3WorldId worldId);
+void dump_memory_stats(World worldId);
 
 /// Dump shape bounds to box3d_bounds.txt
-void b3World_DumpShapeBounds(b3WorldId worldId, b3BodyType type);
+void dump_shape_bounds(World worldId, BodyType type);
 
 /// This is for internal testing
-void b3World_EnableSpeculative(b3WorldId worldId, bool flag);
+void enable_speculative(World worldId, bool flag);
 
 /**
  * @defgroup recording Recording
@@ -311,47 +311,47 @@ void b3World_EnableSpeculative(b3WorldId worldId, bool flag);
  * @{
  */
 
-/// Opaque recording handle. Create with b3CreateRecording, destroy with b3DestroyRecording.
+/// Opaque recording handle. Create with create_recording, destroy with destroy_recording.
 
 /// Create a recording buffer with an optional initial byte capacity.
 /// Pass 0 to use the default (64 KiB). The buffer grows on demand.
 /// @return a new recording, owned by the caller
-b3Recording *b3CreateRecording(int byteCapacity);
+Recording *create_recording(int byteCapacity);
 
 /// Destroy a recording and free its buffer.
 /// @param recording may be NULL
-void b3DestroyRecording(b3Recording *recording);
+void destroy_recording(Recording *recording);
 
 /// Get a pointer to the raw recording bytes.
 /// Valid until the recording buffer is modified or destroyed.
 /// @param recording the recording handle
 /// @return pointer to the byte buffer, or NULL if no bytes have been written
-const uint8_t *b3Recording_GetData(const b3Recording *recording);
+const uint8_t *recording_get_data(const Recording *recording);
 
 /// Get the number of bytes currently in the recording buffer.
 /// @param recording the recording handle
-int b3Recording_GetSize(const b3Recording *recording);
+int recording_get_size(const Recording *recording);
 
 /// Begin recording world mutations into the provided buffer.
-/// The buffer is reset on each call so a single b3Recording can be reused for multiple sessions.
+/// The buffer is reset on each call so a single Recording can be reused for multiple sessions.
 /// @param worldId the world to record
 /// @param recording the recording handle to write into
-void b3World_StartRecording(b3WorldId worldId, b3Recording *recording);
+void start_recording(World worldId, Recording *recording);
 
 /// End the current recording session. Writes the trailing geometry registry and
 /// backpatches the header. The buffer remains valid until the recording is destroyed.
 /// @param worldId the world currently being recorded
-void b3World_StopRecording(b3WorldId worldId);
+void stop_recording(World worldId);
 
 /// Save the recording buffer to a file. Returns true on success.
 /// @param recording the recording to save
 /// @param path file path to write
-bool b3SaveRecordingToFile(const b3Recording *recording, const char *path);
+bool save_recording_to_file(const Recording *recording, const char *path);
 
 /// Load a recording from a file. Returns NULL on failure (file not found, wrong magic).
-/// The caller owns the returned recording and must destroy it with b3DestroyRecording.
+/// The caller owns the returned recording and must destroy it with destroy_recording.
 /// @param path file path to read
-b3Recording *b3LoadRecordingFromFile(const char *path);
+Recording *load_recording_from_file(const char *path);
 
 /// Replay a recording from memory and verify it reproduces the same world-state hashes.
 /// Stands up a fresh world, restores the seed snapshot, replays every op, and checks each embedded
@@ -359,77 +359,77 @@ b3Recording *b3LoadRecordingFromFile(const char *path);
 /// @param data pointer to recording bytes
 /// @param size byte count of the recording
 /// @param workerCount reserved for future multithreaded replay; pass 1 for now
-bool b3ValidateReplay(const void *data, int size, int workerCount);
+bool validate_replay(const void *data, int size, int workerCount);
 
 /// Opaque incremental replay player with a keyframe ring for O(interval) backward seek.
 
 /// Summary of a recording, read once at open so a viewer can frame and label it.
-typedef struct b3RecPlayerInfo {
+struct RecPlayerInfo {
     int frameCount;    // total recorded steps
     int workerCount;   // worker count requested for the replay world
     float timeStep;    // dt of the recorded steps
     int subStepCount;  // recorded sub-steps
     float lengthScale; // length units per meter in effect when recorded
-    b3AABB bounds;     // accumulated world bounds over the recording, zero-extent if unavailable
-} b3RecPlayerInfo;
+    space.Box bounds;     // accumulated world bounds over the recording, zero-extent if unavailable
+};
 
 /// Create a player over a recording. Owns a private copy of the bytes.
 /// @param data pointer to recording bytes
 /// @param size byte count of the recording
 /// @param workerCount worker count for the replay world; pass 1 to match a serial recording.
 /// Replaying at a different count re-partitions the constraint graph, so the StateHash check
-/// becomes a cross-thread determinism test. Adjustable later with b3RecPlayer_SetWorkerCount.
+/// becomes a cross-thread determinism test. Adjustable later with rec_player_set_worker_count.
 /// @return a new player, or NULL on bad header or deserialization failure
-b3RecPlayer *b3CreatePlayer(const void *data, int size, int workerCount);
+RecPlayer *create_player(const void *data, int size, int workerCount);
 
 /// Destroy the player and free all memory. Restores the previous global length scale.
-void b3DestroyPlayer(b3RecPlayer *player);
+void destroy_player(RecPlayer *player);
 
 /// Advance one frame. dispatch ops until the next Step completes.
 /// @return true when a frame was stepped, false at end-of-recording
-bool b3RecPlayer_StepFrame(b3RecPlayer *player);
+bool rec_player_step_frame(RecPlayer *player);
 
 /// Sub-step one frame. This will sub-step and return immediately after body creation.
 /// The next call will execute the time step. This allows bodies to be rendered
 /// at the creation pose.
-void b3RecPlayer_SubStepFrame(b3RecPlayer *player);
+void rec_player_sub_step_frame(RecPlayer *player);
 
 /// Rewind to frame 0 (in-place restore so the world id stays stable).
-void b3RecPlayer_Restart(b3RecPlayer *player);
+void rec_player_restart(RecPlayer *player);
 
 /// Seek to a specific frame. Forward seek steps op-by-op; backward seek restores
 /// the nearest keyframe then re-steps the remaining gap.
-void b3RecPlayer_SeekFrame(b3RecPlayer *player, int targetFrame);
+void rec_player_seek_frame(RecPlayer *player, int targetFrame);
 
 /// @return the world currently driven by this player
-b3WorldId b3RecPlayer_GetWorldId(const b3RecPlayer *player);
+World rec_player_get_world_id(const RecPlayer *player);
 
 /// @return the last fully-stepped frame index (0 before any step)
-int b3RecPlayer_GetFrame(const b3RecPlayer *player);
+int rec_player_get_frame(const RecPlayer *player);
 
 /// @return total number of recorded frames
-int b3RecPlayer_GetFrameCount(const b3RecPlayer *player);
+int rec_player_get_frame_count(const RecPlayer *player);
 
 /// @return true when the op stream is exhausted
-bool b3RecPlayer_IsAtEnd(const b3RecPlayer *player);
+bool rec_player_is_at_end(const RecPlayer *player);
 
 /// @return true when the op stream is paused between body creation and world step.
-bool b3RecPlayer_IsAtPreStep(const b3RecPlayer *player);
+bool rec_player_is_at_pre_step(const RecPlayer *player);
 
 /// @return true when any StateHash mismatch has been detected
-bool b3RecPlayer_HasDiverged(const b3RecPlayer *player);
+bool rec_player_has_diverged(const RecPlayer *player);
 
 /// @return a summary of the recording read at open: frame count, recorded tuning, and bounds
-b3RecPlayerInfo b3RecPlayer_GetInfo(const b3RecPlayer *player);
+RecPlayerInfo rec_player_get_info(const RecPlayer *player);
 
 /// @return the first frame at which replay diverged, or -1 if it has not diverged
-int b3RecPlayer_GetDivergeFrame(const b3RecPlayer *player);
+int rec_player_get_diverge_frame(const RecPlayer *player);
 
-/// Set the worker count of the replay world. Clamped to [1, B3_MAX_WORKERS]. Applied to the live
+/// Set the worker count of the replay world. Clamped to [1, MAX_WORKERS]. Applied to the live
 /// world at once and reused whenever the player rebuilds its world on Restart or a backward seek.
 /// Replaying at a different count than recorded re-partitions the constraint graph, so the
 /// StateHash check becomes a cross-thread determinism test.
-void b3RecPlayer_SetWorkerCount(b3RecPlayer *player, int count);
+void rec_player_set_worker_count(RecPlayer *player, int count);
 
 /// Tune the keyframe ring used to speed up backward seeking. A keyframe is a periodic snapshot the
 /// player restores from instead of replaying from the start, trading memory for seek speed.
@@ -437,90 +437,90 @@ void b3RecPlayer_SetWorkerCount(b3RecPlayer *player, int count);
 /// @param budgetBytes memory cap for the kept snapshots; the spacing widens to stay under it
 /// @param minIntervalFrames finest spacing between keyframes, in frames
 /// A zero budget or a non-positive interval keeps that value. Clears the existing ring, so call
-/// b3RecPlayer_Restart afterward to repopulate it under the new policy.
-void b3RecPlayer_SetKeyframePolicy(b3RecPlayer *player, size_t budgetBytes, int minIntervalFrames);
+/// rec_player_restart afterward to repopulate it under the new policy.
+void rec_player_set_keyframe_policy(RecPlayer *player, size_t budgetBytes, int minIntervalFrames);
 
 /// @return the keyframe memory budget in bytes
-size_t b3RecPlayer_GetKeyframeBudget(const b3RecPlayer *player);
+size_t rec_player_get_keyframe_budget(const RecPlayer *player);
 
 /// @return the finest keyframe spacing in frames
-int b3RecPlayer_GetKeyframeMinInterval(const b3RecPlayer *player);
+int rec_player_get_keyframe_min_interval(const RecPlayer *player);
 
 /// @return the current keyframe spacing in frames; starts at the min interval and doubles as the
 /// ring evicts to stay under budget, so it reflects the effective backward-seek granularity now
-int b3RecPlayer_GetKeyframeInterval(const b3RecPlayer *player);
+int rec_player_get_keyframe_interval(const RecPlayer *player);
 
 /// @return the memory currently held by keyframe snapshots, in bytes
-size_t b3RecPlayer_GetKeyframeBytes(const b3RecPlayer *player);
+size_t rec_player_get_keyframe_bytes(const RecPlayer *player);
 
 /// @return the number of bodies tracked in creation order (including holes for destroyed bodies)
-int b3RecPlayer_GetBodyCount(const b3RecPlayer *player);
+int rec_player_get_body_count(const RecPlayer *player);
 
 /// Resolve a creation ordinal to the live body id at the current frame.
 /// @return the body id, or a null id if that ordinal is out of range or its body is destroyed
-b3BodyId b3RecPlayer_GetBodyId(const b3RecPlayer *player, int index);
+Body rec_player_get_body_id(const RecPlayer *player, int index);
 
 /// Wire host debug-shape callbacks into the player's replay world so a renderer can build
 /// per-shape draw resources (the 3D sample needs this or the replay world draws nothing).
 /// Rebuilds the current world under the new callbacks and rewinds to frame 0, so call it
-/// once right after b3RecPlayer_Create and re-read the world id afterward. The callbacks
+/// once right after rec_player_create and re-read the world id afterward. The callbacks
 /// persist across Restart and backward seeks, which recreate the world internally.
 /// @param player the player to configure
 /// @param createDebugShape called when a replayed shape is added; returns a user draw handle
 /// @param destroyDebugShape called when a replayed shape is removed; may be NULL
 /// @param context user context passed to both callbacks
-void b3RecPlayer_SetDebugShapeCallbacks(b3RecPlayer *player, b3CreateDebugShapeCallback *createDebugShape,
-                                                b3DestroyDebugShapeCallback *destroyDebugShape, void *context);
+void rec_player_set_debug_shape_callbacks(RecPlayer *player, CreateDebugShapeCallback *createDebugShape,
+                                                DestroyDebugShapeCallback *destroyDebugShape, void *context);
 
 /// Draw the spatial queries recorded during the most recently replayed frame, layered on top of the
-/// world. Call after b3World_Draw. NULL draw function pointers are skipped.
+/// world. Call after draw. NULL draw function pointers are skipped.
 /// @param player a valid player handle
 /// @param draw debug draw callbacks
 /// @param queryIndex index of the frame query to draw, or -1 to draw all of them
 /// @param selectedIndex index of the query to emphasize (reserved color plus a label), or -1 for
 /// none
-void b3RecPlayer_DrawFrameQueries(b3RecPlayer *player, b3DebugDraw *draw, int queryIndex, int selectedIndex);
+void rec_player_draw_frame_queries(RecPlayer *player, DebugDraw *draw, int queryIndex, int selectedIndex);
 
 /// The kind of a recorded spatial query, matching the public query and cast functions.
-typedef enum b3RecQueryType {
-    b3_recQueryOverlapAABB,
-    b3_recQueryOverlapShape,
-    b3_recQueryCastRay,
-    b3_recQueryCastShape,
-    b3_recQueryCastRayClosest,
-    b3_recQueryCastMover,
-    b3_recQueryCollideMover,
-} b3RecQueryType;
+enum RecQueryType {
+    REC_QUERY_OVERLAP_BOX,
+    REC_QUERY_OVERLAP_SHAPE,
+    REC_QUERY_CAST_RAY,
+    REC_QUERY_CAST_SHAPE,
+    REC_QUERY_CAST_RAY_CLOSEST,
+    REC_QUERY_CAST_MOVER,
+    REC_QUERY_COLLIDE_MOVER,
+};
 
 /// A spatial query recorded during a replayed frame, exposed for inspection.
-typedef struct b3RecQueryInfo {
-    b3RecQueryType type;
-    b3QueryFilter filter;
-    b3AABB aabb;        // world-space bounds of the query, swept for casts
-    b3Pos origin;       // query origin (zero for overlap AABB)
+struct RecQueryInfo {
+    RecQueryType type;
+    QueryFilter filter;
+    space.Box aabb;        // world-space bounds of the query, swept for casts
+    vec.vec3 origin;       // query origin (zero for overlap AABB)
     vec.vec3 translation; // ray and cast translation
     int hitCount;       // number of recorded results
     uint64_t key;       // identity key, the hash of (id, name), 0 if untagged
     uint64_t id;        // query id, 0 if none
     const char *name;   // query label, NULL if none
-} b3RecQueryInfo;
+};
 
 /// One result of a recorded spatial query.
-typedef struct b3RecQueryHit {
-    b3ShapeId shape;
-    b3Pos point;
+struct RecQueryHit {
+    Shape shape;
+    vec.vec3 point;
     vec.vec3 normal;
     float fraction;
-} b3RecQueryHit;
+};
 
 /// @return the number of spatial queries recorded for the most recently replayed frame
-int b3RecPlayer_GetFrameQueryCount(const b3RecPlayer *player);
+int rec_player_get_frame_query_count(const RecPlayer *player);
 
 /// Get a recorded query from the most recently replayed frame by index.
-b3RecQueryInfo b3RecPlayer_GetFrameQuery(const b3RecPlayer *player, int index);
+RecQueryInfo rec_player_get_frame_query(const RecPlayer *player, int index);
 
 /// Get one result of a recorded query from the most recently replayed frame.
-b3RecQueryHit b3RecPlayer_GetFrameQueryHit(const b3RecPlayer *player, int queryIndex, int hitIndex);
+RecQueryHit rec_player_get_frame_query_hit(const RecPlayer *player, int queryIndex, int hitIndex);
 
 /**@}*/ // recording
 
@@ -535,88 +535,88 @@ b3RecQueryHit b3RecPlayer_GetFrameQueryHit(const b3RecPlayer *player, int queryI
 /// Create a rigid body given a definition. No reference to the definition is retained. So you can
 /// create the definition on the stack and pass it as a pointer.
 /// @code{.c}
-/// b3BodyDef bodyDef = b3DefaultBodyDef();
-/// b3BodyId myBodyId = b3CreateBody(myWorldId, &bodyDef);
+/// BodyDef bodyDef = default_body_def();
+/// Body myBodyId = create_body(myWorldId, &bodyDef);
 /// @endcode
 /// @warning This function is locked during callbacks.
-b3BodyId b3CreateBody(b3WorldId worldId, const b3BodyDef *def);
+Body create_body(World worldId, const BodyDef *def);
 
 /// Destroy a rigid body given an id. This destroys all shapes and joints attached to the body.
 /// Do not keep references to the associated shapes and joints.
-void b3DestroyBody(b3BodyId bodyId);
+void destroy(Body bodyId);
 
 /// Body identifier validation. A valid body exists in a world and is non-null.
 /// This can be used to detect orphaned ids. Provides validation for up to 64K allocations.
-bool b3Body_IsValid(b3BodyId id);
+bool is_valid(Body id);
 
 /// Get the body type: static, kinematic, or dynamic
-b3BodyType b3Body_GetType(b3BodyId bodyId);
+BodyType type(Body bodyId);
 
 /// Change the body type. This is an expensive operation. This automatically updates the mass
 /// properties regardless of the automatic mass setting.
-void b3Body_SetType(b3BodyId bodyId, b3BodyType type);
+void set_type(Body bodyId, BodyType type);
 
 /// Set the body name.
-void b3Body_SetName(b3BodyId bodyId, const char *name);
+void set_name(Body bodyId, const char *name);
 
 /// Get the body name. Returns an empty string if the name isn't set.
-const char *b3Body_GetName(b3BodyId bodyId);
+const char *name(Body bodyId);
 
 /// Set the user data for a body
-void b3Body_SetUserData(b3BodyId bodyId, void *userData);
+void set_user_data(Body bodyId, void *userData);
 
 /// Get the user data stored in a body
-void *b3Body_GetUserData(b3BodyId bodyId);
+void *user_data(Body bodyId);
 
 /// Get the world position of a body. This is the location of the body origin.
-b3Pos b3Body_GetPosition(b3BodyId bodyId);
+vec.vec3 position(Body bodyId);
 
 /// Get the world rotation of a body as a quaternion
-vec.quat b3Body_GetRotation(b3BodyId bodyId);
+vec.quat rotation(Body bodyId);
 
 /// Get the world transform of a body.
-b3WorldTransform b3Body_GetTransform(b3BodyId bodyId);
+vec.transform transform(Body bodyId);
 
 /// Set the world transform of a body. This acts as a teleport and is fairly expensive.
 /// @note Generally you should create a body with the intended transform.
-/// @see b3BodyDef::position and b3BodyDef::rotation.
-void b3Body_SetTransform(b3BodyId bodyId, b3Pos position, vec.quat rotation);
+/// @see BodyDef::position and BodyDef::rotation.
+void set_transform(Body bodyId, vec.vec3 position, vec.quat rotation);
 
 /// Get a local point on a body given a world point.
-vec.vec3 b3Body_GetLocalPoint(b3BodyId bodyId, b3Pos worldPoint);
+vec.vec3 local_point(Body bodyId, vec.vec3 worldPoint);
 
 /// Get a world point on a body given a local point.
-b3Pos b3Body_GetWorldPoint(b3BodyId bodyId, vec.vec3 localPoint);
+vec.vec3 world_point(Body bodyId, vec.vec3 localPoint);
 
 /// Get a local vector on a body given a world vector.
-vec.vec3 b3Body_GetLocalVector(b3BodyId bodyId, vec.vec3 worldVector);
+vec.vec3 local_vector(Body bodyId, vec.vec3 worldVector);
 
 /// Get a world vector on a body given a local vector.
-vec.vec3 b3Body_GetWorldVector(b3BodyId bodyId, vec.vec3 localVector);
+vec.vec3 world_vector(Body bodyId, vec.vec3 localVector);
 
 /// Get the linear velocity of a body's center of mass. Usually in meters per second.
-vec.vec3 b3Body_GetLinearVelocity(b3BodyId bodyId);
+vec.vec3 linear_velocity(Body bodyId);
 
 /// Get the angular velocity of a body in radians per second.
-vec.vec3 b3Body_GetAngularVelocity(b3BodyId bodyId);
+vec.vec3 angular_velocity(Body bodyId);
 
 /// Set the linear velocity of a body at the center of mass. Usually in meters per second.
-void b3Body_SetLinearVelocity(b3BodyId bodyId, vec.vec3 linearVelocity);
+void set_linear_velocity(Body bodyId, vec.vec3 linearVelocity);
 
 /// Set the angular velocity of a body in radians per second.
-void b3Body_SetAngularVelocity(b3BodyId bodyId, vec.vec3 angularVelocity);
+void set_angular_velocity(Body bodyId, vec.vec3 angularVelocity);
 
 /// Set the velocity to reach the given transform after a given time step.
 /// The result will be close but maybe not exact. This is meant for kinematic bodies.
 /// The target is not applied if the velocity would be below the sleep threshold.
 /// This will optionally wake the body if asleep, but only if the movement is significant.
-void b3Body_SetTargetTransform(b3BodyId bodyId, b3WorldTransform target, float timeStep, bool wake);
+void set_target_transform(Body bodyId, vec.transform target, float timeStep, bool wake);
 
 /// Get the linear velocity of a local point attached to a body. Usually in meters per second.
-vec.vec3 b3Body_GetLocalPointVelocity(b3BodyId bodyId, vec.vec3 localPoint);
+vec.vec3 local_point_velocity(Body bodyId, vec.vec3 localPoint);
 
 /// Get the linear velocity of a world point attached to a body. Usually in meters per second.
-vec.vec3 b3Body_GetWorldPointVelocity(b3BodyId bodyId, b3Pos worldPoint);
+vec.vec3 world_point_velocity(Body bodyId, vec.vec3 worldPoint);
 
 /// Apply a force at a world point. If the force is not applied at the center of mass,
 /// it will generate a torque and affect the angular velocity. This optionally wakes up the body.
@@ -625,21 +625,21 @@ vec.vec3 b3Body_GetWorldPointVelocity(b3BodyId bodyId, b3Pos worldPoint);
 /// @param force The world force vector, usually in newtons (N)
 /// @param point The world position of the point of application
 /// @param wake Option to wake up the body
-void b3Body_ApplyForce(b3BodyId bodyId, vec.vec3 force, b3Pos point, bool wake);
+void apply_force(Body bodyId, vec.vec3 force, vec.vec3 point, bool wake);
 
 /// Apply a force to the center of mass. This optionally wakes up the body.
 /// The force is ignored if the body is not awake.
 /// @param bodyId The body id
 /// @param force the world force vector, usually in newtons (N).
 /// @param wake also wake up the body
-void b3Body_ApplyForceToCenter(b3BodyId bodyId, vec.vec3 force, bool wake);
+void apply_force_to_center(Body bodyId, vec.vec3 force, bool wake);
 
 /// Apply a torque. This affects the angular velocity without affecting the linear velocity.
 /// This optionally wakes the body. The torque is ignored if the body is not awake.
 /// @param bodyId The body id
 /// @param torque the world torque vector, usually in N*m.
 /// @param wake also wake up the body
-void b3Body_ApplyTorque(b3BodyId bodyId, vec.vec3 torque, bool wake);
+void apply_torque(Body bodyId, vec.vec3 torque, bool wake);
 
 /// Apply an impulse at a point. This immediately modifies the velocity.
 /// It also modifies the angular velocity if the point of application
@@ -651,7 +651,7 @@ void b3Body_ApplyTorque(b3BodyId bodyId, vec.vec3 torque, bool wake);
 /// @param wake also wake up the body
 /// @warning This should be used for one-shot impulses. If you need a steady force,
 /// use a force instead, which will work better with the sub-stepping solver.
-void b3Body_ApplyLinearImpulse(b3BodyId bodyId, vec.vec3 impulse, b3Pos point, bool wake);
+void apply_linear_impulse(Body bodyId, vec.vec3 impulse, vec.vec3 point, bool wake);
 
 /// Apply an impulse to the center of mass. This immediately modifies the velocity.
 /// The impulse is ignored if the body is not awake. This optionally wakes the body.
@@ -660,7 +660,7 @@ void b3Body_ApplyLinearImpulse(b3BodyId bodyId, vec.vec3 impulse, b3Pos point, b
 /// @param wake also wake up the body
 /// @warning This should be used for one-shot impulses. If you need a steady force,
 /// use a force instead, which will work better with the sub-stepping solver.
-void b3Body_ApplyLinearImpulseToCenter(b3BodyId bodyId, vec.vec3 impulse, bool wake);
+void apply_linear_impulse_to_center(Body bodyId, vec.vec3 impulse, bool wake);
 
 /// Apply an angular impulse in world space. The impulse is ignored if the body is not awake.
 /// This optionally wakes the body.
@@ -669,197 +669,197 @@ void b3Body_ApplyLinearImpulseToCenter(b3BodyId bodyId, vec.vec3 impulse, bool w
 /// @param wake also wake up the body
 /// @warning This should be used for one-shot impulses. If you need a steady torque,
 /// use a torque instead, which will work better with the sub-stepping solver.
-void b3Body_ApplyAngularImpulse(b3BodyId bodyId, vec.vec3 impulse, bool wake);
+void apply_angular_impulse(Body bodyId, vec.vec3 impulse, bool wake);
 
 /// Get the mass of the body, usually in kilograms
-float b3Body_GetMass(b3BodyId bodyId);
+float mass(Body bodyId);
 
 /// Get the rotational inertia of the body in local space, usually in kg*m^2
-vec.mat3 b3Body_GetLocalRotationalInertia(b3BodyId bodyId);
+vec.mat3 local_rotational_inertia(Body bodyId);
 
 /// Get the inverse mass of the body, usually in 1/kilograms
-float b3Body_GetInverseMass(b3BodyId bodyId);
+float inverse_mass(Body bodyId);
 
 /// Get the inverse rotational inertia of the body in world space, usually in 1/kg*m^2
-vec.mat3 b3Body_GetWorldInverseRotationalInertia(b3BodyId bodyId);
+vec.mat3 world_inverse_rotational_inertia(Body bodyId);
 
 /// Get the center of mass position of the body in local space
-vec.vec3 b3Body_GetLocalCenter(b3BodyId bodyId);
+vec.vec3 local_center(Body bodyId);
 
 /// Get the center of mass position of the body in world space
-b3Pos b3Body_GetWorldCenter(b3BodyId bodyId);
+vec.vec3 world_center(Body bodyId);
 
 /// Override the body's mass properties. Normally this is computed automatically using the
 /// shape geometry and density. This information is lost if a shape is added or removed or if the
 /// body type changes.
-void b3Body_SetMassData(b3BodyId bodyId, collision.MassData massData);
+void set_mass_data(Body bodyId, collision.MassData massData);
 
 /// Get the mass data for a body
-collision.MassData b3Body_GetMassData(b3BodyId bodyId);
+collision.MassData mass_data(Body bodyId);
 
 /// This updates the mass properties to the sum of the mass properties of the shapes.
 /// This normally does not need to be called unless you called SetMassData to override
 /// the mass and you later want to reset the mass.
 /// You may also use this when automatic mass computation has been disabled.
 /// You should call this regardless of body type.
-void b3Body_ApplyMassFromShapes(b3BodyId bodyId);
+void apply_mass_from_shapes(Body bodyId);
 
-/// Adjust the linear damping. Normally this is set in b3BodyDef before creation.
-void b3Body_SetLinearDamping(b3BodyId bodyId, float linearDamping);
+/// Adjust the linear damping. Normally this is set in BodyDef before creation.
+void set_linear_damping(Body bodyId, float linearDamping);
 
 /// Get the current linear damping.
-float b3Body_GetLinearDamping(b3BodyId bodyId);
+float linear_damping(Body bodyId);
 
-/// Adjust the angular damping. Normally this is set in b3BodyDef before creation.
-void b3Body_SetAngularDamping(b3BodyId bodyId, float angularDamping);
+/// Adjust the angular damping. Normally this is set in BodyDef before creation.
+void set_angular_damping(Body bodyId, float angularDamping);
 
 /// Get the current angular damping.
-float b3Body_GetAngularDamping(b3BodyId bodyId);
+float angular_damping(Body bodyId);
 
-/// Adjust the gravity scale. Normally this is set in b3BodyDef before creation.
-/// @see b3BodyDef::gravityScale
-void b3Body_SetGravityScale(b3BodyId bodyId, float gravityScale);
+/// Adjust the gravity scale. Normally this is set in BodyDef before creation.
+/// @see BodyDef::gravityScale
+void set_gravity_scale(Body bodyId, float gravityScale);
 
 /// Get the current gravity scale
-float b3Body_GetGravityScale(b3BodyId bodyId);
+float gravity_scale(Body bodyId);
 
 /// @return true if this body is awake
-bool b3Body_IsAwake(b3BodyId bodyId);
+bool is_awake(Body bodyId);
 
 /// Wake a body from sleep. This wakes the entire island the body is touching.
 /// @warning Putting a body to sleep will put the entire island of bodies touching this body to
 /// sleep, which can be expensive and possibly unintuitive.
-void b3Body_SetAwake(b3BodyId bodyId, bool awake);
+void set_awake(Body bodyId, bool awake);
 
 /// Enable or disable sleeping for this body. If sleeping is disabled the body will wake.
-void b3Body_EnableSleep(b3BodyId bodyId, bool enableSleep);
+void enable_sleep(Body bodyId, bool enableSleep);
 
 /// Returns true if sleeping is enabled for this body
-bool b3Body_IsSleepEnabled(b3BodyId bodyId);
+bool is_sleep_enabled(Body bodyId);
 
 /// Set the sleep threshold, usually in meters per second
-void b3Body_SetSleepThreshold(b3BodyId bodyId, float sleepThreshold);
+void set_sleep_threshold(Body bodyId, float sleepThreshold);
 
 /// Get the sleep threshold, usually in meters per second.
-float b3Body_GetSleepThreshold(b3BodyId bodyId);
+float sleep_threshold(Body bodyId);
 
 /// Set the continuous collision safety factor. Smaller is safer but can lead to hitching.
 /// Recommended range [0.01, 0.5]. Non-dimensional.
-void b3Body_SetSafetyFactor(b3BodyId bodyId, float safetyFactor);
+void set_safety_factor(Body bodyId, float safetyFactor);
 
 /// Get the continuous collision safety factor. Non-dimensional.
-float b3Body_GetSafetyFactor(b3BodyId bodyId);
+float safety_factor(Body bodyId);
 
 /// Returns true if this body is enabled
-bool b3Body_IsEnabled(b3BodyId bodyId);
+bool is_enabled(Body bodyId);
 
 /// Disable a body by removing it completely from the simulation. This is expensive.
-void b3Body_Disable(b3BodyId bodyId);
+void disable(Body bodyId);
 
 /// Enable a body by adding it to the simulation. This is expensive.
-void b3Body_Enable(b3BodyId bodyId);
+void enable(Body bodyId);
 
 /// Fix the rotation of this body. Sets the angular velocity to zero.
-void b3Body_SetFixedRotation(b3BodyId bodyId, bool flag);
+void set_fixed_rotation(Body bodyId, bool flag);
 
 /// Does this body have fixed rotation?
-bool b3Body_IsFixedRotation(b3BodyId bodyId);
+bool is_fixed_rotation(Body bodyId);
 
 /// Set this body to be a bullet. A bullet does continuous collision detection
 /// against dynamic bodies (but not other bullets).
-void b3Body_SetBullet(b3BodyId bodyId, bool flag);
+void set_bullet(Body bodyId, bool flag);
 
 /// Is this body a bullet?
-bool b3Body_IsBullet(b3BodyId bodyId);
+bool is_bullet(Body bodyId);
 
 /// Allow this body to rotate fast. Useful for axially symmetric bodies, such as vehicle wheels.
 /// Normally rotation speed is clamped to improve CCD. However, this clamping is unnecessary for
 /// bodies that only rotate fast around an axis of symmetry.
-void b3Body_AllowFastRotation(b3BodyId bodyId, bool flag);
+void allow_fast_rotation(Body bodyId, bool flag);
 
 /// Is this body allowed to rotate fast?
-bool b3Body_IsFastRotationAllowed(b3BodyId bodyId);
+bool is_fast_rotation_allowed(Body bodyId);
 
 /// Enable or disable contact recycling for this body. Contact recycling is a performance
 /// optimization that reuses contact manifolds when bodies move slightly. Disabling it can avoid
 /// ghost collisions on characters at the cost of higher per-step work. Existing contacts retain
 /// their prior setting; only contacts created after this call see the new value.
-/// @see b3BodyDef::enableContactRecycling
-void b3Body_EnableContactRecycling(b3BodyId bodyId, bool flag);
+/// @see BodyDef::enableContactRecycling
+void enable_contact_recycling(Body bodyId, bool flag);
 
 /// Is contact recycling enabled on this body?
-bool b3Body_IsContactRecyclingEnabled(b3BodyId bodyId);
+bool is_contact_recycling_enabled(Body bodyId);
 
 /// Enable/disable hit events on all shapes
-/// @see b3ShapeDef::enableHitEvents
-void b3Body_EnableHitEvents(b3BodyId bodyId, bool flag);
+/// @see ShapeDef::enableHitEvents
+void enable_hit_events(Body bodyId, bool flag);
 
 /// Get the world that owns this body
-b3WorldId b3Body_GetWorld(b3BodyId bodyId);
+World world(Body bodyId);
 
 /// Get the number of shapes on this body
-int b3Body_GetShapeCount(b3BodyId bodyId);
+int shape_count(Body bodyId);
 
 /// Get the shape ids for all shapes on this body, up to the provided capacity.
 /// @returns the number of shape ids stored in the user array
-int b3Body_GetShapes(b3BodyId bodyId, b3ShapeId *shapeArray, int capacity);
+int shapes(Body bodyId, Shape *shapeArray, int capacity);
 
 /// Get the number of joints on this body
-int b3Body_GetJointCount(b3BodyId bodyId);
+int joint_count(Body bodyId);
 
 /// Get the joint ids for all joints on this body, up to the provided capacity
 /// @returns the number of joint ids stored in the user array
-int b3Body_GetJoints(b3BodyId bodyId, b3JointId *jointArray, int capacity);
+int joints(Body bodyId, Joint *jointArray, int capacity);
 
 /// Get the maximum capacity required for retrieving all the touching contacts on a body
-int b3Body_GetContactCapacity(b3BodyId bodyId);
+int contact_capacity(Body bodyId);
 
 /// Get the touching contact data for a body
-int b3Body_GetContactData(b3BodyId bodyId, b3ContactData *contactData, int capacity);
+int contact_data(Body bodyId, ContactInfo *contactData, int capacity);
 
 /// Get the current world AABB that contains all the attached shapes. Note that this may not
 /// encompass the body origin. If there are no shapes attached then the returned AABB is empty and
 /// centered on the body origin.
-b3AABB b3Body_ComputeAABB(b3BodyId bodyId);
+space.Box compute_box(Body bodyId);
 
 /// The minimum distance from any shape to the shape centroid.
-float b3Body_GetMinExtent(b3BodyId bodyId);
+float min_extent(Body bodyId);
 
 /// The maximum extent vector from any point on the body shapes to the center of mass.
-vec.vec3 b3Body_GetMaxExtent(b3BodyId bodyId);
+vec.vec3 max_extent(Body bodyId);
 
 /// The maximum extent vector from any point on the body shapes to the body origin. Conservative.
-vec.vec3 b3Body_GetMaxExtentOrigin(b3BodyId bodyId);
+vec.vec3 max_extent_origin(Body bodyId);
 
 /// Get the closest point on a body to a world target.
-float b3Body_GetClosestPoint(b3BodyId bodyId, vec.vec3 *result, vec.vec3 target);
+float closest_point(Body bodyId, vec.vec3 *result, vec.vec3 target);
 
 /// Cast a ray at a specific body using a specified body transform.
 /// Ignores back-side collision on meshes and height-fields.
-b3BodyCastResult b3Body_CastRay(b3BodyId bodyId, b3Pos origin, vec.vec3 translation, b3QueryFilter filter,
-                                        float max_fraction, b3WorldTransform bodyTransform);
+BodyCastResult cast_ray(Body bodyId, vec.vec3 origin, vec.vec3 translation, QueryFilter filter,
+                                        float max_fraction, vec.transform bodyTransform);
 
 /// Cast a shape at a specific body using a specified body transform.
 /// Ignores back-side collision on meshes and height-fields.
-b3BodyCastResult b3Body_CastShape(b3BodyId bodyId, b3Pos origin, const collision.ShapeProxy *proxy, vec.vec3 translation,
-                                          b3QueryFilter filter, float max_fraction, bool canEncroach,
-                                          b3WorldTransform bodyTransform);
+BodyCastResult cast_shape(Body bodyId, vec.vec3 origin, const collision.ShapeProxy *proxy, vec.vec3 translation,
+                                          QueryFilter filter, float max_fraction, bool canEncroach,
+                                          vec.transform bodyTransform);
 
 /// Overlap a shape with a specific body using a specified body transform.
-bool b3Body_OverlapShape(b3BodyId bodyId, b3Pos origin, const collision.ShapeProxy *proxy, b3QueryFilter filter,
-                                 b3WorldTransform bodyTransform);
+bool overlap_shape(Body bodyId, vec.vec3 origin, const collision.ShapeProxy *proxy, QueryFilter filter,
+                                 vec.transform bodyTransform);
 
 /// Collide a character mover with a specific body using a specified body transform.
 /// Only considers convex shapes on the body.
-int b3Body_CollideMover(b3BodyId bodyId, b3BodyPlaneResult *bodyPlanes, int planeCapacity, b3Pos origin,
-                                const collision.Capsule *mover, b3QueryFilter filter, b3WorldTransform bodyTransform);
+int collide_mover(Body bodyId, BodyPlaneResult *bodyPlanes, int planeCapacity, vec.vec3 origin,
+                                const collision.Capsule *mover, QueryFilter filter, vec.transform bodyTransform);
 
 /// Perform a time of impact between a character mover and a body using specified sweep transforms.
 /// Initial overlap of any shape on the body is ignored. A non-overlapped shape can still be hit.
 /// Only considers convex shapes on the body.
-b3BodyTOIResult b3Body_TimeOfImpactMover(b3BodyId bodyId, b3Pos origin, const collision.Capsule *mover,
-                                                 vec.vec3 moverTranslation, b3QueryFilter filter,
-                                                 b3WorldTransform bodyTransform1, b3WorldTransform bodyTransform2);
+BodyTOIResult time_of_impact_mover(Body bodyId, vec.vec3 origin, const collision.Capsule *mover,
+                                                 vec.vec3 moverTranslation, QueryFilter filter,
+                                                 vec.transform bodyTransform1, vec.transform bodyTransform2);
 
 /** @} */ // body
 
@@ -878,24 +878,24 @@ b3BodyTOIResult b3Body_TimeOfImpactMover(b3BodyId bodyId, b3Pos origin, const co
 /// Create a circle shape and attach it to a body. The shape definition and geometry are fully
 /// cloned. Contacts are not created until the next time step.
 /// @return the shape id for accessing the shape
-b3ShapeId b3CreateSphereShape(b3BodyId bodyId, const b3ShapeDef *def, const collision.Sphere *sphere);
+Shape create_sphere_shape(Body bodyId, const ShapeDef *def, const collision.Sphere *sphere);
 
 /// Create a capsule shape and attach it to a body. The shape definition and geometry are fully
 /// cloned. Contacts are not created until the next time step.
 /// @return the shape id for accessing the shape
-b3ShapeId b3CreateCapsuleShape(b3BodyId bodyId, const b3ShapeDef *def, const collision.Capsule *capsule);
+Shape create_capsule_shape(Body bodyId, const ShapeDef *def, const collision.Capsule *capsule);
 
 /// Create a convex hull shape and attach it to a body. The shape definition is fully cloned.
 /// Contacts are not created until the next time step.
 /// @return the shape id for accessing the shape
-b3ShapeId b3CreateHullShape(b3BodyId bodyId, const b3ShapeDef *def, const collision.HullData *hull);
+Shape create_hull_shape(Body bodyId, const ShapeDef *def, const collision.HullData *hull);
 
 /// Create a convex hull shape and attach it to a body. The hull is cloned then transformed with
 /// scale applied first. Use this for non-uniform or mirrored scale or a baked local transform. The
 /// baked result is shared through the world hull database. The shape definition and geometry are
 /// fully cloned. Contacts are not created until the next time step.
 /// @return the shape id for accessing the shape
-b3ShapeId b3CreateTransformedHullShape(b3BodyId bodyId, const b3ShapeDef *def, const collision.HullData *hull,
+Shape create_transformed_hull_shape(Body bodyId, const ShapeDef *def, const collision.HullData *hull,
                                                vec.transform transform, vec.vec3 scale);
 
 /// Create a mesh hull shape and attach it to a body. The shape definition is fully cloned but the
@@ -904,7 +904,7 @@ b3ShapeId b3CreateTransformedHullShape(b3BodyId bodyId, const b3ShapeDef *def, c
 /// @warning this holds reference to the input mesh data which must remain valid for the lifetime of
 /// this shape
 /// @return the shape id for accessing the shape
-b3ShapeId b3CreateMeshShape(b3BodyId bodyId, const b3ShapeDef *def, const collision.MeshData *mesh, vec.vec3 scale);
+Shape create_mesh_shape(Body bodyId, const ShapeDef *def, const collision.MeshData *mesh, vec.vec3 scale);
 
 /// Create a height-field shape and attach it to a body. The shape definition is fully cloned but
 /// the height field is not. Contacts are not created until the next time step. Height field is only
@@ -912,182 +912,182 @@ b3ShapeId b3CreateMeshShape(b3BodyId bodyId, const b3ShapeDef *def, const collis
 /// @warning this holds reference to the input height field which must remain valid for the lifetime
 /// of this shape
 /// @return the shape id for accessing the shape
-b3ShapeId b3CreateHeightFieldShape(b3BodyId bodyId, const b3ShapeDef *def,
+Shape create_height_field_shape(Body bodyId, const ShapeDef *def,
                                            const collision.HeightFieldData *heightField);
 
 /// Baked compound shapes are only allowed on static bodies.
 /// Note: runtime compounds are achieved by adding multiple shapes to a body.
 /// Runtime compounds can be dynamic and/or kinematic.
-b3ShapeId b3CreateBakedCompoundShape(b3BodyId bodyId, b3ShapeDef *def, const collision.CompoundData *compound);
+Shape create_baked_compound_shape(Body bodyId, ShapeDef *def, const collision.CompoundData *compound);
 
 /// Destroy a shape. You may defer the body mass update which can improve performance if several
 /// shapes on a
 /// body are destroyed at once.
-/// @see b3Body_ApplyMassFromShapes
-void b3DestroyShape(b3ShapeId shapeId, bool updateBodyMass);
+/// @see apply_mass_from_shapes
+void destroy(Shape shapeId, bool updateBodyMass);
 
 /// Shape identifier validation. Provides validation for up to 64K allocations.
-bool b3Shape_IsValid(b3ShapeId id);
+bool is_valid(Shape id);
 
 /// Get the type of a shape
-collision.ShapeType b3Shape_GetType(b3ShapeId shapeId);
+collision.ShapeType type(Shape shapeId);
 
 /// Get the id of the body that a shape is attached to
-b3BodyId b3Shape_GetBody(b3ShapeId shapeId);
+Body body(Shape shapeId);
 
 /// Get the world that owns this shape
-b3WorldId b3Shape_GetWorld(b3ShapeId shapeId);
+World world(Shape shapeId);
 
 /// Returns true if the shape is a sensor
-bool b3Shape_IsSensor(b3ShapeId shapeId);
+bool is_sensor(Shape shapeId);
 
 /// Set the shape name.
-void b3Shape_SetName(b3ShapeId shapeId, const char *name);
+void set_name(Shape shapeId, const char *name);
 
 /// Get the shape name. Returns an empty string if the name isn't set.
-const char *b3Shape_GetName(b3ShapeId shapeId);
+const char *name(Shape shapeId);
 
 /// Set the user data for a shape
-void b3Shape_SetUserData(b3ShapeId shapeId, void *userData);
+void set_user_data(Shape shapeId, void *userData);
 
 /// Get the user data for a shape. This is useful when you get a shape id
 /// from an event or query.
-void *b3Shape_GetUserData(b3ShapeId shapeId);
+void *user_data(Shape shapeId);
 
 /// Set the mass density of a shape, usually in kg/m^3.
 /// This will optionally update the mass properties on the parent body.
-/// @see b3ShapeDef::density, b3Body_ApplyMassFromShapes
-void b3Shape_SetDensity(b3ShapeId shapeId, float density, bool updateBodyMass);
+/// @see ShapeDef::density, apply_mass_from_shapes
+void set_density(Shape shapeId, float density, bool updateBodyMass);
 
 /// Get the density of a shape, usually in kg/m^3
-float b3Shape_GetDensity(b3ShapeId shapeId);
+float density(Shape shapeId);
 
 /// Set the friction on a shape
-void b3Shape_SetFriction(b3ShapeId shapeId, float friction);
+void set_friction(Shape shapeId, float friction);
 
 /// Get the friction of a shape
-float b3Shape_GetFriction(b3ShapeId shapeId);
+float friction(Shape shapeId);
 
 /// Set the shape restitution (bounciness)
-void b3Shape_SetRestitution(b3ShapeId shapeId, float restitution);
+void set_restitution(Shape shapeId, float restitution);
 
 /// Get the shape restitution
-float b3Shape_GetRestitution(b3ShapeId shapeId);
+float restitution(Shape shapeId);
 
 /// Set the shape base surface material. Does not change per triangle materials.
-void b3Shape_SetSurfaceMaterial(b3ShapeId shapeId, collision.SurfaceMaterial surfaceMaterial);
+void set_surface_material(Shape shapeId, collision.SurfaceMaterial surfaceMaterial);
 
 /// Get the base shape surface material.
-collision.SurfaceMaterial b3Shape_GetSurfaceMaterial(b3ShapeId shapeId);
+collision.SurfaceMaterial surface_material(Shape shapeId);
 
 /// Get the number of mesh surface materials.
-int b3Shape_GetMeshMaterialCount(b3ShapeId shapeId);
+int mesh_material_count(Shape shapeId);
 
 /// Set a surface material for a mesh shape.
-void b3Shape_SetMeshMaterial(b3ShapeId shapeId, collision.SurfaceMaterial surfaceMaterial, int index);
+void set_mesh_material(Shape shapeId, collision.SurfaceMaterial surfaceMaterial, int index);
 
 /// Get a surface material for a mesh shape
-collision.SurfaceMaterial b3Shape_GetMeshSurfaceMaterial(b3ShapeId shapeId, int index);
+collision.SurfaceMaterial mesh_surface_material(Shape shapeId, int index);
 
 /// Get the shape filter
-b3Filter b3Shape_GetFilter(b3ShapeId shapeId);
+Filter filter(Shape shapeId);
 
 /// Set the current filter. This is almost as expensive as recreating the shape.
-/// @see b3ShapeDef::filter
+/// @see ShapeDef::filter
 /// @param shapeId the shape
 /// @param filter the new filter
 /// @param invokeContacts if true then the shape will have all contacts recomputed the next time
 /// step (expensive)
-void b3Shape_SetFilter(b3ShapeId shapeId, b3Filter filter, bool invokeContacts);
+void set_filter(Shape shapeId, Filter filter, bool invokeContacts);
 
 /// Enable sensor events for this shape. Only applies to kinematic and dynamic bodies. Ignored for
 /// sensors.
-/// @see b3ShapeDef::isSensor
-void b3Shape_EnableSensorEvents(b3ShapeId shapeId, bool flag);
+/// @see ShapeDef::isSensor
+void enable_sensor_events(Shape shapeId, bool flag);
 
 /// Returns true if sensor events are enabled
-bool b3Shape_AreSensorEventsEnabled(b3ShapeId shapeId);
+bool are_sensor_events_enabled(Shape shapeId);
 
 /// Enable contact events for this shape. Only applies to kinematic and dynamic bodies. Ignored for
 /// sensors.
-/// @see b3ShapeDef::enableContactEvents
-void b3Shape_EnableContactEvents(b3ShapeId shapeId, bool flag);
+/// @see ShapeDef::enableContactEvents
+void enable_contact_events(Shape shapeId, bool flag);
 
 /// Returns true if contact events are enabled
-bool b3Shape_AreContactEventsEnabled(b3ShapeId shapeId);
+bool are_contact_events_enabled(Shape shapeId);
 
 /// Enable pre-solve contact events for this shape. Only applies to dynamic bodies. These are
 /// expensive and must be carefully handled due to multithreading. Ignored for sensors.
-/// @see b3PreSolveFcn
-void b3Shape_EnablePreSolveEvents(b3ShapeId shapeId, bool flag);
+/// @see PreSolveFcn
+void enable_pre_solve_events(Shape shapeId, bool flag);
 
 /// Returns true if pre-solve events are enabled
-bool b3Shape_ArePreSolveEventsEnabled(b3ShapeId shapeId);
+bool are_pre_solve_events_enabled(Shape shapeId);
 
 /// Enable contact hit events for this shape. Ignored for sensors.
-/// @see b3WorldDef.hitEventThreshold
-void b3Shape_EnableHitEvents(b3ShapeId shapeId, bool flag);
+/// @see WorldDef.hitEventThreshold
+void enable_hit_events(Shape shapeId, bool flag);
 
 /// Returns true if hit events are enabled
-bool b3Shape_AreHitEventsEnabled(b3ShapeId shapeId);
+bool are_hit_events_enabled(Shape shapeId);
 
 /// Ray cast a shape directly. The ray runs from origin to origin + translation and the hit point
 /// comes back as a world position, so the cast stays precise far from the world origin.
-b3WorldCastOutput b3Shape_RayCast(b3ShapeId shapeId, b3Pos origin, vec.vec3 translation);
+WorldCastOutput ray_cast(Shape shapeId, vec.vec3 origin, vec.vec3 translation);
 
 /// Get a copy of the shape's sphere. Asserts the type is correct.
-collision.Sphere b3Shape_GetSphere(b3ShapeId shapeId);
+collision.Sphere sphere(Shape shapeId);
 
 /// Get a copy of the shape's capsule. Asserts the type is correct.
-collision.Capsule b3Shape_GetCapsule(b3ShapeId shapeId);
+collision.Capsule capsule(Shape shapeId);
 
 /// Get the shape's convex hull. Asserts the type is correct.
-const collision.HullData *b3Shape_GetHull(b3ShapeId shapeId);
+const collision.HullData *hull(Shape shapeId);
 
 /// Get the shape's mesh. Asserts the type is correct.
-collision.Mesh b3Shape_GetMesh(b3ShapeId shapeId);
+collision.Mesh mesh(Shape shapeId);
 
 /// Get the shape's height field. Asserts the type is correct.
-const collision.HeightFieldData *b3Shape_GetHeightField(b3ShapeId shapeId);
+const collision.HeightFieldData *height_field(Shape shapeId);
 
 /// Get the shape's compound. Asserts the type is correct.
-const collision.CompoundData *b3Shape_GetCompound(b3ShapeId shapeId);
+const collision.CompoundData *compound(Shape shapeId);
 
 /// Allows you to change a shape to be a sphere or update the current sphere.
 /// This does not modify the mass properties.
-/// @see b3Body_ApplyMassFromShapes
-void b3Shape_SetSphere(b3ShapeId shapeId, const collision.Sphere *sphere);
+/// @see apply_mass_from_shapes
+void set_sphere(Shape shapeId, const collision.Sphere *sphere);
 
 /// Allows you to change a shape to be a capsule or update the current capsule.
 /// This does not modify the mass properties.
-/// @see b3Body_ApplyMassFromShapes
-void b3Shape_SetCapsule(b3ShapeId shapeId, const collision.Capsule *capsule);
+/// @see apply_mass_from_shapes
+void set_capsule(Shape shapeId, const collision.Capsule *capsule);
 
 /// Allows you to change a shape to be a hull or update the current hull.
 /// This does not modify the mass properties.
-/// @see b3Body_ApplyMassFromShapes
-void b3Shape_SetHull(b3ShapeId shapeId, const collision.HullData *hull);
+/// @see apply_mass_from_shapes
+void set_hull(Shape shapeId, const collision.HullData *hull);
 
 /// Allows you to change a shape to be a mesh or update the current mesh.
 /// This does not modify the mass properties.
-/// @see b3Body_ApplyMassFromShapes
-void b3Shape_SetMesh(b3ShapeId shapeId, const collision.MeshData *meshData, vec.vec3 scale);
+/// @see apply_mass_from_shapes
+void set_mesh(Shape shapeId, const collision.MeshData *meshData, vec.vec3 scale);
 
 /// Get the maximum capacity required for retrieving all the touching contacts on a shape
-int b3Shape_GetContactCapacity(b3ShapeId shapeId);
+int contact_capacity(Shape shapeId);
 
 /// Get the touching contact data for a shape. The provided shapeId will be either shapeIdA or
 /// shapeIdB on the contact data.
 /// @note Box3D uses speculative collision so some contact points may be separated.
 /// @returns the number of elements filled in the provided array
 /// @warning do not ignore the return value, it specifies the valid number of elements
-int b3Shape_GetContactData(b3ShapeId shapeId, b3ContactData *contactData, int capacity);
+int contact_data(Shape shapeId, ContactInfo *contactData, int capacity);
 
 /// Get the maximum capacity required for retrieving all the overlapped shapes on a sensor shape.
 /// This returns 0 if the provided shape is not a sensor.
 /// @param shapeId the id of a sensor shape
-/// @returns the required capacity to get all the overlaps in b3Shape_GetSensorOverlaps
-int b3Shape_GetSensorCapacity(b3ShapeId shapeId);
+/// @returns the required capacity to get all the overlaps in shape_get_sensor_overlaps
+int sensor_capacity(Shape shapeId);
 
 /// Get the overlap data for a sensor shape.
 /// @param shapeId the id of a sensor shape
@@ -1095,17 +1095,17 @@ int b3Shape_GetSensorCapacity(b3ShapeId shapeId);
 /// @param capacity the capacity of overlappedShapes
 /// @returns the number of elements filled in the provided array
 /// @warning do not ignore the return value, it specifies the valid number of elements
-/// @warning overlaps may contain destroyed shapes so use b3Shape_IsValid to confirm each overlap
-int b3Shape_GetSensorData(b3ShapeId shapeId, b3ShapeId *visitorIds, int capacity);
+/// @warning overlaps may contain destroyed shapes so use is_valid to confirm each overlap
+int sensor_data(Shape shapeId, Shape *visitorIds, int capacity);
 
 /// Get the current world AABB
-b3AABB b3Shape_GetAABB(b3ShapeId shapeId);
+space.Box box(Shape shapeId);
 
 /// Compute the mass data for a shape
-collision.MassData b3Shape_ComputeMassData(b3ShapeId shapeId);
+collision.MassData compute_mass_data(Shape shapeId);
 
 /// Get the closest point on a shape to a target point. Target and result are in world space.
-vec.vec3 b3Shape_GetClosestPoint(b3ShapeId shapeId, vec.vec3 target);
+vec.vec3 closest_point(Shape shapeId, vec.vec3 target);
 
 /// Apply a wind force to the body for this shape using the density of air. This considers
 /// the projected area of the shape in the wind direction. This also considers
@@ -1117,7 +1117,7 @@ vec.vec3 b3Shape_GetClosestPoint(b3ShapeId shapeId, vec.vec3 target);
 /// @param maxSpeed the maximum relative speed. Speed cap is necessary for stability. Typically
 /// 10m/s or less.
 /// @param wake should this wake the body
-void b3Shape_ApplyWind(b3ShapeId shapeId, vec.vec3 wind, float drag, float lift, float maxSpeed, bool wake);
+void apply_wind(Shape shapeId, vec.vec3 wind, float drag, float lift, float maxSpeed, bool wake);
 
 /** @} */ // shape
 
@@ -1129,87 +1129,87 @@ void b3Shape_ApplyWind(b3ShapeId shapeId, vec.vec3 wind, float drag, float lift,
  */
 
 /// Destroy a joint
-void b3DestroyJoint(b3JointId jointId, bool wakeAttached);
+void destroy(Joint jointId, bool wakeAttached);
 
 /// Joint identifier validation. Provides validation for up to 64K allocations.
-bool b3Joint_IsValid(b3JointId id);
+bool is_valid(Joint id);
 
 /// Get the joint type
-b3JointType b3Joint_GetType(b3JointId jointId);
+JointType type(Joint jointId);
 
 /// Get body A id on a joint
-b3BodyId b3Joint_GetBodyA(b3JointId jointId);
+Body body_a(Joint jointId);
 
 /// Get body B id on a joint
-b3BodyId b3Joint_GetBodyB(b3JointId jointId);
+Body body_b(Joint jointId);
 
 /// Get the world that owns this joint
-b3WorldId b3Joint_GetWorld(b3JointId jointId);
+World world(Joint jointId);
 
 /// Set the local frame on bodyA
-void b3Joint_SetLocalFrameA(b3JointId jointId, vec.transform localFrame);
+void set_local_frame_a(Joint jointId, vec.transform localFrame);
 
 /// Get the local frame on bodyA
-vec.transform b3Joint_GetLocalFrameA(b3JointId jointId);
+vec.transform local_frame_a(Joint jointId);
 
 /// Set the local frame on bodyB
-void b3Joint_SetLocalFrameB(b3JointId jointId, vec.transform localFrame);
+void set_local_frame_b(Joint jointId, vec.transform localFrame);
 
 /// Get the local frame on bodyB
-vec.transform b3Joint_GetLocalFrameB(b3JointId jointId);
+vec.transform local_frame_b(Joint jointId);
 
 /// Toggle collision between connected bodies
-void b3Joint_SetCollideConnected(b3JointId jointId, bool shouldCollide);
+void set_collide_connected(Joint jointId, bool shouldCollide);
 
 /// Is collision allowed between connected bodies?
-bool b3Joint_GetCollideConnected(b3JointId jointId);
+bool collide_connected(Joint jointId);
 
 /// Set the user data on a joint
-void b3Joint_SetUserData(b3JointId jointId, void *userData);
+void set_user_data(Joint jointId, void *userData);
 
 /// Get the user data on a joint
-void *b3Joint_GetUserData(b3JointId jointId);
+void *user_data(Joint jointId);
 
 /// Wake the bodies connect to this joint
-void b3Joint_WakeBodies(b3JointId jointId);
+void wake_bodies(Joint jointId);
 
 /// Is the joint awake? If true then an attached body is awake.
-bool b3Joint_IsAwake(b3JointId jointId);
+bool is_awake(Joint jointId);
 
 /// Get the current constraint force for this joint
-vec.vec3 b3Joint_GetConstraintForce(b3JointId jointId);
+vec.vec3 constraint_force(Joint jointId);
 
 /// Get the current constraint torque for this joint
-vec.vec3 b3Joint_GetConstraintTorque(b3JointId jointId);
+vec.vec3 constraint_torque(Joint jointId);
 
 /// Get the current linear separation error for this joint. Does not consider admissible movement.
 /// Usually in meters.
-float b3Joint_GetLinearSeparation(b3JointId jointId);
+float linear_separation(Joint jointId);
 
 /// Get the current angular separation error for this joint. Does not consider admissible movement.
 /// Usually in radians.
-float b3Joint_GetAngularSeparation(b3JointId jointId);
+float angular_separation(Joint jointId);
 
 /// Set the joint constraint tuning. Advanced feature.
 /// @param jointId the joint
 /// @param hertz the stiffness in Hertz (cycles per second)
 /// @param dampingRatio the non-dimensional damping ratio (one for critical damping)
-void b3Joint_SetConstraintTuning(b3JointId jointId, float hertz, float dampingRatio);
+void set_constraint_tuning(Joint jointId, float hertz, float dampingRatio);
 
 /// Get the joint constraint tuning. Advanced feature.
-void b3Joint_GetConstraintTuning(b3JointId jointId, float *hertz, float *dampingRatio);
+void constraint_tuning(Joint jointId, float *hertz, float *dampingRatio);
 
 /// Set the force threshold for joint events (Newtons)
-void b3Joint_SetForceThreshold(b3JointId jointId, float threshold);
+void set_force_threshold(Joint jointId, float threshold);
 
 /// Get the force threshold for joint events (Newtons)
-float b3Joint_GetForceThreshold(b3JointId jointId);
+float force_threshold(Joint jointId);
 
 /// Set the torque threshold for joint events (N-m)
-void b3Joint_SetTorqueThreshold(b3JointId jointId, float threshold);
+void set_torque_threshold(Joint jointId, float threshold);
 
 /// Get the torque threshold for joint events (N-m)
-float b3Joint_GetTorqueThreshold(b3JointId jointId);
+float torque_threshold(Joint jointId);
 
 /**
  * @defgroup parallel_joint Parallel Joint
@@ -1218,26 +1218,26 @@ float b3Joint_GetTorqueThreshold(b3JointId jointId);
  */
 
 /// Create a parallel joint
-/// @see b3ParallelJointDef for details
-b3JointId b3CreateParallelJoint(b3WorldId worldId, const b3ParallelJointDef *def);
+/// @see ParallelJointDef for details
+ParallelJoint create_parallel_joint(World worldId, const ParallelJointDef *def);
 
 /// Set the spring stiffness in Hertz
-void b3ParallelJoint_SetSpringHertz(b3JointId jointId, float hertz);
+void set_spring_hertz(ParallelJoint jointId, float hertz);
 
 /// Set the spring damping ratio, non-dimensional
-void b3ParallelJoint_SetSpringDampingRatio(b3JointId jointId, float dampingRatio);
+void set_spring_damping_ratio(ParallelJoint jointId, float dampingRatio);
 
 /// Get the spring Hertz
-float b3ParallelJoint_GetSpringHertz(b3JointId jointId);
+float spring_hertz(ParallelJoint jointId);
 
 /// Get the spring damping ratio
-float b3ParallelJoint_GetSpringDampingRatio(b3JointId jointId);
+float spring_damping_ratio(ParallelJoint jointId);
 
 /// Set the maximum spring torque, usually in newton-meters
-void b3ParallelJoint_SetMaxTorque(b3JointId jointId, float force);
+void set_max_torque(ParallelJoint jointId, float force);
 
 /// Get the maximum spring torque, usually in newton-meters
-float b3ParallelJoint_GetMaxTorque(b3JointId jointId);
+float max_torque(ParallelJoint jointId);
 
 /** @} */ // parallel_joint
 
@@ -1248,20 +1248,20 @@ float b3ParallelJoint_GetMaxTorque(b3JointId jointId);
  */
 
 /// Create a motion lock joint.
-/// @see b3MotionLockJointDef for details
-b3JointId b3CreateMotionLockJoint(b3WorldId worldId, const b3MotionLockJointDef *def);
+/// @see MotionLockJointDef for details
+MotionLockJoint create_motion_lock_joint(World worldId, const MotionLockJointDef *def);
 
 /// Enable/disable a linear lock.
-void b3MotionLockJoint_EnableLinearLock(b3JointId jointId, int axis, bool flag);
+void enable_linear_lock(MotionLockJoint jointId, int axis, bool flag);
 
 /// Is a linear lock enabled?
-bool b3MotionLockJoint_IsLinearLockEnabled(b3JointId jointId, int axis);
+bool is_linear_lock_enabled(MotionLockJoint jointId, int axis);
 
 /// Enable/disable the angular lock.
-void b3MotionLockJoint_EnableAngularLock(b3JointId jointId, bool flag);
+void enable_angular_lock(MotionLockJoint jointId, bool flag);
 
 /// Is the angular lock enabled?
-bool b3MotionLockJoint_IsAngularLockEnabled(b3JointId jointId);
+bool is_angular_lock_enabled(MotionLockJoint jointId);
 
 /** @} */ // motion_lock_joint
 
@@ -1272,80 +1272,80 @@ bool b3MotionLockJoint_IsAngularLockEnabled(b3JointId jointId);
  */
 
 /// Create a distance joint
-/// @see b3DistanceJointDef for details
-b3JointId b3CreateDistanceJoint(b3WorldId worldId, const b3DistanceJointDef *def);
+/// @see DistanceJointDef for details
+DistanceJoint create_distance_joint(World worldId, const DistanceJointDef *def);
 
 /// Set the rest length of a distance joint
 /// @param jointId The id for a distance joint
 /// @param length The new distance joint length
-void b3DistanceJoint_SetLength(b3JointId jointId, float length);
+void set_length(DistanceJoint jointId, float length);
 
 /// Get the rest length of a distance joint
-float b3DistanceJoint_GetLength(b3JointId jointId);
+float length(DistanceJoint jointId);
 
 /// Enable/disable the distance joint spring. When disabled the distance joint is rigid.
-void b3DistanceJoint_EnableSpring(b3JointId jointId, bool enableSpring);
+void enable_spring(DistanceJoint jointId, bool enableSpring);
 
 /// Is the distance joint spring enabled?
-bool b3DistanceJoint_IsSpringEnabled(b3JointId jointId);
+bool is_spring_enabled(DistanceJoint jointId);
 
 /// Set the force range for the spring.
-void b3DistanceJoint_SetSpringForceRange(b3JointId jointId, float lowerForce, float upperForce);
+void set_spring_force_range(DistanceJoint jointId, float lowerForce, float upperForce);
 
 /// Get the force range for the spring.
-void b3DistanceJoint_GetSpringForceRange(b3JointId jointId, float *lowerForce, float *upperForce);
+void spring_force_range(DistanceJoint jointId, float *lowerForce, float *upperForce);
 
 /// Set the spring stiffness in Hertz
-void b3DistanceJoint_SetSpringHertz(b3JointId jointId, float hertz);
+void set_spring_hertz(DistanceJoint jointId, float hertz);
 
 /// Set the spring damping ratio, non-dimensional
-void b3DistanceJoint_SetSpringDampingRatio(b3JointId jointId, float dampingRatio);
+void set_spring_damping_ratio(DistanceJoint jointId, float dampingRatio);
 
 /// Get the spring Hertz
-float b3DistanceJoint_GetSpringHertz(b3JointId jointId);
+float spring_hertz(DistanceJoint jointId);
 
 /// Get the spring damping ratio
-float b3DistanceJoint_GetSpringDampingRatio(b3JointId jointId);
+float spring_damping_ratio(DistanceJoint jointId);
 
 /// Enable joint limit. The limit only works if the joint spring is enabled. Otherwise the joint is
 /// rigid and the limit has no effect.
-void b3DistanceJoint_EnableLimit(b3JointId jointId, bool enableLimit);
+void enable_limit(DistanceJoint jointId, bool enableLimit);
 
 /// Is the distance joint limit enabled?
-bool b3DistanceJoint_IsLimitEnabled(b3JointId jointId);
+bool is_limit_enabled(DistanceJoint jointId);
 
 /// Set the minimum and maximum length parameters of a distance joint
-void b3DistanceJoint_SetLengthRange(b3JointId jointId, float minLength, float maxLength);
+void set_length_range(DistanceJoint jointId, float minLength, float maxLength);
 
 /// Get the distance joint minimum length
-float b3DistanceJoint_GetMinLength(b3JointId jointId);
+float min_length(DistanceJoint jointId);
 
 /// Get the distance joint maximum length
-float b3DistanceJoint_GetMaxLength(b3JointId jointId);
+float max_length(DistanceJoint jointId);
 
 /// Get the current length of a distance joint
-float b3DistanceJoint_GetCurrentLength(b3JointId jointId);
+float current_length(DistanceJoint jointId);
 
 /// Enable/disable the distance joint motor
-void b3DistanceJoint_EnableMotor(b3JointId jointId, bool enableMotor);
+void enable_motor(DistanceJoint jointId, bool enableMotor);
 
 /// Is the distance joint motor enabled?
-bool b3DistanceJoint_IsMotorEnabled(b3JointId jointId);
+bool is_motor_enabled(DistanceJoint jointId);
 
 /// Set the distance joint motor speed, usually in meters per second
-void b3DistanceJoint_SetMotorSpeed(b3JointId jointId, float motorSpeed);
+void set_motor_speed(DistanceJoint jointId, float motorSpeed);
 
 /// Get the distance joint motor speed, usually in meters per second
-float b3DistanceJoint_GetMotorSpeed(b3JointId jointId);
+float motor_speed(DistanceJoint jointId);
 
 /// Set the distance joint maximum motor force, usually in newtons
-void b3DistanceJoint_SetMaxMotorForce(b3JointId jointId, float force);
+void set_max_motor_force(DistanceJoint jointId, float force);
 
 /// Get the distance joint maximum motor force, usually in newtons
-float b3DistanceJoint_GetMaxMotorForce(b3JointId jointId);
+float max_motor_force(DistanceJoint jointId);
 
 /// Get the distance joint current motor force, usually in newtons
-float b3DistanceJoint_GetMotorForce(b3JointId jointId);
+float motor_force(DistanceJoint jointId);
 
 /** @} */ // distance_joint
 
@@ -1362,68 +1362,68 @@ float b3DistanceJoint_GetMotorForce(b3JointId jointId);
  */
 
 /// Create a motor joint
-/// @see b3MotorJointDef for details
-b3JointId b3CreateMotorJoint(b3WorldId worldId, const b3MotorJointDef *def);
+/// @see MotorJointDef for details
+MotorJoint create_motor_joint(World worldId, const MotorJointDef *def);
 
 /// Set the desired relative linear velocity in meters per second
-void b3MotorJoint_SetLinearVelocity(b3JointId jointId, vec.vec3 velocity);
+void set_linear_velocity(MotorJoint jointId, vec.vec3 velocity);
 
 /// Get the desired relative linear velocity in meters per second
-vec.vec3 b3MotorJoint_GetLinearVelocity(b3JointId jointId);
+vec.vec3 linear_velocity(MotorJoint jointId);
 
 /// Set the desired relative angular velocity in radians per second
-void b3MotorJoint_SetAngularVelocity(b3JointId jointId, vec.vec3 velocity);
+void set_angular_velocity(MotorJoint jointId, vec.vec3 velocity);
 
 /// Get the desired relative angular velocity in radians per second
-vec.vec3 b3MotorJoint_GetAngularVelocity(b3JointId jointId);
+vec.vec3 angular_velocity(MotorJoint jointId);
 
 /// Set the motor joint maximum force, usually in newtons
-void b3MotorJoint_SetMaxVelocityForce(b3JointId jointId, float maxForce);
+void set_max_velocity_force(MotorJoint jointId, float maxForce);
 
 /// Get the motor joint maximum force, usually in newtons
-float b3MotorJoint_GetMaxVelocityForce(b3JointId jointId);
+float max_velocity_force(MotorJoint jointId);
 
 /// Set the motor joint maximum torque, usually in newton-meters
-void b3MotorJoint_SetMaxVelocityTorque(b3JointId jointId, float maxTorque);
+void set_max_velocity_torque(MotorJoint jointId, float maxTorque);
 
 /// Get the motor joint maximum torque, usually in newton-meters
-float b3MotorJoint_GetMaxVelocityTorque(b3JointId jointId);
+float max_velocity_torque(MotorJoint jointId);
 
 /// Set the spring linear hertz stiffness
-void b3MotorJoint_SetLinearHertz(b3JointId jointId, float hertz);
+void set_linear_hertz(MotorJoint jointId, float hertz);
 
 /// Get the spring linear hertz stiffness
-float b3MotorJoint_GetLinearHertz(b3JointId jointId);
+float linear_hertz(MotorJoint jointId);
 
 /// Set the spring linear damping ratio. Use 1.0 for critical damping.
-void b3MotorJoint_SetLinearDampingRatio(b3JointId jointId, float damping);
+void set_linear_damping_ratio(MotorJoint jointId, float damping);
 
 /// Get the spring linear damping ratio.
-float b3MotorJoint_GetLinearDampingRatio(b3JointId jointId);
+float linear_damping_ratio(MotorJoint jointId);
 
 /// Set the spring angular hertz stiffness
-void b3MotorJoint_SetAngularHertz(b3JointId jointId, float hertz);
+void set_angular_hertz(MotorJoint jointId, float hertz);
 
 /// Get the spring angular hertz stiffness
-float b3MotorJoint_GetAngularHertz(b3JointId jointId);
+float angular_hertz(MotorJoint jointId);
 
 /// Set the spring angular damping ratio. Use 1.0 for critical damping.
-void b3MotorJoint_SetAngularDampingRatio(b3JointId jointId, float damping);
+void set_angular_damping_ratio(MotorJoint jointId, float damping);
 
 /// Get the spring angular damping ratio.
-float b3MotorJoint_GetAngularDampingRatio(b3JointId jointId);
+float angular_damping_ratio(MotorJoint jointId);
 
 /// Set the maximum spring force in newtons.
-void b3MotorJoint_SetMaxSpringForce(b3JointId jointId, float maxForce);
+void set_max_spring_force(MotorJoint jointId, float maxForce);
 
 /// Get the maximum spring force in newtons.
-float b3MotorJoint_GetMaxSpringForce(b3JointId jointId);
+float max_spring_force(MotorJoint jointId);
 
 /// Set the maximum spring torque in newtons * meters
-void b3MotorJoint_SetMaxSpringTorque(b3JointId jointId, float maxTorque);
+void set_max_spring_torque(MotorJoint jointId, float maxTorque);
 
 /// Get the maximum spring torque in newtons * meters
-float b3MotorJoint_GetMaxSpringTorque(b3JointId jointId);
+float max_spring_torque(MotorJoint jointId);
 
 /**@}*/ // motor_joint
 
@@ -1438,20 +1438,20 @@ float b3MotorJoint_GetMaxSpringTorque(b3JointId jointId);
  */
 
 /// Create a mover joint.
-/// @see b3MoverJointDef for details
-b3JointId b3CreateMoverJoint(b3WorldId worldId, const b3MoverJointDef *def);
+/// @see MoverJointDef for details
+MoverJoint create_mover_joint(World worldId, const MoverJointDef *def);
 
 /// Set the desired relative linear velocity, usually in meters per second.
-void b3MoverJoint_SetLinearVelocity(b3JointId jointId, vec.vec3 velocity);
+void set_linear_velocity(MoverJoint jointId, vec.vec3 velocity);
 
 /// Get the desired relative linear velocity, usually in meters per second.
-vec.vec3 b3MoverJoint_GetLinearVelocity(b3JointId jointId);
+vec.vec3 linear_velocity(MoverJoint jointId);
 
 /// Set the joint maximum force, usually in newtons.
-void b3MoverJoint_SetMaxVelocityForce(b3JointId jointId, float maxForce);
+void set_max_velocity_force(MoverJoint jointId, float maxForce);
 
 /// Get the joint maximum force, usually in newtons.
-float b3MoverJoint_GetMaxVelocityForce(b3JointId jointId);
+float max_velocity_force(MoverJoint jointId);
 
 /**@}*/ // mover_joint
 
@@ -1464,55 +1464,55 @@ float b3MoverJoint_GetMaxVelocityForce(b3JointId jointId);
  */
 
 /// Create a pogo joint
-/// @see b3PogoJointDef for details
-b3JointId b3CreatePogoJoint(b3WorldId worldId, const b3PogoJointDef *def);
+/// @see PogoJointDef for details
+PogoJoint create_pogo_joint(World worldId, const PogoJointDef *def);
 
 /// Set the rest length of a pogo joint
 /// @param jointId The id for a pogo joint
 /// @param length The new pogo joint length
-void b3PogoJoint_SetRestLength(b3JointId jointId, float length);
+void set_rest_length(PogoJoint jointId, float length);
 
 /// Get the rest length of a pogo joint
-float b3PogoJoint_GetRestLength(b3JointId jointId);
+float rest_length(PogoJoint jointId);
 
 /// Set the spring stiffness in Hertz
-void b3PogoJoint_SetSpringHertz(b3JointId jointId, float hertz);
+void set_spring_hertz(PogoJoint jointId, float hertz);
 
 /// Get the spring Hertz
-float b3PogoJoint_GetSpringHertz(b3JointId jointId);
+float spring_hertz(PogoJoint jointId);
 
 /// Set the spring damping ratio, non-dimensional
-void b3PogoJoint_SetSpringDampingRatio(b3JointId jointId, float dampingRatio);
+void set_spring_damping_ratio(PogoJoint jointId, float dampingRatio);
 
 /// Get the spring damping ratio
-float b3PogoJoint_GetSpringDampingRatio(b3JointId jointId);
+float spring_damping_ratio(PogoJoint jointId);
 
 /// Set the max tension force, usually in Newtons.
-void b3PogoJoint_SetMaxTensionForce(b3JointId jointId, float force);
+void set_max_tension_force(PogoJoint jointId, float force);
 
 /// Get the max tension force, usually in Newtons.
-float b3PogoJoint_GetMaxTensionForce(b3JointId jointId);
+float max_tension_force(PogoJoint jointId);
 
 /// Set the max compression force, usually in Newtons.
-void b3PogoJoint_SetMaxCompressionForce(b3JointId jointId, float force);
+void set_max_compression_force(PogoJoint jointId, float force);
 
 /// Get the max compression force, usually in Newtons.
-float b3PogoJoint_GetMaxCompressionForce(b3JointId jointId);
+float max_compression_force(PogoJoint jointId);
 
 /// Set the unit ground normal.
-void b3PogoJoint_SetNormal(b3JointId jointId, vec.vec3 normal);
+void set_normal(PogoJoint jointId, vec.vec3 normal);
 
 /// Get the unit ground normal.
-vec.vec3 b3PogoJoint_GetNormal(b3JointId jointId);
+vec.vec3 normal(PogoJoint jointId);
 
 /// Get the current length of the pogo.
-float b3PogoJoint_GetCurrentLength(b3JointId jointId);
+float current_length(PogoJoint jointId);
 
 /// Get the internal pogo velocity.
-float b3PogoJoint_GetCurrentSpeed(b3JointId jointId);
+float current_speed(PogoJoint jointId);
 
 /// Get the internal pogo impulse.
-float b3PogoJoint_GetImpulse(b3JointId jointId);
+float impulse(PogoJoint jointId);
 
 /**@}*/ // pogo_joint
 
@@ -1526,8 +1526,8 @@ float b3PogoJoint_GetImpulse(b3JointId jointId);
  */
 
 /// Create a filter joint.
-/// @see b3FilterJointDef for details
-b3JointId b3CreateFilterJoint(b3WorldId worldId, const b3FilterJointDef *def);
+/// @see FilterJointDef for details
+Joint create_filter_joint(World worldId, const FilterJointDef *def);
 
 /**@}*/ // filter_joint
 
@@ -1541,76 +1541,76 @@ b3JointId b3CreateFilterJoint(b3WorldId worldId, const b3FilterJointDef *def);
  */
 
 /// Create a prismatic (slider) joint.
-/// @see b3PrismaticJointDef for details
-b3JointId b3CreatePrismaticJoint(b3WorldId worldId, const b3PrismaticJointDef *def);
+/// @see PrismaticJointDef for details
+PrismaticJoint create_prismatic_joint(World worldId, const PrismaticJointDef *def);
 
 /// Enable/disable the joint spring.
-void b3PrismaticJoint_EnableSpring(b3JointId jointId, bool enableSpring);
+void enable_spring(PrismaticJoint jointId, bool enableSpring);
 
 /// Is the prismatic joint spring enabled or not?
-bool b3PrismaticJoint_IsSpringEnabled(b3JointId jointId);
+bool is_spring_enabled(PrismaticJoint jointId);
 
 /// Set the prismatic joint stiffness in Hertz.
 /// This should usually be less than a quarter of the simulation rate. For example, if the
 /// simulation runs at 60Hz then the joint stiffness should be 15Hz or less.
-void b3PrismaticJoint_SetSpringHertz(b3JointId jointId, float hertz);
+void set_spring_hertz(PrismaticJoint jointId, float hertz);
 
 /// Get the prismatic joint stiffness in Hertz
-float b3PrismaticJoint_GetSpringHertz(b3JointId jointId);
+float spring_hertz(PrismaticJoint jointId);
 
 /// Set the prismatic joint damping ratio (non-dimensional)
-void b3PrismaticJoint_SetSpringDampingRatio(b3JointId jointId, float dampingRatio);
+void set_spring_damping_ratio(PrismaticJoint jointId, float dampingRatio);
 
 /// Get the prismatic spring damping ratio (non-dimensional)
-float b3PrismaticJoint_GetSpringDampingRatio(b3JointId jointId);
+float spring_damping_ratio(PrismaticJoint jointId);
 
 /// Set the prismatic joint target translation. Usually in meters.
-void b3PrismaticJoint_SetTargetTranslation(b3JointId jointId, float targetTranslation);
+void set_target_translation(PrismaticJoint jointId, float targetTranslation);
 
 /// Get the prismatic joint target translation. Usually in meters.
-float b3PrismaticJoint_GetTargetTranslation(b3JointId jointId);
+float target_translation(PrismaticJoint jointId);
 
 /// Enable/disable a prismatic joint limit
-void b3PrismaticJoint_EnableLimit(b3JointId jointId, bool enableLimit);
+void enable_limit(PrismaticJoint jointId, bool enableLimit);
 
 /// Is the prismatic joint limit enabled?
-bool b3PrismaticJoint_IsLimitEnabled(b3JointId jointId);
+bool is_limit_enabled(PrismaticJoint jointId);
 
 /// Get the prismatic joint lower limit
-float b3PrismaticJoint_GetLowerLimit(b3JointId jointId);
+float lower_limit(PrismaticJoint jointId);
 
 /// Get the prismatic joint upper limit
-float b3PrismaticJoint_GetUpperLimit(b3JointId jointId);
+float upper_limit(PrismaticJoint jointId);
 
 /// Set the prismatic joint limits
-void b3PrismaticJoint_SetLimits(b3JointId jointId, float lower, float upper);
+void set_limits(PrismaticJoint jointId, float lower, float upper);
 
 /// Enable/disable a prismatic joint motor
-void b3PrismaticJoint_EnableMotor(b3JointId jointId, bool enableMotor);
+void enable_motor(PrismaticJoint jointId, bool enableMotor);
 
 /// Is the prismatic joint motor enabled?
-bool b3PrismaticJoint_IsMotorEnabled(b3JointId jointId);
+bool is_motor_enabled(PrismaticJoint jointId);
 
 /// Set the prismatic joint motor speed, usually in meters per second
-void b3PrismaticJoint_SetMotorSpeed(b3JointId jointId, float motorSpeed);
+void set_motor_speed(PrismaticJoint jointId, float motorSpeed);
 
 /// Get the prismatic joint motor speed, usually in meters per second
-float b3PrismaticJoint_GetMotorSpeed(b3JointId jointId);
+float motor_speed(PrismaticJoint jointId);
 
 /// Set the prismatic joint maximum motor force, usually in newtons
-void b3PrismaticJoint_SetMaxMotorForce(b3JointId jointId, float force);
+void set_max_motor_force(PrismaticJoint jointId, float force);
 
 /// Get the prismatic joint maximum motor force, usually in newtons
-float b3PrismaticJoint_GetMaxMotorForce(b3JointId jointId);
+float max_motor_force(PrismaticJoint jointId);
 
 /// Get the prismatic joint current motor force, usually in newtons
-float b3PrismaticJoint_GetMotorForce(b3JointId jointId);
+float motor_force(PrismaticJoint jointId);
 
 /// Get the current joint translation, usually in meters.
-float b3PrismaticJoint_GetTranslation(b3JointId jointId);
+float translation(PrismaticJoint jointId);
 
 /// Get the current joint translation speed, usually in meters per second.
-float b3PrismaticJoint_GetSpeed(b3JointId jointId);
+float speed(PrismaticJoint jointId);
 
 /**@}*/ // prismatic_joint
 
@@ -1624,78 +1624,78 @@ float b3PrismaticJoint_GetSpeed(b3JointId jointId);
  */
 
 /// Create a revolute joint
-/// @see b3RevoluteJointDef for details
-b3JointId b3CreateRevoluteJoint(b3WorldId worldId, const b3RevoluteJointDef *def);
+/// @see RevoluteJointDef for details
+RevoluteJoint create_revolute_joint(World worldId, const RevoluteJointDef *def);
 
 /// Enable/disable the revolute joint spring
-void b3RevoluteJoint_EnableSpring(b3JointId jointId, bool enableSpring);
+void enable_spring(RevoluteJoint jointId, bool enableSpring);
 
 /// Is the revolute angular spring enabled?
-bool b3RevoluteJoint_IsSpringEnabled(b3JointId jointId);
+bool is_spring_enabled(RevoluteJoint jointId);
 
 /// Set the revolute joint spring stiffness in Hertz
-void b3RevoluteJoint_SetSpringHertz(b3JointId jointId, float hertz);
+void set_spring_hertz(RevoluteJoint jointId, float hertz);
 
 /// Get the revolute joint spring stiffness in Hertz
-float b3RevoluteJoint_GetSpringHertz(b3JointId jointId);
+float spring_hertz(RevoluteJoint jointId);
 
 /// Set the revolute joint spring damping ratio, non-dimensional
-void b3RevoluteJoint_SetSpringDampingRatio(b3JointId jointId, float dampingRatio);
+void set_spring_damping_ratio(RevoluteJoint jointId, float dampingRatio);
 
 /// Get the revolute joint spring damping ratio, non-dimensional
-float b3RevoluteJoint_GetSpringDampingRatio(b3JointId jointId);
+float spring_damping_ratio(RevoluteJoint jointId);
 
 /// Set the maximum spring torque. Usually in newton-meters.
-void b3RevoluteJoint_SetMaxSpringTorque(b3JointId jointId, float torque);
+void set_max_spring_torque(RevoluteJoint jointId, float torque);
 
 /// Get the maximum spring torque. Usually in newton-meters.
-float b3RevoluteJoint_GetMaxSpringTorque(b3JointId jointId);
+float max_spring_torque(RevoluteJoint jointId);
 
 /// Set the revolute joint target angle in radians
-void b3RevoluteJoint_SetTargetAngle(b3JointId jointId, float targetRadians);
+void set_target_angle(RevoluteJoint jointId, float targetRadians);
 
 /// Get the revolute joint target angle in radians
-float b3RevoluteJoint_GetTargetAngle(b3JointId jointId);
+float target_angle(RevoluteJoint jointId);
 
 /// Get the revolute joint current angle in radians relative to the reference angle
-/// @see b3RevoluteJointDef::referenceAngle
-float b3RevoluteJoint_GetAngle(b3JointId jointId);
+/// @see RevoluteJointDef::referenceAngle
+float angle(RevoluteJoint jointId);
 
 /// Enable/disable the revolute joint limit
-void b3RevoluteJoint_EnableLimit(b3JointId jointId, bool enableLimit);
+void enable_limit(RevoluteJoint jointId, bool enableLimit);
 
 /// Is the revolute joint limit enabled?
-bool b3RevoluteJoint_IsLimitEnabled(b3JointId jointId);
+bool is_limit_enabled(RevoluteJoint jointId);
 
 /// Get the revolute joint lower limit in radians
-float b3RevoluteJoint_GetLowerLimit(b3JointId jointId);
+float lower_limit(RevoluteJoint jointId);
 
 /// Get the revolute joint upper limit in radians
-float b3RevoluteJoint_GetUpperLimit(b3JointId jointId);
+float upper_limit(RevoluteJoint jointId);
 
 /// Set the revolute joint limits in radians
-void b3RevoluteJoint_SetLimits(b3JointId jointId, float lowerLimitRadians, float upperLimitRadians);
+void set_limits(RevoluteJoint jointId, float lowerLimitRadians, float upperLimitRadians);
 
 /// Enable/disable a revolute joint motor
-void b3RevoluteJoint_EnableMotor(b3JointId jointId, bool enableMotor);
+void enable_motor(RevoluteJoint jointId, bool enableMotor);
 
 /// Is the revolute joint motor enabled?
-bool b3RevoluteJoint_IsMotorEnabled(b3JointId jointId);
+bool is_motor_enabled(RevoluteJoint jointId);
 
 /// Set the revolute joint motor speed in radians per second
-void b3RevoluteJoint_SetMotorSpeed(b3JointId jointId, float motorSpeed);
+void set_motor_speed(RevoluteJoint jointId, float motorSpeed);
 
 /// Get the revolute joint motor speed in radians per second
-float b3RevoluteJoint_GetMotorSpeed(b3JointId jointId);
+float motor_speed(RevoluteJoint jointId);
 
 /// Get the revolute joint current motor torque, usually in newton-meters
-float b3RevoluteJoint_GetMotorTorque(b3JointId jointId);
+float motor_torque(RevoluteJoint jointId);
 
 /// Set the revolute joint maximum motor torque, usually in newton-meters
-void b3RevoluteJoint_SetMaxMotorTorque(b3JointId jointId, float torque);
+void set_max_motor_torque(RevoluteJoint jointId, float torque);
 
 /// Get the revolute joint maximum motor torque, usually in newton-meters
-float b3RevoluteJoint_GetMaxMotorTorque(b3JointId jointId);
+float max_motor_torque(RevoluteJoint jointId);
 
 /**@}*/ // revolute_joint
 
@@ -1709,86 +1709,86 @@ float b3RevoluteJoint_GetMaxMotorTorque(b3JointId jointId);
  */
 
 /// Create a spherical joint
-/// @see b3SphericalJointDef for details
-b3JointId b3CreateSphericalJoint(b3WorldId worldId, const b3SphericalJointDef *def);
+/// @see SphericalJointDef for details
+SphericalJoint create_spherical_joint(World worldId, const SphericalJointDef *def);
 
 /// Enable/disable the spherical joint cone limit
-void b3SphericalJoint_EnableConeLimit(b3JointId jointId, bool enableLimit);
+void enable_cone_limit(SphericalJoint jointId, bool enableLimit);
 
 /// Is the spherical joint cone limit enabled?
-bool b3SphericalJoint_IsConeLimitEnabled(b3JointId jointId);
+bool is_cone_limit_enabled(SphericalJoint jointId);
 
 /// Get the spherical joint cone limit in radians
-float b3SphericalJoint_GetConeLimit(b3JointId jointId);
+float cone_limit(SphericalJoint jointId);
 
 /// Set the spherical joint limits in radians
-void b3SphericalJoint_SetConeLimit(b3JointId jointId, float angleRadians);
+void set_cone_limit(SphericalJoint jointId, float angleRadians);
 
 /// Get the spherical joint current cone angle in radians.
-float b3SphericalJoint_GetConeAngle(b3JointId jointId);
+float cone_angle(SphericalJoint jointId);
 
 /// Enable/disable the spherical joint limit
-void b3SphericalJoint_EnableTwistLimit(b3JointId jointId, bool enableLimit);
+void enable_twist_limit(SphericalJoint jointId, bool enableLimit);
 
 /// Is the spherical joint limit enabled?
-bool b3SphericalJoint_IsTwistLimitEnabled(b3JointId jointId);
+bool is_twist_limit_enabled(SphericalJoint jointId);
 
 /// Get the spherical joint lower limit in radians
-float b3SphericalJoint_GetLowerTwistLimit(b3JointId jointId);
+float lower_twist_limit(SphericalJoint jointId);
 
 /// Get the spherical joint upper limit in radians
-float b3SphericalJoint_GetUpperTwistLimit(b3JointId jointId);
+float upper_twist_limit(SphericalJoint jointId);
 
 /// Set the spherical joint limits in radians
-void b3SphericalJoint_SetTwistLimits(b3JointId jointId, float lowerLimitRadians, float upperLimitRadians);
+void set_twist_limits(SphericalJoint jointId, float lowerLimitRadians, float upperLimitRadians);
 
 /// Get the spherical joint current twist angle in radians.
-float b3SphericalJoint_GetTwistAngle(b3JointId jointId);
+float twist_angle(SphericalJoint jointId);
 
 /// Enable/disable the spherical joint spring
-void b3SphericalJoint_EnableSpring(b3JointId jointId, bool enableSpring);
+void enable_spring(SphericalJoint jointId, bool enableSpring);
 
 /// Is the spherical angular spring enabled?
-bool b3SphericalJoint_IsSpringEnabled(b3JointId jointId);
+bool is_spring_enabled(SphericalJoint jointId);
 
 /// Set the spherical joint spring stiffness in Hertz
-void b3SphericalJoint_SetSpringHertz(b3JointId jointId, float hertz);
+void set_spring_hertz(SphericalJoint jointId, float hertz);
 
 /// Get the spherical joint spring stiffness in Hertz
-float b3SphericalJoint_GetSpringHertz(b3JointId jointId);
+float spring_hertz(SphericalJoint jointId);
 
 /// Set the spherical joint spring damping ratio, non-dimensional
-void b3SphericalJoint_SetSpringDampingRatio(b3JointId jointId, float dampingRatio);
+void set_spring_damping_ratio(SphericalJoint jointId, float dampingRatio);
 
 /// Get the spherical joint spring damping ratio, non-dimensional
-float b3SphericalJoint_GetSpringDampingRatio(b3JointId jointId);
+float spring_damping_ratio(SphericalJoint jointId);
 
 /// Set the spherical joint spring target rotation
-void b3SphericalJoint_SetTargetRotation(b3JointId jointId, vec.quat targetRotation);
+void set_target_rotation(SphericalJoint jointId, vec.quat targetRotation);
 
 /// Get the spherical joint spring target rotation
-vec.quat b3SphericalJoint_GetTargetRotation(b3JointId jointId);
+vec.quat target_rotation(SphericalJoint jointId);
 
 /// Enable/disable a spherical joint motor
-void b3SphericalJoint_EnableMotor(b3JointId jointId, bool enableMotor);
+void enable_motor(SphericalJoint jointId, bool enableMotor);
 
 /// Is the spherical joint motor enabled?
-bool b3SphericalJoint_IsMotorEnabled(b3JointId jointId);
+bool is_motor_enabled(SphericalJoint jointId);
 
 /// Set the spherical joint motor velocity in radians per second.
-void b3SphericalJoint_SetMotorVelocity(b3JointId jointId, vec.vec3 motorVelocity);
+void set_motor_velocity(SphericalJoint jointId, vec.vec3 motorVelocity);
 
 /// Get the spherical joint motor velocity in radians per second
-vec.vec3 b3SphericalJoint_GetMotorVelocity(b3JointId jointId);
+vec.vec3 motor_velocity(SphericalJoint jointId);
 
 /// Get the spherical joint current motor torque, usually in newton-meters
-vec.vec3 b3SphericalJoint_GetMotorTorque(b3JointId jointId);
+vec.vec3 motor_torque(SphericalJoint jointId);
 
 /// Set the spherical joint maximum motor torque, usually in newton-meters
-void b3SphericalJoint_SetMaxMotorTorque(b3JointId jointId, float torque);
+void set_max_motor_torque(SphericalJoint jointId, float torque);
 
 /// Get the spherical joint maximum motor torque, usually in newton-meters
-float b3SphericalJoint_GetMaxMotorTorque(b3JointId jointId);
+float max_motor_torque(SphericalJoint jointId);
 
 /**@}*/ // spherical_joint
 
@@ -1801,46 +1801,46 @@ float b3SphericalJoint_GetMaxMotorTorque(b3JointId jointId);
  */
 
 /// Create a tire joint.
-b3JointId b3CreateTireJoint(b3WorldId worldId, const b3TireJointDef *def);
+TireJoint create_tire_joint(World worldId, const TireJointDef *def);
 
 /// Update the tire contact point. Usually from a ray or shape cast.
-void b3TireJoint_SetContact(b3JointId jointId, vec.vec3 localPointA, vec.vec3 normal);
+void set_contact(TireJoint jointId, vec.vec3 localPointA, vec.vec3 normal);
 
 /// Get the tire contact normal.
-vec.vec3 b3TireJoint_GetNormal(b3JointId jointId);
+vec.vec3 normal(TireJoint jointId);
 
 /// Set the current brake force. Used to apply brakes.
-void b3TireJoint_SetBrakeForce(b3JointId jointId, float force);
+void set_brake_force(TireJoint jointId, float force);
 
 /// Get the current brake force.
-float b3TireJoint_GetBrakeForce(b3JointId jointId);
+float brake_force(TireJoint jointId);
 
 /// Get the current suspension length.
-float b3TireJoint_GetSuspensionLength(b3JointId jointId);
+float suspension_length(TireJoint jointId);
 
 /// Get the suspension normal force.
-float b3TireJoint_GetNormalForce(b3JointId jointId);
+float normal_force(TireJoint jointId);
 
 /// Get the friction lateral (side-ways) force.
-float b3TireJoint_GetLateralForce(b3JointId jointId);
+float lateral_force(TireJoint jointId);
 
 /// Get the rolling (grip) force.
-float b3TireJoint_GetRollingForce(b3JointId jointId);
+float rolling_force(TireJoint jointId);
 
 /// Is the tire friction at the limit?
-bool b3TireJoint_IsSaturated(b3JointId jointId);
+bool is_saturated(TireJoint jointId);
 
 /// Get the suspension impulse.
-float b3TireJoint_GetSuspensionImpulse(b3JointId jointId);
+float suspension_impulse(TireJoint jointId);
 
 /// Get the stop impulse (bottom out).
-float b3TireJoint_GetStopImpulse(b3JointId jointId);
+float stop_impulse(TireJoint jointId);
 
 /// Get the lateral friction impulse.
-float b3TireJoint_GetLateralImpulse(b3JointId jointId);
+float lateral_impulse(TireJoint jointId);
 
 /// Get the forward friction impulse.
-float b3TireJoint_GetRollingImpulse(b3JointId jointId);
+float rolling_impulse(TireJoint jointId);
 
 /**@}*/ // tire_joint
 
@@ -1858,32 +1858,32 @@ float b3TireJoint_GetRollingImpulse(b3JointId jointId);
  */
 
 /// Create a weld joint
-/// @see b3WeldJointDef for details
-b3JointId b3CreateWeldJoint(b3WorldId worldId, const b3WeldJointDef *def);
+/// @see WeldJointDef for details
+WeldJoint create_weld_joint(World worldId, const WeldJointDef *def);
 
 /// Set the weld joint linear stiffness in Hertz. 0 is rigid.
-void b3WeldJoint_SetLinearHertz(b3JointId jointId, float hertz);
+void set_linear_hertz(WeldJoint jointId, float hertz);
 
 /// Get the weld joint linear stiffness in Hertz
-float b3WeldJoint_GetLinearHertz(b3JointId jointId);
+float linear_hertz(WeldJoint jointId);
 
 /// Set the weld joint linear damping ratio (non-dimensional)
-void b3WeldJoint_SetLinearDampingRatio(b3JointId jointId, float dampingRatio);
+void set_linear_damping_ratio(WeldJoint jointId, float dampingRatio);
 
 /// Get the weld joint linear damping ratio (non-dimensional)
-float b3WeldJoint_GetLinearDampingRatio(b3JointId jointId);
+float linear_damping_ratio(WeldJoint jointId);
 
 /// Set the weld joint angular stiffness in Hertz. 0 is rigid.
-void b3WeldJoint_SetAngularHertz(b3JointId jointId, float hertz);
+void set_angular_hertz(WeldJoint jointId, float hertz);
 
 /// Get the weld joint angular stiffness in Hertz
-float b3WeldJoint_GetAngularHertz(b3JointId jointId);
+float angular_hertz(WeldJoint jointId);
 
 /// Set weld joint angular damping ratio, non-dimensional
-void b3WeldJoint_SetAngularDampingRatio(b3JointId jointId, float dampingRatio);
+void set_angular_damping_ratio(WeldJoint jointId, float dampingRatio);
 
 /// Get the weld joint angular damping ratio, non-dimensional
-float b3WeldJoint_GetAngularDampingRatio(b3JointId jointId);
+float angular_damping_ratio(WeldJoint jointId);
 
 /**@}*/ // weld_joint
 
@@ -1898,116 +1898,116 @@ float b3WeldJoint_GetAngularDampingRatio(b3JointId jointId);
  */
 
 /// Create a wheel joint.
-/// @see b3WheelJointDef for details.
-b3JointId b3CreateWheelJoint(b3WorldId worldId, const b3WheelJointDef *def);
+/// @see WheelJointDef for details.
+WheelJoint create_wheel_joint(World worldId, const WheelJointDef *def);
 
 /// Enable/disable the wheel joint spring.
-void b3WheelJoint_EnableSuspension(b3JointId jointId, bool flag);
+void enable_suspension(WheelJoint jointId, bool flag);
 
 /// Is the wheel joint spring enabled?
-bool b3WheelJoint_IsSuspensionEnabled(b3JointId jointId);
+bool is_suspension_enabled(WheelJoint jointId);
 
 /// Set the wheel joint stiffness in Hertz.
-void b3WheelJoint_SetSuspensionHertz(b3JointId jointId, float hertz);
+void set_suspension_hertz(WheelJoint jointId, float hertz);
 
 /// Get the wheel joint stiffness in Hertz.
-float b3WheelJoint_GetSuspensionHertz(b3JointId jointId);
+float suspension_hertz(WheelJoint jointId);
 
 /// Set the wheel joint damping ratio, non-dimensional.
-void b3WheelJoint_SetSuspensionDampingRatio(b3JointId jointId, float dampingRatio);
+void set_suspension_damping_ratio(WheelJoint jointId, float dampingRatio);
 
 /// Get the wheel joint damping ratio, non-dimensional.
-float b3WheelJoint_GetSuspensionDampingRatio(b3JointId jointId);
+float suspension_damping_ratio(WheelJoint jointId);
 
 /// Enable/disable the wheel joint limit.
-void b3WheelJoint_EnableSuspensionLimit(b3JointId jointId, bool flag);
+void enable_suspension_limit(WheelJoint jointId, bool flag);
 
 /// Is the wheel joint limit enabled?
-bool b3WheelJoint_IsSuspensionLimitEnabled(b3JointId jointId);
+bool is_suspension_limit_enabled(WheelJoint jointId);
 
 /// Get the wheel joint lower limit.
-float b3WheelJoint_GetLowerSuspensionLimit(b3JointId jointId);
+float lower_suspension_limit(WheelJoint jointId);
 
 /// Get the wheel joint upper limit.
-float b3WheelJoint_GetUpperSuspensionLimit(b3JointId jointId);
+float upper_suspension_limit(WheelJoint jointId);
 
 /// Set the wheel joint limits.
-void b3WheelJoint_SetSuspensionLimits(b3JointId jointId, float lower, float upper);
+void set_suspension_limits(WheelJoint jointId, float lower, float upper);
 
 /// Enable/disable the wheel joint motor.
-void b3WheelJoint_EnableSpinMotor(b3JointId jointId, bool flag);
+void enable_spin_motor(WheelJoint jointId, bool flag);
 
 /// Is the wheel joint motor enabled?
-bool b3WheelJoint_IsSpinMotorEnabled(b3JointId jointId);
+bool is_spin_motor_enabled(WheelJoint jointId);
 
 /// Set the wheel joint motor speed in radians per second.
-void b3WheelJoint_SetSpinMotorSpeed(b3JointId jointId, float speed);
+void set_spin_motor_speed(WheelJoint jointId, float speed);
 
 /// Get the wheel joint motor speed in radians per second.
-float b3WheelJoint_GetSpinMotorSpeed(b3JointId jointId);
+float spin_motor_speed(WheelJoint jointId);
 
 /// Set the wheel joint maximum motor torque, usually in newton-meters.
-void b3WheelJoint_SetMaxSpinTorque(b3JointId jointId, float torque);
+void set_max_spin_torque(WheelJoint jointId, float torque);
 
 /// Get the wheel joint maximum motor torque, usually in newton-meters.
-float b3WheelJoint_GetMaxSpinTorque(b3JointId jointId);
+float max_spin_torque(WheelJoint jointId);
 
 /// Get the current spin speed in radians per second.
-float b3WheelJoint_GetSpinSpeed(b3JointId jointId);
+float spin_speed(WheelJoint jointId);
 
 /// Get the wheel joint current motor torque, usually in newton-meters.
-float b3WheelJoint_GetSpinTorque(b3JointId jointId);
+float spin_torque(WheelJoint jointId);
 
 /// Enable/disable wheel steering. Steering allows the wheel to rotate about the suspension axis.
-void b3WheelJoint_EnableSteering(b3JointId jointId, bool flag);
+void enable_steering(WheelJoint jointId, bool flag);
 
 /// Can the wheel steer?
-bool b3WheelJoint_IsSteeringEnabled(b3JointId jointId);
+bool is_steering_enabled(WheelJoint jointId);
 
 /// Set the wheel joint steering stiffness in Hertz.
-void b3WheelJoint_SetSteeringHertz(b3JointId jointId, float hertz);
+void set_steering_hertz(WheelJoint jointId, float hertz);
 
 /// Get the wheel joint steering stiffness in Hertz.
-float b3WheelJoint_GetSteeringHertz(b3JointId jointId);
+float steering_hertz(WheelJoint jointId);
 
 /// Set the wheel joint steering damping ratio, non-dimensional.
-void b3WheelJoint_SetSteeringDampingRatio(b3JointId jointId, float dampingRatio);
+void set_steering_damping_ratio(WheelJoint jointId, float dampingRatio);
 
 /// Get the wheel joint steering damping ratio, non-dimensional.
-float b3WheelJoint_GetSteeringDampingRatio(b3JointId jointId);
+float steering_damping_ratio(WheelJoint jointId);
 
 /// Set the wheel joint maximum steering torque in N*m.
-void b3WheelJoint_SetMaxSteeringTorque(b3JointId jointId, float torque);
+void set_max_steering_torque(WheelJoint jointId, float torque);
 
 /// Get the wheel joint maximum steering torque in N*m.
-float b3WheelJoint_GetMaxSteeringTorque(b3JointId jointId);
+float max_steering_torque(WheelJoint jointId);
 
 /// Enable/disable the wheel joint steering limit.
-void b3WheelJoint_EnableSteeringLimit(b3JointId jointId, bool flag);
+void enable_steering_limit(WheelJoint jointId, bool flag);
 
 /// Is the wheel joint steering limit enabled?
-bool b3WheelJoint_IsSteeringLimitEnabled(b3JointId jointId);
+bool is_steering_limit_enabled(WheelJoint jointId);
 
 /// Get the wheel joint lower steering limit in radians.
-float b3WheelJoint_GetLowerSteeringLimit(b3JointId jointId);
+float lower_steering_limit(WheelJoint jointId);
 
 /// Get the wheel joint upper steering limit in radians.
-float b3WheelJoint_GetUpperSteeringLimit(b3JointId jointId);
+float upper_steering_limit(WheelJoint jointId);
 
 /// Set the wheel joint steering limits in radians.
-void b3WheelJoint_SetSteeringLimits(b3JointId jointId, float lowerRadians, float upperRadians);
+void set_steering_limits(WheelJoint jointId, float lowerRadians, float upperRadians);
 
 /// Set the wheel joint target steering angle in radians.
-void b3WheelJoint_SetTargetSteeringAngle(b3JointId jointId, float radians);
+void set_target_steering_angle(WheelJoint jointId, float radians);
 
 /// Get the wheel joint target steering angle in radians.
-float b3WheelJoint_GetTargetSteeringAngle(b3JointId jointId);
+float target_steering_angle(WheelJoint jointId);
 
 /// Get the current steering angle in radians.
-float b3WheelJoint_GetSteeringAngle(b3JointId jointId);
+float steering_angle(WheelJoint jointId);
 
 /// Get the current steering torque in N*m.
-float b3WheelJoint_GetSteeringTorque(b3JointId jointId);
+float steering_torque(WheelJoint jointId);
 
 /**@}*/ // wheel_joint
 
@@ -2020,9 +2020,9 @@ float b3WheelJoint_GetSteeringTorque(b3JointId jointId);
  */
 
 /// Contact identifier validation. Provides validation for up to 2^32 allocations.
-bool b3Contact_IsValid(b3ContactId id);
+bool is_valid(Contact id);
 
 /// Get the manifolds for a contact. The manifold may have no points if the contact is not touching.
-b3ContactData b3Contact_GetData(b3ContactId contactId);
+ContactInfo data(Contact contactId);
 
 /**@}*/ // contact

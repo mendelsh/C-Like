@@ -1,39 +1,46 @@
 // std/physics/rigid: rigid bodies in 3D (float): shapes that collide,
-// stack, rest, slide, roll and bounce. The engine is Box3D (Erin Catto's,
-// MIT: LICENSE), in c-like (SOURCE.md says which files and how); its
-// general parts are std/physics/space (boxes, the tree) and
-// std/physics/collision (shapes, casts, contact manifolds). This module's
-// rigid.World is c-like's way into it, at no cost: each call is Box3D's
-// own (nothing copied, nothing kept twice).
+// stack, rest, slide, roll and bounce, joined by joints. The engine is
+// Box3D (Erin Catto's, MIT: LICENSE), in c-like (SOURCE.md says which
+// files and how); its general parts are std/physics/space (boxes, the
+// tree) and std/physics/collision (shapes, casts, contact manifolds).
 //
 //     #import std/physics/rigid
 //
-//     rigid.World w = rigid.world({{0, -9.81f, 0}});      // its gravity
-//     defer w.free();
-//     w.add(rigid.body(rigid.box({{10, 0.5f, 10}}), {{0, -0.5f, 0}}, 0));   // mass 0: static (the ground)
-//     uint32_t ball = w.add(rigid.body(rigid.sphere(0.5f), {{0, 3, 0}}, 1));
+//     rigid.World w = rigid.new_world({{0, -9.81f, 0}});     // its gravity
+//     defer w.destroy();
+//     w.add(rigid.solid(rigid.cuboid({{10, 0.5f, 10}}), {{0, -0.5f, 0}}, 0));   // mass 0: static
+//     rigid.Body ball = w.add(rigid.solid(rigid.ball(0.5f), {{0, 3, 0}}, 1));
 //     for (int f = 0; f < 120; f++) w.step(1 / 60.0f);
-//     vec.vec3 at = w.pos(ball);                         // w.rot, w.vel, w.spin
+//     vec.vec3 at = ball.position();       // ball.rotation(), linear_velocity(), ...
 //
-// Shapes: rigid.sphere(radius), rigid.box(half sizes). A body (rigid.body:
-// its shape, place, mass; then its fields before add): pos (its center),
-// rot (a unit quaternion), vel, spin (angular velocity, world, radians a
-// second), mass (0: static: never moves), friction (0.6), restitution (0:
-// no bounce; 1: all of it). w.bodies[id] is the body as added (its shape,
-// mass); its state now: w.pos(id), w.rot(id), w.vel(id), w.spin(id); and
-// w.set_pos, set_rot, set_vel, set_spin, set_friction, set_restitution,
-// w.set_gravity.
+// The easy way in: rigid.new_world, and w.add(rigid.solid(shape, place,
+// mass)) with rigid.ball(radius) or rigid.cuboid(half sizes); a solid's
+// fields before add: pos (its center), rot (a unit quaternion), vel,
+// spin (angular velocity, world, radians a second), mass (0: static),
+// friction (0.6), restitution (0: no bounce). What add gives is a
+// rigid.Body, Box3D's: the whole API works on it.
 //
-// Box3D's solver is "soft step" (Box2D v3's, in 3D): substeps (w.substeps,
-// 4), soft contacts, warm starting (stacks stand still), the overlap
-// pushed out at a capped speed, then relaxed; continuous collision for
-// fast bodies, sleeping, a broad phase (a tree), threads (rigid.world's
-// threads: 0, one a core up to 8; 1: this thread). The same results on
-// every platform (Box3D's determinism). A tall stack sags under its
-// weight (each contact a spring: the layers add up): w.set_contact(hertz,
-// damping, push speed), default 30, 10, 3 m/s: more hertz, with more
-// substeps (hertz is held under a quarter of the substeps' rate), holds it
-// firmer (100 rows: 69 cm at 30 Hz, 4 cm at 120 Hz with 16 substeps).
+// The whole API is Box3D's in c-like names. Handles: rigid.World, Body,
+// Shape, Joint (and each kind: RevoluteJoint, WheelJoint, ...), Contact;
+// their functions are called on them, one name for each type
+// (b.position(), s.position(), j.set_spring_hertz(5)). Made from defs:
+// rigid.create_world(&def) (rigid.default_world_def()), w.create_body(&def),
+// b.create_sphere_shape(&def, &sphere), create_hull_shape, capsules,
+// meshes, height fields, compounds; w.create_revolute_joint(&def), ...;
+// x.destroy(). Events (w.contact_events(), sensor, body, joint), queries
+// (w.cast_ray, overlap_shape, ...), recording and replay.
+//
+// Box3D's solver is "soft step" (Box2D v3's, in 3D): substeps (w.step's
+// third argument, 4), soft contacts, warm starting (stacks stand still),
+// the overlap pushed out at a capped speed, then relaxed; continuous
+// collision for fast bodies, sleeping, a broad phase (a tree), threads
+// (new_world's threads: 0, one a core up to 8; 1: this thread). The same
+// results on every platform (Box3D's determinism). A tall stack sags
+// under its weight (each contact a spring: the layers add up):
+// w.set_contact_tuning(hertz, damping, push speed), default 30, 10, 3
+// m/s: more hertz, with more substeps (hertz is held under a quarter of
+// the substeps' rate), holds it firmer (100 rows: 69 cm at 30 Hz, 4 cm at
+// 120 Hz with 16 substeps).
 #module rigid
 
 #define _GNU_SOURCE                  // (Box3D's timer.c on Linux: before any header)
@@ -56,177 +63,101 @@
 // second #define of it started a new section of clc's C).
 #define _CRT_SECURE_NO_WARNINGS
 
-enum Kind { SPHERE = 1, BOX = 2 };
+// --- the easy way in: a solid (a shape with a mass, placed), added ---
 
-struct Shape {
-    int kind;
-    vec.vec3 half;               // BOX: half its sizes
-    float radius;                // SPHERE: its radius; BOX: its corners' distance
+enum Form { BALL = 1, CUBOID = 2 };
+
+// A solid's shape: a ball or a cuboid.
+struct Geometry {
+    int form;                    // BALL, CUBOID
+    vec.vec3 half;               // CUBOID: half its sizes
+    float radius;                // BALL: its radius
 };
 
-// A body as given to add (its state after: w.pos(id), ...).
-struct Body {
-    Shape shape;
+// A body to add (w.add): its shape, place, motion, mass and surface.
+struct Solid {
+    Geometry geometry;
     vec.vec3 pos;                // its center (of mass)
     vec.quat rot;                // its turn ({0, 0, 0, 1}: none)
     vec.vec3 vel, spin;          // velocity; angular velocity (world, radians a second)
     float mass;                  // 0: static
     float friction, restitution;
-    float inv_mass;              // (set by add)
-    vec.vec3 inv_inertia;        // (set by add: in its own frame, about its axes)
-    b3BodyId id;                 // (set by add: Box3D's body and shape)
-    b3ShapeId shape_id;
 };
 
-struct World {
-    [Body]list.List bodies;      // as added (index: the id add gave)
-    int substeps;                // a step's substeps (4)
-    b3WorldId id;                // (Box3D's world)
-};
-
-
-// --- shapes and bodies ---
-
-Shape sphere(float radius) {
-    return {SPHERE, {{0, 0, 0}}, radius};
+Geometry ball(float radius) {
+    return {BALL, {{0, 0, 0}}, radius};
 }
 
-Shape box(vec.vec3 half) {
-    return {BOX, half, vec.length(half)};
+Geometry cuboid(vec.vec3 half) {
+    return {CUBOID, half, 0};
 }
 
-// A body of shape s at pos (mass 0: static); friction 0.6, no bounce.
-Body body(Shape s, vec.vec3 pos, float mass) {
-    Body b = {};
-    b.shape = s;
-    b.pos = pos;
-    b.rot = (vec.quat){{0, 0, 0, 1}};
-    b.mass = mass;
-    b.friction = 0.6f;
-    return b;
+// A solid of geometry g at pos (mass 0: static); friction 0.6, no bounce.
+Solid solid(Geometry g, vec.vec3 pos, float mass) {
+    Solid s = {};
+    s.geometry = g;
+    s.pos = pos;
+    s.rot = (vec.quat){{0, 0, 0, 1}};
+    s.mass = mass;
+    s.friction = 0.6f;
+    return s;
 }
 
 // A world with this gravity. threads: Box3D's workers (0: one a core, up
 // to 8; 1: only the thread that steps).
-World world(vec.vec3 gravity, int threads = 0) {
-    World w = {};
-    w.substeps = 4;
-    b3WorldDef def = b3DefaultWorldDef();
+World new_world(vec.vec3 gravity, int threads = 0) {
+    WorldDef def = default_world_def();
     def.gravity = gravity;
     int k = threads > 0 ? threads : math.min(thread.cpus(), 8);
     def.workerCount = (uint32_t)(k > 0 ? k : 1);
-    w.id = b3CreateWorld(&def);
-    return w;
+    return create_world(&def);
 }
 
-void free(World *w) {
-    if (b3World_IsValid(w.id)) b3DestroyWorld(w.id);
-    w.id = (b3WorldId){};
-    w.bodies.free();
-}
-
-// Adds b; its id (its index in w.bodies).
-uint32_t add(World *w, Body b) {
-    if (b.rot @ b.rot == 0) b.rot = (vec.quat){{0, 0, 0, 1}};
-    b.rot = vec.normalize(b.rot);
-    b.inv_mass = b.mass > 0 ? 1 / b.mass : 0;
-    b.inv_inertia = (vec.vec3){{0, 0, 0}};
+// Adds s: its body (and one shape: its geometry, its mass from its
+// density).
+Body add(World w, Solid s) {
+    if (s.rot @ s.rot == 0) s.rot = (vec.quat){{0, 0, 0, 1}};
+    s.rot = vec.normalize(s.rot);
     float volume;
-    if (b.shape.kind == SPHERE) {
-        float r = b.shape.radius;
+    if (s.geometry.form == BALL) {
+        float r = s.geometry.radius;
         volume = 4.0f / 3 * math.PI_F * r * r * r;
-        if (b.mass > 0) {
-            float i = 0.4f * b.mass * r * r;                                // 2/5 m r^2
-            b.inv_inertia = (vec.vec3){{1 / i, 1 / i, 1 / i}};
-        }
     } else {
-        vec.vec3 h = b.shape.half;
+        vec.vec3 h = s.geometry.half;
         volume = 8 * h.x * h.y * h.z;
-        h = h * h;                                                          // m (y^2 + z^2) / 3 (halves)
-        if (b.mass > 0) {
-            b.inv_inertia = (vec.vec3){{3 / (b.mass * (h.y + h.z)), 3 / (b.mass * (h.x + h.z)),
-                                        3 / (b.mass * (h.x + h.y))}};
-        }
     }
-    b3BodyDef bd = b3DefaultBodyDef();
-    bd.type = b.mass > 0 ? b3_dynamicBody : b3_staticBody;
-    bd.position = b.pos;
-    bd.rotation = b.rot;
-    bd.linearVelocity = b.vel;
-    bd.angularVelocity = b.spin;
-    b.id = b3CreateBody(w.id, &bd);
-    b3ShapeDef sd = b3DefaultShapeDef();
-    sd.density = b.mass > 0 ? b.mass / volume : 0;                          // (Box3D: mass from density)
-    sd.baseMaterial.friction = b.friction;
-    sd.baseMaterial.restitution = b.restitution;
-    if (b.shape.kind == SPHERE) {
-        collision.Sphere s = {{0, 0, 0}, b.shape.radius};
-        b.shape_id = b3CreateSphereShape(b.id, &sd, &s);
+    BodyDef bd = default_body_def();
+    bd.type = s.mass > 0 ? DYNAMIC_BODY : STATIC_BODY;
+    bd.position = s.pos;
+    bd.rotation = s.rot;
+    bd.linearVelocity = s.vel;
+    bd.angularVelocity = s.spin;
+    Body b = w.create_body(&bd);
+    ShapeDef sd = default_shape_def();
+    sd.density = s.mass > 0 ? s.mass / volume : 0;                          // (Box3D: mass from density)
+    sd.baseMaterial.friction = s.friction;
+    sd.baseMaterial.restitution = s.restitution;
+    if (s.geometry.form == BALL) {
+        collision.Sphere ball = {{0, 0, 0}, s.geometry.radius};
+        b.create_sphere_shape(&sd, &ball);
     } else {
-        collision.BoxHull h = collision.make_box_hull(b.shape.half.x, b.shape.half.y, b.shape.half.z);
-        b.shape_id = b3CreateHullShape(b.id, &sd, &h.base);
+        vec.vec3 h = s.geometry.half;
+        collision.BoxHull hull = collision.make_box_hull(h.x, h.y, h.z);
+        b.create_hull_shape(&sd, &hull.base);
     }
-    w.bodies.push(b);
-    return (uint32_t)(w.bodies.len - 1);
+    return b;
 }
 
-// One step of dt seconds (fixed: the same dt each step, for a game and
-// for the same result each run): Box3D's step, nothing else.
-void step(World *w, float dt) {
-    if (dt > 0) b3World_Step(w.id, dt, w.substeps > 0 ? w.substeps : 4);
+// The friction of all of b's shapes (s.set_friction: one shape's).
+void set_friction(Body b, float friction) {
+    Shape shapes[16];
+    int n = b.shapes(shapes, 16);
+    for (int i = 0; i < n; i++) shapes[i].set_friction(friction);
 }
 
-// --- a body's state now (Box3D's, read when asked) ---
-
-vec.vec3 pos(const World *w, uint32_t id) {
-    return b3Body_GetPosition(w.bodies[id].id);
-}
-
-vec.quat rot(const World *w, uint32_t id) {
-    return b3Body_GetRotation(w.bodies[id].id);
-}
-
-vec.vec3 vel(const World *w, uint32_t id) {
-    return b3Body_GetLinearVelocity(w.bodies[id].id);
-}
-
-vec.vec3 spin(const World *w, uint32_t id) {
-    return b3Body_GetAngularVelocity(w.bodies[id].id);
-}
-
-// Moves body id there (and turns it), at once (it wakes).
-void set_pos(World *w, uint32_t id, vec.vec3 p) {
-    b3Body_SetTransform(w.bodies[id].id, p, b3Body_GetRotation(w.bodies[id].id));
-}
-
-void set_rot(World *w, uint32_t id, vec.quat q) {
-    b3Body_SetTransform(w.bodies[id].id, b3Body_GetPosition(w.bodies[id].id), vec.normalize(q));
-}
-
-void set_vel(World *w, uint32_t id, vec.vec3 v) {
-    b3Body_SetLinearVelocity(w.bodies[id].id, v);
-}
-
-void set_spin(World *w, uint32_t id, vec.vec3 s) {
-    b3Body_SetAngularVelocity(w.bodies[id].id, s);
-}
-
-void set_friction(World *w, uint32_t id, float f) {
-    w.bodies[id].friction = f;
-    b3Shape_SetFriction(w.bodies[id].shape_id, f);
-}
-
-void set_restitution(World *w, uint32_t id, float r) {
-    w.bodies[id].restitution = r;
-    b3Shape_SetRestitution(w.bodies[id].shape_id, r);
-}
-
-void set_gravity(World *w, vec.vec3 g) {
-    b3World_SetGravity(w.id, g);
-}
-
-// Contacts as springs: hertz (30), damping ratio (10), the overlap pushed
-// out at push_speed at most (3 m/s).
-void set_contact(World *w, float hertz, float damping, float push_speed) {
-    b3World_SetContactTuning(w.id, hertz, damping, push_speed);
+// The restitution of all of b's shapes.
+void set_restitution(Body b, float restitution) {
+    Shape shapes[16];
+    int n = b.shapes(shapes, 16);
+    for (int i = 0; i < n; i++) shapes[i].set_restitution(restitution);
 }

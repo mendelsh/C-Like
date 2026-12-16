@@ -15,7 +15,7 @@
 //     s(t) = s0 + dot(cB(t) + rB(t) - cA(t) - rA(t), normal)
 //          = s_base + dot(dpB - dpA + rot(dqB, rB0) - rot(dqA, rA0), normal)
 //     s_base = s0 - dot(rB0 - rA0, normal)
-// (expand: more than C: rigid's macros name collision's, B3_TOI_RIGID_SEPARATION's collision.X.)
+// (expand: more than C: rigid's macros name collision's, TOI_RIGID_SEPARATION's collision.X.)
 #module rigid
 
 #import c
@@ -34,13 +34,13 @@
 
 // This is used to make a contact point fully rigid with no push out for a time of impact.
 // It behaves like a speculative contact point that is slightly offset.
-#define B3_TOI_RIGID_SEPARATION ( 0.01f * collision.LINEAR_SLOP )
+#define TOI_RIGID_SEPARATION ( 0.01f * collision.LINEAR_SLOP )
 
-// This is used in combination with B3_TOI_RIGID_SEPARATION to avoid making a deeper contact point rigid in a
+// This is used in combination with TOI_RIGID_SEPARATION to avoid making a deeper contact point rigid in a
 // secondary TOI (inner sphere fallback or second triangle). These deeper contact points need the push out.
-#define B3_TOI_RIGID_SEPARATION_LIMIT ( -collision.MESH_REST_OFFSET - collision.LINEAR_SLOP )
+#define TOI_RIGID_SEPARATION_LIMIT ( -collision.MESH_REST_OFFSET - collision.LINEAR_SLOP )
 
-typedef struct b3ManifoldConstraintPoint {
+struct ManifoldConstraintPoint {
     vec.vec3 rA, rB;
     float base_separation;
     float relativeVelocity;
@@ -49,10 +49,10 @@ typedef struct b3ManifoldConstraintPoint {
     float restitutionImpulse;
     float normalMass;
     float leverArm;
-} b3ManifoldConstraintPoint;
+};
 
-typedef struct b3ManifoldConstraint {
-    b3ManifoldConstraintPoint points[collision.MAX_MANIFOLD_POINTS];
+struct ManifoldConstraint {
+    ManifoldConstraintPoint points[collision.MAX_MANIFOLD_POINTS];
     int point_count;
     vec.vec3 normal;
     vec.vec3 tangent1;
@@ -66,137 +66,137 @@ typedef struct b3ManifoldConstraint {
     vec.vec3 rolling_impulse;
     float tangentVelocity1;
     float tangentVelocity2;
-} b3ManifoldConstraint;
+};
 
-typedef struct b3ContactConstraint {
-    b3ManifoldConstraint *constraints;
-    struct b3Contact *contact;
+struct ContactConstraint {
+    ManifoldConstraint *constraints;
+    struct ContactData *contact;
     int index_a;
     int index_b;
     float invMassA, invMassB;
     vec.mat3 invIA, invIB;
-    b3Softness softness;
+    Softness softness;
     vec.mat3 rollingMass;
     float friction;
     float restitution;
     float rolling_resistance;
     int manifoldCount;
-} b3ContactConstraint;
+};
 
-int b3GetWideContactConstraintByteCount(int simdWidth);
+int get_wide_contact_constraint_byte_count(int simdWidth);
 
 // Overflow contacts don't fit into the constraint graph coloring
-void b3PrepareContacts_Overflow(b3StepContext *context);
-void b3WarmStartContacts_Overflow(b3StepContext *context);
-void b3PushContacts_Overflow(b3StepContext *context);
-void b3SolveContacts_Overflow(b3StepContext *context);
-void b3ApplyRestitution_Overflow(b3StepContext *context);
-void b3StoreImpulses_Overflow(b3StepContext *context);
+void prepare_contacts_overflow(StepContext *context);
+void warm_start_contacts_overflow(StepContext *context);
+void push_contacts_overflow(StepContext *context);
+void solve_contacts_overflow(StepContext *context);
+void apply_restitution_overflow(StepContext *context);
+void store_impulses_overflow(StepContext *context);
 
-void b3PrepareContacts_Convex(b3SolverBlock block, b3StepContext *context);
-void b3WarmStartContacts_Convex(b3SolverBlock block, b3StepContext *context);
-void b3PushContacts_Convex(b3SolverBlock block, b3StepContext *context);
-void b3SolveContacts_Convex(b3SolverBlock block, b3StepContext *context);
-void b3ApplyRestitution_Convex(b3SolverBlock block, b3StepContext *context);
-void b3StoreImpulses_Convex(b3SolverBlock block, b3StepContext *context, int workerIndex);
+void prepare_contacts_convex(SolverBlock block, StepContext *context);
+void warm_start_contacts_convex(SolverBlock block, StepContext *context);
+void push_contacts_convex(SolverBlock block, StepContext *context);
+void solve_contacts_convex(SolverBlock block, StepContext *context);
+void apply_restitution_convex(SolverBlock block, StepContext *context);
+void store_impulses_convex(SolverBlock block, StepContext *context, int workerIndex);
 
-void b3PrepareContacts_ConvexW4(b3SolverBlock block, b3StepContext *context);
-void b3WarmStartContacts_ConvexW4(b3SolverBlock block, b3StepContext *context);
-void b3PushContacts_ConvexW4(b3SolverBlock block, b3StepContext *context);
-void b3SolveContacts_ConvexW4(b3SolverBlock block, b3StepContext *context);
-void b3ApplyRestitution_ConvexW4(b3SolverBlock block, b3StepContext *context);
-void b3StoreImpulses_ConvexW4(b3SolverBlock block, b3StepContext *context, int workerIndex);
-int b3GetWideContactConstraintByteCountW4(void);
+void prepare_contacts_convex_w4(SolverBlock block, StepContext *context);
+void warm_start_contacts_convex_w4(SolverBlock block, StepContext *context);
+void push_contacts_convex_w4(SolverBlock block, StepContext *context);
+void solve_contacts_convex_w4(SolverBlock block, StepContext *context);
+void apply_restitution_convex_w4(SolverBlock block, StepContext *context);
+void store_impulses_convex_w4(SolverBlock block, StepContext *context, int workerIndex);
+int get_wide_contact_constraint_byte_count_w4(void);
 
-void b3PrepareContacts_ConvexW8(b3SolverBlock block, b3StepContext *context);
-void b3WarmStartContacts_ConvexW8(b3SolverBlock block, b3StepContext *context);
-void b3PushContacts_ConvexW8(b3SolverBlock block, b3StepContext *context);
-void b3SolveContacts_ConvexW8(b3SolverBlock block, b3StepContext *context);
-void b3ApplyRestitution_ConvexW8(b3SolverBlock block, b3StepContext *context);
-void b3StoreImpulses_ConvexW8(b3SolverBlock block, b3StepContext *context, int workerIndex);
-int b3GetWideContactConstraintByteCountW8(void);
+void prepare_contacts_convex_w8(SolverBlock block, StepContext *context);
+void warm_start_contacts_convex_w8(SolverBlock block, StepContext *context);
+void push_contacts_convex_w8(SolverBlock block, StepContext *context);
+void solve_contacts_convex_w8(SolverBlock block, StepContext *context);
+void apply_restitution_convex_w8(SolverBlock block, StepContext *context);
+void store_impulses_convex_w8(SolverBlock block, StepContext *context, int workerIndex);
+int get_wide_contact_constraint_byte_count_w8(void);
 
-void b3PrepareContacts_MeshWide(b3SolverBlock block, b3StepContext *context);
-void b3WarmStartContacts_MeshWide(b3SolverBlock block, b3StepContext *context);
-void b3PushContacts_MeshWide(b3SolverBlock block, b3StepContext *context);
-void b3SolveContacts_MeshWide(b3SolverBlock block, b3StepContext *context);
-void b3ApplyRestitution_MeshWide(b3SolverBlock block, b3StepContext *context);
-void b3StoreImpulses_MeshWide(b3SolverBlock block, b3StepContext *context, int workerIndex);
-int b3GetWideMeshConstraintByteCount(int simdWidth);
-int b3GetWideMeshManifoldByteCount(int simdWidth);
+void prepare_contacts_mesh_wide(SolverBlock block, StepContext *context);
+void warm_start_contacts_mesh_wide(SolverBlock block, StepContext *context);
+void push_contacts_mesh_wide(SolverBlock block, StepContext *context);
+void solve_contacts_mesh_wide(SolverBlock block, StepContext *context);
+void apply_restitution_mesh_wide(SolverBlock block, StepContext *context);
+void store_impulses_mesh_wide(SolverBlock block, StepContext *context, int workerIndex);
+int get_wide_mesh_constraint_byte_count(int simdWidth);
+int get_wide_mesh_manifold_byte_count(int simdWidth);
 
-void b3PrepareContacts_MeshWideW4(b3SolverBlock block, b3StepContext *context);
-void b3WarmStartContacts_MeshWideW4(b3SolverBlock block, b3StepContext *context);
-void b3PushContacts_MeshWideW4(b3SolverBlock block, b3StepContext *context);
-void b3SolveContacts_MeshWideW4(b3SolverBlock block, b3StepContext *context);
-void b3ApplyRestitution_MeshWideW4(b3SolverBlock block, b3StepContext *context);
-void b3StoreImpulses_MeshWideW4(b3SolverBlock block, b3StepContext *context, int workerIndex);
-int b3GetWideMeshConstraintByteCountW4(void);
-int b3GetWideMeshManifoldByteCountW4(void);
+void prepare_contacts_mesh_wide_w4(SolverBlock block, StepContext *context);
+void warm_start_contacts_mesh_wide_w4(SolverBlock block, StepContext *context);
+void push_contacts_mesh_wide_w4(SolverBlock block, StepContext *context);
+void solve_contacts_mesh_wide_w4(SolverBlock block, StepContext *context);
+void apply_restitution_mesh_wide_w4(SolverBlock block, StepContext *context);
+void store_impulses_mesh_wide_w4(SolverBlock block, StepContext *context, int workerIndex);
+int get_wide_mesh_constraint_byte_count_w4(void);
+int get_wide_mesh_manifold_byte_count_w4(void);
 
-void b3PrepareContacts_MeshWideW8(b3SolverBlock block, b3StepContext *context);
-void b3WarmStartContacts_MeshWideW8(b3SolverBlock block, b3StepContext *context);
-void b3PushContacts_MeshWideW8(b3SolverBlock block, b3StepContext *context);
-void b3SolveContacts_MeshWideW8(b3SolverBlock block, b3StepContext *context);
-void b3ApplyRestitution_MeshWideW8(b3SolverBlock block, b3StepContext *context);
-void b3StoreImpulses_MeshWideW8(b3SolverBlock block, b3StepContext *context, int workerIndex);
-int b3GetWideMeshConstraintByteCountW8(void);
-int b3GetWideMeshManifoldByteCountW8(void);
+void prepare_contacts_mesh_wide_w8(SolverBlock block, StepContext *context);
+void warm_start_contacts_mesh_wide_w8(SolverBlock block, StepContext *context);
+void push_contacts_mesh_wide_w8(SolverBlock block, StepContext *context);
+void solve_contacts_mesh_wide_w8(SolverBlock block, StepContext *context);
+void apply_restitution_mesh_wide_w8(SolverBlock block, StepContext *context);
+void store_impulses_mesh_wide_w8(SolverBlock block, StepContext *context, int workerIndex);
+int get_wide_mesh_constraint_byte_count_w8(void);
+int get_wide_mesh_manifold_byte_count_w8(void);
 
 // --- (src/contact_solver.h ends) ---
-#if B3_ENABLE_VALIDATION
+#if ENABLE_VALIDATION
 #endif
 
 // The overflow contacts' constraints, from their manifolds.
-void b3PrepareContacts_Overflow(b3StepContext *context) {
-    b3World *world = context.world;
-    b3BodySim *bodySims = context.sims;
-    b3BodyState *states = context.states;
+void prepare_contacts_overflow(StepContext *context) {
+    WorldData *world = context.world;
+    BodySim *bodySims = context.sims;
+    BodyState *states = context.states;
     float warmStartScale = world.enableWarmStarting ? 1.0f : 0.0f;
     bool anyRestitution = false;
     float invTau = 1.0f / collision.SPECULATIVE_DISTANCE;    // (friction center weighting)
-    b3GraphColor *overflow = &world.constraintGraph.colors[B3_OVERFLOW_INDEX];
-    b3ManifoldConstraint *manifoldBase = overflow.manifoldConstraints;
-    b3ContactConstraint *base = overflow.contactConstraints;
-    b3ContactSpec *specs = overflow.contacts.data;
+    GraphColor *overflow = &world.constraintGraph.colors[OVERFLOW_INDEX];
+    ManifoldConstraint *manifoldBase = overflow.manifoldConstraints;
+    ContactConstraint *base = overflow.contactConstraints;
+    ContactSpec *specs = overflow.contacts.data;
     int contactCount = overflow.contacts.count;
     for (int index = 0; index < contactCount; ++index) {
-        b3ContactConstraint *contactConstraint = &base[index];
+        ContactConstraint *contactConstraint = &base[index];
         int contactId = specs[index].contactId;
-        b3Contact *contact = b3Array_Get(world.contacts, contactId);
-        B3_ASSERT(contact.contactId == contactId);
-        int indexA = b3DecodeAwakeIndex(contact.encodedBodySimA);
-        int indexB = b3DecodeAwakeIndex(contact.encodedBodySimB);
-        b3PrepareRecycledContact(contact, bodySims, context.staticSims);
-#if B3_ENABLE_VALIDATION
-        b3Body *checkA = b3Array_Get(world.bodies, contact.edges[0].bodyId);
-        b3Body *checkB = b3Array_Get(world.bodies, contact.edges[1].bodyId);
-        B3_ASSERT(contact.encodedBodySimA == b3EncodeBodySimIndex(checkA));
-        B3_ASSERT(contact.encodedBodySimB == b3EncodeBodySimIndex(checkB));
+        ContactData *contact = array_get(world.contacts, contactId);
+        ASSERT(contact.contactId == contactId);
+        int indexA = decode_awake_index(contact.encodedBodySimA);
+        int indexB = decode_awake_index(contact.encodedBodySimB);
+        prepare_recycled_contact(contact, bodySims, context.staticSims);
+#if ENABLE_VALIDATION
+        BodyData *checkA = array_get(world.bodies, contact.edges[0].bodyId);
+        BodyData *checkB = array_get(world.bodies, contact.edges[1].bodyId);
+        ASSERT(contact.encodedBodySimA == encode_body_sim_index(checkA));
+        ASSERT(contact.encodedBodySimB == encode_body_sim_index(checkB));
 #endif
         uint32_t simFlags = 0;
         float mA, mB;
         vec.mat3 iA, iB;
-        if (indexA == B3_NULL_INDEX) {
+        if (indexA == NULL_INDEX) {
             mA = 0.0f;
             iA = (vec.mat3){0};
         } else {
-            b3BodySim *simA = &bodySims[indexA];
+            BodySim *simA = &bodySims[indexA];
             mA = simA.invMass;
             iA = simA.invInertiaWorld;
             simFlags |= simA.flags;
         }
-        if (indexB == B3_NULL_INDEX) {
+        if (indexB == NULL_INDEX) {
             mB = 0.0f;
             iB = (vec.mat3){0};
         } else {
-            b3BodySim *simB = &bodySims[indexB];
+            BodySim *simB = &bodySims[indexB];
             mB = simB.invMass;
             iB = simB.invInertiaWorld;
             simFlags |= simB.flags;
         }
         // a body with a time of impact: the contact made rigid, a little into the speculative band
-        float separationFloor = (simFlags & b3_hadTimeOfImpact) != 0 ? B3_TOI_RIGID_SEPARATION : -FLT_MAX;
+        float separationFloor = (simFlags & HAD_TIME_OF_IMPACT) != 0 ? TOI_RIGID_SEPARATION : -FLT_MAX;
         int manifoldCount = contact.manifoldCount;
         contactConstraint.contact = contact;
         contactConstraint.manifoldCount = manifoldCount;
@@ -208,32 +208,32 @@ void b3PrepareContacts_Overflow(b3StepContext *context) {
         contactConstraint.invMassB = mB;
         contactConstraint.rollingMass = collision.invert_matrix(iA + iB);
         contactConstraint.softness =
-            (contact.flags & b3_contactStaticFlag) != 0 ? context.staticSoftness : context.contactSoftness;
+            (contact.flags & CONTACT_STATIC_FLAG) != 0 ? context.staticSoftness : context.contactSoftness;
         contactConstraint.friction = contact.friction;
         contactConstraint.restitution = contact.restitution;
         contactConstraint.rolling_resistance = contact.rolling_resistance;
         // the points' normal velocity, only if needed
         bool haveRestitution = contact.restitution > 0.0f;
-        bool hitEvents = (contact.flags & b3_simEnableHitEvent) != 0;
+        bool hitEvents = (contact.flags & SIM_ENABLE_HIT_EVENT) != 0;
         bool sampleVelocity = haveRestitution || hitEvents;
         anyRestitution = anyRestitution || haveRestitution;
         vec.vec3 vA = (vec.vec3){0, 0, 0}, wA = (vec.vec3){0, 0, 0}, vB = (vec.vec3){0, 0, 0}, wB = (vec.vec3){0, 0, 0};
         if (sampleVelocity) {
-            if (indexA != B3_NULL_INDEX) {
+            if (indexA != NULL_INDEX) {
                 vA = states[indexA].linearVelocity;
                 wA = states[indexA].angularVelocity;
             }
-            if (indexB != B3_NULL_INDEX) {
+            if (indexB != NULL_INDEX) {
                 vB = states[indexB].linearVelocity;
                 wB = states[indexB].angularVelocity;
             }
         }
-        b3ManifoldConstraint *manifoldConstraints = &manifoldBase[specs[index].manifoldStart];
+        ManifoldConstraint *manifoldConstraints = &manifoldBase[specs[index].manifoldStart];
         contactConstraint.constraints = manifoldConstraints;
         collision.Manifold *manifolds = contact.manifolds;
         for (int manifoldIndex = 0; manifoldIndex < manifoldCount; ++manifoldIndex) {
             collision.Manifold *manifold = &manifolds[manifoldIndex];
-            b3ManifoldConstraint *constraint = &manifoldConstraints[manifoldIndex];
+            ManifoldConstraint *constraint = &manifoldConstraints[manifoldIndex];
             int pointCount = manifold.point_count;
             vec.vec3 normal = manifold.normal;
             vec.vec3 tangent1 = collision.perp(normal);
@@ -247,12 +247,12 @@ void b3PrepareContacts_Overflow(b3StepContext *context) {
             vec.vec3 centerA = (vec.vec3){0, 0, 0}, centerB = (vec.vec3){0, 0, 0};
             float totalFrictionWeight = 0.0f;
             for (int pointIndex = 0; pointIndex < pointCount; ++pointIndex) {
-                b3ManifoldConstraintPoint *cp = &constraint.points[pointIndex];
+                ManifoldConstraintPoint *cp = &constraint.points[pointIndex];
                 collision.ManifoldPoint *mp = &manifold.points[pointIndex];
                 cp.rA = mp.anchor_a;
                 cp.rB = mp.anchor_b;
                 float s = mp.separation;
-                if (s > B3_TOI_RIGID_SEPARATION_LIMIT) s = math.max(s, separationFloor);
+                if (s > TOI_RIGID_SEPARATION_LIMIT) s = math.max(s, separationFloor);
                 cp.base_separation = s - (cp.rB - cp.rA) @ normal;
                 cp.normal_impulse = warmStartScale * mp.normal_impulse;
                 cp.total_normal_impulse = 0.0f;
@@ -278,7 +278,7 @@ void b3PrepareContacts_Overflow(b3StepContext *context) {
                 // minimum weight: no branch, no divide by zero. Weighting by
                 // the last step's impulse, Dirk's idea, could jump about as
                 // the points jitter: a limit cycle.)
-                float weight = collision.clamp_float(2.0f - s * invTau, B3_MIN_FRICTION_WEIGHT, 1.0f);
+                float weight = collision.clamp_float(2.0f - s * invTau, MIN_FRICTION_WEIGHT, 1.0f);
                 centerA = centerA + weight * rA;
                 centerB = centerB + weight * rB;
                 totalFrictionWeight += weight;
@@ -289,7 +289,7 @@ void b3PrepareContacts_Overflow(b3StepContext *context) {
             constraint.centerA = centerA;
             constraint.centerB = centerB;
             for (int pointIndex = 0; pointIndex < pointCount; ++pointIndex) {
-                b3ManifoldConstraintPoint *cp = &constraint.points[pointIndex];
+                ManifoldConstraintPoint *cp = &constraint.points[pointIndex];
                 cp.leverArm = vec.distance(cp.rA, centerA);
             }
             vec.vec3 rtA1 = vec.cross(centerA, tangent1), rtA2 = vec.cross(centerA, tangent2);
@@ -311,27 +311,27 @@ void b3PrepareContacts_Overflow(b3StepContext *context) {
 }
 
 // The last step's impulses applied again (warm starting).
-void b3WarmStartContacts_Overflow(b3StepContext *context) {
-    b3World *world = context.world;
-    b3GraphColor *color = &world.constraintGraph.colors[B3_OVERFLOW_INDEX];
-    b3SolverSet *awakeSet = b3GetSolverSet(world, b3_awakeSet);
-    b3BodyState *states = awakeSet.bodyStates.data;
-    b3ContactConstraint *constraints = color.contactConstraints;
-    b3BodyState dummyState = b3_identityBodyState;    // (a static body has no solver body)
+void warm_start_contacts_overflow(StepContext *context) {
+    WorldData *world = context.world;
+    GraphColor *color = &world.constraintGraph.colors[OVERFLOW_INDEX];
+    SolverSet *awakeSet = get_solver_set(world, AWAKE_SET);
+    BodyState *states = awakeSet.bodyStates.data;
+    ContactConstraint *constraints = color.contactConstraints;
+    BodyState dummyState = IDENTITY_BODY_STATE;    // (a static body has no solver body)
     int contactCount = color.contacts.count;
     for (int constraintIndex = 0; constraintIndex < contactCount; ++constraintIndex) {
-        const b3ContactConstraint *contactConstraint = &constraints[constraintIndex];
+        const ContactConstraint *contactConstraint = &constraints[constraintIndex];
         vec.vec3 linearImpulse = (vec.vec3){0, 0, 0}, angularImpulseA = (vec.vec3){0, 0, 0}, angularImpulseB = (vec.vec3){0, 0, 0};
         int manifoldCount = contactConstraint.manifoldCount;
         for (int manifoldIndex = 0; manifoldIndex < manifoldCount; ++manifoldIndex) {
-            b3ManifoldConstraint *constraint = &contactConstraint.constraints[manifoldIndex];
+            ManifoldConstraint *constraint = &contactConstraint.constraints[manifoldIndex];
             // normal impulses (fixed anchors)
             vec.vec3 normal = constraint.normal;
             float totalNormalImpulse = 0.0f;
             vec.vec3 momentA = (vec.vec3){0, 0, 0}, momentB = (vec.vec3){0, 0, 0};
             int pointCount = constraint.point_count;
             for (int j = 0; j < pointCount; ++j) {
-                const b3ManifoldConstraintPoint *cp = &constraint.points[j];
+                const ManifoldConstraintPoint *cp = &constraint.points[j];
                 totalNormalImpulse += cp.normal_impulse;
                 momentA = momentA + cp.normal_impulse * cp.rA;
                 momentB = momentB + cp.normal_impulse * cp.rB;
@@ -349,13 +349,13 @@ void b3WarmStartContacts_Overflow(b3StepContext *context) {
             angularImpulseB = angularImpulseB + (angularB + constraint.rolling_impulse);
         }
         int indexA = contactConstraint.index_a, indexB = contactConstraint.index_b;
-        b3BodyState *stateA = indexA == B3_NULL_INDEX ? &dummyState : &states[indexA];
-        b3BodyState *stateB = indexB == B3_NULL_INDEX ? &dummyState : &states[indexB];
-        if (stateA.flags & b3_dynamicFlag) {
+        BodyState *stateA = indexA == NULL_INDEX ? &dummyState : &states[indexA];
+        BodyState *stateB = indexB == NULL_INDEX ? &dummyState : &states[indexB];
+        if (stateA.flags & DYNAMIC_FLAG) {
             stateA.linearVelocity = stateA.linearVelocity - contactConstraint.invMassA * linearImpulse;
             stateA.angularVelocity = stateA.angularVelocity - contactConstraint.invIA @ angularImpulseA;
         }
-        if (stateB.flags & b3_dynamicFlag) {
+        if (stateB.flags & DYNAMIC_FLAG) {
             stateB.linearVelocity = stateB.linearVelocity + contactConstraint.invMassB * linearImpulse;
             stateB.angularVelocity = stateB.angularVelocity + contactConstraint.invIB @ angularImpulseB;
         }
@@ -365,35 +365,35 @@ void b3WarmStartContacts_Overflow(b3StepContext *context) {
 // The non-penetration constraints with the soft bias, no friction, no
 // restitution (normal and friction loops merged: much steadier for the
 // Jenga stack).
-void b3PushContacts_Overflow(b3StepContext *context) {
-    b3World *world = context.world;
-    b3GraphColor *color = &world.constraintGraph.colors[B3_OVERFLOW_INDEX];
-    b3ContactConstraint *contactConstraints = color.contactConstraints;
-    b3BodyState *states = context.states;
-    b3BodyState dummyState = b3_identityBodyState;    // (a static body has no solver body)
+void push_contacts_overflow(StepContext *context) {
+    WorldData *world = context.world;
+    GraphColor *color = &world.constraintGraph.colors[OVERFLOW_INDEX];
+    ContactConstraint *contactConstraints = color.contactConstraints;
+    BodyState *states = context.states;
+    BodyState dummyState = IDENTITY_BODY_STATE;    // (a static body has no solver body)
     int contactCount = color.contacts.count;
     float inv_h = context.inv_h;
     const float contactSpeed = context.world.contactSpeed;
     for (int i = 0; i < contactCount; ++i) {
-        b3ContactConstraint *contactConstraint = &contactConstraints[i];
+        ContactConstraint *contactConstraint = &contactConstraints[i];
         int manifoldCount = contactConstraint.manifoldCount;
         int indexA = contactConstraint.index_a, indexB = contactConstraint.index_b;
         float mA = contactConstraint.invMassA, mB = contactConstraint.invMassB;
         vec.mat3 iA = contactConstraint.invIA, iB = contactConstraint.invIB;
-        b3BodyState *stateA = indexA == B3_NULL_INDEX ? &dummyState : &states[indexA];
+        BodyState *stateA = indexA == NULL_INDEX ? &dummyState : &states[indexA];
         vec.vec3 vA = stateA.linearVelocity, wA = stateA.angularVelocity;
         vec.quat dqA = stateA.deltaRotation;
-        b3BodyState *stateB = indexB == B3_NULL_INDEX ? &dummyState : &states[indexB];
+        BodyState *stateB = indexB == NULL_INDEX ? &dummyState : &states[indexB];
         vec.vec3 vB = stateB.linearVelocity, wB = stateB.angularVelocity;
         vec.quat dqB = stateB.deltaRotation;
         vec.vec3 dp = stateB.deltaPosition - stateA.deltaPosition;
-        b3Softness softness = contactConstraint.softness;
+        Softness softness = contactConstraint.softness;
         for (int j = 0; j < manifoldCount; ++j) {
-            b3ManifoldConstraint *constraint = &contactConstraint.constraints[j];
+            ManifoldConstraint *constraint = &contactConstraint.constraints[j];
             int pointCount = constraint.point_count;
             vec.vec3 normal = constraint.normal;
             for (int pointIndex = 0; pointIndex < pointCount; ++pointIndex) {
-                b3ManifoldConstraintPoint *cp = &constraint.points[pointIndex];
+                ManifoldConstraintPoint *cp = &constraint.points[pointIndex];
                 vec.vec3 rA = cp.rA, rB = cp.rB;                     // (fixed anchors for the impulses)
                 // the separation now (round-off if the anchor is far from the center of mass)
                 vec.vec3 ds = dp + (vec.quat_rotate(dqB, rB) - vec.quat_rotate(dqA, rA));
@@ -422,11 +422,11 @@ void b3PushContacts_Overflow(b3StepContext *context) {
                 wB = wB + iB @ vec.cross(rB, P);
             }
         }
-        if (stateA.flags & b3_dynamicFlag) {
+        if (stateA.flags & DYNAMIC_FLAG) {
             stateA.linearVelocity = vA;
             stateA.angularVelocity = wA;
         }
-        if (stateB.flags & b3_dynamicFlag) {
+        if (stateB.flags & DYNAMIC_FLAG) {
             stateB.linearVelocity = vB;
             stateB.angularVelocity = wB;
         }
@@ -434,36 +434,36 @@ void b3PushContacts_Overflow(b3StepContext *context) {
 }
 
 // The contacts solved: normal, twist friction, rolling resistance, friction.
-void b3SolveContacts_Overflow(b3StepContext *context) {
-    b3World *world = context.world;
-    b3GraphColor *color = &world.constraintGraph.colors[B3_OVERFLOW_INDEX];
-    b3ContactConstraint *contactConstraints = color.contactConstraints;
-    b3BodyState *states = context.states;
-    b3BodyState dummyState = b3_identityBodyState;    // (a static body has no solver body)
+void solve_contacts_overflow(StepContext *context) {
+    WorldData *world = context.world;
+    GraphColor *color = &world.constraintGraph.colors[OVERFLOW_INDEX];
+    ContactConstraint *contactConstraints = color.contactConstraints;
+    BodyState *states = context.states;
+    BodyState dummyState = IDENTITY_BODY_STATE;    // (a static body has no solver body)
     int contactCount = color.contacts.count;
     float inv_h = context.inv_h;
     for (int i = 0; i < contactCount; ++i) {
-        b3ContactConstraint *contactConstraint = &contactConstraints[i];
+        ContactConstraint *contactConstraint = &contactConstraints[i];
         int manifoldCount = contactConstraint.manifoldCount;
         int indexA = contactConstraint.index_a, indexB = contactConstraint.index_b;
         float mA = contactConstraint.invMassA, mB = contactConstraint.invMassB;
         vec.mat3 iA = contactConstraint.invIA, iB = contactConstraint.invIB;
-        b3BodyState *stateA = indexA == B3_NULL_INDEX ? &dummyState : &states[indexA];
+        BodyState *stateA = indexA == NULL_INDEX ? &dummyState : &states[indexA];
         vec.vec3 vA = stateA.linearVelocity, wA = stateA.angularVelocity;
         vec.quat dqA = stateA.deltaRotation;
-        b3BodyState *stateB = indexB == B3_NULL_INDEX ? &dummyState : &states[indexB];
+        BodyState *stateB = indexB == NULL_INDEX ? &dummyState : &states[indexB];
         vec.vec3 vB = stateB.linearVelocity, wB = stateB.angularVelocity;
         vec.quat dqB = stateB.deltaRotation;
         vec.vec3 dp = stateB.deltaPosition - stateA.deltaPosition;
         float friction = contactConstraint.friction;
         float rollingResistance = contactConstraint.rolling_resistance;
         for (int j = 0; j < manifoldCount; ++j) {
-            b3ManifoldConstraint *constraint = &contactConstraint.constraints[j];
+            ManifoldConstraint *constraint = &contactConstraint.constraints[j];
             int pointCount = constraint.point_count;
             vec.vec3 normal = constraint.normal;
             float totalNormalImpulse = 0.0f, totalTwistLimit = 0.0f;
             for (int pointIndex = 0; pointIndex < pointCount; ++pointIndex) {
-                b3ManifoldConstraintPoint *cp = &constraint.points[pointIndex];
+                ManifoldConstraintPoint *cp = &constraint.points[pointIndex];
                 vec.vec3 rA = cp.rA, rB = cp.rB;
                 vec.vec3 ds = dp + (vec.quat_rotate(dqB, rB) - vec.quat_rotate(dqA, rA));
                 float s = ds @ normal + cp.base_separation;
@@ -542,11 +542,11 @@ void b3SolveContacts_Overflow(b3StepContext *context) {
                 wB = wB + iB @ vec.cross(rB, P);
             }
         }
-        if (stateA.flags & b3_dynamicFlag) {
+        if (stateA.flags & DYNAMIC_FLAG) {
             stateA.linearVelocity = vA;
             stateA.angularVelocity = wA;
         }
-        if (stateB.flags & b3_dynamicFlag) {
+        if (stateB.flags & DYNAMIC_FLAG) {
             stateB.linearVelocity = vB;
             stateB.angularVelocity = wB;
         }
@@ -555,37 +555,37 @@ void b3SolveContacts_Overflow(b3StepContext *context) {
 
 // Restitution, after the substeps: a hit fast enough bounces (Poisson's
 // kinetic restitution: no energy gained).
-void b3ApplyRestitution_Overflow(b3StepContext *context) {
-    b3World *world = context.world;
-    b3GraphColor *color = &world.constraintGraph.colors[B3_OVERFLOW_INDEX];
-    b3ContactConstraint *contactConstraints = color.contactConstraints;
-    b3BodyState *states = context.states;
+void apply_restitution_overflow(StepContext *context) {
+    WorldData *world = context.world;
+    GraphColor *color = &world.constraintGraph.colors[OVERFLOW_INDEX];
+    ContactConstraint *contactConstraints = color.contactConstraints;
+    BodyState *states = context.states;
     float threshold = world.restitutionThreshold;
     float inv_h = context.inv_h;
     bool propagate = world.enableRestitutionPropagation;
-    b3BodyState dummyState = b3_identityBodyState;
+    BodyState dummyState = IDENTITY_BODY_STATE;
     int contactCount = color.contacts.count;
     for (int i = 0; i < contactCount; ++i) {
-        b3ContactConstraint *contactConstraint = &contactConstraints[i];
+        ContactConstraint *contactConstraint = &contactConstraints[i];
         float restitution = contactConstraint.restitution;
         if (propagate == false && restitution == 0.0f) continue;
         int manifoldCount = contactConstraint.manifoldCount;
         int indexA = contactConstraint.index_a, indexB = contactConstraint.index_b;
         float mA = contactConstraint.invMassA, mB = contactConstraint.invMassB;
         vec.mat3 iA = contactConstraint.invIA, iB = contactConstraint.invIB;
-        b3BodyState *stateA = indexA == B3_NULL_INDEX ? &dummyState : &states[indexA];
+        BodyState *stateA = indexA == NULL_INDEX ? &dummyState : &states[indexA];
         vec.vec3 vA = stateA.linearVelocity, wA = stateA.angularVelocity;
         vec.quat dqA = stateA.deltaRotation;
-        b3BodyState *stateB = indexB == B3_NULL_INDEX ? &dummyState : &states[indexB];
+        BodyState *stateB = indexB == NULL_INDEX ? &dummyState : &states[indexB];
         vec.vec3 vB = stateB.linearVelocity, wB = stateB.angularVelocity;
         vec.quat dqB = stateB.deltaRotation;
         vec.vec3 dp = stateB.deltaPosition - stateA.deltaPosition;
         for (int j = 0; j < manifoldCount; ++j) {
-            b3ManifoldConstraint *constraint = &contactConstraint.constraints[j];
+            ManifoldConstraint *constraint = &contactConstraint.constraints[j];
             int pointCount = constraint.point_count;
             vec.vec3 normal = constraint.normal;
             for (int pointIndex = 0; pointIndex < pointCount; ++pointIndex) {
-                b3ManifoldConstraintPoint *cp = &constraint.points[pointIndex];
+                ManifoldConstraintPoint *cp = &constraint.points[pointIndex];
                 vec.vec3 rA = cp.rA, rB = cp.rB;
                 // (a speculative point's total normal impulse is 0)
                 float compressionImpulse = cp.total_normal_impulse - cp.restitutionImpulse;
@@ -619,11 +619,11 @@ void b3ApplyRestitution_Overflow(b3StepContext *context) {
                 wB = wB + iB @ vec.cross(rB, P);
             }
         }
-        if (stateA.flags & b3_dynamicFlag) {
+        if (stateA.flags & DYNAMIC_FLAG) {
             stateA.linearVelocity = vA;
             stateA.angularVelocity = wA;
         }
-        if (stateB.flags & b3_dynamicFlag) {
+        if (stateB.flags & DYNAMIC_FLAG) {
             stateB.linearVelocity = vB;
             stateB.angularVelocity = wB;
         }
@@ -632,35 +632,35 @@ void b3ApplyRestitution_Overflow(b3StepContext *context) {
 
 // The impulses kept in the manifolds (the next step's warm start); hit
 // events flagged.
-void b3StoreImpulses_Overflow(b3StepContext *context) {
-    b3World *world = context.world;
-    b3GraphColor *overflow = &world.constraintGraph.colors[B3_OVERFLOW_INDEX];
-    b3ContactConstraint *base = overflow.contactConstraints;
+void store_impulses_overflow(StepContext *context) {
+    WorldData *world = context.world;
+    GraphColor *overflow = &world.constraintGraph.colors[OVERFLOW_INDEX];
+    ContactConstraint *base = overflow.contactConstraints;
     int contactCount = overflow.contacts.count;
-    b3TaskContext *taskContext = world.taskContexts.data;
+    TaskContext *taskContext = world.taskContexts.data;
     BitSet *hitEventBitSet = &taskContext.hitEventBitSet;
     bool hasHitEvents = taskContext.hasHitEvents;
     float negHitThreshold = -world.hitEventThreshold;
     for (int index = 0; index < contactCount; ++index) {
-        b3ContactConstraint *contactConstraint = &base[index];
-        b3Contact *contact = contactConstraint.contact;
-        B3_ASSERT(contact != NULL);
-        B3_VALIDATE(contact.contactId == overflow.contacts.data[index].contactId);
+        ContactConstraint *contactConstraint = &base[index];
+        ContactData *contact = contactConstraint.contact;
+        ASSERT(contact != NULL);
+        VALIDATE(contact.contactId == overflow.contacts.data[index].contactId);
         int manifoldCount = contactConstraint.manifoldCount;
-        B3_ASSERT(manifoldCount == contact.manifoldCount);
-        bool checkHitEvents = (contact.flags & b3_simEnableHitEvent) != 0;
+        ASSERT(manifoldCount == contact.manifoldCount);
+        bool checkHitEvents = (contact.flags & SIM_ENABLE_HIT_EVENT) != 0;
         bool flagged = false;
         collision.Manifold *manifolds = contact.manifolds;
         for (int manifoldIndex = 0; manifoldIndex < manifoldCount; ++manifoldIndex) {
             collision.Manifold *manifold = &manifolds[manifoldIndex];
-            b3ManifoldConstraint *constraint = &contactConstraint.constraints[manifoldIndex];
+            ManifoldConstraint *constraint = &contactConstraint.constraints[manifoldIndex];
             manifold.twist_impulse = constraint.twist_impulse;
             manifold.friction_impulse = constraint.friction_impulse.x * constraint.tangent1 + constraint.friction_impulse.y * constraint.tangent2;
             manifold.rolling_impulse = constraint.rolling_impulse;
             int count = constraint.point_count;
-            B3_ASSERT(count == manifold.point_count);
+            ASSERT(count == manifold.point_count);
             for (int pointIndex = 0; pointIndex < count; ++pointIndex) {
-                b3ManifoldConstraintPoint *cp = &constraint.points[pointIndex];
+                ManifoldConstraintPoint *cp = &constraint.points[pointIndex];
                 collision.ManifoldPoint *mp = &manifold.points[pointIndex];
                 mp.normal_impulse = cp.normal_impulse;
                 mp.total_normal_impulse = cp.total_normal_impulse;
@@ -678,149 +678,149 @@ void b3StoreImpulses_Overflow(b3StepContext *context) {
 
 // --- the wide (SIMD) solver's entry points: 8 wide (AVX2) or 4 ---
 
-void b3PrepareContacts_Convex(b3SolverBlock block, b3StepContext *context) {
-#if defined(B3_SIMD_HAS_WIDTH_8)
+void prepare_contacts_convex(SolverBlock block, StepContext *context) {
+#if defined(SIMD_HAS_WIDTH_8)
     if (context.world.simdWidth == 8) {
-        b3PrepareContacts_ConvexW8(block, context);
+        prepare_contacts_convex_w8(block, context);
         return;
     }
 #endif
-    b3PrepareContacts_ConvexW4(block, context);
+    prepare_contacts_convex_w4(block, context);
 }
 
-void b3WarmStartContacts_Convex(b3SolverBlock block, b3StepContext *context) {
-#if defined(B3_SIMD_HAS_WIDTH_8)
+void warm_start_contacts_convex(SolverBlock block, StepContext *context) {
+#if defined(SIMD_HAS_WIDTH_8)
     if (context.world.simdWidth == 8) {
-        b3WarmStartContacts_ConvexW8(block, context);
+        warm_start_contacts_convex_w8(block, context);
         return;
     }
 #endif
-    b3WarmStartContacts_ConvexW4(block, context);
+    warm_start_contacts_convex_w4(block, context);
 }
 
-void b3PushContacts_Convex(b3SolverBlock block, b3StepContext *context) {
-#if defined(B3_SIMD_HAS_WIDTH_8)
+void push_contacts_convex(SolverBlock block, StepContext *context) {
+#if defined(SIMD_HAS_WIDTH_8)
     if (context.world.simdWidth == 8) {
-        b3PushContacts_ConvexW8(block, context);
+        push_contacts_convex_w8(block, context);
         return;
     }
 #endif
-    b3PushContacts_ConvexW4(block, context);
+    push_contacts_convex_w4(block, context);
 }
 
-void b3SolveContacts_Convex(b3SolverBlock block, b3StepContext *context) {
-#if defined(B3_SIMD_HAS_WIDTH_8)
+void solve_contacts_convex(SolverBlock block, StepContext *context) {
+#if defined(SIMD_HAS_WIDTH_8)
     if (context.world.simdWidth == 8) {
-        b3SolveContacts_ConvexW8(block, context);
+        solve_contacts_convex_w8(block, context);
         return;
     }
 #endif
-    b3SolveContacts_ConvexW4(block, context);
+    solve_contacts_convex_w4(block, context);
 }
 
-void b3ApplyRestitution_Convex(b3SolverBlock block, b3StepContext *context) {
-#if defined(B3_SIMD_HAS_WIDTH_8)
+void apply_restitution_convex(SolverBlock block, StepContext *context) {
+#if defined(SIMD_HAS_WIDTH_8)
     if (context.world.simdWidth == 8) {
-        b3ApplyRestitution_ConvexW8(block, context);
+        apply_restitution_convex_w8(block, context);
         return;
     }
 #endif
-    b3ApplyRestitution_ConvexW4(block, context);
+    apply_restitution_convex_w4(block, context);
 }
 
-void b3StoreImpulses_Convex(b3SolverBlock block, b3StepContext *context, int workerIndex) {
-#if defined(B3_SIMD_HAS_WIDTH_8)
+void store_impulses_convex(SolverBlock block, StepContext *context, int workerIndex) {
+#if defined(SIMD_HAS_WIDTH_8)
     if (context.world.simdWidth == 8) {
-        b3StoreImpulses_ConvexW8(block, context, workerIndex);
+        store_impulses_convex_w8(block, context, workerIndex);
         return;
     }
 #endif
-    b3StoreImpulses_ConvexW4(block, context, workerIndex);
+    store_impulses_convex_w4(block, context, workerIndex);
 }
 
-int b3GetWideContactConstraintByteCount(int simdWidth) {
-#if defined(B3_SIMD_HAS_WIDTH_8)
-    if (simdWidth == 8) return b3GetWideContactConstraintByteCountW8();
+int get_wide_contact_constraint_byte_count(int simdWidth) {
+#if defined(SIMD_HAS_WIDTH_8)
+    if (simdWidth == 8) return get_wide_contact_constraint_byte_count_w8();
 #else
     (void)simdWidth;
 #endif
-    return b3GetWideContactConstraintByteCountW4();
+    return get_wide_contact_constraint_byte_count_w4();
 }
 
-void b3PrepareContacts_MeshWide(b3SolverBlock block, b3StepContext *context) {
-#if defined(B3_SIMD_HAS_WIDTH_8)
+void prepare_contacts_mesh_wide(SolverBlock block, StepContext *context) {
+#if defined(SIMD_HAS_WIDTH_8)
     if (context.world.simdWidth == 8) {
-        b3PrepareContacts_MeshWideW8(block, context);
+        prepare_contacts_mesh_wide_w8(block, context);
         return;
     }
 #endif
-    b3PrepareContacts_MeshWideW4(block, context);
+    prepare_contacts_mesh_wide_w4(block, context);
 }
 
-void b3WarmStartContacts_MeshWide(b3SolverBlock block, b3StepContext *context) {
-#if defined(B3_SIMD_HAS_WIDTH_8)
+void warm_start_contacts_mesh_wide(SolverBlock block, StepContext *context) {
+#if defined(SIMD_HAS_WIDTH_8)
     if (context.world.simdWidth == 8) {
-        b3WarmStartContacts_MeshWideW8(block, context);
+        warm_start_contacts_mesh_wide_w8(block, context);
         return;
     }
 #endif
-    b3WarmStartContacts_MeshWideW4(block, context);
+    warm_start_contacts_mesh_wide_w4(block, context);
 }
 
-void b3PushContacts_MeshWide(b3SolverBlock block, b3StepContext *context) {
-#if defined(B3_SIMD_HAS_WIDTH_8)
+void push_contacts_mesh_wide(SolverBlock block, StepContext *context) {
+#if defined(SIMD_HAS_WIDTH_8)
     if (context.world.simdWidth == 8) {
-        b3PushContacts_MeshWideW8(block, context);
+        push_contacts_mesh_wide_w8(block, context);
         return;
     }
 #endif
-    b3PushContacts_MeshWideW4(block, context);
+    push_contacts_mesh_wide_w4(block, context);
 }
 
-void b3SolveContacts_MeshWide(b3SolverBlock block, b3StepContext *context) {
-#if defined(B3_SIMD_HAS_WIDTH_8)
+void solve_contacts_mesh_wide(SolverBlock block, StepContext *context) {
+#if defined(SIMD_HAS_WIDTH_8)
     if (context.world.simdWidth == 8) {
-        b3SolveContacts_MeshWideW8(block, context);
+        solve_contacts_mesh_wide_w8(block, context);
         return;
     }
 #endif
-    b3SolveContacts_MeshWideW4(block, context);
+    solve_contacts_mesh_wide_w4(block, context);
 }
 
-void b3ApplyRestitution_MeshWide(b3SolverBlock block, b3StepContext *context) {
-#if defined(B3_SIMD_HAS_WIDTH_8)
+void apply_restitution_mesh_wide(SolverBlock block, StepContext *context) {
+#if defined(SIMD_HAS_WIDTH_8)
     if (context.world.simdWidth == 8) {
-        b3ApplyRestitution_MeshWideW8(block, context);
+        apply_restitution_mesh_wide_w8(block, context);
         return;
     }
 #endif
-    b3ApplyRestitution_MeshWideW4(block, context);
+    apply_restitution_mesh_wide_w4(block, context);
 }
 
-void b3StoreImpulses_MeshWide(b3SolverBlock block, b3StepContext *context, int workerIndex) {
-#if defined(B3_SIMD_HAS_WIDTH_8)
+void store_impulses_mesh_wide(SolverBlock block, StepContext *context, int workerIndex) {
+#if defined(SIMD_HAS_WIDTH_8)
     if (context.world.simdWidth == 8) {
-        b3StoreImpulses_MeshWideW8(block, context, workerIndex);
+        store_impulses_mesh_wide_w8(block, context, workerIndex);
         return;
     }
 #endif
-    b3StoreImpulses_MeshWideW4(block, context, workerIndex);
+    store_impulses_mesh_wide_w4(block, context, workerIndex);
 }
 
-int b3GetWideMeshConstraintByteCount(int simdWidth) {
-#if defined(B3_SIMD_HAS_WIDTH_8)
-    if (simdWidth == 8) return b3GetWideMeshConstraintByteCountW8();
+int get_wide_mesh_constraint_byte_count(int simdWidth) {
+#if defined(SIMD_HAS_WIDTH_8)
+    if (simdWidth == 8) return get_wide_mesh_constraint_byte_count_w8();
 #else
     (void)simdWidth;
 #endif
-    return b3GetWideMeshConstraintByteCountW4();
+    return get_wide_mesh_constraint_byte_count_w4();
 }
 
-int b3GetWideMeshManifoldByteCount(int simdWidth) {
-#if defined(B3_SIMD_HAS_WIDTH_8)
-    if (simdWidth == 8) return b3GetWideMeshManifoldByteCountW8();
+int get_wide_mesh_manifold_byte_count(int simdWidth) {
+#if defined(SIMD_HAS_WIDTH_8)
+    if (simdWidth == 8) return get_wide_mesh_manifold_byte_count_w8();
 #else
     (void)simdWidth;
 #endif
-    return b3GetWideMeshManifoldByteCountW4();
+    return get_wide_mesh_manifold_byte_count_w4();
 }

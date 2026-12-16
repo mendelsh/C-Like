@@ -1,8 +1,8 @@
 // std/physics/rigid: Box3D's parallel joints (from its src/parallel_joint.c, Erin Catto, MIT:
 // LICENSE), in c-like: the same steps in the same order
 // (tests/std_physics_rigid_determinism: the same bits). One module: the
-// folder std/physics/rigid; see rigid.c-l. What Box3D's C still calls
-// keeps its C name (c.b3...).
+// folder std/physics/rigid; see rigid.c-l. In c-like names (step 264:
+// SOURCE.md).
 #module rigid
 
 #import c
@@ -16,72 +16,72 @@
 #import std/frame
 
 
-void b3ParallelJoint_SetSpringHertz(b3JointId jointId, float hertz) {
-    B3_CHECK_INPUT(collision.is_valid_float(hertz) && hertz >= 0.0f);
+void set_spring_hertz(ParallelJoint jointId, float hertz) {
+    CHECK_INPUT(collision.is_valid_float(hertz) && hertz >= 0.0f);
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, ParallelJointSetSpringHertz, jointId, hertz);
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_parallelJoint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, ParallelJointSetSpringHertz, jointId, hertz);
+    JointSim *base = get_joint_sim_check_type(jointId, PARALLEL_JOINT);
     base.parallelJoint.hertz = hertz;
 }
 
-float b3ParallelJoint_GetSpringHertz(b3JointId jointId) {
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_parallelJoint);
+float spring_hertz(ParallelJoint jointId) {
+    JointSim *base = get_joint_sim_check_type(jointId, PARALLEL_JOINT);
     return base.parallelJoint.hertz;
 }
 
-void b3ParallelJoint_SetSpringDampingRatio(b3JointId jointId, float dampingRatio) {
-    B3_CHECK_INPUT(collision.is_valid_float(dampingRatio) && dampingRatio >= 0.0f);
+void set_spring_damping_ratio(ParallelJoint jointId, float dampingRatio) {
+    CHECK_INPUT(collision.is_valid_float(dampingRatio) && dampingRatio >= 0.0f);
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, ParallelJointSetSpringDampingRatio, jointId, dampingRatio);
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_parallelJoint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, ParallelJointSetSpringDampingRatio, jointId, dampingRatio);
+    JointSim *base = get_joint_sim_check_type(jointId, PARALLEL_JOINT);
     base.parallelJoint.dampingRatio = dampingRatio;
 }
 
-float b3ParallelJoint_GetSpringDampingRatio(b3JointId jointId) {
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_parallelJoint);
+float spring_damping_ratio(ParallelJoint jointId) {
+    JointSim *base = get_joint_sim_check_type(jointId, PARALLEL_JOINT);
     return base.parallelJoint.dampingRatio;
 }
 
-void b3ParallelJoint_SetMaxTorque(b3JointId jointId, float maxForce) {
-    B3_CHECK_INPUT(collision.is_valid_float(maxForce) && maxForce >= 0.0f);
+void set_max_torque(ParallelJoint jointId, float maxForce) {
+    CHECK_INPUT(collision.is_valid_float(maxForce) && maxForce >= 0.0f);
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, ParallelJointSetMaxTorque, jointId, maxForce);
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_parallelJoint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, ParallelJointSetMaxTorque, jointId, maxForce);
+    JointSim *base = get_joint_sim_check_type(jointId, PARALLEL_JOINT);
     base.parallelJoint.maxTorque = maxForce;
 }
 
-float b3ParallelJoint_GetMaxTorque(b3JointId jointId) {
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_parallelJoint);
+float max_torque(ParallelJoint jointId) {
+    JointSim *base = get_joint_sim_check_type(jointId, PARALLEL_JOINT);
     return base.parallelJoint.maxTorque;
 }
 
-vec.vec3 b3GetParallelJointTorque(b3World *world, b3JointSim *base) {
-    b3ParallelJoint *joint = &base.parallelJoint;
+vec.vec3 get_parallel_joint_torque(WorldData *world, JointSim *base) {
+    ParallelJointData *joint = &base.parallelJoint;
     vec.vec3 angularImpulse = joint.perpImpulse.x * joint.perpAxisX + joint.perpImpulse.y * joint.perpAxisY;
     vec.vec3 torque = world.inv_h * angularImpulse;
     return torque;
 }
 
-void b3PrepareParallelJoint(b3JointSim *base, b3StepContext *context) {
-    B3_ASSERT(base.type == b3_parallelJoint);
+void prepare_parallel_joint(JointSim *base, StepContext *context) {
+    ASSERT(base.type == PARALLEL_JOINT);
 
-    b3World *world = context.world;
+    WorldData *world = context.world;
 
-    b3Body *bodyA = b3Array_Get(world.bodies, base.bodyIdA);
-    b3Body *bodyB = b3Array_Get(world.bodies, base.bodyIdB);
+    BodyData *bodyA = array_get(world.bodies, base.bodyIdA);
+    BodyData *bodyB = array_get(world.bodies, base.bodyIdB);
 
-    B3_ASSERT(bodyA.setIndex == b3_awakeSet || bodyB.setIndex == b3_awakeSet);
-    b3SolverSet *setA = b3GetFixedSolverSet(world, bodyA.setIndex);
-    b3SolverSet *setB = b3GetFixedSolverSet(world, bodyB.setIndex);
+    ASSERT(bodyA.setIndex == AWAKE_SET || bodyB.setIndex == AWAKE_SET);
+    SolverSet *setA = get_fixed_solver_set(world, bodyA.setIndex);
+    SolverSet *setB = get_fixed_solver_set(world, bodyB.setIndex);
 
     int localIndexA = bodyA.localIndex;
     int localIndexB = bodyB.localIndex;
 
-    b3BodySim *bodySimA = b3Array_Get(setA.bodySims, localIndexA);
-    b3BodySim *bodySimB = b3Array_Get(setB.bodySims, localIndexB);
+    BodySim *bodySimA = array_get(setA.bodySims, localIndexA);
+    BodySim *bodySimB = array_get(setB.bodySims, localIndexB);
 
     base.invMassA = bodySimA.invMass;
     base.invMassB = bodySimB.invMass;
@@ -91,9 +91,9 @@ void b3PrepareParallelJoint(b3JointSim *base, b3StepContext *context) {
     vec.mat3 invInertiaSum = base.invIA + base.invIB;
     base.fixedRotation = collision.determinant(invInertiaSum) < 1000.0f * FLT_MIN;
 
-    b3ParallelJoint *joint = &base.parallelJoint;
-    joint.index_a = bodyA.setIndex == b3_awakeSet ? localIndexA : B3_NULL_INDEX;
-    joint.index_b = bodyB.setIndex == b3_awakeSet ? localIndexB : B3_NULL_INDEX;
+    ParallelJointData *joint = &base.parallelJoint;
+    joint.index_a = bodyA.setIndex == AWAKE_SET ? localIndexA : NULL_INDEX;
+    joint.index_b = bodyB.setIndex == AWAKE_SET ? localIndexB : NULL_INDEX;
 
     // Compute joint anchor frames with world space rotation, relative to center of mass
     joint.quatA = vec.quat_mul(bodySimA.transform.q, base.localFrameA.q);
@@ -112,7 +112,7 @@ void b3PrepareParallelJoint(b3JointSim *base, b3StepContext *context) {
         joint.perpAxisY = 0.5f * vec.quat_rotate(joint.quatA, relQ.w * (vec.vec3){0, 1, 0} + vec.cross(relQ.xyz, (vec.vec3){0, 1, 0}));
     }
 
-    joint.softness = b3MakeSoft(joint.hertz, joint.dampingRatio, context.h);
+    joint.softness = make_soft(joint.hertz, joint.dampingRatio, context.h);
 
     if (context.enableWarmStarting == false) {
         joint.perpImpulse = (collision.Vec2){ 0.0f, 0.0f };
@@ -121,19 +121,19 @@ void b3PrepareParallelJoint(b3JointSim *base, b3StepContext *context) {
     }
 }
 
-void b3WarmStartParallelJoint(b3JointSim *base, b3StepContext *context) {
-    B3_ASSERT(base.type == b3_parallelJoint);
+void warm_start_parallel_joint(JointSim *base, StepContext *context) {
+    ASSERT(base.type == PARALLEL_JOINT);
 
     vec.mat3 iA = base.invIA;
     vec.mat3 iB = base.invIB;
 
     // dummy state for static bodies
-    b3BodyState dummyState = b3_identityBodyState;
+    BodyState dummyState = IDENTITY_BODY_STATE;
 
-    b3ParallelJoint *joint = &base.parallelJoint;
+    ParallelJointData *joint = &base.parallelJoint;
 
-    b3BodyState *stateA = joint.index_a == B3_NULL_INDEX ? &dummyState : context.states + joint.index_a;
-    b3BodyState *stateB = joint.index_b == B3_NULL_INDEX ? &dummyState : context.states + joint.index_b;
+    BodyState *stateA = joint.index_a == NULL_INDEX ? &dummyState : context.states + joint.index_a;
+    BodyState *stateB = joint.index_b == NULL_INDEX ? &dummyState : context.states + joint.index_b;
 
     vec.vec3 wA = stateA.angularVelocity;
     vec.vec3 wB = stateB.angularVelocity;
@@ -143,25 +143,25 @@ void b3WarmStartParallelJoint(b3JointSim *base, b3StepContext *context) {
     wA = wA - iA @ angularImpulse;
     wB = wB + iB @ angularImpulse;
 
-    if (stateA.flags & b3_dynamicFlag) {
+    if (stateA.flags & DYNAMIC_FLAG) {
         stateA.angularVelocity = wA;
     }
 
-    if (stateB.flags & b3_dynamicFlag) {
+    if (stateB.flags & DYNAMIC_FLAG) {
         stateB.angularVelocity = wB;
     }
 }
 
-void b3SolveParallelJoint(b3JointSim *base, b3StepContext *context) {
+void solve_parallel_joint(JointSim *base, StepContext *context) {
     vec.mat3 iA = base.invIA;
     vec.mat3 iB = base.invIB;
 
     // dummy state for static bodies
-    b3BodyState dummyState = b3_identityBodyState;
+    BodyState dummyState = IDENTITY_BODY_STATE;
 
-    b3ParallelJoint *joint = &base.parallelJoint;
-    b3BodyState *stateA = joint.index_a == B3_NULL_INDEX ? &dummyState : context.states + joint.index_a;
-    b3BodyState *stateB = joint.index_b == B3_NULL_INDEX ? &dummyState : context.states + joint.index_b;
+    ParallelJointData *joint = &base.parallelJoint;
+    BodyState *stateA = joint.index_a == NULL_INDEX ? &dummyState : context.states + joint.index_a;
+    BodyState *stateB = joint.index_b == NULL_INDEX ? &dummyState : context.states + joint.index_b;
 
     vec.vec3 wA = stateA.angularVelocity;
     vec.vec3 wB = stateB.angularVelocity;
@@ -220,21 +220,21 @@ void b3SolveParallelJoint(b3JointSim *base, b3StepContext *context) {
         wB = wB + iB @ angularImpulse;
     }
 
-    if (stateA.flags & b3_dynamicFlag) {
+    if (stateA.flags & DYNAMIC_FLAG) {
         stateA.angularVelocity = wA;
     }
 
-    if (stateB.flags & b3_dynamicFlag) {
+    if (stateB.flags & DYNAMIC_FLAG) {
         stateB.angularVelocity = wB;
     }
 }
 
-void b3DrawParallelJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform transformA, b3WorldTransform transformB, float scale) {
+void draw_parallel_joint(DebugDraw *draw, JointSim *base, vec.transform transformA, vec.transform transformB, float scale) {
     float length = 0.1f * scale;
 
-    b3WorldTransform frameA = b3MulWorldTransforms(transformA, base.localFrameA);
-    draw.DrawSegmentFcn(frameA.p, b3OffsetPos(frameA.p, length * vec.quat_rotate(frameA.q, (vec.vec3){0, 0, 1})), b3_colorGreen, draw.context);
+    vec.transform frameA = mul_world_transforms(transformA, base.localFrameA);
+    draw.DrawSegmentFcn(frameA.p, offset_pos(frameA.p, length * vec.quat_rotate(frameA.q, (vec.vec3){0, 0, 1})), COLOR_GREEN, draw.context);
 
-    b3WorldTransform frameB = b3MulWorldTransforms(transformB, base.localFrameB);
-    draw.DrawSegmentFcn(frameB.p, b3OffsetPos(frameB.p, length * vec.quat_rotate(frameB.q, (vec.vec3){0, 0, 1})), b3_colorBlue, draw.context);
+    vec.transform frameB = mul_world_transforms(transformB, base.localFrameB);
+    draw.DrawSegmentFcn(frameB.p, offset_pos(frameB.p, length * vec.quat_rotate(frameB.q, (vec.vec3){0, 0, 1})), COLOR_BLUE, draw.context);
 }

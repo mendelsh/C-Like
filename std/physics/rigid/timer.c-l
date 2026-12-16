@@ -5,7 +5,7 @@
 // it): its near, far, min and max macros no longer reach a -release
 // program's one C file. Its semaphores and threads, and Box3D's scheduler
 // on them, are std/thread's Semaphore and Pool (step 261). One module: the folder std/physics/rigid; see
-// rigid.c-l. What Box3D's C still calls keeps its C name (c.b3...).
+// rigid.c-l. In c-like names (step 264).
 #module rigid
 
 #import c
@@ -20,48 +20,48 @@
 #import std/frame
 
 // Ticks are nanoseconds (std/time's clock: only goes forward).
-uint64_t b3GetTicks(void) {
+uint64_t get_ticks(void) {
     return time.now_ns();
 }
 
-float b3GetMilliseconds(uint64_t ticks) {
+float get_milliseconds(uint64_t ticks) {
     return (float)(1e-6 * (double)(time.now_ns() - ticks));
 }
 
-float b3GetMillisecondsAndReset(uint64_t *ticks) {
+float get_milliseconds_and_reset(uint64_t *ticks) {
     uint64_t now = time.now_ns();
     float ms = (float)(1e-6 * (double)(now - *ticks));
     *ticks = now;
     return ms;
 }
 
-void b3Yield(void) {
+void yield(void) {
     thread.yield();
 }
 
-void b3Sleep(int milliseconds) {
+void sleep(int milliseconds) {
     thread.sleep(milliseconds / 1000.0);
 }
 
 // (core.h names these three by their C tags: they keep them)
-struct b3Mutex {
+struct Mutex {
     thread.Mutex m;
 };
 
-b3Mutex *b3CreateMutex(void) {
-    b3Mutex *m = counted.alloc_bytes(sizeof(b3Mutex));
-    *m = (b3Mutex){};
+Mutex *create_mutex(void) {
+    Mutex *m = counted.alloc_bytes(sizeof(Mutex));
+    *m = (Mutex){};
     return m;
 }
 
-void b3DestroyMutex(b3Mutex *m) {
-    counted.free_bytes(m, sizeof(b3Mutex));
+void destroy_mutex(Mutex *m) {
+    counted.free_bytes(m, sizeof(Mutex));
 }
 
-void b3LockMutex(b3Mutex *m) {
+void lock_mutex(Mutex *m) {
     m.m.lock();
 }
 
-void b3UnlockMutex(b3Mutex *m) {
+void unlock_mutex(Mutex *m) {
     m.m.unlock();
 }

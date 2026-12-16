@@ -1,8 +1,8 @@
 // std/physics/rigid: Box3D's world snapshot code (from its src/world_snapshot.c, Erin Catto, MIT:
 // LICENSE), in c-like: the same steps in the same order
 // (tests/std_physics_rigid_determinism: the same bits). One module: the
-// folder std/physics/rigid; see rigid.c-l. What Box3D's C still calls
-// keeps its C name (c.b3...).
+// folder std/physics/rigid; see rigid.c-l. In c-like names (step 264:
+// SOURCE.md).
 #module rigid
 
 #import c
@@ -28,21 +28,21 @@
 
 // Serialize the live world into buf, interning shape geometry into rec->registry.
 // On success buf holds a self-contained snapshot image. Returns the byte count.
-int b3SerializeWorld(b3World *world, b3RecBuffer *buf, b3Recording *rec);
+int serialize_world(WorldData *world, RecBuffer *buf, Recording *rec);
 
 // Overwrite a freshly-created (shell) world with the simulation state held in the
 // snapshot image [data, size). Geometry references are resolved via the shared
 // registry slots in rdr. Returns false on a corrupt or incompatible image.
-bool b3DeserializeIntoShell(const uint8_t *data, int size, b3World *world, b3RecReader *rdr);
+bool deserialize_into_shell(const uint8_t *data, int size, WorldData *world, RecReader *rdr);
 
 // --- (src/world_snapshot.h ends) ---
 
 // Snapshot image magic 'BNS3' and version
-#define B3_SNAP_MAGIC 0x33534E42u
-#define B3_SNAP_VERSION 12u // body motion lock removal
+#define SNAP_MAGIC 0x33534E42u
+#define SNAP_VERSION 12u // body motion lock removal
 
-#define B3_SNAP_FLAG_VALIDATION 0x1u
-#define B3_SNAP_FLAG_DOUBLE_PRECISION 0x2u
+#define SNAP_FLAG_VALIDATION 0x1u
+#define SNAP_FLAG_DOUBLE_PRECISION 0x2u
 
 // Layout hash over all POD-copied structs + key constants.
 // Changing a struct size updates this, catching ABI drift early.
@@ -51,22 +51,22 @@ static uint32_t compute_layout_hash(void) {
 #define MIX( x )                                                                                                                 \
     h ^= (uint32_t)( x );                                                                                                        \
     h *= 16777619u;
-    MIX(sizeof(b3Body))
-    MIX(sizeof(b3BodySim))
-    MIX(sizeof(b3BodyState))
-    MIX(sizeof(b3Shape))
-    MIX(sizeof(b3Contact))
+    MIX(sizeof(BodyData))
+    MIX(sizeof(BodySim))
+    MIX(sizeof(BodyState))
+    MIX(sizeof(ShapeData))
+    MIX(sizeof(ContactData))
     MIX(sizeof(collision.Manifold))
-    MIX(sizeof(b3Joint))
-    MIX(sizeof(b3JointSim))
-    MIX(sizeof(b3Island))
-    MIX(sizeof(b3IslandSim))
-    MIX(sizeof(b3ContactLink))
-    MIX(sizeof(b3JointLink))
-    MIX(sizeof(b3Sensor))
-    MIX(sizeof(b3Visitor))
-    MIX(sizeof(b3SolverSet))
-    MIX(sizeof(b3GraphColor))
+    MIX(sizeof(JointData))
+    MIX(sizeof(JointSim))
+    MIX(sizeof(Island))
+    MIX(sizeof(IslandSim))
+    MIX(sizeof(ContactLink))
+    MIX(sizeof(JointLink))
+    MIX(sizeof(Sensor))
+    MIX(sizeof(Visitor))
+    MIX(sizeof(SolverSet))
+    MIX(sizeof(GraphColor))
     MIX(sizeof(bvh.Tree))
     MIX(sizeof(bvh.Node))
     MIX(sizeof(bvh.Proxy))
@@ -90,39 +90,39 @@ static uint32_t compute_layout_hash(void) {
     MIX(collision.HEIGHT_FIELD_VERSION >> 32)
     MIX(collision.COMPOUND_VERSION & 0xFFFFFFFFu)
     MIX(collision.COMPOUND_VERSION >> 32)
-    MIX(sizeof(b3SetItem))
+    MIX(sizeof(SetItem))
     MIX(sizeof(IdPool))
     MIX(sizeof(collision.SurfaceMaterial))
-    MIX(sizeof(b3ContactSpec))
-    MIX(sizeof(b3TriangleCache))
-    MIX(B3_GRAPH_COLOR_COUNT)
-    MIX(b3_bodyTypeCount)
+    MIX(sizeof(ContactSpec))
+    MIX(sizeof(TriangleCache))
+    MIX(GRAPH_COLOR_COUNT)
+    MIX(BODY_TYPE_COUNT)
     MIX(sizeof(void *))
     return h;
 }
 
-typedef struct b3SnapHeader {
+struct SnapHeader {
     uint32_t magic;
     uint32_t version;
     uint32_t layoutHash;
     uint32_t flags;
-} b3SnapHeader;
+};
 
 // Bounds-checked read cursor
-typedef struct b3SnapReader {
+struct SnapReader {
     const uint8_t *data;
     int cursor;
     int size;
     bool ok;
-} b3SnapReader;
+};
 
-static void snap_r_check(b3SnapReader *r, int need) {
+static void snap_r_check(SnapReader *r, int need) {
     if (need < 0 || (int64_t)r.cursor + (int64_t)need > (int64_t)r.size) {
         r.ok = false;
     }
 }
 
-static void snap_r_bytes(b3SnapReader *r, void *dst, int n) {
+static void snap_r_bytes(SnapReader *r, void *dst, int n) {
     snap_r_check(r, n);
     if (!r.ok || n == 0) {
         return;
@@ -131,33 +131,33 @@ static void snap_r_bytes(b3SnapReader *r, void *dst, int n) {
     r.cursor += n;
 }
 
-static int snap_r_i32(b3SnapReader *r) {
+static int snap_r_i32(SnapReader *r) {
     int32_t v = 0;
     snap_r_bytes(r, &v, 4);
     return (int)v;
 }
 
-static uint32_t snap_r_u32(b3SnapReader *r) {
+static uint32_t snap_r_u32(SnapReader *r) {
     uint32_t v = 0;
     snap_r_bytes(r, &v, 4);
     return v;
 }
 
-static void snap_w_i32(b3RecBuffer *buf, int v) {
+static void snap_w_i32(RecBuffer *buf, int v) {
     int32_t w = (int32_t)v;
-    b3RecBufAppend(buf, &w, 4);
+    rec_buf_append(buf, &w, 4);
 }
 
-static void snap_w_u32(b3RecBuffer *buf, uint32_t v) {
-    b3RecBufAppend(buf, &v, 4);
+static void snap_w_u32(RecBuffer *buf, uint32_t v) {
+    rec_buf_append(buf, &v, 4);
 }
 
-static void snap_w_bytes(b3RecBuffer *buf, const void *src, int n) {
-    b3RecBufAppend(buf, src, n);
+static void snap_w_bytes(RecBuffer *buf, const void *src, int n) {
+    rec_buf_append(buf, src, n);
 }
 
 // Bounds check before allocating from image
-static bool snap_check_count(const b3SnapReader *r, int count, int memSize, int minStreamBytes) {
+static bool snap_check_count(const SnapReader *r, int count, int memSize, int minStreamBytes) {
     if (count < 0 || memSize < 0 || minStreamBytes < 0) {
         return false;
     }
@@ -169,7 +169,7 @@ static bool snap_check_count(const b3SnapReader *r, int count, int memSize, int 
 }
 
 // POD array: count + raw bytes
-#define b3SerPodArray( buf, arr )                                                                                                \
+#define ser_pod_array( buf, arr )                                                                                                \
     do                                                                                                                           \
     {                                                                                                                            \
         snap_w_i32( buf, ( arr ).count );                                                                                       \
@@ -180,7 +180,7 @@ static bool snap_check_count(const b3SnapReader *r, int count, int memSize, int 
     }                                                                                                                            \
     while ( 0 )
 
-#define b3DesPodArray( r, arr )                                                                                                  \
+#define des_pod_array( r, arr )                                                                                                  \
     do                                                                                                                           \
     {                                                                                                                            \
         int cnt = snap_r_i32( r );                                                                                              \
@@ -191,7 +191,7 @@ static bool snap_check_count(const b3SnapReader *r, int count, int memSize, int 
         }                                                                                                                        \
         if ( ( r )->ok && cnt > 0 )                                                                                              \
         {                                                                                                                        \
-            b3Array_Resize( arr, cnt );                                                                                          \
+            array_resize( arr, cnt );                                                                                          \
             snap_r_bytes( r, ( arr ).data, cnt * elemSize );                                                                    \
         }                                                                                                                        \
         else if ( ( r )->ok )                                                                                                    \
@@ -202,7 +202,7 @@ static bool snap_check_count(const b3SnapReader *r, int count, int memSize, int 
     while ( 0 )
 
 // Id pool: nextIndex + freeArray
-static void ser_id_pool(b3RecBuffer *buf, const IdPool *pool) {
+static void ser_id_pool(RecBuffer *buf, const IdPool *pool) {
     snap_w_i32(buf, pool.next);
     int count = (int)pool.free_ids.len;
     snap_w_i32(buf, count);
@@ -211,7 +211,7 @@ static void ser_id_pool(b3RecBuffer *buf, const IdPool *pool) {
     }
 }
 
-static void des_id_pool(b3SnapReader *r, IdPool *pool) {
+static void des_id_pool(SnapReader *r, IdPool *pool) {
     pool.next = snap_r_i32(r);
     int count = snap_r_i32(r);
     if (r.ok && snap_check_count(r, count, (int)sizeof(int), (int)sizeof(int)) == false) {
@@ -226,14 +226,14 @@ static void des_id_pool(b3SnapReader *r, IdPool *pool) {
 }
 
 // BitSet: blockCount + raw words
-static void ser_bit_set(b3RecBuffer *buf, const BitSet *bs) {
+static void ser_bit_set(RecBuffer *buf, const BitSet *bs) {
     snap_w_u32(buf, bs.block_count);
     if (bs.block_count > 0) {
         snap_w_bytes(buf, bs.bits, (int)(bs.block_count * sizeof(uint64_t)));
     }
 }
 
-static void des_bit_set(b3SnapReader *r, BitSet *bs) {
+static void des_bit_set(SnapReader *r, BitSet *bs) {
     uint32_t blockCount = snap_r_u32(r);
     if (r.ok && snap_check_count(r, (int)blockCount, (int)sizeof(uint64_t), (int)sizeof(uint64_t)) == false) {
         r.ok = false;
@@ -251,31 +251,31 @@ static void des_bit_set(b3SnapReader *r, BitSet *bs) {
 }
 
 // HashSet: capacity + count + raw items (probe order depends on layout)
-static void ser_hash_set(b3RecBuffer *buf, const b3HashSet *hs) {
+static void ser_hash_set(RecBuffer *buf, const HashSet *hs) {
     snap_w_u32(buf, hs.capacity);
     snap_w_u32(buf, hs.count);
     if (hs.capacity > 0) {
-        snap_w_bytes(buf, hs.items, (int)(hs.capacity * sizeof(b3SetItem)));
+        snap_w_bytes(buf, hs.items, (int)(hs.capacity * sizeof(SetItem)));
     }
 }
 
-static void des_hash_set(b3SnapReader *r, b3HashSet *hs) {
+static void des_hash_set(SnapReader *r, HashSet *hs) {
     uint32_t cap = snap_r_u32(r);
     uint32_t cnt = snap_r_u32(r);
-    bool valid = snap_check_count(r, (int)cap, (int)sizeof(b3SetItem), (int)sizeof(b3SetItem)) &&
+    bool valid = snap_check_count(r, (int)cap, (int)sizeof(SetItem), (int)sizeof(SetItem)) &&
                  (cap & (cap - 1)) == 0 && cnt <= cap;
     if (r.ok && valid == false && (cap != 0 || cnt != 0)) {
         r.ok = false;
     }
-    b3DestroySet(hs);
+    destroy_set(hs);
     if (!r.ok) {
         return;
     }
     if (cap > 0) {
-        hs.items = (b3SetItem *)counted.alloc_bytes(cap * sizeof(b3SetItem));
+        hs.items = (SetItem *)counted.alloc_bytes(cap * sizeof(SetItem));
         hs.capacity = cap;
         hs.count = cnt;
-        snap_r_bytes(r, hs.items, (int)(cap * sizeof(b3SetItem)));
+        snap_r_bytes(r, hs.items, (int)(cap * sizeof(SetItem)));
     } else {
         hs.items = NULL;
         hs.capacity = 0;
@@ -286,7 +286,7 @@ static void des_hash_set(b3SnapReader *r, b3HashSet *hs) {
 // DynamicTree: version, scalars, then nodes and parents to nodeEnd and proxies at capacity.
 // The empty node and the free pairs are sentinels below the end and travel as they are. Only the
 // stale tail above the end, the spare array and the rebuild scratch are skipped.
-static void ser_tree(b3RecBuffer *buf, const bvh.Tree *tree) {
+static void ser_tree(RecBuffer *buf, const bvh.Tree *tree) {
     snap_w_bytes(buf, &tree.version, sizeof(uint64_t));
     snap_w_i32(buf, tree.node_end);
     snap_w_i32(buf, tree.pair_free_list);
@@ -303,7 +303,7 @@ static void ser_tree(b3RecBuffer *buf, const bvh.Tree *tree) {
     }
 }
 
-static void des_tree(b3SnapReader *r, bvh.Tree *tree) {
+static void des_tree(SnapReader *r, bvh.Tree *tree) {
     uint64_t version = 0;
     snap_r_bytes(r, &version, sizeof(uint64_t));
     int nodeEnd = snap_r_i32(r);
@@ -352,39 +352,39 @@ static void des_tree(b3SnapReader *r, bvh.Tree *tree) {
 }
 
 // Solver set: setIndex + 4 arrays (note: contactIndices is int array, not contactSims)
-static void ser_solver_set(b3RecBuffer *buf, const b3SolverSet *set) {
+static void ser_solver_set(RecBuffer *buf, const SolverSet *set) {
     snap_w_i32(buf, set.setIndex);
-    b3SerPodArray(buf, set.bodySims);
-    b3SerPodArray(buf, set.bodyStates);
-    b3SerPodArray(buf, set.jointSims);
-    b3SerPodArray(buf, set.contactIndices);
-    b3SerPodArray(buf, set.islandSims);
+    ser_pod_array(buf, set.bodySims);
+    ser_pod_array(buf, set.bodyStates);
+    ser_pod_array(buf, set.jointSims);
+    ser_pod_array(buf, set.contactIndices);
+    ser_pod_array(buf, set.islandSims);
 }
 
-static void des_solver_set(b3SnapReader *r, b3SolverSet *set) {
+static void des_solver_set(SnapReader *r, SolverSet *set) {
     set.setIndex = snap_r_i32(r);
-    b3DesPodArray(r, set.bodySims);
-    b3DesPodArray(r, set.bodyStates);
-    b3DesPodArray(r, set.jointSims);
-    b3DesPodArray(r, set.contactIndices);
-    b3DesPodArray(r, set.islandSims);
+    des_pod_array(r, set.bodySims);
+    des_pod_array(r, set.bodyStates);
+    des_pod_array(r, set.jointSims);
+    des_pod_array(r, set.contactIndices);
+    des_pod_array(r, set.islandSims);
 }
 
-static void ser_names(b3RecBuffer *buf, const b3NameCache *cache) {
+static void ser_names(RecBuffer *buf, const NameCache *cache) {
     snap_w_i32(buf, cache.entries.count);
     int count = cache.entries.count;
     for (int i = 0; i < count; ++i) {
-        const b3NameEntry *entry = cache.entries.data + i;
+        const NameEntry *entry = cache.entries.data + i;
         snap_w_u32(buf, entry.hash);
         snap_w_i32(buf, entry.length);
-        b3RecBufAppend(buf, entry.name, entry.length);
+        rec_buf_append(buf, entry.name, entry.length);
     }
 }
 
-static void des_names(b3SnapReader *r, b3NameCache *cache) {
+static void des_names(SnapReader *r, NameCache *cache) {
     int count = snap_r_i32(r);
 
-    if (r.ok && snap_check_count(r, count, (int)sizeof(b3NameEntry), 8) == false) {
+    if (r.ok && snap_check_count(r, count, (int)sizeof(NameEntry), 8) == false) {
         r.ok = false;
     }
 
@@ -392,7 +392,7 @@ static void des_names(b3SnapReader *r, b3NameCache *cache) {
         return;
     }
 
-    b3Array_Reserve(cache.entries, count);
+    array_reserve(cache.entries, count);
     for (int i = 0; i < count; ++i) {
         uint32_t hash = snap_r_u32(r);
         int length = snap_r_i32(r);
@@ -403,33 +403,33 @@ static void des_names(b3SnapReader *r, b3NameCache *cache) {
         char *name = counted.alloc_bytes(length + 1);
         snap_r_bytes(r, name, length);
         name[length] = 0;
-        b3LoadName(cache, hash, name, length);
+        load_name(cache, hash, name, length);
     }
 }
 
 // Graph color: bodySet (non-overflow only) + jointSims + convexContacts + contacts
-static void ser_graph_color(b3RecBuffer *buf, const b3GraphColor *color, bool isOverflow) {
+static void ser_graph_color(RecBuffer *buf, const GraphColor *color, bool isOverflow) {
     if (!isOverflow) {
         ser_bit_set(buf, &color.bodySet);
     }
-    b3SerPodArray(buf, color.jointSims);
-    b3SerPodArray(buf, color.convexContacts);
-    b3SerPodArray(buf, color.contacts);
+    ser_pod_array(buf, color.jointSims);
+    ser_pod_array(buf, color.convexContacts);
+    ser_pod_array(buf, color.contacts);
     // wideConstraints / manifoldConstraints / contactConstraints are transient, not serialized
 }
 
-static void des_graph_color(b3SnapReader *r, b3GraphColor *color, bool isOverflow) {
+static void des_graph_color(SnapReader *r, GraphColor *color, bool isOverflow) {
     if (!isOverflow) {
         des_bit_set(r, &color.bodySet);
     }
-    b3DesPodArray(r, color.jointSims);
-    b3DesPodArray(r, color.convexContacts);
-    b3DesPodArray(r, color.contacts);
+    des_pod_array(r, color.jointSims);
+    des_pod_array(r, color.convexContacts);
+    des_pod_array(r, color.contacts);
     // Transient pointers left at NULL/0 from shell
 }
 
 // World simulation scalars (never host/callback/worker state)
-static void ser_world_config(b3RecBuffer *buf, const b3World *world) {
+static void ser_world_config(RecBuffer *buf, const WorldData *world) {
     snap_w_bytes(buf, &world.gravity, sizeof(vec.vec3));
     snap_w_bytes(buf, &world.hitEventThreshold, sizeof(float));
     snap_w_bytes(buf, &world.restitutionThreshold, sizeof(float));
@@ -446,17 +446,17 @@ static void ser_world_config(b3RecBuffer *buf, const b3World *world) {
     snap_w_bytes(buf, &world.inv_dt, sizeof(float));
     snap_w_i32(buf, world.endEventArrayIndex);
     snap_w_i32(buf, world.compoundShapeCount);
-    snap_w_bytes(buf, &world.maxCapacity, sizeof(b3Capacity));
+    snap_w_bytes(buf, &world.maxCapacity, sizeof(Capacity));
     uint8_t flags = 0;
     flags |= world.enableSleep ? 0x01u : 0u;
     flags |= world.enableWarmStarting ? 0x02u : 0u;
     flags |= world.enableContinuous ? 0x04u : 0u;
     flags |= world.enableSpeculative ? 0x08u : 0u;
     flags |= world.enableRestitutionPropagation ? 0x10u : 0u;
-    b3RecBufAppend(buf, &flags, 1);
+    rec_buf_append(buf, &flags, 1);
 }
 
-static void des_world_config(b3SnapReader *r, b3World *world) {
+static void des_world_config(SnapReader *r, WorldData *world) {
     snap_r_bytes(r, &world.gravity, sizeof(vec.vec3));
     snap_r_bytes(r, &world.hitEventThreshold, sizeof(float));
     snap_r_bytes(r, &world.restitutionThreshold, sizeof(float));
@@ -473,7 +473,7 @@ static void des_world_config(b3SnapReader *r, b3World *world) {
     snap_r_bytes(r, &world.inv_dt, sizeof(float));
     world.endEventArrayIndex = snap_r_i32(r);
     world.compoundShapeCount = snap_r_i32(r);
-    snap_r_bytes(r, &world.maxCapacity, sizeof(b3Capacity));
+    snap_r_bytes(r, &world.maxCapacity, sizeof(Capacity));
     uint8_t flags = 0;
     snap_r_bytes(r, &flags, 1);
     world.enableSleep = (flags & 0x01u) != 0;
@@ -487,12 +487,12 @@ static void des_world_config(b3SnapReader *r, b3World *world) {
 // Serialize the POD scalars with pointers nulled, then the owned materials array, then geometry.
 // A single material lives inline in the struct image.
 // Hull/mesh/heightField/compound are interned into the recording registry; sphere/capsule inline.
-static void ser_shapes(b3RecBuffer *buf, b3World *world, b3Recording *rec) {
+static void ser_shapes(RecBuffer *buf, WorldData *world, Recording *rec) {
     int count = world.shapes.count;
     snap_w_i32(buf, count);
 
     for (int i = 0; i < count; ++i) {
-        b3Shape shape = world.shapes.data[i];
+        ShapeData shape = world.shapes.data[i];
         bool isLive = (shape.id == i);
 
         // Null out pointer fields before writing the raw struct
@@ -503,7 +503,7 @@ static void ser_shapes(b3RecBuffer *buf, b3World *world, b3Recording *rec) {
         if (!isLive) {
             memset(&shape.capsule, 0, sizeof(shape.capsule));
         }
-        snap_w_bytes(buf, &shape, sizeof(b3Shape));
+        snap_w_bytes(buf, &shape, sizeof(ShapeData));
 
         if (!isLive) {
             // Free slot: no materials or geometry
@@ -514,7 +514,7 @@ static void ser_shapes(b3RecBuffer *buf, b3World *world, b3Recording *rec) {
 
         // Owned material array. Only multi material meshes and compounds have one. A single material
         // already rode along inline in the struct image, so write a zero length for it.
-        const b3Shape *src = world.shapes.data + i;
+        const ShapeData *src = world.shapes.data + i;
         if (src.materials != NULL) {
             snap_w_i32(buf, src.material_count);
             snap_w_bytes(buf, src.materials, src.material_count * (int)sizeof(collision.SurfaceMaterial));
@@ -534,42 +534,42 @@ static void ser_shapes(b3RecBuffer *buf, b3World *world, b3Recording *rec) {
                 break;
             case collision.HULL_SHAPE: {
                 snap_w_i32(buf, (int)collision.HULL_SHAPE);
-                uint32_t gid = b3RecInternHull(rec, src.hull);
+                uint32_t gid = rec_intern_hull(rec, src.hull);
                 snap_w_u32(buf, gid);
                 break;
             }
             case collision.MESH_SHAPE: {
                 snap_w_i32(buf, (int)collision.MESH_SHAPE);
-                uint32_t gid = b3RecInternMesh(rec, src.mesh.data);
+                uint32_t gid = rec_intern_mesh(rec, src.mesh.data);
                 snap_w_u32(buf, gid);
                 snap_w_bytes(buf, &src.mesh.scale, sizeof(vec.vec3));
                 break;
             }
             case collision.HEIGHT_SHAPE: {
                 snap_w_i32(buf, (int)collision.HEIGHT_SHAPE);
-                uint32_t gid = b3RecInternHeightField(rec, src.heightField);
+                uint32_t gid = rec_intern_height_field(rec, src.heightField);
                 snap_w_u32(buf, gid);
                 break;
             }
             case collision.COMPOUND_SHAPE: {
                 snap_w_i32(buf, (int)collision.COMPOUND_SHAPE);
-                uint32_t gid = b3RecInternCompound(rec, src.compound);
+                uint32_t gid = rec_intern_compound(rec, src.compound);
                 snap_w_u32(buf, gid);
                 break;
             }
             default:
                 // A live shape must have a known geometry type. Fail loudly rather than emit a shape
                 // with no geometry that would silently lose its collision on restore.
-                B3_ASSERT(false);
+                ASSERT(false);
                 snap_w_i32(buf, -1);
                 break;
         }
     }
 }
 
-static void des_shapes(b3SnapReader *r, b3World *world, b3RecReader *rdr) {
+static void des_shapes(SnapReader *r, WorldData *world, RecReader *rdr) {
     int count = snap_r_i32(r);
-    if (r.ok && snap_check_count(r, count, (int)sizeof(b3Shape), (int)sizeof(b3Shape)) == false) {
+    if (r.ok && snap_check_count(r, count, (int)sizeof(ShapeData), (int)sizeof(ShapeData)) == false) {
         r.ok = false;
     }
     if (!r.ok) {
@@ -589,21 +589,21 @@ static void des_shapes(b3SnapReader *r, b3World *world, b3RecReader *rdr) {
         savedUserShape = (void **)counted.alloc_bytes((size_t)oldShapeCount * sizeof(void *));
         savedGeneration = (uint16_t *)counted.alloc_bytes((size_t)oldShapeCount * sizeof(uint16_t));
         for (int i = 0; i < oldShapeCount; ++i) {
-            b3Shape *old = world.shapes.data + i;
+            ShapeData *old = world.shapes.data + i;
             bool oldLive = (old.id == i);
             savedUserShape[i] = oldLive ? old.userShape : NULL;
             savedGeneration[i] = old.generation;
         }
     }
 
-    b3Array_Resize(world.shapes, count);
+    array_resize(world.shapes, count);
     if (count > 0) {
-        memset(world.shapes.data, 0, (size_t)count * sizeof(b3Shape));
+        memset(world.shapes.data, 0, (size_t)count * sizeof(ShapeData));
     }
 
     for (int i = 0; i < count && r.ok; ++i) {
-        b3Shape *dst = world.shapes.data + i;
-        snap_r_bytes(r, dst, sizeof(b3Shape));
+        ShapeData *dst = world.shapes.data + i;
+        snap_r_bytes(r, dst, sizeof(ShapeData));
         // Pointer fields were written as NULL; set them cleanly
         dst.materials = NULL;
         dst.userData = NULL;
@@ -663,13 +663,13 @@ static void des_shapes(b3SnapReader *r, b3World *world, b3RecReader *rdr) {
                 if (!r.ok) {
                     break;
                 }
-                b3RegistrySlot *slot = b3RecGetSlot(rdr, gid, b3_geometryHull);
+                RegistrySlot *slot = rec_get_slot(rdr, gid, GEOMETRY_HULL);
                 if (slot == NULL) {
                     r.ok = false;
                     break;
                 }
                 // Hull is cloned into the world DB; pass raw bytes directly
-                dst.hull = b3AddHullToDatabase(world, (const collision.HullData *)slot.bytes);
+                dst.hull = add_hull_to_database(world, (const collision.HullData *)slot.bytes);
                 break;
             }
             case collision.MESH_SHAPE: {
@@ -679,7 +679,7 @@ static void des_shapes(b3SnapReader *r, b3World *world, b3RecReader *rdr) {
                 if (!r.ok) {
                     break;
                 }
-                b3RegistrySlot *slot = b3RecGetSlot(rdr, gid, b3_geometryMesh);
+                RegistrySlot *slot = rec_get_slot(rdr, gid, GEOMETRY_MESH);
                 if (slot == NULL) {
                     r.ok = false;
                     break;
@@ -694,7 +694,7 @@ static void des_shapes(b3SnapReader *r, b3World *world, b3RecReader *rdr) {
                 if (!r.ok) {
                     break;
                 }
-                b3RegistrySlot *slot = b3RecGetSlot(rdr, gid, b3_geometryHeightField);
+                RegistrySlot *slot = rec_get_slot(rdr, gid, GEOMETRY_HEIGHT_FIELD);
                 if (slot == NULL) {
                     r.ok = false;
                     break;
@@ -708,7 +708,7 @@ static void des_shapes(b3SnapReader *r, b3World *world, b3RecReader *rdr) {
                 if (!r.ok) {
                     break;
                 }
-                b3RegistrySlot *slot = b3RecGetSlot(rdr, gid, b3_geometryCompound);
+                RegistrySlot *slot = rec_get_slot(rdr, gid, GEOMETRY_COMPOUND);
                 if (slot == NULL) {
                     r.ok = false;
                     break;
@@ -737,27 +737,27 @@ static void des_shapes(b3SnapReader *r, b3World *world, b3RecReader *rdr) {
     }
 }
 
-// Contact serialization. b3Contact is not fully POD:
-// - manifolds: heap array of collision.Manifold, allocated via b3AllocateManifolds
-// - meshContact.triangleCache: heap b3Array, active when b3_simMeshContact flag is set
+// Contact serialization. ContactData is not fully POD:
+// - manifolds: heap array of collision.Manifold, allocated via allocate_manifolds
+// - meshContact.triangleCache: heap ARRAY, active when SIM_MESH_CONTACT flag is set
 // Serialize: raw struct (with nulled manifolds/triangleCache), then manifolds, then triangleCache.
-static void ser_contacts(b3RecBuffer *buf, b3World *world) {
+static void ser_contacts(RecBuffer *buf, WorldData *world) {
     int count = world.contacts.count;
     snap_w_i32(buf, count);
 
     for (int i = 0; i < count; ++i) {
-        const b3Contact *cv = world.contacts.data + i;
+        const ContactData *cv = world.contacts.data + i;
         bool isLive = (cv.contactId == i);
 
         // Write raw struct with pointer fields zeroed
-        b3Contact copy = *cv;
+        ContactData copy = *cv;
         copy.manifolds = NULL;
-        if (copy.flags & b3_simMeshContact) {
+        if (copy.flags & SIM_MESH_CONTACT) {
             copy.meshContact.triangleCache.data = NULL;
             copy.meshContact.triangleCache.count = 0;
             copy.meshContact.triangleCache.capacity = 0;
         }
-        snap_w_bytes(buf, &copy, sizeof(b3Contact));
+        snap_w_bytes(buf, &copy, sizeof(ContactData));
 
         if (!isLive) {
             // Free slot: no heap data
@@ -773,35 +773,35 @@ static void ser_contacts(b3RecBuffer *buf, b3World *world) {
         }
 
         // Mesh triangleCache
-        if (cv.flags & b3_simMeshContact) {
+        if (cv.flags & SIM_MESH_CONTACT) {
             snap_w_i32(buf, cv.meshContact.triangleCache.count);
             if (cv.meshContact.triangleCache.count > 0) {
                 snap_w_bytes(buf, cv.meshContact.triangleCache.data,
-                               cv.meshContact.triangleCache.count * (int)sizeof(b3TriangleCache));
+                               cv.meshContact.triangleCache.count * (int)sizeof(TriangleCache));
             }
         }
     }
 }
 
-static void des_contacts(b3SnapReader *r, b3World *world) {
+static void des_contacts(SnapReader *r, WorldData *world) {
     int count = snap_r_i32(r);
-    if (r.ok && snap_check_count(r, count, (int)sizeof(b3Contact), (int)sizeof(b3Contact)) == false) {
+    if (r.ok && snap_check_count(r, count, (int)sizeof(ContactData), (int)sizeof(ContactData)) == false) {
         r.ok = false;
     }
     if (!r.ok) {
         return;
     }
 
-    b3Array_Resize(world.contacts, count);
+    array_resize(world.contacts, count);
     if (count > 0) {
-        memset(world.contacts.data, 0, (size_t)count * sizeof(b3Contact));
+        memset(world.contacts.data, 0, (size_t)count * sizeof(ContactData));
     }
 
     for (int i = 0; i < count && r.ok; ++i) {
-        b3Contact *dst = world.contacts.data + i;
-        snap_r_bytes(r, dst, sizeof(b3Contact));
+        ContactData *dst = world.contacts.data + i;
+        snap_r_bytes(r, dst, sizeof(ContactData));
         dst.manifolds = NULL;
-        if (dst.flags & b3_simMeshContact) {
+        if (dst.flags & SIM_MESH_CONTACT) {
             dst.meshContact.triangleCache.data = NULL;
             dst.meshContact.triangleCache.count = 0;
             dst.meshContact.triangleCache.capacity = 0;
@@ -821,7 +821,7 @@ static void des_contacts(b3SnapReader *r, b3World *world) {
                 r.ok = false;
                 break;
             }
-            dst.manifolds = b3AllocateManifolds(world, manifoldCount);
+            dst.manifolds = allocate_manifolds(world, manifoldCount);
             dst.manifoldCount = manifoldCount;
             snap_r_bytes(r, dst.manifolds, manifoldCount * (int)sizeof(collision.Manifold));
         } else {
@@ -830,34 +830,34 @@ static void des_contacts(b3SnapReader *r, b3World *world) {
         }
 
         // Mesh triangleCache
-        if (isLive && (dst.flags & b3_simMeshContact)) {
+        if (isLive && (dst.flags & SIM_MESH_CONTACT)) {
             int cacheCount = snap_r_i32(r);
             if (!r.ok) {
                 break;
             }
             if (cacheCount > 0) {
-                if (snap_check_count(r, cacheCount, (int)sizeof(b3TriangleCache), (int)sizeof(b3TriangleCache)) == false) {
+                if (snap_check_count(r, cacheCount, (int)sizeof(TriangleCache), (int)sizeof(TriangleCache)) == false) {
                     r.ok = false;
                     break;
                 }
-                b3Array_Resize(dst.meshContact.triangleCache, cacheCount);
-                snap_r_bytes(r, dst.meshContact.triangleCache.data, cacheCount * (int)sizeof(b3TriangleCache));
+                array_resize(dst.meshContact.triangleCache, cacheCount);
+                snap_r_bytes(r, dst.meshContact.triangleCache.data, cacheCount * (int)sizeof(TriangleCache));
             }
         }
     }
 }
 
-// Free per-object heap that b3DeserializeIntoShell will overwrite,
+// Free per-object heap that deserialize_into_shell will overwrite,
 // so restoring over a populated world doesn't leak.
-static void free_live_sim_elements(b3World *world) {
+static void free_live_sim_elements(WorldData *world) {
     // Shape heap: materials and hull DB references
     for (int i = 0; i < world.shapes.count; ++i) {
-        b3Shape *s = world.shapes.data + i;
+        ShapeData *s = world.shapes.data + i;
         if (s.id != i) {
             continue;
         }
         // A single material lives inline (materials == NULL). Multi material meshes and compounds own
-        // the array, so free it exactly as b3DestroyShapeAllocations does.
+        // the array, so free it exactly as destroy_shape_allocations does.
         if (s.materials != NULL) {
             counted.free_bytes(s.materials, (size_t)s.material_count * sizeof(collision.SurfaceMaterial));
             s.materials = NULL;
@@ -865,7 +865,7 @@ static void free_live_sim_elements(b3World *world) {
         }
         // Hull is ref-counted in the world DB; release before overwrite so re-adding is ref-neutral.
         if (s.type == collision.HULL_SHAPE && s.hull != NULL) {
-            b3RemoveHullFromDatabase(world, s.hull);
+            remove_hull_from_database(world, s.hull);
             s.hull = NULL;
         }
         // name / userData / userShape are host-owned; do not free
@@ -873,45 +873,45 @@ static void free_live_sim_elements(b3World *world) {
 
     // Contact heap: manifolds + mesh triangleCache
     for (int i = 0; i < world.contacts.count; ++i) {
-        b3Contact *cv = world.contacts.data + i;
+        ContactData *cv = world.contacts.data + i;
         if (cv.contactId == i) {
             if (cv.manifolds != NULL) {
-                b3FreeManifolds(world, cv.manifolds, cv.manifoldCount);
+                free_manifolds(world, cv.manifolds, cv.manifoldCount);
                 cv.manifolds = NULL;
                 cv.manifoldCount = 0;
             }
-            if (cv.flags & b3_simMeshContact) {
-                b3Array_Destroy(cv.meshContact.triangleCache);
+            if (cv.flags & SIM_MESH_CONTACT) {
+                array_destroy(cv.meshContact.triangleCache);
             }
         }
     }
 
     // Sensor heap: inner arrays
     for (int i = 0; i < world.sensors.count; ++i) {
-        b3Sensor *sensor = world.sensors.data + i;
-        b3Array_Destroy(sensor.hits);
-        b3Array_Destroy(sensor.overlaps1);
-        b3Array_Destroy(sensor.overlaps2);
+        Sensor *sensor = world.sensors.data + i;
+        array_destroy(sensor.hits);
+        array_destroy(sensor.overlaps1);
+        array_destroy(sensor.overlaps2);
     }
 
     // Island heap: inner arrays
     for (int i = 0; i < world.islands.count; ++i) {
-        b3Island *island = world.islands.data + i;
-        b3Array_Destroy(island.bodies);
-        b3Array_Destroy(island.contacts);
-        b3Array_Destroy(island.joints);
+        Island *island = world.islands.data + i;
+        array_destroy(island.bodies);
+        array_destroy(island.contacts);
+        array_destroy(island.joints);
     }
 }
 
-int b3SerializeWorld(b3World *world, b3RecBuffer *buf, b3Recording *rec) {
+int serialize_world(WorldData *world, RecBuffer *buf, Recording *rec) {
     int startSize = buf.size;
 
     // Snapshot header
-    b3SnapHeader hdr;
-    hdr.magic = B3_SNAP_MAGIC;
-    hdr.version = B3_SNAP_VERSION;
+    SnapHeader hdr;
+    hdr.magic = SNAP_MAGIC;
+    hdr.version = SNAP_VERSION;
     hdr.layoutHash = compute_layout_hash();
-    hdr.flags = B3_ENABLE_VALIDATION ? B3_SNAP_FLAG_VALIDATION : 0u;
+    hdr.flags = ENABLE_VALIDATION ? SNAP_FLAG_VALIDATION : 0u;
     snap_w_bytes(buf, &hdr, (int)sizeof(hdr));
 
     // World scalars
@@ -926,10 +926,10 @@ int b3SerializeWorld(b3World *world, b3RecBuffer *buf, b3Recording *rec) {
     ser_id_pool(buf, &world.solverSetIdPool);
 
     // Solver sets
-    int setCount = b3GetSolverSetCount(world);
+    int setCount = get_solver_set_count(world);
     snap_w_i32(buf, setCount);
     for (int i = 0; i < setCount; ++i) {
-        ser_solver_set(buf, b3GetSolverSet(world, i));
+        ser_solver_set(buf, get_solver_set(world, i));
     }
 
     // Sparse body array (userData is host wiring, zero it on the copy)
@@ -937,16 +937,16 @@ int b3SerializeWorld(b3World *world, b3RecBuffer *buf, b3Recording *rec) {
         int bodyCount = world.bodies.count;
         snap_w_i32(buf, bodyCount);
         for (int i = 0; i < bodyCount; ++i) {
-            b3Body elem = world.bodies.data[i];
+            BodyData elem = world.bodies.data[i];
             elem.userData = NULL;
-            snap_w_bytes(buf, &elem, sizeof(b3Body));
+            snap_w_bytes(buf, &elem, sizeof(BodyData));
         }
     }
 
     // Shape sparse array with geometry interning
     ser_shapes(buf, world, rec);
 
-    b3SerPodArray(buf, world.fatAABBs);
+    ser_pod_array(buf, world.fatAABBs);
 
     // Contact sparse array with manifold and mesh triangleCache
     ser_contacts(buf, world);
@@ -956,9 +956,9 @@ int b3SerializeWorld(b3World *world, b3RecBuffer *buf, b3Recording *rec) {
         int jointCount = world.joints.count;
         snap_w_i32(buf, jointCount);
         for (int i = 0; i < jointCount; ++i) {
-            b3Joint elem = world.joints.data[i];
+            JointData elem = world.joints.data[i];
             elem.userData = NULL;
-            snap_w_bytes(buf, &elem, sizeof(b3Joint));
+            snap_w_bytes(buf, &elem, sizeof(JointData));
         }
     }
 
@@ -967,11 +967,11 @@ int b3SerializeWorld(b3World *world, b3RecBuffer *buf, b3Recording *rec) {
         int sensorCount = world.sensors.count;
         snap_w_i32(buf, sensorCount);
         for (int i = 0; i < sensorCount; ++i) {
-            b3Sensor *s = world.sensors.data + i;
+            Sensor *s = world.sensors.data + i;
             snap_w_i32(buf, s.shapeId);
-            b3SerPodArray(buf, s.hits);
-            b3SerPodArray(buf, s.overlaps1);
-            b3SerPodArray(buf, s.overlaps2);
+            ser_pod_array(buf, s.hits);
+            ser_pod_array(buf, s.overlaps1);
+            ser_pod_array(buf, s.overlaps2);
         }
     }
 
@@ -980,28 +980,28 @@ int b3SerializeWorld(b3World *world, b3RecBuffer *buf, b3Recording *rec) {
         int islandCount = world.islands.count;
         snap_w_i32(buf, islandCount);
         for (int i = 0; i < islandCount; ++i) {
-            b3Island *island = world.islands.data + i;
+            Island *island = world.islands.data + i;
             snap_w_i32(buf, island.setIndex);
             snap_w_i32(buf, island.localIndex);
             snap_w_i32(buf, island.islandId);
             snap_w_i32(buf, island.constraintRemoveCount);
-            b3SerPodArray(buf, island.bodies);
-            b3SerPodArray(buf, island.contacts);
-            b3SerPodArray(buf, island.joints);
+            ser_pod_array(buf, island.bodies);
+            ser_pod_array(buf, island.contacts);
+            ser_pod_array(buf, island.joints);
         }
     }
 
     // Broad phase
-    b3BroadPhase *bp = &world.broadPhase;
-    for (int t = 0; t < b3_bodyTypeCount; ++t) {
+    BroadPhase *bp = &world.broadPhase;
+    for (int t = 0; t < BODY_TYPE_COUNT; ++t) {
         ser_tree(buf, &bp.trees[t]);
     }
     ser_hash_set(buf, &bp.pairSet);
 
     // Constraint graph
-    b3ConstraintGraph *graph = &world.constraintGraph;
-    for (int cv = 0; cv < B3_GRAPH_COLOR_COUNT; ++cv) {
-        ser_graph_color(buf, &graph.colors[cv], cv == B3_OVERFLOW_INDEX);
+    ConstraintGraph *graph = &world.constraintGraph;
+    for (int cv = 0; cv < GRAPH_COLOR_COUNT; ++cv) {
+        ser_graph_color(buf, &graph.colors[cv], cv == OVERFLOW_INDEX);
     }
 
     ser_names(buf, &world.names);
@@ -1009,33 +1009,33 @@ int b3SerializeWorld(b3World *world, b3RecBuffer *buf, b3Recording *rec) {
     return buf.size - startSize;
 }
 
-bool b3DeserializeIntoShell(const uint8_t *data, int size, b3World *world, b3RecReader *rdr) {
-    if (data == NULL || size < (int)sizeof(b3SnapHeader)) {
+bool deserialize_into_shell(const uint8_t *data, int size, WorldData *world, RecReader *rdr) {
+    if (data == NULL || size < (int)sizeof(SnapHeader)) {
         return false;
     }
 
     // Validate header
-    b3SnapHeader hdr;
+    SnapHeader hdr;
     memcpy(&hdr, data, sizeof(hdr));
-    if (hdr.magic != B3_SNAP_MAGIC || hdr.version != B3_SNAP_VERSION) {
-        printf("b3DeserializeIntoShell: bad magic/version\n");
+    if (hdr.magic != SNAP_MAGIC || hdr.version != SNAP_VERSION) {
+        printf("deserialize_into_shell: bad magic/version\n");
         return false;
     }
-    bool imageDouble = (hdr.flags & B3_SNAP_FLAG_DOUBLE_PRECISION) != 0;
+    bool imageDouble = (hdr.flags & SNAP_FLAG_DOUBLE_PRECISION) != 0;
     bool buildDouble = false;
     if (imageDouble != buildDouble) {
-        printf("b3DeserializeIntoShell: precision mismatch\n");
+        printf("deserialize_into_shell: precision mismatch\n");
         return false;
     }
     if (hdr.layoutHash != compute_layout_hash()) {
-        printf("b3DeserializeIntoShell: layout hash mismatch\n");
+        printf("deserialize_into_shell: layout hash mismatch\n");
         return false;
     }
 
-    b3SnapReader readerStorage;
-    b3SnapReader *r = &readerStorage;
+    SnapReader readerStorage;
+    SnapReader *r = &readerStorage;
     r.data = data;
-    r.cursor = (int)sizeof(b3SnapHeader);
+    r.cursor = (int)sizeof(SnapHeader);
     r.size = size;
     r.ok = true;
 
@@ -1054,31 +1054,31 @@ bool b3DeserializeIntoShell(const uint8_t *data, int size, b3World *world, b3Rec
     des_id_pool(r, &world.solverSetIdPool);
 
     // 3. Solver sets: destroy inner arrays of existing sets first
-    int oldSetCount = b3GetSolverSetCount(world);
+    int oldSetCount = get_solver_set_count(world);
     for (int i = 0; i < oldSetCount; ++i) {
-        b3SolverSet *set = b3GetSolverSet(world, i);
-        b3Array_Destroy(set.bodySims);
-        b3Array_Destroy(set.bodyStates);
-        b3Array_Destroy(set.jointSims);
-        b3Array_Destroy(set.contactIndices);
-        b3Array_Destroy(set.islandSims);
+        SolverSet *set = get_solver_set(world, i);
+        array_destroy(set.bodySims);
+        array_destroy(set.bodyStates);
+        array_destroy(set.jointSims);
+        array_destroy(set.contactIndices);
+        array_destroy(set.islandSims);
     }
 
     int setCount = snap_r_i32(r);
-    if (r.ok && (setCount < b3_firstSleepingSet ||
-                    snap_check_count(r, setCount, (int)sizeof(b3SolverSet), 6 * (int)sizeof(int)) == false)) {
+    if (r.ok && (setCount < FIRST_SLEEPING_SET ||
+                    snap_check_count(r, setCount, (int)sizeof(SolverSet), 6 * (int)sizeof(int)) == false)) {
         r.ok = false;
     }
     if (r.ok) {
-        int sleepingSetCount = setCount - b3_firstSleepingSet;
-        b3Array_Resize(world.sleepingSets, sleepingSetCount);
+        int sleepingSetCount = setCount - FIRST_SLEEPING_SET;
+        array_resize(world.sleepingSets, sleepingSetCount);
         memset(world.fixedSets, 0, sizeof(world.fixedSets));
         if (sleepingSetCount > 0) {
-            memset(world.sleepingSets.data, 0, (size_t)sleepingSetCount * sizeof(b3SolverSet));
+            memset(world.sleepingSets.data, 0, (size_t)sleepingSetCount * sizeof(SolverSet));
         }
 
         for (int i = 0; i < setCount; ++i) {
-            des_solver_set(r, b3GetSolverSet(world, i));
+            des_solver_set(r, get_solver_set(world, i));
         }
     }
 
@@ -1089,17 +1089,17 @@ bool b3DeserializeIntoShell(const uint8_t *data, int size, b3World *world, b3Rec
     // 4. Body sparse array
     {
         int bodyCount = snap_r_i32(r);
-        if (r.ok && snap_check_count(r, bodyCount, (int)sizeof(b3Body), (int)sizeof(b3Body)) == false) {
+        if (r.ok && snap_check_count(r, bodyCount, (int)sizeof(BodyData), (int)sizeof(BodyData)) == false) {
             r.ok = false;
         }
         if (r.ok) {
-            b3Array_Resize(world.bodies, bodyCount);
+            array_resize(world.bodies, bodyCount);
             for (int i = 0; i < bodyCount; ++i) {
-                snap_r_bytes(r, world.bodies.data + i, sizeof(b3Body));
+                snap_r_bytes(r, world.bodies.data + i, sizeof(BodyData));
                 world.bodies.data[i].userData = NULL;
-                world.bodies.data[i].bodyMoveIndex = B3_NULL_INDEX;
+                world.bodies.data[i].bodyMoveIndex = NULL_INDEX;
             }
-            b3Array_Clear(world.bodyMoveEvents);
+            array_clear(world.bodyMoveEvents);
         }
     }
 
@@ -1114,7 +1114,7 @@ bool b3DeserializeIntoShell(const uint8_t *data, int size, b3World *world, b3Rec
         return false;
     }
 
-    b3DesPodArray(r, world.fatAABBs);
+    des_pod_array(r, world.fatAABBs);
 
     if (!r.ok) {
         return false;
@@ -1130,13 +1130,13 @@ bool b3DeserializeIntoShell(const uint8_t *data, int size, b3World *world, b3Rec
     // 7. Joint sparse array
     {
         int jointCount = snap_r_i32(r);
-        if (r.ok && snap_check_count(r, jointCount, (int)sizeof(b3Joint), (int)sizeof(b3Joint)) == false) {
+        if (r.ok && snap_check_count(r, jointCount, (int)sizeof(JointData), (int)sizeof(JointData)) == false) {
             r.ok = false;
         }
         if (r.ok) {
-            b3Array_Resize(world.joints, jointCount);
+            array_resize(world.joints, jointCount);
             for (int i = 0; i < jointCount; ++i) {
-                snap_r_bytes(r, world.joints.data + i, sizeof(b3Joint));
+                snap_r_bytes(r, world.joints.data + i, sizeof(JointData));
                 world.joints.data[i].userData = NULL;
             }
         }
@@ -1144,68 +1144,68 @@ bool b3DeserializeIntoShell(const uint8_t *data, int size, b3World *world, b3Rec
 
     // 8. Sensors
     {
-        b3Array_Destroy(world.sensors);
-        b3Array_Create(world.sensors);
+        array_destroy(world.sensors);
+        array_create(world.sensors);
 
         int sensorCount = snap_r_i32(r);
-        if (r.ok && snap_check_count(r, sensorCount, (int)sizeof(b3Sensor), 4 * (int)sizeof(int)) == false) {
+        if (r.ok && snap_check_count(r, sensorCount, (int)sizeof(Sensor), 4 * (int)sizeof(int)) == false) {
             r.ok = false;
         }
         if (r.ok) {
-            b3Array_Resize(world.sensors, sensorCount);
+            array_resize(world.sensors, sensorCount);
             if (sensorCount > 0) {
-                memset(world.sensors.data, 0, (size_t)sensorCount * sizeof(b3Sensor));
+                memset(world.sensors.data, 0, (size_t)sensorCount * sizeof(Sensor));
             }
         }
 
         for (int i = 0; i < sensorCount && r.ok; ++i) {
-            b3Sensor *s = world.sensors.data + i;
+            Sensor *s = world.sensors.data + i;
             s.shapeId = snap_r_i32(r);
-            b3Array_Create(s.hits);
-            b3Array_Create(s.overlaps1);
-            b3Array_Create(s.overlaps2);
-            b3DesPodArray(r, s.hits);
-            b3DesPodArray(r, s.overlaps1);
-            b3DesPodArray(r, s.overlaps2);
+            array_create(s.hits);
+            array_create(s.overlaps1);
+            array_create(s.overlaps2);
+            des_pod_array(r, s.hits);
+            des_pod_array(r, s.overlaps1);
+            des_pod_array(r, s.overlaps2);
         }
     }
 
     // 9. Islands
     {
-        b3Array_Destroy(world.islands);
-        b3Array_Create(world.islands);
+        array_destroy(world.islands);
+        array_create(world.islands);
 
         int islandCount = snap_r_i32(r);
-        if (r.ok && snap_check_count(r, islandCount, (int)sizeof(b3Island), 7 * (int)sizeof(int)) == false) {
+        if (r.ok && snap_check_count(r, islandCount, (int)sizeof(Island), 7 * (int)sizeof(int)) == false) {
             r.ok = false;
         }
         if (r.ok) {
-            b3Array_Resize(world.islands, islandCount);
+            array_resize(world.islands, islandCount);
             if (islandCount > 0) {
-                memset(world.islands.data, 0, (size_t)islandCount * sizeof(b3Island));
+                memset(world.islands.data, 0, (size_t)islandCount * sizeof(Island));
             }
         }
 
         for (int i = 0; i < islandCount && r.ok; ++i) {
-            b3Island *island = world.islands.data + i;
+            Island *island = world.islands.data + i;
             island.setIndex = snap_r_i32(r);
             island.localIndex = snap_r_i32(r);
             island.islandId = snap_r_i32(r);
             island.constraintRemoveCount = snap_r_i32(r);
-            b3Array_Create(island.bodies);
-            b3Array_Create(island.contacts);
-            b3Array_Create(island.joints);
-            b3DesPodArray(r, island.bodies);
-            b3DesPodArray(r, island.contacts);
-            b3DesPodArray(r, island.joints);
+            array_create(island.bodies);
+            array_create(island.contacts);
+            array_create(island.joints);
+            des_pod_array(r, island.bodies);
+            des_pod_array(r, island.contacts);
+            des_pod_array(r, island.joints);
         }
     }
 
     // 10. Broad phase
     {
-        b3BroadPhase *bp = &world.broadPhase;
+        BroadPhase *bp = &world.broadPhase;
 
-        for (int t = 0; t < b3_bodyTypeCount; ++t) {
+        for (int t = 0; t < BODY_TYPE_COUNT; ++t) {
             des_tree(r, &bp.trees[t]);
         }
         des_hash_set(r, &bp.pairSet);
@@ -1214,9 +1214,9 @@ bool b3DeserializeIntoShell(const uint8_t *data, int size, b3World *world, b3Rec
 
     // 11. Constraint graph
     {
-        b3ConstraintGraph *graph = &world.constraintGraph;
-        for (int cv = 0; cv < B3_GRAPH_COLOR_COUNT; ++cv) {
-            des_graph_color(r, &graph.colors[cv], cv == B3_OVERFLOW_INDEX);
+        ConstraintGraph *graph = &world.constraintGraph;
+        for (int cv = 0; cv < GRAPH_COLOR_COUNT; ++cv) {
+            des_graph_color(r, &graph.colors[cv], cv == OVERFLOW_INDEX);
         }
     }
 

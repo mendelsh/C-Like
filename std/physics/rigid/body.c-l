@@ -1,8 +1,8 @@
 // std/physics/rigid: Box3D's bodies (from its src/body.c, Erin Catto, MIT:
 // LICENSE), in c-like: the same steps in the same order
 // (tests/std_physics_rigid_determinism: the same bits). One module: the
-// folder std/physics/rigid; see rigid.c-l. What Box3D's C still calls
-// keeps its C name (c.b3...).
+// folder std/physics/rigid; see rigid.c-l. In c-like names (step 264:
+// SOURCE.md).
 // (expand: more than C: its #macro walks, EACH_SHAPE and the rest.)
 #module rigid
 
@@ -24,58 +24,58 @@
 
 
 
-enum b3BodyFlags {
-    b3_fixedRotation = 0x00000001,
+enum BodyFlags {
+    FIXED_ROTATION = 0x00000001,
 
-    // This flag is used for debug draw and contact recycling. Only lives on b3BodySim.
-    b3_isFast = 0x00000002,
+    // This flag is used for debug draw and contact recycling. Only lives on BodySim.
+    IS_FAST = 0x00000002,
 
     // This dynamic body does a final CCD pass against all body types, but not other bullets
-    b3_isBullet = 0x00000004,
+    IS_BULLET = 0x00000004,
 
     // This body was speed capped in the current time step
-    b3_isSpeedCapped = 0x00000008,
+    IS_SPEED_CAPPED = 0x00000008,
 
     // This body had a time of impact event in the current time step (body sim only)
-    b3_hadTimeOfImpact = 0x00000010,
+    HAD_TIME_OF_IMPACT = 0x00000010,
 
     // This body has no limit on angular velocity
-    b3_allowFastRotation = 0x00000020,
+    ALLOW_FAST_ROTATION = 0x00000020,
 
     // This bullet body needs to have its AABB increased. Needed because bullets don't follow
     // the standard broad-phase update.
-    b3_enlargeBulletBounds = 0x00000040,
+    ENLARGE_BULLET_BOUNDS = 0x00000040,
 
     // This body is dynamic so the solver should write to it.
     // This prevents writing to kinematic bodies that causes a multithreaded sharing
     // cache coherence problem even when the values are not changing.
-    // Used for b3BodyState flags.
-    b3_dynamicFlag = 0x00000080,
+    // Used for BodyState flags.
+    DYNAMIC_FLAG = 0x00000080,
 
-    b3_enableSleep = 0x00000100,
+    ENABLE_SLEEP = 0x00000100,
 
-    b3_enableContactRecycling = 0x00000200,
+    ENABLE_CONTACT_RECYCLING = 0x00000200,
 
     // The user deferred mass computation via the updateBodyMass shape option and mass
     // data still hasn't been set.
-    b3_dirtyMass = 0x00000400,
+    DIRTY_MASS = 0x00000400,
 
-    b3_enableGyroscopicTorque = 0x00000800,
+    ENABLE_GYROSCOPIC_TORQUE = 0x00000800,
 
-    // These flags are transient per time step. These may be different across b3Body, b3BodySim, and b3BodyState.
-    b3_bodyTransientFlags = b3_isSpeedCapped | b3_hadTimeOfImpact,
+    // These flags are transient per time step. These may be different across BodyData, BodySim, and BodyState.
+    BODY_TRANSIENT_FLAGS = IS_SPEED_CAPPED | HAD_TIME_OF_IMPACT,
 };
 
 // Body organizational details that are not used in the solver.
-typedef struct b3Body {
+struct BodyData {
     void *userData;
 
-    // index of solver set stored in b3World
-    // may be B3_NULL_INDEX
+    // index of solver set stored in WorldData
+    // may be NULL_INDEX
     int setIndex;
 
     // body sim and state index within set
-    // may be B3_NULL_INDEX
+    // may be NULL_INDEX
     int localIndex;
 
     // [31 : contactId | 1 : edgeIndex]
@@ -96,7 +96,7 @@ typedef struct b3Body {
     int islandId;
 
     // Index into the island's bodies array for O(1) swap-removal.
-    // B3_NULL_INDEX when not in an island.
+    // NULL_INDEX when not in an island.
     int islandIndex;
 
     float sleepThreshold;
@@ -110,16 +110,16 @@ typedef struct b3Body {
 
     int id;
 
-    // b3BodyFlags
+    // BodyFlags
     uint32_t flags;
     uint32_t nameId;
 
-    b3BodyType type;
+    BodyType type;
 
     // This is monotonically advanced when a body is allocated in this slot
-    // Used to check for invalid b3BodyId
+    // Used to check for invalid Body
     uint16_t generation;
-} b3Body;
+};
 
 // Body State
 // The body state is designed for fast conversion to and from SIMD via scatter-gather.
@@ -148,7 +148,7 @@ typedef struct b3Body {
 // round shapes.
 //
 // 64 bytes
-typedef struct b3BodyState {
+struct BodyState {
     vec.vec3 linearVelocity; // 12
     float padding1;
 
@@ -158,30 +158,30 @@ typedef struct b3BodyState {
     // Using delta position reduces round-off error far from the origin
     vec.vec3 deltaPosition; // 12
 
-    // b3BodyFlags
+    // BodyFlags
     // Important flags: locking, dynamic
     uint32_t flags; // 4
 
     // Using delta rotation because I cannot access the full rotation on static bodies in
     // the solver and must use zero delta rotation for static bodies (c,s) = (1,0)
     vec.quat deltaRotation; // 16
-} b3BodyState;
+};
 
 // Identity body state, notice the deltaRotation is identity
-const b3BodyState b3_identityBodyState = {
+const BodyState IDENTITY_BODY_STATE = {
     { 0.0f, 0.0f, 0.0f }, 0.0f, { 0.0f, 0.0f, 0.0f }, 0.0f, { 0.0f, 0.0f, 0.0f }, 0, { 0.0f, 0.0f, 0.0f, 1.0f },
 };
 
 // Body simulation data used for integration of position and velocity
 // Transform data used for collision and solver preparation.
-typedef struct b3BodySim {
+struct BodySim {
     // transform for body origin, double translation in large world mode
-    b3WorldTransform transform;
+    vec.transform transform;
 
     // center of mass position in world space
-    b3Pos center;
+    vec.vec3 center;
 
-    // b3BodyFlags
+    // BodyFlags
     uint32_t flags;
 
     float min_extent;
@@ -189,7 +189,7 @@ typedef struct b3BodySim {
 
     // previous rotation and COM for TOI
     vec.quat rotation0;
-    b3Pos center0;
+    vec.vec3 center0;
 
     // location of center of mass relative to the body origin
     vec.vec3 local_center;
@@ -211,63 +211,63 @@ typedef struct b3BodySim {
     float angularDamping;
     float gravityScale;
 
-    // Index of b3Body
+    // Index of BodyData
     int bodyId;
-} b3BodySim;
+};
 
 // Get a validated body from a world using an id.
-b3Body *b3GetBodyFullId(b3World *world, b3BodyId bodyId);
+BodyData *get_body_full_id(WorldData *world, Body bodyId);
 
-b3WorldTransform b3GetBodyTransformQuick(b3World *world, b3Body *body);
-b3WorldTransform b3GetBodyTransform(b3World *world, int bodyId);
+vec.transform get_body_transform_quick(WorldData *world, BodyData *body);
+vec.transform get_body_transform(WorldData *world, int bodyId);
 
-// Create a b3BodyId from a raw id.
-b3BodyId b3MakeBodyId(b3World *world, int bodyId);
+// Create a Body from a raw id.
+Body make_body_id(WorldData *world, int bodyId);
 
-bool b3ShouldBodiesCollide(b3World *world, b3Body *bodyA, b3Body *bodyB);
-bool b3IsBodyAwake(b3World *world, b3Body *body);
+bool should_bodies_collide(WorldData *world, BodyData *bodyA, BodyData *bodyB);
+bool is_body_awake(WorldData *world, BodyData *body);
 
-b3BodySim *b3GetBodySim(b3World *world, b3Body *body);
-b3BodyState *b3GetBodyState(b3World *world, b3Body *body);
+BodySim *get_body_sim(WorldData *world, BodyData *body);
+BodyState *get_body_state(WorldData *world, BodyData *body);
 
 // careful calling this because it can invalidate body, state, joint, and contact pointers
-bool b3WakeBody(b3World *world, b3Body *body);
-bool b3WakeBodyWithLock(b3World *world, b3Body *body);
+bool wake_body(WorldData *world, BodyData *body);
+bool wake_body_with_lock(WorldData *world, BodyData *body);
 
-void b3UpdateBodyMassData(b3World *world, b3Body *body);
-void b3SyncBodyFlags(b3World *world, b3Body *body);
-void b3RefreshBodyContactIndices(b3World *world, b3Body *body);
+void update_body_mass_data(WorldData *world, BodyData *body);
+void sync_body_flags(WorldData *world, BodyData *body);
+void refresh_body_contact_indices(WorldData *world, BodyData *body);
 
 // Encode the body sim index for storage in the contact.
-inline int b3EncodeBodySimIndex(const b3Body *body) {
-    if (body.setIndex == b3_awakeSet) {
+inline int encode_body_sim_index(const BodyData *body) {
+    if (body.setIndex == AWAKE_SET) {
         return body.localIndex;
     }
 
-    if (body.setIndex == b3_staticSet) {
+    if (body.setIndex == STATIC_SET) {
         return -(body.localIndex + 2);
     }
 
-    return B3_NULL_INDEX;
+    return NULL_INDEX;
 }
 
-inline bool b3IsStaticSimIndex(int encodedBodySimIndex) {
-    return encodedBodySimIndex < B3_NULL_INDEX;
+inline bool is_static_sim_index(int encodedBodySimIndex) {
+    return encodedBodySimIndex < NULL_INDEX;
 }
 
-inline int b3DecodeAwakeIndex(int encodedBodySimIndex) {
-    return encodedBodySimIndex >= 0 ? encodedBodySimIndex : B3_NULL_INDEX;
+inline int decode_awake_index(int encodedBodySimIndex) {
+    return encodedBodySimIndex >= 0 ? encodedBodySimIndex : NULL_INDEX;
 }
 
-inline int b3SleepBodySimIndex(int encodedBodySimIndex) {
-    return encodedBodySimIndex >= 0 ? B3_NULL_INDEX : encodedBodySimIndex;
+inline int sleep_body_sim_index(int encodedBodySimIndex) {
+    return encodedBodySimIndex >= 0 ? NULL_INDEX : encodedBodySimIndex;
 }
 
 // Make a sweep relative to a base position to keep TOI in float precision far from the origin.
-inline collision.Sweep b3MakeRelativeSweep(const b3BodySim *bodySim, b3Pos base) {
+inline collision.Sweep make_relative_sweep(const BodySim *bodySim, vec.vec3 base) {
     collision.Sweep s;
-    s.c1 = b3SubPos(bodySim.center0, base);
-    s.c2 = b3SubPos(bodySim.center, base);
+    s.c1 = sub_pos(bodySim.center0, base);
+    s.c2 = sub_pos(bodySim.center, base);
     s.q1 = bodySim.rotation0;
     s.q2 = bodySim.transform.q;
     s.local_center = bodySim.local_center;
@@ -281,17 +281,17 @@ inline collision.Sweep b3MakeRelativeSweep(const b3BodySim *bodySim, b3Pos base)
 // read before the code, so the code may destroy the current one, or
 // `continue`; edge is 0 when the body is the item's A, 1 when B.
 #macro EACH_SHAPE(world, body, shape, code)
-    for (int each_id_ = body.headShapeId, each_next_; each_id_ != B3_NULL_INDEX; each_id_ = each_next_) {
-        b3Shape *shape = b3Array_Get(world.shapes, each_id_);
+    for (int each_id_ = body.headShapeId, each_next_; each_id_ != NULL_INDEX; each_id_ = each_next_) {
+        ShapeData *shape = array_get(world.shapes, each_id_);
         each_next_ = shape.nextShapeId;
         code
     }
 #endmacro
 
 #macro EACH_CONTACT_EDGE(world, body, contact, edge, code)
-    for (int each_key_ = body.headContactKey, each_next_; each_key_ != B3_NULL_INDEX; each_key_ = each_next_) {
+    for (int each_key_ = body.headContactKey, each_next_; each_key_ != NULL_INDEX; each_key_ = each_next_) {
         int edge = each_key_ & 1;
-        b3Contact *contact = b3Array_Get(world.contacts, each_key_ >> 1);
+        ContactData *contact = array_get(world.contacts, each_key_ >> 1);
         each_next_ = contact.edges[edge].nextKey;
         (void)edge;
         code
@@ -299,9 +299,9 @@ inline collision.Sweep b3MakeRelativeSweep(const b3BodySim *bodySim, b3Pos base)
 #endmacro
 
 #macro EACH_JOINT_EDGE(world, body, joint, edge, code)
-    for (int each_key_ = body.headJointKey, each_next_; each_key_ != B3_NULL_INDEX; each_key_ = each_next_) {
+    for (int each_key_ = body.headJointKey, each_next_; each_key_ != NULL_INDEX; each_key_ = each_next_) {
         int edge = each_key_ & 1;
-        b3Joint *joint = b3Array_Get(world.joints, each_key_ >> 1);
+        JointData *joint = array_get(world.joints, each_key_ >> 1);
         each_next_ = joint.edges[edge].nextKey;
         (void)edge;
         code
@@ -313,15 +313,15 @@ static {
     // An item's edge k (0: its body A, 1: its body B) put first in that
     // body's list, and taken out: contacts and joints keep the same lists
     // (items: world.contacts.data or world.joints.data, T written at the
-    // call, [b3Contact]link_edge(...): Box3D's arrays are types made by a
+    // call, [ContactData]link_edge(...): Box3D's arrays are types made by a
     // C macro, which clc doesn't follow; head and count: the body's).
     [T] void link_edge(T *items, int id, int k, int bodyId, int *head, int *count) {
         T *item = &items[id];
         item.edges[k].bodyId = bodyId;
-        item.edges[k].prevKey = B3_NULL_INDEX;
+        item.edges[k].prevKey = NULL_INDEX;
         item.edges[k].nextKey = *head;
         int key = (id << 1) | k;
-        if (*head != B3_NULL_INDEX) items[*head >> 1].edges[*head & 1].prevKey = key;
+        if (*head != NULL_INDEX) items[*head >> 1].edges[*head & 1].prevKey = key;
         *head = key;
         *count += 1;
     }
@@ -329,56 +329,56 @@ static {
     [T] void unlink_edge(T *items, int id, int k, int *head, int *count) {
         T *item = &items[id];
         int prevKey = item.edges[k].prevKey, nextKey = item.edges[k].nextKey;
-        if (prevKey != B3_NULL_INDEX) items[prevKey >> 1].edges[prevKey & 1].nextKey = nextKey;
-        if (nextKey != B3_NULL_INDEX) items[nextKey >> 1].edges[nextKey & 1].prevKey = prevKey;
+        if (prevKey != NULL_INDEX) items[prevKey >> 1].edges[prevKey & 1].nextKey = nextKey;
+        if (nextKey != NULL_INDEX) items[nextKey >> 1].edges[nextKey & 1].prevKey = prevKey;
         if (*head == ((id << 1) | k)) *head = nextKey;
         *count -= 1;
     }
 }
 
 // Get a validated body from a world using an id.
-b3Body *b3GetBodyFullId(b3World *world, b3BodyId bodyId) {
-    B3_ASSERT(b3Body_IsValid(bodyId));
+BodyData *get_body_full_id(WorldData *world, Body bodyId) {
+    ASSERT(bodyId.is_valid());
 
     // id index starts at one so that zero can represent null
     // id index starts at one so that zero can represent null
-    return b3Array_Get(world.bodies, bodyId.index1 - 1);
+    return array_get(world.bodies, bodyId.index1 - 1);
 }
 
-b3WorldTransform b3GetBodyTransformQuick(b3World *world, b3Body *body) {
-    b3SolverSet *set = b3GetSolverSet(world, body.setIndex);
-    b3BodySim *bodySim = b3Array_Get(set.bodySims, body.localIndex);
+vec.transform get_body_transform_quick(WorldData *world, BodyData *body) {
+    SolverSet *set = get_solver_set(world, body.setIndex);
+    BodySim *bodySim = array_get(set.bodySims, body.localIndex);
     return bodySim.transform;
 }
 
-b3WorldTransform b3GetBodyTransform(b3World *world, int bodyId) {
-    b3Body *body = b3Array_Get(world.bodies, bodyId);
-    return b3GetBodyTransformQuick(world, body);
+vec.transform get_body_transform(WorldData *world, int bodyId) {
+    BodyData *body = array_get(world.bodies, bodyId);
+    return get_body_transform_quick(world, body);
 }
 
-// Create a b3BodyId from a raw id.
-b3BodyId b3MakeBodyId(b3World *world, int bodyId) {
-    b3Body *body = b3Array_Get(world.bodies, bodyId);
-    return (b3BodyId){ bodyId + 1, world.worldId, body.generation };
+// Create a Body from a raw id.
+Body make_body_id(WorldData *world, int bodyId) {
+    BodyData *body = array_get(world.bodies, bodyId);
+    return (Body){ bodyId + 1, world.worldId, body.generation };
 }
 
-b3BodySim *b3GetBodySim(b3World *world, b3Body *body) {
-    b3SolverSet *set = b3GetSolverSet(world, body.setIndex);
-    b3BodySim *bodySim = b3Array_Get(set.bodySims, body.localIndex);
+BodySim *get_body_sim(WorldData *world, BodyData *body) {
+    SolverSet *set = get_solver_set(world, body.setIndex);
+    BodySim *bodySim = array_get(set.bodySims, body.localIndex);
     return bodySim;
 }
 
-b3BodyState *b3GetBodyState(b3World *world, b3Body *body) {
-    if (body.setIndex == b3_awakeSet) {
-        b3SolverSet *set = b3GetSolverSet(world, b3_awakeSet);
-        return b3Array_Get(set.bodyStates, body.localIndex);
+BodyState *get_body_state(WorldData *world, BodyData *body) {
+    if (body.setIndex == AWAKE_SET) {
+        SolverSet *set = get_solver_set(world, AWAKE_SET);
+        return array_get(set.bodyStates, body.localIndex);
     }
 
     return NULL;
 }
 
-void b3RefreshBodyContactIndices(b3World *world, b3Body *body) {
-    int encodedBodySimIndex = b3EncodeBodySimIndex(body);
+void refresh_body_contact_indices(WorldData *world, BodyData *body) {
+    int encodedBodySimIndex = encode_body_sim_index(body);
 
     EACH_CONTACT_EDGE(world, body, contact, edgeIndex, {
         if (edgeIndex == 0) {
@@ -389,85 +389,85 @@ void b3RefreshBodyContactIndices(b3World *world, b3Body *body) {
     })
 }
 
-void b3SyncBodyFlags(b3World *world, b3Body *body) {
-    b3BodySim *bodySim = b3GetBodySim(world, body);
+void sync_body_flags(WorldData *world, BodyData *body) {
+    BodySim *bodySim = get_body_sim(world, body);
 
     // Preserve the sim only flags: fast for contact recycling, time of impact for debug draw.
-    bodySim.flags = (bodySim.flags & (b3_isFast | b3_hadTimeOfImpact)) | (body.flags & ~b3_bodyTransientFlags);
+    bodySim.flags = (bodySim.flags & (IS_FAST | HAD_TIME_OF_IMPACT)) | (body.flags & ~BODY_TRANSIENT_FLAGS);
 
-    b3BodyState *bodyState = b3GetBodyState(world, body);
+    BodyState *bodyState = get_body_state(world, body);
     if (bodyState != NULL) {
-        bodyState.flags = body.flags & ~b3_bodyTransientFlags;
+        bodyState.flags = body.flags & ~BODY_TRANSIENT_FLAGS;
     }
 }
 
-static void create_island_for_body(b3World *world, int setIndex, b3Body *body) {
-    B3_ASSERT(body.islandId == B3_NULL_INDEX);
-    B3_ASSERT(setIndex != b3_disabledSet);
+static void create_island_for_body(WorldData *world, int setIndex, BodyData *body) {
+    ASSERT(body.islandId == NULL_INDEX);
+    ASSERT(setIndex != DISABLED_SET);
 
-    b3Island *island = b3CreateIsland(world, setIndex);
-    b3Array_Push(island.bodies, body.id);
+    Island *island = create_island(world, setIndex);
+    array_push(island.bodies, body.id);
     body.islandId = island.islandId;
     body.islandIndex = 0;
 
-    b3ValidateIsland(world, island.islandId);
+    validate_island(world, island.islandId);
 }
 
-static void remove_body_from_island(b3World *world, b3Body *body) {
-    if (body.islandId == B3_NULL_INDEX) {
-        B3_ASSERT(body.islandIndex == B3_NULL_INDEX);
+static void remove_body_from_island(WorldData *world, BodyData *body) {
+    if (body.islandId == NULL_INDEX) {
+        ASSERT(body.islandIndex == NULL_INDEX);
         return;
     }
 
     int islandId = body.islandId;
-    b3Island *island = b3Array_Get(world.islands, islandId);
+    Island *island = array_get(world.islands, islandId);
     {
         int localIndex = body.islandIndex;
         int movedBodyId = island.bodies.data[island.bodies.count - 1];
         island.bodies.data[localIndex] = movedBodyId;
-        B3_VALIDATE(world.bodies.data[movedBodyId].islandIndex == island.bodies.count - 1);
+        VALIDATE(world.bodies.data[movedBodyId].islandIndex == island.bodies.count - 1);
         world.bodies.data[movedBodyId].islandIndex = localIndex;
         island.bodies.count -= 1;
     }
 
     if (island.bodies.count == 0) {
         // Destroy empty island
-        B3_ASSERT(island.contacts.count == 0);
-        B3_ASSERT(island.joints.count == 0);
+        ASSERT(island.contacts.count == 0);
+        ASSERT(island.joints.count == 0);
 
         // Free the island
-        b3DestroyIsland(world, island.islandId);
+        destroy_island(world, island.islandId);
     } else {
-        b3ValidateIsland(world, islandId);
+        validate_island(world, islandId);
     }
 
-    body.islandId = B3_NULL_INDEX;
-    body.islandIndex = B3_NULL_INDEX;
+    body.islandId = NULL_INDEX;
+    body.islandIndex = NULL_INDEX;
 }
 
-static void destroy_body_contacts(b3World *world, b3Body *body, bool wakeBodies) {
+static void destroy_body_contacts(WorldData *world, BodyData *body, bool wakeBodies) {
     // Destroy the attached contacts
-    EACH_CONTACT_EDGE(world, body, contact, edgeIndex, { b3DestroyContact(world, contact, wakeBodies); })
+    EACH_CONTACT_EDGE(world, body, contact, edgeIndex, { destroy_contact(world, contact, wakeBodies); })
 
-    b3ValidateSolverSets(world);
+    validate_solver_sets(world);
 }
 
-b3BodyId b3CreateBody(b3WorldId worldId, const b3BodyDef *def) {
-    B3_CHECK_DEF(def);
-    B3_CHECK_INPUT_RETURN(b3IsValidPosition(def.position), b3_nullBodyId);
-    B3_CHECK_INPUT_RETURN(collision.is_valid_quat(def.rotation), b3_nullBodyId);
-    B3_CHECK_INPUT_RETURN(collision.is_valid_vec3(def.linearVelocity), b3_nullBodyId);
-    B3_CHECK_INPUT_RETURN(collision.is_valid_vec3(def.angularVelocity), b3_nullBodyId);
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.linearDamping) && def.linearDamping >= 0.0f, b3_nullBodyId);
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.angularDamping) && def.angularDamping >= 0.0f, b3_nullBodyId);
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.sleepThreshold) && def.sleepThreshold >= 0.0f, b3_nullBodyId);
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.safetyFactor) && def.safetyFactor >= 0.0f, b3_nullBodyId);
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.gravityScale), b3_nullBodyId);
+Body create_body(World worldId, const BodyDef *def) {
+    CHECK_DEF(def);
+    CHECK_INPUT_RETURN(is_valid_position(def.position), NULL_BODY);
+    CHECK_INPUT_RETURN(collision.is_valid_quat(def.rotation), NULL_BODY);
+    CHECK_INPUT_RETURN(collision.is_valid_vec3(def.linearVelocity), NULL_BODY);
+    CHECK_INPUT_RETURN(collision.is_valid_vec3(def.angularVelocity), NULL_BODY);
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.linearDamping) && def.linearDamping >= 0.0f, NULL_BODY);
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.angularDamping) && def.angularDamping >= 0.0f, NULL_BODY);
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.sleepThreshold) && def.sleepThreshold >= 0.0f, NULL_BODY);
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.safetyFactor) && def.safetyFactor >= 0.0f, NULL_BODY);
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.gravityScale), NULL_BODY);
 
-    b3World *world = b3GetUnlockedWorldFromId(worldId);
+    WorldData *world = get_unlocked_world_from_id(worldId);
 
     if (world == NULL) {
-        return b3_nullBodyId;
+        return NULL_BODY;
     }
 
     world.locked = true;
@@ -479,31 +479,31 @@ b3BodyId b3CreateBody(b3WorldId worldId, const b3BodyDef *def) {
     int setId;
     if (def.isEnabled == false) {
         // any body type can be disabled
-        setId = b3_disabledSet;
-    } else if (def.type == b3_staticBody) {
-        setId = b3_staticSet;
+        setId = DISABLED_SET;
+    } else if (def.type == STATIC_BODY) {
+        setId = STATIC_SET;
     } else if (isAwake == true) {
-        setId = b3_awakeSet;
+        setId = AWAKE_SET;
     } else {
         // new set for a sleeping body in its own island
         setId = world.solverSetIdPool.take();
-        if (setId == b3GetSolverSetCount(world)) {
+        if (setId == get_solver_set_count(world)) {
             // Create a zero initialized solver set. All sub-arrays are also zero initialized.
-            b3Array_Push(world.sleepingSets, (b3SolverSet){0});
+            array_push(world.sleepingSets, (SolverSet){0});
         } else {
-            B3_ASSERT(b3GetSolverSet(world, setId).setIndex == B3_NULL_INDEX);
+            ASSERT(get_solver_set(world, setId).setIndex == NULL_INDEX);
         }
 
-        b3GetSolverSet(world, setId).setIndex = setId;
+        get_solver_set(world, setId).setIndex = setId;
     }
 
-    B3_ASSERT(0 <= setId && setId < b3GetSolverSetCount(world));
+    ASSERT(0 <= setId && setId < get_solver_set_count(world));
 
     int bodyId = world.bodyIdPool.take();
 
-    b3SolverSet *set = b3GetSolverSet(world, setId);
-    b3BodySim *bodySim = b3Array_Emplace(set.bodySims);
-    *bodySim = (b3BodySim){0};
+    SolverSet *set = get_solver_set(world, setId);
+    BodySim *bodySim = array_emplace(set.bodySims);
+    *bodySim = (BodySim){0};
     bodySim.transform.p = def.position;
     bodySim.transform.q = def.rotation;
     bodySim.center = def.position;
@@ -521,17 +521,17 @@ b3BodyId b3CreateBody(b3WorldId worldId, const b3BodyDef *def) {
     bodySim.angularDamping = def.angularDamping;
     bodySim.gravityScale = def.gravityScale;
     bodySim.bodyId = bodyId;
-    bodySim.flags = def.fixedRotation ? b3_fixedRotation : 0;
-    bodySim.flags |= def.isBullet ? b3_isBullet : 0;
-    bodySim.flags |= def.allowFastRotation ? b3_allowFastRotation : 0;
-    bodySim.flags |= def.type == b3_dynamicBody ? b3_dynamicFlag : 0;
-    bodySim.flags |= def.enableSleep ? b3_enableSleep : 0;
-    bodySim.flags |= def.enableContactRecycling ? b3_enableContactRecycling : 0;
+    bodySim.flags = def.fixedRotation ? FIXED_ROTATION : 0;
+    bodySim.flags |= def.isBullet ? IS_BULLET : 0;
+    bodySim.flags |= def.allowFastRotation ? ALLOW_FAST_ROTATION : 0;
+    bodySim.flags |= def.type == DYNAMIC_BODY ? DYNAMIC_FLAG : 0;
+    bodySim.flags |= def.enableSleep ? ENABLE_SLEEP : 0;
+    bodySim.flags |= def.enableContactRecycling ? ENABLE_CONTACT_RECYCLING : 0;
 
-    if (setId == b3_awakeSet) {
-        b3BodyState *bodyState = b3Array_Emplace(set.bodyStates);
+    if (setId == AWAKE_SET) {
+        BodyState *bodyState = array_emplace(set.bodyStates);
 
-        *bodyState = (b3BodyState){0};
+        *bodyState = (BodyState){0};
         bodyState.linearVelocity = def.linearVelocity;
         bodyState.angularVelocity = def.fixedRotation ? (vec.vec3){0, 0, 0} : def.angularVelocity;
         bodyState.deltaRotation = vec.quat_identity();
@@ -539,93 +539,93 @@ b3BodyId b3CreateBody(b3WorldId worldId, const b3BodyDef *def) {
     }
 
     if (bodyId == world.bodies.count) {
-        b3Array_Push(world.bodies, (b3Body){0});
+        array_push(world.bodies, (BodyData){0});
     } else {
-        B3_ASSERT(world.bodies.data[bodyId].id == B3_NULL_INDEX);
+        ASSERT(world.bodies.data[bodyId].id == NULL_INDEX);
     }
 
-    b3Body *body = b3Array_Get(world.bodies, bodyId);
+    BodyData *body = array_get(world.bodies, bodyId);
     body.userData = def.userData;
     body.setIndex = setId;
     body.localIndex = set.bodySims.count - 1;
     body.generation += 1;
-    body.headShapeId = B3_NULL_INDEX;
+    body.headShapeId = NULL_INDEX;
     body.shapeCount = 0;
-    body.headChainId = B3_NULL_INDEX;
-    body.headContactKey = B3_NULL_INDEX;
+    body.headChainId = NULL_INDEX;
+    body.headContactKey = NULL_INDEX;
     body.contactCount = 0;
-    body.headJointKey = B3_NULL_INDEX;
+    body.headJointKey = NULL_INDEX;
     body.jointCount = 0;
-    body.islandId = B3_NULL_INDEX;
-    body.islandIndex = B3_NULL_INDEX;
-    body.bodyMoveIndex = B3_NULL_INDEX;
+    body.islandId = NULL_INDEX;
+    body.islandIndex = NULL_INDEX;
+    body.bodyMoveIndex = NULL_INDEX;
     body.id = bodyId;
     body.sleepThreshold = def.sleepThreshold;
     body.sleepTime = 0.0f;
     body.sleepVelocity = 0.0f;
     body.safetyFactor = def.safetyFactor;
     body.mass = 0.0f;
-    body.nameId = b3AddName(&world.names, def.name);
+    body.nameId = add_name(&world.names, def.name);
     body.type = def.type;
     body.flags = bodySim.flags;
 
     // dynamic and kinematic bodies that are enabled need a island
-    if (setId >= b3_awakeSet) {
+    if (setId >= AWAKE_SET) {
         create_island_for_body(world, setId, body);
     }
 
-    b3ValidateSolverSets(world);
+    validate_solver_sets(world);
 
-    b3BodyId id = { bodyId + 1, world.worldId, body.generation };
+    Body id = { bodyId + 1, world.worldId, body.generation };
 
 
-    B3_REC_CREATE(world, CreateBody, id, worldId, *def);
+    REC_CREATE(world, CreateBody, id, worldId, *def);
 
     return id;
 }
 
-bool b3IsBodyAwake(b3World *world, b3Body *body) {
+bool is_body_awake(WorldData *world, BodyData *body) {
     (void)world;
-    return body.setIndex == b3_awakeSet;
+    return body.setIndex == AWAKE_SET;
 }
 
-bool b3WakeBody(b3World *world, b3Body *body) {
-    if (body.setIndex >= b3_firstSleepingSet) {
-        b3WakeSolverSet(world, body.setIndex);
-        b3ValidateSolverSets(world);
+bool wake_body(WorldData *world, BodyData *body) {
+    if (body.setIndex >= FIRST_SLEEPING_SET) {
+        wake_solver_set(world, body.setIndex);
+        validate_solver_sets(world);
         return true;
     }
 
     return false;
 }
 
-bool b3WakeBodyWithLock(b3World *world, b3Body *body) {
-    B3_ASSERT(world.locked == false);
+bool wake_body_with_lock(WorldData *world, BodyData *body) {
+    ASSERT(world.locked == false);
     world.locked = true;
     defer world.locked = false;
-    bool woke = b3WakeBody(world, body);
+    bool woke = wake_body(world, body);
     return woke;
 }
 
-void b3DestroyBody(b3BodyId bodyId) {
-    b3World *world = b3GetUnlockedWorld(bodyId.world0);
+void destroy(Body bodyId) {
+    WorldData *world = get_unlocked_world(bodyId.world0);
     if (world == NULL) {
         return;
     }
 
-    B3_REC(world, DestroyBody, bodyId);
+    REC(world, DestroyBody, bodyId);
 
     world.locked = true;
     defer world.locked = false;
 
-    b3Body *body = b3GetBodyFullId(world, bodyId);
+    BodyData *body = get_body_full_id(world, bodyId);
 
     // Wake bodies attached to this body, even if this body is static.
     bool wakeBodies = true;
 
     // Destroy the attached joints
     // (the walk reads the next edge first: destroying the joint changes the list)
-    EACH_JOINT_EDGE(world, body, joint, edgeIndex, { b3DestroyJointInternal(world, joint, wakeBodies); })
+    EACH_JOINT_EDGE(world, body, joint, edgeIndex, { destroy_joint_internal(world, joint, wakeBodies); })
 
     // Destroy all contacts attached to this body.
     destroy_body_contacts(world, body, wakeBodies);
@@ -633,136 +633,136 @@ void b3DestroyBody(b3BodyId bodyId) {
     // Destroy the attached shapes and their broad-phase proxies.
     EACH_SHAPE(world, body, shape, {
         if (shape.type == collision.COMPOUND_SHAPE) {
-            B3_ASSERT(world.compoundShapeCount > 0);
+            ASSERT(world.compoundShapeCount > 0);
             world.compoundShapeCount -= 1;
         }
 
-        if (shape.sensorIndex != B3_NULL_INDEX) {
-            b3DestroySensor(world, shape);
+        if (shape.sensorIndex != NULL_INDEX) {
+            destroy_sensor(world, shape);
         }
 
-        b3DestroyShapeProxy(shape, &world.broadPhase);
+        destroy_shape_proxy(shape, &world.broadPhase);
 
-        b3DestroyShapeAllocations(world, shape);
+        destroy_shape_allocations(world, shape);
 
         // Return shape to free list.
         world.shapeIdPool.put(shape.id);
-        shape.id = B3_NULL_INDEX;
+        shape.id = NULL_INDEX;
     })
 
     remove_body_from_island(world, body);
 
     // Remove body sim from solver set that owns it
-    b3SolverSet *set = b3GetSolverSet(world, body.setIndex);
-    int movedIndex = b3Array_RemoveSwap(set.bodySims, body.localIndex);
-    if (movedIndex != B3_NULL_INDEX) {
+    SolverSet *set = get_solver_set(world, body.setIndex);
+    int movedIndex = array_remove_swap(set.bodySims, body.localIndex);
+    if (movedIndex != NULL_INDEX) {
         // Fix moved body index
-        b3BodySim *movedSim = set.bodySims.data + body.localIndex;
+        BodySim *movedSim = set.bodySims.data + body.localIndex;
         int movedId = movedSim.bodyId;
-        b3Body *movedBody = b3Array_Get(world.bodies, movedId);
-        B3_ASSERT(movedBody.localIndex == movedIndex);
+        BodyData *movedBody = array_get(world.bodies, movedId);
+        ASSERT(movedBody.localIndex == movedIndex);
         movedBody.localIndex = body.localIndex;
-        b3RefreshBodyContactIndices(world, movedBody);
+        refresh_body_contact_indices(world, movedBody);
     }
 
     // Remove body state from awake set
-    if (body.setIndex == b3_awakeSet) {
-        int result = b3Array_RemoveSwap(set.bodyStates, body.localIndex);
+    if (body.setIndex == AWAKE_SET) {
+        int result = array_remove_swap(set.bodyStates, body.localIndex);
         (void)result;
-        B3_ASSERT(result == movedIndex);
-    } else if (set.setIndex >= b3_firstSleepingSet && set.bodySims.count == 0) {
+        ASSERT(result == movedIndex);
+    } else if (set.setIndex >= FIRST_SLEEPING_SET && set.bodySims.count == 0) {
         // Remove solver set if it's now an orphan.
-        b3DestroySolverSet(world, set.setIndex);
+        destroy_solver_set(world, set.setIndex);
     }
 
     // Free body and id (preserve body revision)
     world.bodyIdPool.put(body.id);
 
-    body.setIndex = B3_NULL_INDEX;
-    body.localIndex = B3_NULL_INDEX;
-    body.id = B3_NULL_INDEX;
+    body.setIndex = NULL_INDEX;
+    body.localIndex = NULL_INDEX;
+    body.id = NULL_INDEX;
 
-    b3ValidateSolverSets(world);
+    validate_solver_sets(world);
 
 }
 
-int b3Body_GetContactCapacity(b3BodyId bodyId) {
-    b3World *world = b3GetUnlockedWorld(bodyId.world0);
+int contact_capacity(Body bodyId) {
+    WorldData *world = get_unlocked_world(bodyId.world0);
     if (world == NULL) {
         return 0;
     }
 
-    b3Body *body = b3GetBodyFullId(world, bodyId);
+    BodyData *body = get_body_full_id(world, bodyId);
 
     // Conservative and fast
     return body.contactCount;
 }
 
-int b3Body_GetContactData(b3BodyId bodyId, b3ContactData *contactData, int capacity) {
-    b3World *world = b3GetUnlockedWorld(bodyId.world0);
+int contact_data(Body bodyId, ContactInfo *contactData, int capacity) {
+    WorldData *world = get_unlocked_world(bodyId.world0);
     if (world == NULL) {
         return 0;
     }
 
-    b3Body *body = b3GetBodyFullId(world, bodyId);
+    BodyData *body = get_body_full_id(world, bodyId);
 
     int index = 0;
     EACH_CONTACT_EDGE(world, body, contact, edgeIndex, {
         if (index == capacity) break;
 
         // Is contact touching?
-        if (contact.flags & b3_contactTouchingFlag) {
-            b3Shape *shapeA = b3Array_Get(world.shapes, contact.shapeIdA);
-            b3Shape *shapeB = b3Array_Get(world.shapes, contact.shapeIdB);
+        if (contact.flags & CONTACT_TOUCHING_FLAG) {
+            ShapeData *shapeA = array_get(world.shapes, contact.shapeIdA);
+            ShapeData *shapeB = array_get(world.shapes, contact.shapeIdB);
 
             contactData[index].contactId =
-                (b3ContactId){ contact.contactId + 1, bodyId.world0, 0, contact.generation };
-            contactData[index].shapeIdA = (b3ShapeId){ shapeA.id + 1, bodyId.world0, shapeA.generation };
-            contactData[index].shapeIdB = (b3ShapeId){ shapeB.id + 1, bodyId.world0, shapeB.generation };
+                (Contact){ contact.contactId + 1, bodyId.world0, 0, contact.generation };
+            contactData[index].shapeIdA = (Shape){ shapeA.id + 1, bodyId.world0, shapeA.generation };
+            contactData[index].shapeIdB = (Shape){ shapeB.id + 1, bodyId.world0, shapeB.generation };
             contactData[index].manifolds = contact.manifolds;
             contactData[index].manifoldCount = contact.manifoldCount;
             index += 1;
         }
     })
 
-    B3_ASSERT(index <= capacity);
+    ASSERT(index <= capacity);
 
     return index;
 }
 
-b3AABB b3Body_ComputeAABB(b3BodyId bodyId) {
-    b3World *world = b3GetUnlockedWorld(bodyId.world0);
+space.Box compute_box(Body bodyId) {
+    WorldData *world = get_unlocked_world(bodyId.world0);
     if (world == NULL) {
-        return (b3AABB){0};
+        return (space.Box){0};
     }
 
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    if (body.headShapeId == B3_NULL_INDEX) {
-        b3WorldTransform transform = b3GetBodyTransform(world, body.id);
-        vec.vec3 p = b3ToVec3(transform.p);
-        return (b3AABB){ p, p };
+    BodyData *body = get_body_full_id(world, bodyId);
+    if (body.headShapeId == NULL_INDEX) {
+        vec.transform transform = get_body_transform(world, body.id);
+        vec.vec3 p = to_vec3(transform.p);
+        return (space.Box){ p, p };
     }
 
-    b3Shape *shape = b3Array_Get(world.shapes, body.headShapeId);
-    b3AABB aabb = shape.aabb;
-    while (shape.nextShapeId != B3_NULL_INDEX) {
-        shape = b3Array_Get(world.shapes, shape.nextShapeId);
+    ShapeData *shape = array_get(world.shapes, body.headShapeId);
+    space.Box aabb = shape.aabb;
+    while (shape.nextShapeId != NULL_INDEX) {
+        shape = array_get(world.shapes, shape.nextShapeId);
         aabb = space.merge(aabb, shape.aabb);
     }
 
     return aabb;
 }
 
-float b3Body_GetClosestPoint(b3BodyId bodyId, vec.vec3 *result, vec.vec3 target) {
-    b3World *world = b3GetUnlockedWorld(bodyId.world0);
+float closest_point(Body bodyId, vec.vec3 *result, vec.vec3 target) {
+    WorldData *world = get_unlocked_world(bodyId.world0);
     if (world == NULL) {
         *result = (vec.vec3){0};
         return 0.0f;
     }
 
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    b3WorldTransform worldTransform = b3GetBodyTransform(world, body.id);
-    vec.transform transform = b3ToRelativeTransform(worldTransform, b3Pos_zero);
+    BodyData *body = get_body_full_id(world, bodyId);
+    vec.transform worldTransform = get_body_transform(world, body.id);
+    vec.transform transform = to_relative_transform(worldTransform, pos_zero);
 
     float closestDistance = FLT_MAX;
     vec.vec3 closestPoint = transform.p;
@@ -780,7 +780,7 @@ float b3Body_GetClosestPoint(b3BodyId bodyId, vec.vec3 *result, vec.vec3 target)
             continue;
         }
 
-        input.proxy_b = b3MakeShapeProxy(shape);
+        input.proxy_b = make_shape_proxy(shape);
 
         collision.SimplexCache cache = {0};
         collision.DistanceOutput output = collision.shape_distance(&input, &cache, NULL, 0);
@@ -794,30 +794,30 @@ float b3Body_GetClosestPoint(b3BodyId bodyId, vec.vec3 *result, vec.vec3 target)
     return closestDistance;
 }
 
-b3BodyCastResult b3Body_CastRay(b3BodyId bodyId, b3Pos origin, vec.vec3 translation, b3QueryFilter filter,
-                                 float max_fraction, b3WorldTransform bodyTransform) {
-    b3World *world = b3GetUnlockedWorld(bodyId.world0);
+BodyCastResult cast_ray(Body bodyId, vec.vec3 origin, vec.vec3 translation, QueryFilter filter,
+                                 float max_fraction, vec.transform bodyTransform) {
+    WorldData *world = get_unlocked_world(bodyId.world0);
     if (world == NULL) {
-        return (b3BodyCastResult){0};
+        return (BodyCastResult){0};
     }
 
-    b3BodyCastResult result = {0};
-    b3Body *body = b3GetBodyFullId(world, bodyId);
+    BodyCastResult result = {0};
+    BodyData *body = get_body_full_id(world, bodyId);
 
     // The consistent framing is to center on the ray origin.
-    b3RayCastInput shapeInput = {0};
+    space.Ray shapeInput = {0};
     shapeInput.origin = (vec.vec3){0, 0, 0};
     shapeInput.translation = translation;
     shapeInput.max_fraction = max_fraction;
 
-    vec.transform transform = b3ToRelativeTransform(bodyTransform, origin);
+    vec.transform transform = to_relative_transform(bodyTransform, origin);
 
     EACH_SHAPE(world, body, shape, {
-        if (b3ShouldQueryCollide(&shape.filter, &filter) == false) {
+        if (should_query_collide(&shape.filter, &filter) == false) {
             continue;
         }
 
-        collision.CastOutput shapeOutput = b3RayCastShape(shape, transform, &shapeInput);
+        collision.CastOutput shapeOutput = ray_cast_shape(shape, transform, &shapeInput);
 
         if (shapeOutput.hit == false) {
             continue;
@@ -827,13 +827,13 @@ b3BodyCastResult b3Body_CastRay(b3BodyId bodyId, b3Pos origin, vec.vec3 translat
             continue;
         }
 
-        b3ShapeId id = { shape.id + 1, bodyId.world0, shape.generation };
+        Shape id = { shape.id + 1, bodyId.world0, shape.generation };
         int materialIndex = collision.clamp_int(shapeOutput.material_index, 0, shape.material_count - 1);
-        uint64_t userMaterialId = b3GetShapeMaterials(shape)[materialIndex].user_material_id;
+        uint64_t userMaterialId = get_shape_materials(shape)[materialIndex].user_material_id;
 
-        result = (b3BodyCastResult){
+        result = (BodyCastResult){
             .shapeId = id,
-            .point = b3OffsetPos(origin, shapeOutput.point),
+            .point = offset_pos(origin, shapeOutput.point),
             .normal = shapeOutput.normal,
             .fraction = shapeOutput.fraction,
             .triangle_index = shapeOutput.triangle_index,
@@ -848,18 +848,18 @@ b3BodyCastResult b3Body_CastRay(b3BodyId bodyId, b3Pos origin, vec.vec3 translat
     return result;
 }
 
-b3BodyCastResult b3Body_CastShape(b3BodyId bodyId, b3Pos origin, const collision.ShapeProxy *proxy, vec.vec3 translation,
-                                   b3QueryFilter filter, float max_fraction, bool canEncroach,
-                                   b3WorldTransform bodyTransform) {
-    b3World *world = b3GetUnlockedWorld(bodyId.world0);
+BodyCastResult cast_shape(Body bodyId, vec.vec3 origin, const collision.ShapeProxy *proxy, vec.vec3 translation,
+                                   QueryFilter filter, float max_fraction, bool canEncroach,
+                                   vec.transform bodyTransform) {
+    WorldData *world = get_unlocked_world(bodyId.world0);
     if (world == NULL) {
-        return (b3BodyCastResult){0};
+        return (BodyCastResult){0};
     }
 
-    b3BodyCastResult result = {0};
-    b3Body *body = b3GetBodyFullId(world, bodyId);
+    BodyCastResult result = {0};
+    BodyData *body = get_body_full_id(world, bodyId);
 
-    vec.transform transform = b3ToRelativeTransform(bodyTransform, origin);
+    vec.transform transform = to_relative_transform(bodyTransform, origin);
 
     collision.ShapeCastInput shapeInput = {0};
     shapeInput.proxy = *proxy;
@@ -868,11 +868,11 @@ b3BodyCastResult b3Body_CastShape(b3BodyId bodyId, b3Pos origin, const collision
     shapeInput.can_encroach = canEncroach;
 
     EACH_SHAPE(world, body, shape, {
-        if (b3ShouldQueryCollide(&shape.filter, &filter) == false) {
+        if (should_query_collide(&shape.filter, &filter) == false) {
             continue;
         }
 
-        collision.CastOutput shapeOutput = b3ShapeCastShape(shape, transform, &shapeInput);
+        collision.CastOutput shapeOutput = shape_cast_shape(shape, transform, &shapeInput);
 
         if (shapeOutput.hit == false) {
             continue;
@@ -882,13 +882,13 @@ b3BodyCastResult b3Body_CastShape(b3BodyId bodyId, b3Pos origin, const collision
             continue;
         }
 
-        b3ShapeId id = { shape.id + 1, bodyId.world0, shape.generation };
+        Shape id = { shape.id + 1, bodyId.world0, shape.generation };
         int materialIndex = collision.clamp_int(shapeOutput.material_index, 0, shape.material_count - 1);
-        uint64_t userMaterialId = b3GetShapeMaterials(shape)[materialIndex].user_material_id;
+        uint64_t userMaterialId = get_shape_materials(shape)[materialIndex].user_material_id;
 
-        result = (b3BodyCastResult){
+        result = (BodyCastResult){
             .shapeId = id,
-            .point = b3OffsetPos(origin, shapeOutput.point),
+            .point = offset_pos(origin, shapeOutput.point),
             .normal = shapeOutput.normal,
             .fraction = shapeOutput.fraction,
             .triangle_index = shapeOutput.triangle_index,
@@ -903,22 +903,22 @@ b3BodyCastResult b3Body_CastShape(b3BodyId bodyId, b3Pos origin, const collision
     return result;
 }
 
-bool b3Body_OverlapShape(b3BodyId bodyId, b3Pos origin, const collision.ShapeProxy *proxy, b3QueryFilter filter,
-                          b3WorldTransform bodyTransform) {
-    b3World *world = b3GetUnlockedWorld(bodyId.world0);
+bool overlap_shape(Body bodyId, vec.vec3 origin, const collision.ShapeProxy *proxy, QueryFilter filter,
+                          vec.transform bodyTransform) {
+    WorldData *world = get_unlocked_world(bodyId.world0);
     if (world == NULL) {
         return false;
     }
 
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    vec.transform transform = b3ToRelativeTransform(bodyTransform, origin);
+    BodyData *body = get_body_full_id(world, bodyId);
+    vec.transform transform = to_relative_transform(bodyTransform, origin);
 
     EACH_SHAPE(world, body, shape, {
-        if (b3ShouldQueryCollide(&shape.filter, &filter) == false) {
+        if (should_query_collide(&shape.filter, &filter) == false) {
             continue;
         }
 
-        bool overlaps = b3OverlapShape(shape, transform, proxy);
+        bool overlaps = shape_overlaps(shape, transform, proxy);
         if (overlaps) {
             return true;
         }
@@ -927,9 +927,9 @@ bool b3Body_OverlapShape(b3BodyId bodyId, b3Pos origin, const collision.ShapePro
     return false;
 }
 
-int b3Body_CollideMover(b3BodyId bodyId, b3BodyPlaneResult *bodyPlanes, int planeCapacity, b3Pos origin,
-                         const collision.Capsule *mover, b3QueryFilter filter, b3WorldTransform bodyTransform) {
-    b3World *world = b3GetUnlockedWorld(bodyId.world0);
+int collide_mover(Body bodyId, BodyPlaneResult *bodyPlanes, int planeCapacity, vec.vec3 origin,
+                         const collision.Capsule *mover, QueryFilter filter, vec.transform bodyTransform) {
+    WorldData *world = get_unlocked_world(bodyId.world0);
     if (world == NULL) {
         return 0;
     }
@@ -939,12 +939,12 @@ int b3Body_CollideMover(b3BodyId bodyId, b3BodyPlaneResult *bodyPlanes, int plan
     }
 
     int resultCount = 0;
-    b3Body *body = b3GetBodyFullId(world, bodyId);
+    BodyData *body = get_body_full_id(world, bodyId);
 
-    vec.transform transform = b3ToRelativeTransform(bodyTransform, origin);
+    vec.transform transform = to_relative_transform(bodyTransform, origin);
 
     EACH_SHAPE(world, body, shape, {
-        if (b3ShouldQueryCollide(&shape.filter, &filter) == false) {
+        if (should_query_collide(&shape.filter, &filter) == false) {
             continue;
         }
 
@@ -954,11 +954,11 @@ int b3Body_CollideMover(b3BodyId bodyId, b3BodyPlaneResult *bodyPlanes, int plan
         }
 
         collision.PlaneResult plane;
-        int count = b3CollideMover(&plane, 1, shape, transform, mover);
+        int count = collide_shape_mover(&plane, 1, shape, transform, mover);
 
         if (count > 0) {
-            b3ShapeId id = { shape.id + 1, bodyId.world0, shape.generation };
-            bodyPlanes[resultCount] = (b3BodyPlaneResult){ .shapeId = id, .result = plane };
+            Shape id = { shape.id + 1, bodyId.world0, shape.generation };
+            bodyPlanes[resultCount] = (BodyPlaneResult){ .shapeId = id, .result = plane };
             resultCount += 1;
             if (resultCount == planeCapacity) {
                 return resultCount;
@@ -969,22 +969,22 @@ int b3Body_CollideMover(b3BodyId bodyId, b3BodyPlaneResult *bodyPlanes, int plan
     return resultCount;
 }
 
-b3BodyTOIResult b3Body_TimeOfImpactMover(b3BodyId bodyId, b3Pos origin, const collision.Capsule *mover,
-                                          vec.vec3 moverTranslation, b3QueryFilter filter,
-                                          b3WorldTransform bodyTransform1, b3WorldTransform bodyTransform2) {
-    b3BodyTOIResult result = {0};
+BodyTOIResult time_of_impact_mover(Body bodyId, vec.vec3 origin, const collision.Capsule *mover,
+                                          vec.vec3 moverTranslation, QueryFilter filter,
+                                          vec.transform bodyTransform1, vec.transform bodyTransform2) {
+    BodyTOIResult result = {0};
     result.fraction = 1.0f;
 
-    b3World *world = b3GetUnlockedWorld(bodyId.world0);
+    WorldData *world = get_unlocked_world(bodyId.world0);
     if (world == NULL) {
         return result;
     }
 
-    vec.transform xf1 = b3ToRelativeTransform(bodyTransform1, origin);
-    vec.transform xf2 = b3ToRelativeTransform(bodyTransform2, origin);
+    vec.transform xf1 = to_relative_transform(bodyTransform1, origin);
+    vec.transform xf2 = to_relative_transform(bodyTransform2, origin);
 
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    b3BodySim *bodySim = b3GetBodySim(world, body);
+    BodyData *body = get_body_full_id(world, bodyId);
+    BodySim *bodySim = get_body_sim(world, body);
     vec.vec3 localCenter = bodySim.local_center;
 
     vec.vec3 capsulePoints[2] = { mover.center1, mover.center2 };
@@ -1009,7 +1009,7 @@ b3BodyTOIResult b3Body_TimeOfImpactMover(b3BodyId bodyId, b3Pos origin, const co
     input.max_fraction = 1.0f;
 
     EACH_SHAPE(world, body, shape, {
-        if (b3ShouldQueryCollide(&shape.filter, &filter) == false) {
+        if (should_query_collide(&shape.filter, &filter) == false) {
             continue;
         }
 
@@ -1018,19 +1018,19 @@ b3BodyTOIResult b3Body_TimeOfImpactMover(b3BodyId bodyId, b3Pos origin, const co
             continue;
         }
 
-        input.proxy_a = b3MakeShapeProxy(shape);
+        input.proxy_a = make_shape_proxy(shape);
 
         collision.TOIOutput output = collision.time_of_impact(&input);
-        B3_VALIDATE(output.state != collision.TOI_STATE_UNKNOWN);
+        VALIDATE(output.state != collision.TOI_STATE_UNKNOWN);
 
-        // Mimic behavior in b3ContinuousQueryCallback. Ignore shapes that initially overlap.
+        // Mimic behavior in continuous_query_callback. Ignore shapes that initially overlap.
         if (0.0f < output.fraction && output.fraction < result.fraction) {
             input.max_fraction = output.fraction;
 
-            result.point = b3OffsetPos(origin, output.point);
+            result.point = offset_pos(origin, output.point);
             result.normal = output.normal;
             result.fraction = output.fraction;
-            result.shapeId = (b3ShapeId){
+            result.shapeId = (Shape){
                 .index1 = shape.id + 1,
                 .world0 = world.worldId,
                 .generation = shape.generation,
@@ -1045,7 +1045,7 @@ b3BodyTOIResult b3Body_TimeOfImpactMover(b3BodyId bodyId, b3Pos origin, const co
 // It computes:
 // ((I1 - I2)^2 + (I1 - I3)^2 + (I2 - I3)^2) / (I1^2 + I2^2 + I3^2)
 // https://en.wikipedia.org/wiki/Cauchy_stress_tensor#Stress_deviator_tensor
-static void update_isotropic_inertia(b3World *world, b3Body *body, b3BodySim *bodySim) {
+static void update_isotropic_inertia(WorldData *world, BodyData *body, BodySim *bodySim) {
     vec.mat3 inertia = bodySim.inertia;
     float mean = (inertia[0].x + inertia[1].y + inertia[2].z) / 3.0f;
     float dx = inertia[0].x - mean;
@@ -1059,22 +1059,22 @@ static void update_isotropic_inertia(b3World *world, b3Body *body, b3BodySim *bo
 
     float tolerance = world.isotropicInertiaTolerance;
 
-    bool fixedRotation = (body.flags & b3_fixedRotation) != 0;
+    bool fixedRotation = (body.flags & FIXED_ROTATION) != 0;
     if (fixedRotation == false && 2.0f * deviation > 3.0f * tolerance * tolerance * mean * mean) {
-        body.flags |= b3_enableGyroscopicTorque;
+        body.flags |= ENABLE_GYROSCOPIC_TORQUE;
     } else {
-        body.flags &= ~b3_enableGyroscopicTorque;
+        body.flags &= ~ENABLE_GYROSCOPIC_TORQUE;
     }
 
-    b3SyncBodyFlags(world, body);
+    sync_body_flags(world, body);
 }
 
-static void update_inverse_inertia(b3BodySim *bodySim) {
+static void update_inverse_inertia(BodySim *bodySim) {
     float det = collision.determinant(bodySim.inertia);
-    B3_ASSERT(det >= 0.0f);
+    ASSERT(det >= 0.0f);
 
-    if (det > 0.0f && (bodySim.flags & b3_fixedRotation) == 0) {
-        // This call is faster than b3Invert
+    if (det > 0.0f && (bodySim.flags & FIXED_ROTATION) == 0) {
+        // This call is faster than invert
         bodySim.invInertiaLocal = collision.invert_t(bodySim.inertia);
 
         vec.mat3 rotationMatrix = vec.quat_mat3(bodySim.transform.q);
@@ -1086,13 +1086,13 @@ static void update_inverse_inertia(b3BodySim *bodySim) {
     }
 }
 
-void b3UpdateBodyMassData(b3World *world, b3Body *body) {
-    b3BodySim *bodySim = b3GetBodySim(world, body);
+void update_body_mass_data(WorldData *world, BodyData *body) {
+    BodySim *bodySim = get_body_sim(world, body);
 
     // Mass is no longer dirty
-    body.flags &= ~b3_dirtyMass;
-    body.flags &= ~b3_enableGyroscopicTorque;
-    b3SyncBodyFlags(world, body);
+    body.flags &= ~DIRTY_MASS;
+    body.flags &= ~ENABLE_GYROSCOPIC_TORQUE;
+    sync_body_flags(world, body);
 
     // Compute mass data from shapes. Each shape has its own density.
     body.mass = 0.0f;
@@ -1104,19 +1104,19 @@ void b3UpdateBodyMassData(b3World *world, b3Body *body) {
     bodySim.min_extent = collision.HUGE;
     bodySim.max_extent = (vec.vec3){0, 0, 0};
 
-    if (body.headShapeId == B3_NULL_INDEX) {
+    if (body.headShapeId == NULL_INDEX) {
         return;
     }
 
     // Static and kinematic sims have zero mass.
-    if (body.type != b3_dynamicBody) {
+    if (body.type != DYNAMIC_BODY) {
         bodySim.center = bodySim.transform.p;
         bodySim.center0 = bodySim.center;
 
         // Need extents for kinematic bodies for sleeping to work correctly.
-        if (body.type == b3_kinematicBody) {
+        if (body.type == KINEMATIC_BODY) {
             EACH_SHAPE(world, body, s, {
-                collision.ShapeExtent extent = b3ComputeShapeExtent(s, (vec.vec3){0, 0, 0});
+                collision.ShapeExtent extent = compute_shape_extent(s, (vec.vec3){0, 0, 0});
                 bodySim.min_extent = math.min(bodySim.min_extent, extent.min_extent);
                 bodySim.max_extent = vec.max(bodySim.max_extent, extent.max_extent);
             })
@@ -1140,7 +1140,7 @@ void b3UpdateBodyMassData(b3World *world, b3Body *body) {
             continue;
         }
 
-        collision.MassData massData = b3ComputeShapeMass(s);
+        collision.MassData massData = compute_shape_mass(s);
         body.mass += massData.mass;
         localCenter = localCenter + massData.mass * massData.center;
 
@@ -1170,94 +1170,94 @@ void b3UpdateBodyMassData(b3World *world, b3Body *body) {
     update_inverse_inertia(bodySim);
 
     // Move center of mass.
-    b3Pos oldCenter = bodySim.center;
+    vec.vec3 oldCenter = bodySim.center;
     bodySim.local_center = localCenter;
-    bodySim.center = b3TransformWorldPoint(bodySim.transform, bodySim.local_center);
+    bodySim.center = transform_world_point(bodySim.transform, bodySim.local_center);
     bodySim.center0 = bodySim.center;
 
     // Update center of mass velocity
-    b3BodyState *state = b3GetBodyState(world, body);
+    BodyState *state = get_body_state(world, body);
     if (state != NULL) {
-        vec.vec3 deltaLinear = vec.cross(state.angularVelocity, b3SubPos(bodySim.center, oldCenter));
+        vec.vec3 deltaLinear = vec.cross(state.angularVelocity, sub_pos(bodySim.center, oldCenter));
         state.linearVelocity = state.linearVelocity + deltaLinear;
     }
 
     // Compute body extents relative to center of mass
     EACH_SHAPE(world, body, s, {
-        collision.ShapeExtent extent = b3ComputeShapeExtent(s, localCenter);
+        collision.ShapeExtent extent = compute_shape_extent(s, localCenter);
         bodySim.min_extent = math.min(bodySim.min_extent, extent.min_extent);
         bodySim.max_extent = vec.max(bodySim.max_extent, extent.max_extent);
     })
 
     // When the center of mass changes, any cached contact manifold becomes invalid.
-    EACH_CONTACT_EDGE(world, body, contact, edgeIndex, { contact.flags &= ~b3_relativeTransformValid; })
+    EACH_CONTACT_EDGE(world, body, contact, edgeIndex, { contact.flags &= ~RELATIVE_TRANSFORM_VALID; })
 
     update_isotropic_inertia(world, body, bodySim);
 }
 
-b3Pos b3Body_GetPosition(b3BodyId bodyId) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    b3WorldTransform transform = b3GetBodyTransformQuick(world, body);
+vec.vec3 position(Body bodyId) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
+    vec.transform transform = get_body_transform_quick(world, body);
     return transform.p;
 }
 
-vec.quat b3Body_GetRotation(b3BodyId bodyId) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    b3WorldTransform transform = b3GetBodyTransformQuick(world, body);
+vec.quat rotation(Body bodyId) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
+    vec.transform transform = get_body_transform_quick(world, body);
     return transform.q;
 }
 
-b3WorldTransform b3Body_GetTransform(b3BodyId bodyId) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    return b3GetBodyTransformQuick(world, body);
+vec.transform transform(Body bodyId) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
+    return get_body_transform_quick(world, body);
 }
 
-vec.vec3 b3Body_GetLocalPoint(b3BodyId bodyId, b3Pos worldPoint) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    b3WorldTransform transform = b3GetBodyTransformQuick(world, body);
-    return b3InvTransformWorldPoint(transform, worldPoint);
+vec.vec3 local_point(Body bodyId, vec.vec3 worldPoint) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
+    vec.transform transform = get_body_transform_quick(world, body);
+    return inv_transform_world_point(transform, worldPoint);
 }
 
-b3Pos b3Body_GetWorldPoint(b3BodyId bodyId, vec.vec3 localPoint) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    b3WorldTransform transform = b3GetBodyTransformQuick(world, body);
-    return b3TransformWorldPoint(transform, localPoint);
+vec.vec3 world_point(Body bodyId, vec.vec3 localPoint) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
+    vec.transform transform = get_body_transform_quick(world, body);
+    return transform_world_point(transform, localPoint);
 }
 
-vec.vec3 b3Body_GetLocalVector(b3BodyId bodyId, vec.vec3 worldVector) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    b3WorldTransform transform = b3GetBodyTransformQuick(world, body);
+vec.vec3 local_vector(Body bodyId, vec.vec3 worldVector) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
+    vec.transform transform = get_body_transform_quick(world, body);
     return vec.quat_inv_rotate(transform.q, worldVector);
 }
 
-vec.vec3 b3Body_GetWorldVector(b3BodyId bodyId, vec.vec3 localVector) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    b3WorldTransform transform = b3GetBodyTransformQuick(world, body);
+vec.vec3 world_vector(Body bodyId, vec.vec3 localVector) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
+    vec.transform transform = get_body_transform_quick(world, body);
     return vec.quat_rotate(transform.q, localVector);
 }
 
-void b3Body_SetTransform(b3BodyId bodyId, b3Pos position, vec.quat rotation) {
-    B3_CHECK_INPUT(b3IsValidPosition(position));
-    B3_CHECK_INPUT(collision.is_valid_quat(rotation));
-    B3_ASSERT(b3Body_IsValid(bodyId));
-    b3World *world = b3GetWorld(bodyId.world0);
-    B3_ASSERT(world.locked == false);
+void set_transform(Body bodyId, vec.vec3 position, vec.quat rotation) {
+    CHECK_INPUT(is_valid_position(position));
+    CHECK_INPUT(collision.is_valid_quat(rotation));
+    ASSERT(bodyId.is_valid());
+    WorldData *world = get_world(bodyId.world0);
+    ASSERT(world.locked == false);
 
-    B3_REC(world, BodySetTransform, bodyId, position, rotation);
+    REC(world, BodySetTransform, bodyId, position, rotation);
 
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    b3BodySim *bodySim = b3GetBodySim(world, body);
+    BodyData *body = get_body_full_id(world, bodyId);
+    BodySim *bodySim = get_body_sim(world, body);
 
     bodySim.transform.p = position;
     bodySim.transform.q = rotation;
-    bodySim.center = b3TransformWorldPoint(bodySim.transform, bodySim.local_center);
+    bodySim.center = transform_world_point(bodySim.transform, bodySim.local_center);
 
     vec.mat3 rotationMatrix = vec.quat_mat3(bodySim.transform.q);
     bodySim.invInertiaWorld =
@@ -1266,66 +1266,66 @@ void b3Body_SetTransform(b3BodyId bodyId, b3Pos position, vec.quat rotation) {
     bodySim.rotation0 = bodySim.transform.q;
     bodySim.center0 = bodySim.center;
 
-    b3BroadPhase *broadPhase = &world.broadPhase;
+    BroadPhase *broadPhase = &world.broadPhase;
 
-    b3WorldTransform transform = bodySim.transform;
+    vec.transform transform = bodySim.transform;
     const float speculativeDistance = collision.SPECULATIVE_DISTANCE;
 
     EACH_SHAPE(world, body, shape, {
-        b3AABB aabb = b3ComputeFatShapeAABB(shape, transform, speculativeDistance);
+        space.Box aabb = compute_fat_shape_box(shape, transform, speculativeDistance);
         shape.aabb = aabb;
 
-        b3AABB *shapeFatAABB = &world.fatAABBs.data[shape.id];
+        space.Box *shapeFatAABB = &world.fatAABBs.data[shape.id];
         if (space.contains(*shapeFatAABB, aabb) == false) {
-            b3AABB fatAABB = space.inflate(aabb, shape.aabbMargin);
+            space.Box fatAABB = space.inflate(aabb, shape.aabbMargin);
             *shapeFatAABB = fatAABB;
 
             // The body could be disabled
-            if (shape.proxyKey != B3_NULL_INDEX) {
-                b3BroadPhase_MoveProxy(broadPhase, shape.proxyKey, fatAABB);
+            if (shape.proxyKey != NULL_INDEX) {
+                broad_phase_move_proxy(broadPhase, shape.proxyKey, fatAABB);
             }
         }
     })
 }
 
-vec.vec3 b3Body_GetLinearVelocity(b3BodyId bodyId) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    b3BodyState *state = b3GetBodyState(world, body);
+vec.vec3 linear_velocity(Body bodyId) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
+    BodyState *state = get_body_state(world, body);
     if (state != NULL) {
         return state.linearVelocity;
     }
     return (vec.vec3){0, 0, 0};
 }
 
-vec.vec3 b3Body_GetAngularVelocity(b3BodyId bodyId) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    b3BodyState *state = b3GetBodyState(world, body);
+vec.vec3 angular_velocity(Body bodyId) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
+    BodyState *state = get_body_state(world, body);
     if (state != NULL) {
         return state.angularVelocity;
     }
     return (vec.vec3){0, 0, 0};
 }
 
-void b3Body_SetLinearVelocity(b3BodyId bodyId, vec.vec3 linearVelocity) {
-    B3_CHECK_INPUT(collision.is_valid_vec3(linearVelocity));
+void set_linear_velocity(Body bodyId, vec.vec3 linearVelocity) {
+    CHECK_INPUT(collision.is_valid_vec3(linearVelocity));
 
-    b3World *world = b3GetWorld(bodyId.world0);
+    WorldData *world = get_world(bodyId.world0);
 
-    B3_REC(world, BodySetLinearVelocity, bodyId, linearVelocity);
+    REC(world, BodySetLinearVelocity, bodyId, linearVelocity);
 
-    b3Body *body = b3GetBodyFullId(world, bodyId);
+    BodyData *body = get_body_full_id(world, bodyId);
 
-    if (body.type == b3_staticBody) {
+    if (body.type == STATIC_BODY) {
         return;
     }
 
     if (vec.length_sq(linearVelocity) > 0.0f) {
-        b3WakeBodyWithLock(world, body);
+        wake_body_with_lock(world, body);
     }
 
-    b3BodyState *state = b3GetBodyState(world, body);
+    BodyState *state = get_body_state(world, body);
     if (state == NULL) {
         return;
     }
@@ -1333,26 +1333,26 @@ void b3Body_SetLinearVelocity(b3BodyId bodyId, vec.vec3 linearVelocity) {
     state.linearVelocity = linearVelocity;
 }
 
-void b3Body_SetAngularVelocity(b3BodyId bodyId, vec.vec3 angularVelocity) {
-    B3_CHECK_INPUT(collision.is_valid_vec3(angularVelocity));
+void set_angular_velocity(Body bodyId, vec.vec3 angularVelocity) {
+    CHECK_INPUT(collision.is_valid_vec3(angularVelocity));
 
-    b3World *world = b3GetWorld(bodyId.world0);
+    WorldData *world = get_world(bodyId.world0);
 
-    B3_REC(world, BodySetAngularVelocity, bodyId, angularVelocity);
+    REC(world, BodySetAngularVelocity, bodyId, angularVelocity);
 
-    b3Body *body = b3GetBodyFullId(world, bodyId);
+    BodyData *body = get_body_full_id(world, bodyId);
 
-    if (body.type == b3_staticBody) {
+    if (body.type == STATIC_BODY) {
         return;
     }
 
-    vec.vec3 w = (body.flags & b3_fixedRotation) ? (vec.vec3){0, 0, 0} : angularVelocity;
+    vec.vec3 w = (body.flags & FIXED_ROTATION) ? (vec.vec3){0, 0, 0} : angularVelocity;
 
     if (vec.length_sq(w) != 0.0f) {
-        b3WakeBodyWithLock(world, body);
+        wake_body_with_lock(world, body);
     }
 
-    b3BodyState *state = b3GetBodyState(world, body);
+    BodyState *state = get_body_state(world, body);
     if (state == NULL) {
         return;
     }
@@ -1360,35 +1360,35 @@ void b3Body_SetAngularVelocity(b3BodyId bodyId, vec.vec3 angularVelocity) {
     state.angularVelocity = w;
 }
 
-void b3Body_SetTargetTransform(b3BodyId bodyId, b3WorldTransform target, float timeStep, bool wake) {
-    B3_CHECK_INPUT(b3IsValidWorldTransform(target));
-    B3_CHECK_INPUT(collision.is_valid_float(timeStep));
+void set_target_transform(Body bodyId, vec.transform target, float timeStep, bool wake) {
+    CHECK_INPUT(is_valid_world_transform(target));
+    CHECK_INPUT(collision.is_valid_float(timeStep));
 
-    b3World *world = b3GetWorld(bodyId.world0);
+    WorldData *world = get_world(bodyId.world0);
 
-    B3_REC(world, BodySetTargetTransform, bodyId, target, timeStep, wake);
+    REC(world, BodySetTargetTransform, bodyId, target, timeStep, wake);
 
-    b3Body *body = b3GetBodyFullId(world, bodyId);
+    BodyData *body = get_body_full_id(world, bodyId);
 
-    if (body.setIndex == b3_disabledSet) {
+    if (body.setIndex == DISABLED_SET) {
         return;
     }
 
-    if (body.type == b3_staticBody || timeStep <= 0.0f) {
+    if (body.type == STATIC_BODY || timeStep <= 0.0f) {
         return;
     }
 
-    if (body.setIndex != b3_awakeSet && wake == false) {
+    if (body.setIndex != AWAKE_SET && wake == false) {
         return;
     }
 
-    b3BodySim *sim = b3GetBodySim(world, body);
+    BodySim *sim = get_body_sim(world, body);
 
     // Compute linear velocity. The center difference is taken in world precision then demoted.
-    b3Pos center1 = sim.center;
-    b3Pos center2 = b3TransformWorldPoint(target, sim.local_center);
+    vec.vec3 center1 = sim.center;
+    vec.vec3 center2 = transform_world_point(target, sim.local_center);
     float invTimeStep = 1.0f / timeStep;
-    vec.vec3 linearVelocity = invTimeStep * b3SubPos(center2, center1);
+    vec.vec3 linearVelocity = invTimeStep * sub_pos(center2, center1);
 
     // Compute angular velocity:
     // q' = 0.5 * w * q
@@ -1406,12 +1406,12 @@ void b3Body_SetTargetTransform(b3BodyId bodyId, b3WorldTransform target, float t
     vec.quat omega = vec.quat_mul(dq, vec.quat_conj(q1));
     vec.vec3 angularVelocity = 2.0f * invTimeStep * omega.xyz;
 
-    if (body.flags & b3_fixedRotation) {
+    if (body.flags & FIXED_ROTATION) {
         angularVelocity = (vec.vec3){0, 0, 0};
     }
 
     // Early out if the body is asleep already and the desired movement is small
-    if (body.setIndex != b3_awakeSet) {
+    if (body.setIndex != AWAKE_SET) {
         float maxVelocity = vec.length(linearVelocity) + vec.length(angularVelocity * sim.max_extent);
 
         // Return if velocity would be sleepy
@@ -1420,126 +1420,126 @@ void b3Body_SetTargetTransform(b3BodyId bodyId, b3WorldTransform target, float t
         }
 
         // Must wake for state to exist
-        b3WakeBodyWithLock(world, body);
+        wake_body_with_lock(world, body);
     }
 
-    B3_ASSERT(body.setIndex == b3_awakeSet);
+    ASSERT(body.setIndex == AWAKE_SET);
 
-    b3BodyState *state = b3GetBodyState(world, body);
+    BodyState *state = get_body_state(world, body);
     state.linearVelocity = linearVelocity;
     state.angularVelocity = angularVelocity;
 }
 
-vec.vec3 b3Body_GetLocalPointVelocity(b3BodyId bodyId, vec.vec3 localPoint) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    b3BodyState *state = b3GetBodyState(world, body);
+vec.vec3 local_point_velocity(Body bodyId, vec.vec3 localPoint) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
+    BodyState *state = get_body_state(world, body);
     if (state == NULL) {
         return (vec.vec3){0, 0, 0};
     }
 
-    b3SolverSet *set = b3GetSolverSet(world, body.setIndex);
-    b3BodySim *bodySim = b3Array_Get(set.bodySims, body.localIndex);
+    SolverSet *set = get_solver_set(world, body.setIndex);
+    BodySim *bodySim = array_get(set.bodySims, body.localIndex);
 
     vec.vec3 r = vec.quat_rotate(bodySim.transform.q, localPoint - bodySim.local_center);
     vec.vec3 v = state.linearVelocity + vec.cross(state.angularVelocity, r);
     return v;
 }
 
-vec.vec3 b3Body_GetWorldPointVelocity(b3BodyId bodyId, b3Pos worldPoint) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    b3BodyState *state = b3GetBodyState(world, body);
+vec.vec3 world_point_velocity(Body bodyId, vec.vec3 worldPoint) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
+    BodyState *state = get_body_state(world, body);
     if (state == NULL) {
         return (vec.vec3){0, 0, 0};
     }
 
-    b3SolverSet *set = b3GetSolverSet(world, body.setIndex);
-    b3BodySim *bodySim = b3Array_Get(set.bodySims, body.localIndex);
+    SolverSet *set = get_solver_set(world, body.setIndex);
+    BodySim *bodySim = array_get(set.bodySims, body.localIndex);
 
-    vec.vec3 r = b3SubPos(worldPoint, bodySim.center);
+    vec.vec3 r = sub_pos(worldPoint, bodySim.center);
     vec.vec3 v = state.linearVelocity + vec.cross(state.angularVelocity, r);
     return v;
 }
 
-void b3Body_ApplyForce(b3BodyId bodyId, vec.vec3 force, b3Pos point, bool wake) {
-    B3_CHECK_INPUT(collision.is_valid_vec3(force));
-    B3_CHECK_INPUT(b3IsValidPosition(point));
+void apply_force(Body bodyId, vec.vec3 force, vec.vec3 point, bool wake) {
+    CHECK_INPUT(collision.is_valid_vec3(force));
+    CHECK_INPUT(is_valid_position(point));
 
-    b3World *world = b3GetWorld(bodyId.world0);
+    WorldData *world = get_world(bodyId.world0);
 
-    B3_REC(world, BodyApplyForce,bodyId, force, point, wake);
+    REC(world, BodyApplyForce,bodyId, force, point, wake);
 
-    b3Body *body = b3GetBodyFullId(world, bodyId);
+    BodyData *body = get_body_full_id(world, bodyId);
 
-    if (wake && body.setIndex >= b3_firstSleepingSet) {
-        b3WakeBodyWithLock(world, body);
+    if (wake && body.setIndex >= FIRST_SLEEPING_SET) {
+        wake_body_with_lock(world, body);
     }
 
-    if (body.setIndex == b3_awakeSet) {
-        b3BodySim *bodySim = b3GetBodySim(world, body);
+    if (body.setIndex == AWAKE_SET) {
+        BodySim *bodySim = get_body_sim(world, body);
         bodySim.force = bodySim.force + force;
-        bodySim.torque = bodySim.torque + vec.cross(b3SubPos(point, bodySim.center), force);
+        bodySim.torque = bodySim.torque + vec.cross(sub_pos(point, bodySim.center), force);
     }
 }
 
-void b3Body_ApplyForceToCenter(b3BodyId bodyId, vec.vec3 force, bool wake) {
-    B3_CHECK_INPUT(collision.is_valid_vec3(force));
+void apply_force_to_center(Body bodyId, vec.vec3 force, bool wake) {
+    CHECK_INPUT(collision.is_valid_vec3(force));
 
-    b3World *world = b3GetWorld(bodyId.world0);
+    WorldData *world = get_world(bodyId.world0);
 
-    B3_REC(world, BodyApplyForceToCenter, bodyId, force, wake);
+    REC(world, BodyApplyForceToCenter, bodyId, force, wake);
 
-    b3Body *body = b3GetBodyFullId(world, bodyId);
+    BodyData *body = get_body_full_id(world, bodyId);
 
-    if (wake && body.setIndex >= b3_firstSleepingSet) {
-        b3WakeBodyWithLock(world, body);
+    if (wake && body.setIndex >= FIRST_SLEEPING_SET) {
+        wake_body_with_lock(world, body);
     }
 
-    if (body.setIndex == b3_awakeSet) {
-        b3BodySim *bodySim = b3GetBodySim(world, body);
+    if (body.setIndex == AWAKE_SET) {
+        BodySim *bodySim = get_body_sim(world, body);
         bodySim.force = bodySim.force + force;
     }
 }
 
-void b3Body_ApplyTorque(b3BodyId bodyId, vec.vec3 torque, bool wake) {
-    B3_CHECK_INPUT(collision.is_valid_vec3(torque));
+void apply_torque(Body bodyId, vec.vec3 torque, bool wake) {
+    CHECK_INPUT(collision.is_valid_vec3(torque));
 
-    b3World *world = b3GetWorld(bodyId.world0);
+    WorldData *world = get_world(bodyId.world0);
 
-    B3_REC(world, BodyApplyTorque, bodyId, torque, wake);
+    REC(world, BodyApplyTorque, bodyId, torque, wake);
 
-    b3Body *body = b3GetBodyFullId(world, bodyId);
+    BodyData *body = get_body_full_id(world, bodyId);
 
-    if (wake && body.setIndex >= b3_firstSleepingSet) {
-        b3WakeBodyWithLock(world, body);
+    if (wake && body.setIndex >= FIRST_SLEEPING_SET) {
+        wake_body_with_lock(world, body);
     }
 
-    if (body.setIndex == b3_awakeSet) {
-        b3BodySim *bodySim = b3GetBodySim(world, body);
+    if (body.setIndex == AWAKE_SET) {
+        BodySim *bodySim = get_body_sim(world, body);
         bodySim.torque = bodySim.torque + torque;
     }
 }
 
-void b3Body_ApplyLinearImpulse(b3BodyId bodyId, vec.vec3 impulse, b3Pos point, bool wake) {
-    B3_CHECK_INPUT(collision.is_valid_vec3(impulse));
-    B3_CHECK_INPUT(b3IsValidPosition(point));
+void apply_linear_impulse(Body bodyId, vec.vec3 impulse, vec.vec3 point, bool wake) {
+    CHECK_INPUT(collision.is_valid_vec3(impulse));
+    CHECK_INPUT(is_valid_position(point));
 
-    b3World *world = b3GetWorld(bodyId.world0);
+    WorldData *world = get_world(bodyId.world0);
 
-    B3_REC(world, BodyApplyLinearImpulse, bodyId, impulse, point, wake);
+    REC(world, BodyApplyLinearImpulse, bodyId, impulse, point, wake);
 
-    b3Body *body = b3GetBodyFullId(world, bodyId);
+    BodyData *body = get_body_full_id(world, bodyId);
 
-    if (wake && body.setIndex >= b3_firstSleepingSet) {
-        b3WakeBodyWithLock(world, body);
+    if (wake && body.setIndex >= FIRST_SLEEPING_SET) {
+        wake_body_with_lock(world, body);
     }
 
-    if (body.setIndex == b3_awakeSet) {
+    if (body.setIndex == AWAKE_SET) {
         int localIndex = body.localIndex;
-        b3SolverSet *set = b3GetSolverSet(world, b3_awakeSet);
-        b3BodyState *state = b3Array_Get(set.bodyStates, localIndex);
-        b3BodySim *bodySim = b3Array_Get(set.bodySims, localIndex);
+        SolverSet *set = get_solver_set(world, AWAKE_SET);
+        BodyState *state = array_get(set.bodyStates, localIndex);
+        BodySim *bodySim = array_get(set.bodySims, localIndex);
 
         state.linearVelocity = state.linearVelocity + bodySim.invMass * impulse;
 
@@ -1548,29 +1548,29 @@ void b3Body_ApplyLinearImpulse(b3BodyId bodyId, vec.vec3 impulse, b3Pos point, b
             state.linearVelocity = maxLinearSpeed * vec.normalize(state.linearVelocity);
         }
 
-        vec.vec3 delta = bodySim.invInertiaWorld @ vec.cross(b3SubPos(point, bodySim.center), impulse);
+        vec.vec3 delta = bodySim.invInertiaWorld @ vec.cross(sub_pos(point, bodySim.center), impulse);
         state.angularVelocity = state.angularVelocity + delta;
     }
 }
 
-void b3Body_ApplyLinearImpulseToCenter(b3BodyId bodyId, vec.vec3 impulse, bool wake) {
-    B3_CHECK_INPUT(collision.is_valid_vec3(impulse));
+void apply_linear_impulse_to_center(Body bodyId, vec.vec3 impulse, bool wake) {
+    CHECK_INPUT(collision.is_valid_vec3(impulse));
 
-    b3World *world = b3GetWorld(bodyId.world0);
+    WorldData *world = get_world(bodyId.world0);
 
-    B3_REC(world, BodyApplyLinearImpulseToCenter, bodyId, impulse, wake);
+    REC(world, BodyApplyLinearImpulseToCenter, bodyId, impulse, wake);
 
-    b3Body *body = b3GetBodyFullId(world, bodyId);
+    BodyData *body = get_body_full_id(world, bodyId);
 
-    if (wake && body.setIndex >= b3_firstSleepingSet) {
-        b3WakeBodyWithLock(world, body);
+    if (wake && body.setIndex >= FIRST_SLEEPING_SET) {
+        wake_body_with_lock(world, body);
     }
 
-    if (body.setIndex == b3_awakeSet) {
+    if (body.setIndex == AWAKE_SET) {
         int localIndex = body.localIndex;
-        b3SolverSet *set = b3GetSolverSet(world, b3_awakeSet);
-        b3BodyState *state = b3Array_Get(set.bodyStates, localIndex);
-        b3BodySim *bodySim = b3Array_Get(set.bodySims, localIndex);
+        SolverSet *set = get_solver_set(world, AWAKE_SET);
+        BodyState *state = array_get(set.bodyStates, localIndex);
+        BodySim *bodySim = array_get(set.bodySims, localIndex);
         state.linearVelocity = state.linearVelocity + bodySim.invMass * impulse;
 
         float maxLinearSpeed = world.maxLinearSpeed;
@@ -1580,28 +1580,28 @@ void b3Body_ApplyLinearImpulseToCenter(b3BodyId bodyId, vec.vec3 impulse, bool w
     }
 }
 
-void b3Body_ApplyAngularImpulse(b3BodyId bodyId, vec.vec3 impulse, bool wake) {
-    B3_CHECK_INPUT(collision.is_valid_vec3(impulse));
-    B3_ASSERT(b3Body_IsValid(bodyId));
+void apply_angular_impulse(Body bodyId, vec.vec3 impulse, bool wake) {
+    CHECK_INPUT(collision.is_valid_vec3(impulse));
+    ASSERT(bodyId.is_valid());
 
-    b3World *world = b3GetWorld(bodyId.world0);
+    WorldData *world = get_world(bodyId.world0);
 
-    B3_REC(world, BodyApplyAngularImpulse, bodyId, impulse, wake);
+    REC(world, BodyApplyAngularImpulse, bodyId, impulse, wake);
 
     int id = bodyId.index1 - 1;
-    b3Body *body = b3Array_Get(world.bodies, id);
-    B3_ASSERT(body.generation == bodyId.generation);
+    BodyData *body = array_get(world.bodies, id);
+    ASSERT(body.generation == bodyId.generation);
 
-    if (wake && body.setIndex >= b3_firstSleepingSet) {
+    if (wake && body.setIndex >= FIRST_SLEEPING_SET) {
         // this will not invalidate body pointer
-        b3WakeBodyWithLock(world, body);
+        wake_body_with_lock(world, body);
     }
 
-    if (body.setIndex == b3_awakeSet) {
+    if (body.setIndex == AWAKE_SET) {
         int localIndex = body.localIndex;
-        b3SolverSet *set = b3GetSolverSet(world, b3_awakeSet);
-        b3BodyState *state = b3Array_Get(set.bodyStates, localIndex);
-        b3BodySim *bodySim = b3Array_Get(set.bodySims, localIndex);
+        SolverSet *set = get_solver_set(world, AWAKE_SET);
+        BodyState *state = array_get(set.bodyStates, localIndex);
+        BodySim *bodySim = array_get(set.bodySims, localIndex);
 
         vec.vec3 localImpulse = vec.quat_inv_rotate(bodySim.transform.q, impulse);
         vec.vec3 localAngularVelocityDelta = bodySim.invInertiaLocal @ localImpulse;
@@ -1610,9 +1610,9 @@ void b3Body_ApplyAngularImpulse(b3BodyId bodyId, vec.vec3 impulse, bool wake) {
     }
 }
 
-b3BodyType b3Body_GetType(b3BodyId bodyId) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
+BodyType type(Body bodyId) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
     return body.type;
 }
 
@@ -1643,24 +1643,24 @@ b3BodyType b3Body_GetType(b3BodyId bodyId) {
 // Notes:
 // - the implementation below tries to minimize the number of predicates, so some
 //   operations may have no effect, such as transferring a joint to the same set
-void b3Body_SetType(b3BodyId bodyId, b3BodyType type) {
-    b3World *world = b3GetUnlockedWorld(bodyId.world0);
+void set_type(Body bodyId, BodyType type) {
+    WorldData *world = get_unlocked_world(bodyId.world0);
     if (world == NULL) {
         return;
     }
 
-    B3_REC(world, BodySetType, bodyId, (int32_t)type);
+    REC(world, BodySetType, bodyId, (int32_t)type);
 
     world.locked = true;
     defer world.locked = false;    // (each return: Box3D's left it locked on a compound or height shape)
-    b3Body *body = b3GetBodyFullId(world, bodyId);
+    BodyData *body = get_body_full_id(world, bodyId);
 
-    b3BodyType originalType = body.type;
+    BodyType originalType = body.type;
     if (originalType == type) {
         return;
     }
 
-    if (type != b3_staticBody) {
+    if (type != STATIC_BODY) {
         EACH_SHAPE(world, body, shape, {
             if (shape.type == collision.COMPOUND_SHAPE || shape.type == collision.HEIGHT_SHAPE) {
                 // Setting the body type is not supported for bodies with compound shapes
@@ -1670,20 +1670,20 @@ void b3Body_SetType(b3BodyId bodyId, b3BodyType type) {
     }
 
     // Stage 1: skip disabled bodies
-    if (body.setIndex == b3_disabledSet) {
+    if (body.setIndex == DISABLED_SET) {
         // Disabled bodies don't change solver sets or islands when they change type.
         body.type = type;
 
-        if (type == b3_dynamicBody) {
-            body.flags |= b3_dynamicFlag;
+        if (type == DYNAMIC_BODY) {
+            body.flags |= DYNAMIC_FLAG;
         } else {
-            body.flags &= ~b3_dynamicFlag;
+            body.flags &= ~DYNAMIC_FLAG;
         }
 
-        b3SyncBodyFlags(world, body);
+        sync_body_flags(world, body);
 
         // Body type affects the mass properties
-        b3UpdateBodyMassData(world, body);
+        update_body_mass_data(world, body);
         return;
     }
 
@@ -1693,55 +1693,55 @@ void b3Body_SetType(b3BodyId bodyId, b3BodyType type) {
 
     // Stage 3: wake this body (does nothing if body is static), otherwise it will also wake
     // all bodies in the same sleeping solver set.
-    b3WakeBody(world, body);
+    wake_body(world, body);
 
     // Stage 4: move joints to temporary storage
-    b3SolverSet *staticSet = b3GetSolverSet(world, b3_staticSet);
+    SolverSet *staticSet = get_solver_set(world, STATIC_SET);
 
     EACH_JOINT_EDGE(world, body, joint, edgeIndex, {
         // Joint may be disabled by other body
-        if (joint.setIndex == b3_disabledSet) {
+        if (joint.setIndex == DISABLED_SET) {
             continue;
         }
 
-        // Wake attached bodies. The b3WakeBody call above does not wake bodies
+        // Wake attached bodies. The wake_body call above does not wake bodies
         // attached to a static body. But it is necessary because the body may have
         // no joints.
-        b3Body *bodyA = b3Array_Get(world.bodies, joint.edges[0].bodyId);
-        b3Body *bodyB = b3Array_Get(world.bodies, joint.edges[1].bodyId);
-        b3WakeBody(world, bodyA);
-        b3WakeBody(world, bodyB);
+        BodyData *bodyA = array_get(world.bodies, joint.edges[0].bodyId);
+        BodyData *bodyB = array_get(world.bodies, joint.edges[1].bodyId);
+        wake_body(world, bodyA);
+        wake_body(world, bodyB);
 
         // Remove joint from island
-        b3UnlinkJoint(world, joint);
+        unlink_joint(world, joint);
 
         // It is necessary to transfer all joints to the static set
         // so they can be added to the constraint graph below and acquire consistent colors.
-        b3SolverSet *jointSourceSet = b3GetSolverSet(world, joint.setIndex);
-        b3TransferJoint(world, staticSet, jointSourceSet, joint);
+        SolverSet *jointSourceSet = get_solver_set(world, joint.setIndex);
+        transfer_joint(world, staticSet, jointSourceSet, joint);
     })
 
     // Stage 5: change the body type and transfer body
     body.type = type;
 
-    if (type == b3_dynamicBody) {
-        body.flags |= b3_dynamicFlag;
+    if (type == DYNAMIC_BODY) {
+        body.flags |= DYNAMIC_FLAG;
     } else {
-        body.flags &= ~b3_dynamicFlag;
+        body.flags &= ~DYNAMIC_FLAG;
     }
 
-    b3SolverSet *awakeSet = b3GetSolverSet(world, b3_awakeSet);
-    b3SolverSet *sourceSet = b3GetSolverSet(world, body.setIndex);
-    b3SolverSet *targetSet = type == b3_staticBody ? staticSet : awakeSet;
+    SolverSet *awakeSet = get_solver_set(world, AWAKE_SET);
+    SolverSet *sourceSet = get_solver_set(world, body.setIndex);
+    SolverSet *targetSet = type == STATIC_BODY ? staticSet : awakeSet;
 
     // Transfer body
-    b3TransferBody(world, targetSet, sourceSet, body);
+    transfer_body(world, targetSet, sourceSet, body);
 
     // Stage 6: update island participation for the body
-    if (originalType == b3_staticBody) {
+    if (originalType == STATIC_BODY) {
         // Create island for body
-        create_island_for_body(world, b3_awakeSet, body);
-    } else if (type == b3_staticBody) {
+        create_island_for_body(world, AWAKE_SET, body);
+    } else if (type == STATIC_BODY) {
         // Remove body from island.
         remove_body_from_island(world, body);
     }
@@ -1749,162 +1749,162 @@ void b3Body_SetType(b3BodyId bodyId, b3BodyType type) {
     // Stage 7: Transfer joints to the target set
     EACH_JOINT_EDGE(world, body, joint, edgeIndex, {
         // Joint may be disabled by other body
-        if (joint.setIndex == b3_disabledSet) {
+        if (joint.setIndex == DISABLED_SET) {
             continue;
         }
 
         // All joints were transferred to the static set in an earlier stage
-        B3_ASSERT(joint.setIndex == b3_staticSet);
+        ASSERT(joint.setIndex == STATIC_SET);
 
-        b3Body *bodyA = b3Array_Get(world.bodies, joint.edges[0].bodyId);
-        b3Body *bodyB = b3Array_Get(world.bodies, joint.edges[1].bodyId);
-        B3_ASSERT(bodyA.setIndex == b3_staticSet || bodyA.setIndex == b3_awakeSet);
-        B3_ASSERT(bodyB.setIndex == b3_staticSet || bodyB.setIndex == b3_awakeSet);
+        BodyData *bodyA = array_get(world.bodies, joint.edges[0].bodyId);
+        BodyData *bodyB = array_get(world.bodies, joint.edges[1].bodyId);
+        ASSERT(bodyA.setIndex == STATIC_SET || bodyA.setIndex == AWAKE_SET);
+        ASSERT(bodyB.setIndex == STATIC_SET || bodyB.setIndex == AWAKE_SET);
 
-        if (bodyA.type == b3_dynamicBody || bodyB.type == b3_dynamicBody) {
-            b3TransferJoint(world, awakeSet, staticSet, joint);
+        if (bodyA.type == DYNAMIC_BODY || bodyB.type == DYNAMIC_BODY) {
+            transfer_joint(world, awakeSet, staticSet, joint);
         }
     })
 
     // Recreate shape proxies in broadphase
-    b3WorldTransform transform = b3GetBodyTransformQuick(world, body);
+    vec.transform transform = get_body_transform_quick(world, body);
     EACH_SHAPE(world, body, shape, {
         // Setting the body type is not supported for bodies with compound shapes
-        B3_ASSERT(shape.type != collision.COMPOUND_SHAPE);
+        ASSERT(shape.type != collision.COMPOUND_SHAPE);
 
-        b3DestroyShapeProxy(shape, &world.broadPhase);
+        destroy_shape_proxy(shape, &world.broadPhase);
         bool forcePairCreation = true;
-        b3CreateShapeProxy(world, shape, type, transform, forcePairCreation);
+        create_shape_proxy(world, shape, type, transform, forcePairCreation);
     })
 
     // Relink all joints
     EACH_JOINT_EDGE(world, body, joint, edgeIndex, {
         int otherEdgeIndex = edgeIndex ^ 1;
         int otherBodyId = joint.edges[otherEdgeIndex].bodyId;
-        b3Body *otherBody = b3Array_Get(world.bodies, otherBodyId);
+        BodyData *otherBody = array_get(world.bodies, otherBodyId);
 
-        if (otherBody.setIndex == b3_disabledSet) {
+        if (otherBody.setIndex == DISABLED_SET) {
             continue;
         }
 
-        if (body.type != b3_dynamicBody && otherBody.type != b3_dynamicBody) {
+        if (body.type != DYNAMIC_BODY && otherBody.type != DYNAMIC_BODY) {
             continue;
         }
 
-        b3LinkJoint(world, joint);
+        link_joint(world, joint);
     })
 
-    b3SyncBodyFlags(world, body);
+    sync_body_flags(world, body);
 
     // Body type affects the mass
-    b3UpdateBodyMassData(world, body);
+    update_body_mass_data(world, body);
 
-    b3ValidateSolverSets(world);
-    b3ValidateIsland(world, body.islandId);
+    validate_solver_sets(world);
+    validate_island(world, body.islandId);
 
 }
 
-void b3Body_SetName(b3BodyId bodyId, const char *name) {
-    b3World *world = b3GetWorld(bodyId.world0);
+void set_name(Body bodyId, const char *name) {
+    WorldData *world = get_world(bodyId.world0);
 
-    B3_REC(world, BodySetName, bodyId, name);
+    REC(world, BodySetName, bodyId, name);
 
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    body.nameId = b3AddName(&world.names, name);
+    BodyData *body = get_body_full_id(world, bodyId);
+    body.nameId = add_name(&world.names, name);
 }
 
-const char *b3Body_GetName(b3BodyId bodyId) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    return b3FindNameWithDefault(&world.names, body.nameId, "");
+const char *name(Body bodyId) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
+    return find_name_with_default(&world.names, body.nameId, "");
 }
 
-void b3Body_SetUserData(b3BodyId bodyId, void *userData) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
+void set_user_data(Body bodyId, void *userData) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
     body.userData = userData;
 }
 
-void *b3Body_GetUserData(b3BodyId bodyId) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
+void *user_data(Body bodyId) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
     return body.userData;
 }
 
-float b3Body_GetMass(b3BodyId bodyId) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
+float mass(Body bodyId) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
     return body.mass;
 }
 
-vec.mat3 b3Body_GetLocalRotationalInertia(b3BodyId bodyId) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    b3BodySim *bodySim = b3GetBodySim(world, body);
+vec.mat3 local_rotational_inertia(Body bodyId) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
+    BodySim *bodySim = get_body_sim(world, body);
     return bodySim.inertia;
 }
 
-float b3Body_GetInverseMass(b3BodyId bodyId) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    b3BodySim *sim = b3GetBodySim(world, body);
+float inverse_mass(Body bodyId) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
+    BodySim *sim = get_body_sim(world, body);
     return sim.invMass;
 }
 
-vec.mat3 b3Body_GetWorldInverseRotationalInertia(b3BodyId bodyId) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    b3BodySim *sim = b3GetBodySim(world, body);
+vec.mat3 world_inverse_rotational_inertia(Body bodyId) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
+    BodySim *sim = get_body_sim(world, body);
     return sim.invInertiaWorld;
 }
 
-vec.vec3 b3Body_GetLocalCenter(b3BodyId bodyId) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    b3BodySim *bodySim = b3GetBodySim(world, body);
+vec.vec3 local_center(Body bodyId) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
+    BodySim *bodySim = get_body_sim(world, body);
     return bodySim.local_center;
 }
 
-b3Pos b3Body_GetWorldCenter(b3BodyId bodyId) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    b3BodySim *bodySim = b3GetBodySim(world, body);
+vec.vec3 world_center(Body bodyId) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
+    BodySim *bodySim = get_body_sim(world, body);
     return bodySim.center;
 }
 
-void b3Body_SetMassData(b3BodyId bodyId, collision.MassData massData) {
-    B3_CHECK_INPUT(collision.is_valid_float(massData.mass) && massData.mass >= 0.0f);
-    B3_CHECK_INPUT(collision.is_valid_matrix3(massData.inertia));
-    B3_CHECK_INPUT(collision.is_valid_vec3(massData.center));
+void set_mass_data(Body bodyId, collision.MassData massData) {
+    CHECK_INPUT(collision.is_valid_float(massData.mass) && massData.mass >= 0.0f);
+    CHECK_INPUT(collision.is_valid_matrix3(massData.inertia));
+    CHECK_INPUT(collision.is_valid_vec3(massData.center));
 
-    b3World *world = b3GetUnlockedWorld(bodyId.world0);
+    WorldData *world = get_unlocked_world(bodyId.world0);
     if (world == NULL) {
         return;
     }
 
-    B3_REC(world, BodySetMassData, bodyId, massData);
+    REC(world, BodySetMassData, bodyId, massData);
 
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    b3BodySim *bodySim = b3GetBodySim(world, body);
+    BodyData *body = get_body_full_id(world, bodyId);
+    BodySim *bodySim = get_body_sim(world, body);
 
     // Mass is no longer dirty
-    body.flags &= ~b3_dirtyMass;
-    b3SyncBodyFlags(world, body);
+    body.flags &= ~DIRTY_MASS;
+    sync_body_flags(world, body);
 
     body.mass = massData.mass;
     bodySim.local_center = massData.center;
 
-    b3Pos oldCenter = bodySim.center;
-    b3Pos center = b3TransformWorldPoint(bodySim.transform, massData.center);
+    vec.vec3 oldCenter = bodySim.center;
+    vec.vec3 center = transform_world_point(bodySim.transform, massData.center);
     bodySim.center = center;
     bodySim.center0 = center;
     bodySim.invMass = body.mass > 0.0f ? 1.0f / body.mass : 0.0f;
     bodySim.inertia = massData.inertia;
 
     // Update center of mass velocity
-    b3BodyState *state = b3GetBodyState(world, body);
+    BodyState *state = get_body_state(world, body);
     if (state != NULL) {
-        vec.vec3 deltaLinear = vec.cross(state.angularVelocity, b3SubPos(bodySim.center, oldCenter));
+        vec.vec3 deltaLinear = vec.cross(state.angularVelocity, sub_pos(bodySim.center, oldCenter));
         state.linearVelocity = state.linearVelocity + deltaLinear;
     }
 
@@ -1915,196 +1915,196 @@ void b3Body_SetMassData(b3BodyId bodyId, collision.MassData massData) {
     bodySim.min_extent = collision.HUGE;
     bodySim.max_extent = (vec.vec3){0, 0, 0};
     EACH_SHAPE(world, body, s, {
-        collision.ShapeExtent extent = b3ComputeShapeExtent(s, massData.center);
+        collision.ShapeExtent extent = compute_shape_extent(s, massData.center);
         bodySim.min_extent = math.min(bodySim.min_extent, extent.min_extent);
         bodySim.max_extent = vec.max(bodySim.max_extent, extent.max_extent);
     })
 
     // When the center of mass changes, any cached contact manifold becomes invalid.
-    EACH_CONTACT_EDGE(world, body, contact, edgeIndex, { contact.flags &= ~b3_relativeTransformValid; })
+    EACH_CONTACT_EDGE(world, body, contact, edgeIndex, { contact.flags &= ~RELATIVE_TRANSFORM_VALID; })
 }
 
-collision.MassData b3Body_GetMassData(b3BodyId bodyId) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    b3BodySim *bodySim = b3GetBodySim(world, body);
+collision.MassData mass_data(Body bodyId) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
+    BodySim *bodySim = get_body_sim(world, body);
     collision.MassData massData = { body.mass, bodySim.local_center, bodySim.inertia };
     return massData;
 }
 
-void b3Body_ApplyMassFromShapes(b3BodyId bodyId) {
-    b3World *world = b3GetUnlockedWorld(bodyId.world0);
+void apply_mass_from_shapes(Body bodyId) {
+    WorldData *world = get_unlocked_world(bodyId.world0);
     if (world == NULL) {
         return;
     }
 
-    B3_REC(world, BodyApplyMassFromShapes, bodyId);
+    REC(world, BodyApplyMassFromShapes, bodyId);
 
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    b3UpdateBodyMassData(world, body);
+    BodyData *body = get_body_full_id(world, bodyId);
+    update_body_mass_data(world, body);
 }
 
-void b3Body_SetLinearDamping(b3BodyId bodyId, float linearDamping) {
-    B3_CHECK_INPUT(collision.is_valid_float(linearDamping) && linearDamping >= 0.0f);
+void set_linear_damping(Body bodyId, float linearDamping) {
+    CHECK_INPUT(collision.is_valid_float(linearDamping) && linearDamping >= 0.0f);
 
-    b3World *world = b3GetUnlockedWorld(bodyId.world0);
+    WorldData *world = get_unlocked_world(bodyId.world0);
     if (world == NULL) {
         return;
     }
 
-    B3_REC(world, BodySetLinearDamping, bodyId, linearDamping);
+    REC(world, BodySetLinearDamping, bodyId, linearDamping);
 
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    b3BodySim *bodySim = b3GetBodySim(world, body);
+    BodyData *body = get_body_full_id(world, bodyId);
+    BodySim *bodySim = get_body_sim(world, body);
     bodySim.linearDamping = linearDamping;
 }
 
-float b3Body_GetLinearDamping(b3BodyId bodyId) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    b3BodySim *bodySim = b3GetBodySim(world, body);
+float linear_damping(Body bodyId) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
+    BodySim *bodySim = get_body_sim(world, body);
     return bodySim.linearDamping;
 }
 
-void b3Body_SetAngularDamping(b3BodyId bodyId, float angularDamping) {
-    B3_CHECK_INPUT(collision.is_valid_float(angularDamping) && angularDamping >= 0.0f);
+void set_angular_damping(Body bodyId, float angularDamping) {
+    CHECK_INPUT(collision.is_valid_float(angularDamping) && angularDamping >= 0.0f);
 
-    b3World *world = b3GetUnlockedWorld(bodyId.world0);
+    WorldData *world = get_unlocked_world(bodyId.world0);
     if (world == NULL) {
         return;
     }
 
-    B3_REC(world, BodySetAngularDamping, bodyId, angularDamping);
+    REC(world, BodySetAngularDamping, bodyId, angularDamping);
 
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    b3BodySim *bodySim = b3GetBodySim(world, body);
+    BodyData *body = get_body_full_id(world, bodyId);
+    BodySim *bodySim = get_body_sim(world, body);
     bodySim.angularDamping = angularDamping;
 }
 
-float b3Body_GetAngularDamping(b3BodyId bodyId) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    b3BodySim *bodySim = b3GetBodySim(world, body);
+float angular_damping(Body bodyId) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
+    BodySim *bodySim = get_body_sim(world, body);
     return bodySim.angularDamping;
 }
 
-void b3Body_SetGravityScale(b3BodyId bodyId, float gravityScale) {
-    B3_ASSERT(b3Body_IsValid(bodyId));
-    B3_CHECK_INPUT(collision.is_valid_float(gravityScale));
+void set_gravity_scale(Body bodyId, float gravityScale) {
+    ASSERT(bodyId.is_valid());
+    CHECK_INPUT(collision.is_valid_float(gravityScale));
 
-    b3World *world = b3GetUnlockedWorld(bodyId.world0);
+    WorldData *world = get_unlocked_world(bodyId.world0);
     if (world == NULL) {
         return;
     }
 
-    B3_REC(world, BodySetGravityScale, bodyId, gravityScale);
+    REC(world, BodySetGravityScale, bodyId, gravityScale);
 
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    b3BodySim *bodySim = b3GetBodySim(world, body);
+    BodyData *body = get_body_full_id(world, bodyId);
+    BodySim *bodySim = get_body_sim(world, body);
     bodySim.gravityScale = gravityScale;
 }
 
-float b3Body_GetGravityScale(b3BodyId bodyId) {
-    B3_ASSERT(b3Body_IsValid(bodyId));
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    b3BodySim *bodySim = b3GetBodySim(world, body);
+float gravity_scale(Body bodyId) {
+    ASSERT(bodyId.is_valid());
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
+    BodySim *bodySim = get_body_sim(world, body);
     return bodySim.gravityScale;
 }
 
-bool b3Body_IsAwake(b3BodyId bodyId) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    return body.setIndex == b3_awakeSet;
+bool is_awake(Body bodyId) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
+    return body.setIndex == AWAKE_SET;
 }
 
-void b3Body_SetAwake(b3BodyId bodyId, bool awake) {
-    b3World *world = b3GetUnlockedWorld(bodyId.world0);
+void set_awake(Body bodyId, bool awake) {
+    WorldData *world = get_unlocked_world(bodyId.world0);
     if (world == NULL) {
         return;
     }
 
-    B3_REC(world, BodySetAwake, bodyId, awake);
+    REC(world, BodySetAwake, bodyId, awake);
 
     world.locked = true;
     defer world.locked = false;
 
-    b3Body *body = b3GetBodyFullId(world, bodyId);
+    BodyData *body = get_body_full_id(world, bodyId);
 
-    if (awake && body.setIndex >= b3_firstSleepingSet) {
-        b3WakeBody(world, body);
-    } else if (awake == false && body.setIndex == b3_awakeSet) {
-        b3Island *island = b3Array_Get(world.islands, body.islandId);
+    if (awake && body.setIndex >= FIRST_SLEEPING_SET) {
+        wake_body(world, body);
+    } else if (awake == false && body.setIndex == AWAKE_SET) {
+        Island *island = array_get(world.islands, body.islandId);
         if (island.constraintRemoveCount > 0) {
             // Must split the island before sleeping. This is expensive.
-            b3SplitIsland(world, body.islandId);
+            split_island(world, body.islandId);
         }
 
-        b3TrySleepIsland(world, body.islandId);
+        try_sleep_island(world, body.islandId);
     }
 
 }
 
-bool b3Body_IsEnabled(b3BodyId bodyId) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    return body.setIndex != b3_disabledSet;
+bool is_enabled(Body bodyId) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
+    return body.setIndex != DISABLED_SET;
 }
 
-bool b3Body_IsSleepEnabled(b3BodyId bodyId) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    return (body.flags & b3_enableSleep) == b3_enableSleep;
+bool is_sleep_enabled(Body bodyId) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
+    return (body.flags & ENABLE_SLEEP) == ENABLE_SLEEP;
 }
 
-void b3Body_SetSleepThreshold(b3BodyId bodyId, float sleepThreshold) {
-    B3_CHECK_INPUT(collision.is_valid_float(sleepThreshold) && sleepThreshold >= 0.0f);
+void set_sleep_threshold(Body bodyId, float sleepThreshold) {
+    CHECK_INPUT(collision.is_valid_float(sleepThreshold) && sleepThreshold >= 0.0f);
 
-    b3World *world = b3GetWorld(bodyId.world0);
+    WorldData *world = get_world(bodyId.world0);
 
-    B3_REC(world, BodySetSleepThreshold, bodyId, sleepThreshold);
+    REC(world, BodySetSleepThreshold, bodyId, sleepThreshold);
 
-    b3Body *body = b3GetBodyFullId(world, bodyId);
+    BodyData *body = get_body_full_id(world, bodyId);
     body.sleepThreshold = sleepThreshold;
 }
 
-float b3Body_GetSleepThreshold(b3BodyId bodyId) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
+float sleep_threshold(Body bodyId) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
     return body.sleepThreshold;
 }
 
-void b3Body_SetSafetyFactor(b3BodyId bodyId, float safetyFactor) {
-    B3_CHECK_INPUT(collision.is_valid_float(safetyFactor) && safetyFactor >= 0.0f);
+void set_safety_factor(Body bodyId, float safetyFactor) {
+    CHECK_INPUT(collision.is_valid_float(safetyFactor) && safetyFactor >= 0.0f);
 
-    b3World *world = b3GetUnlockedWorld(bodyId.world0);
+    WorldData *world = get_unlocked_world(bodyId.world0);
     if (world == NULL) {
         return;
     }
 
-    B3_REC(world, BodySetSafetyFactor, bodyId, safetyFactor);
+    REC(world, BodySetSafetyFactor, bodyId, safetyFactor);
 
-    b3Body *body = b3GetBodyFullId(world, bodyId);
+    BodyData *body = get_body_full_id(world, bodyId);
     body.safetyFactor = safetyFactor;
 }
 
-float b3Body_GetSafetyFactor(b3BodyId bodyId) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
+float safety_factor(Body bodyId) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
     return body.safetyFactor;
 }
 
-void b3Body_EnableSleep(b3BodyId bodyId, bool enableSleep) {
-    b3World *world = b3GetUnlockedWorld(bodyId.world0);
+void enable_sleep(Body bodyId, bool enableSleep) {
+    WorldData *world = get_unlocked_world(bodyId.world0);
     if (world == NULL) {
         return;
     }
 
-    B3_REC(world, BodyEnableSleep, bodyId, enableSleep);
+    REC(world, BodyEnableSleep, bodyId, enableSleep);
 
-    b3Body *body = b3GetBodyFullId(world, bodyId);
+    BodyData *body = get_body_full_id(world, bodyId);
 
-    bool flag = (body.flags & b3_enableSleep) == b3_enableSleep;
+    bool flag = (body.flags & ENABLE_SLEEP) == ENABLE_SLEEP;
     if (enableSleep == flag) {
         return;
     }
@@ -2112,30 +2112,30 @@ void b3Body_EnableSleep(b3BodyId bodyId, bool enableSleep) {
     world.locked = true;
     defer world.locked = false;
 
-    body.flags = enableSleep ? body.flags | b3_enableSleep : body.flags & ~b3_enableSleep;
-    b3SyncBodyFlags(world, body);
+    body.flags = enableSleep ? body.flags | ENABLE_SLEEP : body.flags & ~ENABLE_SLEEP;
+    sync_body_flags(world, body);
 
     if (enableSleep == false) {
-        b3WakeBody(world, body);
+        wake_body(world, body);
     }
 
 }
 
 // Disabling a body requires a lot of detailed bookkeeping, but it is a valuable feature.
 // The most challenging aspect that joints may connect to bodies that are not disabled.
-void b3Body_Disable(b3BodyId bodyId) {
-    b3World *world = b3GetUnlockedWorld(bodyId.world0);
+void disable(Body bodyId) {
+    WorldData *world = get_unlocked_world(bodyId.world0);
     if (world == NULL) {
         return;
     }
 
-    B3_REC(world, BodyDisable, bodyId);
+    REC(world, BodyDisable, bodyId);
 
     world.locked = true;
     defer world.locked = false;
 
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    if (body.setIndex == b3_disabledSet) {
+    BodyData *body = get_body_full_id(world, bodyId);
+    if (body.setIndex == DISABLED_SET) {
         return;
     }
 
@@ -2145,257 +2145,257 @@ void b3Body_Disable(b3BodyId bodyId) {
     destroy_body_contacts(world, body, wakeBodies);
 
     // The current solver set of the body
-    b3SolverSet *set = b3GetSolverSet(world, body.setIndex);
+    SolverSet *set = get_solver_set(world, body.setIndex);
 
     // Disabled bodies and connected joints are moved to the disabled set
-    b3SolverSet *disabledSet = b3GetSolverSet(world, b3_disabledSet);
+    SolverSet *disabledSet = get_solver_set(world, DISABLED_SET);
 
     // Unlink joints and transfer them to the disabled set
     EACH_JOINT_EDGE(world, body, joint, edgeIndex, {
         // joint may already be disabled by other body
-        if (joint.setIndex == b3_disabledSet) {
+        if (joint.setIndex == DISABLED_SET) {
             continue;
         }
 
-        B3_ASSERT(joint.setIndex == set.setIndex || set.setIndex == b3_staticSet ||
-                   joint.setIndex == b3_staticSet);
+        ASSERT(joint.setIndex == set.setIndex || set.setIndex == STATIC_SET ||
+                   joint.setIndex == STATIC_SET);
 
         // Remove joint from island
-        b3UnlinkJoint(world, joint);
+        unlink_joint(world, joint);
 
         // Transfer joint to disabled set
-        b3SolverSet *jointSet = b3GetSolverSet(world, joint.setIndex);
-        b3TransferJoint(world, disabledSet, jointSet, joint);
+        SolverSet *jointSet = get_solver_set(world, joint.setIndex);
+        transfer_joint(world, disabledSet, jointSet, joint);
     })
 
     // Remove shapes from broad-phase
-    EACH_SHAPE(world, body, shape, { b3DestroyShapeProxy(shape, &world.broadPhase); })
+    EACH_SHAPE(world, body, shape, { destroy_shape_proxy(shape, &world.broadPhase); })
 
     // Disabled bodies are not in an island. If the island becomes empty it will be destroyed.
     remove_body_from_island(world, body);
 
     // Transfer body sim
-    b3TransferBody(world, disabledSet, set, body);
+    transfer_body(world, disabledSet, set, body);
 
-    b3ValidateConnectivity(world);
-    b3ValidateSolverSets(world);
+    validate_connectivity(world);
+    validate_solver_sets(world);
 
 }
 
-void b3Body_Enable(b3BodyId bodyId) {
-    b3World *world = b3GetUnlockedWorld(bodyId.world0);
+void enable(Body bodyId) {
+    WorldData *world = get_unlocked_world(bodyId.world0);
     if (world == NULL) {
         return;
     }
 
-    B3_REC(world, BodyEnable, bodyId);
+    REC(world, BodyEnable, bodyId);
 
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    if (body.setIndex != b3_disabledSet) {
+    BodyData *body = get_body_full_id(world, bodyId);
+    if (body.setIndex != DISABLED_SET) {
         return;
     }
 
-    b3SolverSet *disabledSet = b3GetSolverSet(world, b3_disabledSet);
-    int setId = body.type == b3_staticBody ? b3_staticSet : b3_awakeSet;
-    b3SolverSet *targetSet = b3GetSolverSet(world, setId);
+    SolverSet *disabledSet = get_solver_set(world, DISABLED_SET);
+    int setId = body.type == STATIC_BODY ? STATIC_SET : AWAKE_SET;
+    SolverSet *targetSet = get_solver_set(world, setId);
 
-    b3TransferBody(world, targetSet, disabledSet, body);
+    transfer_body(world, targetSet, disabledSet, body);
 
-    b3WorldTransform transform = b3GetBodyTransformQuick(world, body);
+    vec.transform transform = get_body_transform_quick(world, body);
 
     // Add shapes to broad-phase
-    b3BodyType proxyType = body.type;
+    BodyType proxyType = body.type;
     bool forcePairCreation = true;
-    EACH_SHAPE(world, body, shape, { b3CreateShapeProxy(world, shape, proxyType, transform, forcePairCreation); })
+    EACH_SHAPE(world, body, shape, { create_shape_proxy(world, shape, proxyType, transform, forcePairCreation); })
 
-    if (setId != b3_staticSet) {
+    if (setId != STATIC_SET) {
         create_island_for_body(world, setId, body);
     }
 
     // Transfer joints. If the other body is disabled, don't transfer.
     // If the other body is sleeping, wake it.
     EACH_JOINT_EDGE(world, body, joint, edgeIndex, {
-        B3_ASSERT(joint.setIndex == b3_disabledSet);
-        B3_ASSERT(joint.islandId == B3_NULL_INDEX);
+        ASSERT(joint.setIndex == DISABLED_SET);
+        ASSERT(joint.islandId == NULL_INDEX);
 
-        b3Body *bodyA = b3Array_Get(world.bodies, joint.edges[0].bodyId);
-        b3Body *bodyB = b3Array_Get(world.bodies, joint.edges[1].bodyId);
+        BodyData *bodyA = array_get(world.bodies, joint.edges[0].bodyId);
+        BodyData *bodyB = array_get(world.bodies, joint.edges[1].bodyId);
 
-        if (bodyA.setIndex == b3_disabledSet || bodyB.setIndex == b3_disabledSet) {
+        if (bodyA.setIndex == DISABLED_SET || bodyB.setIndex == DISABLED_SET) {
             // one body is still disabled
             continue;
         }
 
         // Transfer joint first
         int jointSetId;
-        if (bodyA.type != b3_dynamicBody && bodyB.type != b3_dynamicBody) {
-            jointSetId = b3_staticSet;
-        } else if (bodyA.setIndex == b3_staticSet) {
+        if (bodyA.type != DYNAMIC_BODY && bodyB.type != DYNAMIC_BODY) {
+            jointSetId = STATIC_SET;
+        } else if (bodyA.setIndex == STATIC_SET) {
             jointSetId = bodyB.setIndex;
         } else {
             jointSetId = bodyA.setIndex;
         }
 
-        b3SolverSet *jointSet = b3GetSolverSet(world, jointSetId);
-        b3TransferJoint(world, jointSet, disabledSet, joint);
+        SolverSet *jointSet = get_solver_set(world, jointSetId);
+        transfer_joint(world, jointSet, disabledSet, joint);
 
         // Now that the joint is in the correct set, I can link the joint in the island.
-        if (jointSetId != b3_staticSet) {
-            b3LinkJoint(world, joint);
+        if (jointSetId != STATIC_SET) {
+            link_joint(world, joint);
         }
     })
 
-    b3ValidateSolverSets(world);
+    validate_solver_sets(world);
 }
 
-void b3Body_SetFixedRotation(b3BodyId bodyId, bool flag) {
-    b3World *world = b3GetUnlockedWorld(bodyId.world0);
+void set_fixed_rotation(Body bodyId, bool flag) {
+    WorldData *world = get_unlocked_world(bodyId.world0);
     if (world == NULL) {
         return;
     }
 
-    B3_REC(world, BodySetFixedRotation, bodyId, flag);
+    REC(world, BodySetFixedRotation, bodyId, flag);
 
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    bool fixedRotation = (body.flags & b3_fixedRotation) != 0;
+    BodyData *body = get_body_full_id(world, bodyId);
+    bool fixedRotation = (body.flags & FIXED_ROTATION) != 0;
     if (fixedRotation == flag) {
         return;
     }
 
     if (flag) {
-        body.flags |= b3_fixedRotation;
+        body.flags |= FIXED_ROTATION;
     } else {
-        body.flags &= ~b3_fixedRotation;
+        body.flags &= ~FIXED_ROTATION;
     }
 
-    b3SyncBodyFlags(world, body);
+    sync_body_flags(world, body);
 
-    b3BodyState *state = b3GetBodyState(world, body);
+    BodyState *state = get_body_state(world, body);
     if (state != NULL && flag) {
         state.angularVelocity = (vec.vec3){0, 0, 0};
     }
 
-    b3BodySim *bodySim = b3GetBodySim(world, body);
+    BodySim *bodySim = get_body_sim(world, body);
     update_inverse_inertia(bodySim);
     update_isotropic_inertia(world, body, bodySim);
 }
 
-bool b3Body_IsFixedRotation(b3BodyId bodyId) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    return (body.flags & b3_fixedRotation) != 0;
+bool is_fixed_rotation(Body bodyId) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
+    return (body.flags & FIXED_ROTATION) != 0;
 }
 
-void b3Body_SetBullet(b3BodyId bodyId, bool flag) {
-    b3World *world = b3GetUnlockedWorld(bodyId.world0);
+void set_bullet(Body bodyId, bool flag) {
+    WorldData *world = get_unlocked_world(bodyId.world0);
     if (world == NULL) {
         return;
     }
 
-    B3_REC(world, BodySetBullet, bodyId, flag);
+    REC(world, BodySetBullet, bodyId, flag);
 
-    uint32_t newFlag = flag ? b3_isBullet : 0;
+    uint32_t newFlag = flag ? IS_BULLET : 0;
 
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    if ((body.flags & b3_isBullet) == newFlag) {
+    BodyData *body = get_body_full_id(world, bodyId);
+    if ((body.flags & IS_BULLET) == newFlag) {
         return;
     }
 
-    body.flags &= ~b3_isBullet;
+    body.flags &= ~IS_BULLET;
     body.flags |= newFlag;
 
-    b3SyncBodyFlags(world, body);
+    sync_body_flags(world, body);
 }
 
-bool b3Body_IsBullet(b3BodyId bodyId) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    return (body.flags & b3_isBullet) != 0;
+bool is_bullet(Body bodyId) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
+    return (body.flags & IS_BULLET) != 0;
 }
 
-void b3Body_AllowFastRotation(b3BodyId bodyId, bool flag) {
-    b3World *world = b3GetUnlockedWorld(bodyId.world0);
+void allow_fast_rotation(Body bodyId, bool flag) {
+    WorldData *world = get_unlocked_world(bodyId.world0);
     if (world == NULL) {
         return;
     }
 
-    B3_REC(world, BodyAllowFastRotation, bodyId, flag);
+    REC(world, BodyAllowFastRotation, bodyId, flag);
 
-    uint32_t newFlag = flag ? b3_allowFastRotation : 0;
+    uint32_t newFlag = flag ? ALLOW_FAST_ROTATION : 0;
 
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    if ((body.flags & b3_allowFastRotation) == newFlag) {
+    BodyData *body = get_body_full_id(world, bodyId);
+    if ((body.flags & ALLOW_FAST_ROTATION) == newFlag) {
         return;
     }
 
-    body.flags &= ~b3_allowFastRotation;
+    body.flags &= ~ALLOW_FAST_ROTATION;
     body.flags |= newFlag;
 
-    b3SyncBodyFlags(world, body);
+    sync_body_flags(world, body);
 }
 
-bool b3Body_IsFastRotationAllowed(b3BodyId bodyId) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    return (body.flags & b3_allowFastRotation) != 0;
+bool is_fast_rotation_allowed(Body bodyId) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
+    return (body.flags & ALLOW_FAST_ROTATION) != 0;
 }
 
-void b3Body_EnableContactRecycling(b3BodyId bodyId, bool flag) {
-    b3World *world = b3GetUnlockedWorld(bodyId.world0);
+void enable_contact_recycling(Body bodyId, bool flag) {
+    WorldData *world = get_unlocked_world(bodyId.world0);
     if (world == NULL) {
         return;
     }
 
-    B3_REC(world, BodyEnableContactRecycling, bodyId, flag);
+    REC(world, BodyEnableContactRecycling, bodyId, flag);
 
-    uint32_t newFlag = flag ? b3_enableContactRecycling : 0;
+    uint32_t newFlag = flag ? ENABLE_CONTACT_RECYCLING : 0;
 
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    if ((body.flags & b3_enableContactRecycling) == newFlag) {
+    BodyData *body = get_body_full_id(world, bodyId);
+    if ((body.flags & ENABLE_CONTACT_RECYCLING) == newFlag) {
         return;
     }
 
-    body.flags &= ~b3_enableContactRecycling;
+    body.flags &= ~ENABLE_CONTACT_RECYCLING;
     body.flags |= newFlag;
 
-    b3SyncBodyFlags(world, body);
+    sync_body_flags(world, body);
 }
 
-bool b3Body_IsContactRecyclingEnabled(b3BodyId bodyId) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    return (body.flags & b3_enableContactRecycling) != 0;
+bool is_contact_recycling_enabled(Body bodyId) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
+    return (body.flags & ENABLE_CONTACT_RECYCLING) != 0;
 }
 
-void b3Body_EnableHitEvents(b3BodyId bodyId, bool flag) {
-    b3World *world = b3GetWorld(bodyId.world0);
+void enable_hit_events(Body bodyId, bool flag) {
+    WorldData *world = get_world(bodyId.world0);
 
-    B3_REC(world, BodyEnableHitEvents, bodyId, flag);
+    REC(world, BodyEnableHitEvents, bodyId, flag);
 
-    b3Body *body = b3GetBodyFullId(world, bodyId);
+    BodyData *body = get_body_full_id(world, bodyId);
     EACH_SHAPE(world, body, shape, {
-        shape.flags = flag ? shape.flags | b3_enableHitEvents : shape.flags & ~b3_enableHitEvents;
+        shape.flags = flag ? shape.flags | ENABLE_HIT_EVENTS : shape.flags & ~ENABLE_HIT_EVENTS;
     })
 }
 
-b3WorldId b3Body_GetWorld(b3BodyId bodyId) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    return (b3WorldId){ (uint16_t)(bodyId.world0 + 1), world.generation };
+World world(Body bodyId) {
+    WorldData *world = get_world(bodyId.world0);
+    return (World){ (uint16_t)(bodyId.world0 + 1), world.generation };
 }
 
-int b3Body_GetShapeCount(b3BodyId bodyId) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
+int shape_count(Body bodyId) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
     return body.shapeCount;
 }
 
-int b3Body_GetShapes(b3BodyId bodyId, b3ShapeId *shapeArray, int capacity) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
+int shapes(Body bodyId, Shape *shapeArray, int capacity) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
     int shapeCount = 0;
     EACH_SHAPE(world, body, shape, {
         if (shapeCount == capacity) break;
-        b3ShapeId id = { shape.id + 1, bodyId.world0, shape.generation };
+        Shape id = { shape.id + 1, bodyId.world0, shape.generation };
         shapeArray[shapeCount] = id;
         shapeCount += 1;
     })
@@ -2403,19 +2403,19 @@ int b3Body_GetShapes(b3BodyId bodyId, b3ShapeId *shapeArray, int capacity) {
     return shapeCount;
 }
 
-int b3Body_GetJointCount(b3BodyId bodyId) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
+int joint_count(Body bodyId) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
     return body.jointCount;
 }
 
-int b3Body_GetJoints(b3BodyId bodyId, b3JointId *jointArray, int capacity) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
+int joints(Body bodyId, Joint *jointArray, int capacity) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
     int jointCount = 0;
     EACH_JOINT_EDGE(world, body, joint, edgeIndex, {
         if (jointCount == capacity) break;
-        b3JointId id = { joint.jointId + 1, bodyId.world0, joint.generation };
+        Joint id = { joint.jointId + 1, bodyId.world0, joint.generation };
         jointArray[jointCount] = id;
         jointCount += 1;
     })
@@ -2423,13 +2423,13 @@ int b3Body_GetJoints(b3BodyId bodyId, b3JointId *jointArray, int capacity) {
     return jointCount;
 }
 
-bool b3ShouldBodiesCollide(b3World *world, b3Body *bodyA, b3Body *bodyB) {
-    if (bodyA.type != b3_dynamicBody && bodyB.type != b3_dynamicBody) {
+bool should_bodies_collide(WorldData *world, BodyData *bodyA, BodyData *bodyB) {
+    if (bodyA.type != DYNAMIC_BODY && bodyB.type != DYNAMIC_BODY) {
         return false;
     }
 
     // the joints of the body with fewer: one joining the other that doesn't collide?
-    b3Body *fewer = bodyA.jointCount < bodyB.jointCount ? bodyA : bodyB;
+    BodyData *fewer = bodyA.jointCount < bodyB.jointCount ? bodyA : bodyB;
     int otherBodyId = fewer == bodyA ? bodyB.id : bodyA.id;
     EACH_JOINT_EDGE(world, fewer, joint, edgeIndex, {
         if (joint.collideConnected == false && joint.edges[edgeIndex ^ 1].bodyId == otherBodyId) {
@@ -2440,23 +2440,23 @@ bool b3ShouldBodiesCollide(b3World *world, b3Body *bodyA, b3Body *bodyB) {
     return true;
 }
 
-float b3Body_GetMinExtent(b3BodyId bodyId) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    b3BodySim *bodySim = b3GetBodySim(world, body);
+float min_extent(Body bodyId) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
+    BodySim *bodySim = get_body_sim(world, body);
     return bodySim.min_extent;
 }
 
-vec.vec3 b3Body_GetMaxExtent(b3BodyId bodyId) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    b3BodySim *bodySim = b3GetBodySim(world, body);
+vec.vec3 max_extent(Body bodyId) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
+    BodySim *bodySim = get_body_sim(world, body);
     return bodySim.max_extent;
 }
 
-vec.vec3 b3Body_GetMaxExtentOrigin(b3BodyId bodyId) {
-    b3World *world = b3GetWorld(bodyId.world0);
-    b3Body *body = b3GetBodyFullId(world, bodyId);
-    b3BodySim *bodySim = b3GetBodySim(world, body);
+vec.vec3 max_extent_origin(Body bodyId) {
+    WorldData *world = get_world(bodyId.world0);
+    BodyData *body = get_body_full_id(world, bodyId);
+    BodySim *bodySim = get_body_sim(world, body);
     return bodySim.max_extent + vec.abs(bodySim.local_center);
 }

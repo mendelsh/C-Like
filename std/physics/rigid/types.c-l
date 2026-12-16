@@ -1,8 +1,8 @@
 // std/physics/rigid: Box3D's types code (from its src/types.c, Erin Catto, MIT:
 // LICENSE), in c-like: the same steps in the same order
 // (tests/std_physics_rigid_determinism: the same bits). One module: the
-// folder std/physics/rigid; see rigid.c-l. What Box3D's C still calls
-// keeps its C name (c.b3...).
+// folder std/physics/rigid; see rigid.c-l. In c-like names (step 264:
+// SOURCE.md).
 #module rigid
 
 #import c
@@ -23,118 +23,118 @@
 
 
 
-#define B3_DEFAULT_CATEGORY_BITS UINT64_MAX
-#define B3_DEFAULT_MASK_BITS UINT64_MAX
+#define DEFAULT_CATEGORY_BITS UINT64_MAX
+#define DEFAULT_MASK_BITS UINT64_MAX
 
 /// The task type for the pull model.
 /// @ingroup world
-typedef enum b3TaskType {
-    b3_taskPairs,       ///< Finding pairs of potentially colliding shapes. The broad-phase.
-    b3_taskCollide,     ///< Computing contact manifolds. The narrow-phase.
-    b3_taskTreeRebuild, ///< Rebuilding the bounding volume hierarchy. A long running side task.
-    b3_taskIslandSplit, ///< Splitting an island in order to let an island sleep.
-    b3_taskSolver,      ///< Solving constraints.
-    b3_taskFinalize,    ///< Updating body transforms and shape bounding boxes.
-    b3_taskContinuous,  ///< Continuous collision detection.
-    b3_taskSensors,     ///< Sensor overlaps and events.
-    b3_taskTypeCount    ///< The type count.
-} b3TaskType;
+enum TaskType {
+    TASK_PAIRS,       ///< Finding pairs of potentially colliding shapes. The broad-phase.
+    TASK_COLLIDE,     ///< Computing contact manifolds. The narrow-phase.
+    TASK_TREE_REBUILD, ///< Rebuilding the bounding volume hierarchy. A long running side task.
+    TASK_ISLAND_SPLIT, ///< Splitting an island in order to let an island sleep.
+    TASK_SOLVER,      ///< Solving constraints.
+    TASK_FINALIZE,    ///< Updating body transforms and shape bounding boxes.
+    TASK_CONTINUOUS,  ///< Continuous collision detection.
+    TASK_SENSORS,     ///< Sensor overlaps and events.
+    TASK_TYPE_COUNT    ///< The type count.
+};
 
 /// Helper to get a string for a task type.
-const char *b3GetTaskTypeName(b3TaskType type);
+const char *get_task_type_name(TaskType type);
 
 /// Task interface
 /// This is the prototype for a Box3D task. Your task system is expected to run this callback on a
 /// worker thread, exactly once per enqueue, passing back the same taskContext pointer supplied to
-/// b3EnqueueTaskCallback.
+/// EnqueueTaskCallback.
 /// @ingroup world
-typedef void b3TaskCallback(void *taskContext);
+typedef void TaskCallback(void *taskContext);
 
 /// These functions can be provided to Box3D to invoke a task system.
 /// Returns a pointer to the user's task object. May be nullptr. A nullptr indicates to Box3D that
 /// the work was executed serially within the callback and there is no need to call
-/// b3FinishTaskCallback. Otherwise the returned value must be non-null will be passed to
-/// b3FinishTaskCallback as the userTask.
+/// FinishTaskCallback. Otherwise the returned value must be non-null will be passed to
+/// FinishTaskCallback as the userTask.
 /// @param task the Box3D task to be called by the scheduler
 /// @param taskContext the Box3D context object that the scheduler must pass to the task
 /// @param userContext the scheduler context object that is opaque to Box3D
 /// @param taskType the task type that the scheduler can use for diagnostics
 /// @ingroup world
-typedef void *b3EnqueueTaskCallback(b3TaskCallback *task, void *taskContext, void *userContext, b3TaskType taskType);
+typedef void *EnqueueTaskCallback(TaskCallback *task, void *taskContext, void *userContext, TaskType taskType);
 
 /// Finishes a user task object that wraps a Box3D task. This must block until the task has
-/// completed. The step blocks here on the tasks it spawned, so b3World_Step holds its stack across
+/// completed. The step blocks here on the tasks it spawned, so step holds its stack across
 /// every fork/join. Drive it from a thread you can dedicate to the step, or from a fiber this
 /// callback can park to free the underlying thread. In a job system that cannot park a job's stack,
-/// do not call b3World_Step from inside a job: a job that blocks on its own sub-jobs without
+/// do not call step from inside a job: a job that blocks on its own sub-jobs without
 /// yielding its thread can deadlock. The in-tree scheduler instead runs other pending tasks on the
 /// waiting thread.
-/// This callback is optional. Without it b3World_Step waits on an internal semaphore that the last
+/// This callback is optional. Without it step waits on an internal semaphore that the last
 /// task of each phase signals, which suits task systems that can launch work but cannot wait on a
 /// single task.
 /// @ingroup world
-typedef void b3FinishTaskCallback(void *userTask, void *userContext);
+typedef void FinishTaskCallback(void *userTask, void *userContext);
 
 /// A task in the pull model.
 /// @ingroup world
-typedef struct b3Task {
+struct Task {
     /// The task function.
-    b3TaskCallback *fcn;
+    TaskCallback *fcn;
 
     /// The context that must be passed to the task function.
     void *context;
 
     /// The task type. Informational.
-    b3TaskType type;
+    TaskType type;
 
     /// Is this task deferred? This indicates that this task must be joined
     /// at a later stage instead of immediately before the next stage.
-    /// @see b3TaskBatch::joinTasks
+    /// @see TaskBatch::joinTasks
     bool deferred;
-} b3Task;
+};
 
 /// A batch of tasks for the pull model.
 /// @ingroup world
-typedef struct b3TaskBatch {
+struct TaskBatch {
     /// The regular tasks that must be executed in this stage.
-    const b3Task *tasks;
+    const Task *tasks;
 
     /// The task count.
     int count;
 
     /// Earlier tasks that must now be joined before the next stage.
-    const b3Task *joinTasks;
+    const Task *joinTasks;
 
     /// The join task count.
     int joinCount;
-} b3TaskBatch;
+};
 
 
 /// The user needs to be able to create debug draw shapes for multi-pass rendering to work
 /// efficiently. These user shapes are created and destroyed via callback so they can be bound to
 /// shape lifetime and scaling updates.
 /// @ingroup debug_draw
-typedef void *b3CreateDebugShapeCallback(const b3DebugShape *debugShape, void *userContext);
-typedef void b3DestroyDebugShapeCallback(void *userShape, void *userContext);
+typedef void *CreateDebugShapeCallback(const DebugShape *debugShape, void *userContext);
+typedef void DestroyDebugShapeCallback(void *userShape, void *userContext);
 
 /// Optional friction mixing callback. This intentionally provides no context objects because this
 /// is called from a worker thread.
 /// @warning This function should not attempt to modify Box3D state or user application state.
 /// @ingroup world
-typedef float b3FrictionCallback(float frictionA, uint64_t userMaterialIdA, float frictionB,
+typedef float FrictionCallback(float frictionA, uint64_t userMaterialIdA, float frictionB,
                                   uint64_t userMaterialIdB);
 
 /// Optional restitution mixing callback. This intentionally provides no context objects because
 /// this is called from a worker thread.
 /// @warning This function should not attempt to modify Box3D state or user application state.
 /// @ingroup world
-typedef float b3RestitutionCallback(float restitutionA, uint64_t userMaterialIdA, float restitutionB,
+typedef float RestitutionCallback(float restitutionA, uint64_t userMaterialIdA, float restitutionB,
                                      uint64_t userMaterialIdB);
 
 /// Prototype for a contact filter callback.
 /// This is called when a contact pair is considered for collision. This allows you to
 /// perform custom logic to prevent collision between shapes. This is only called if
-/// one of the two shapes has custom filtering enabled. @see b3ShapeDef.
+/// one of the two shapes has custom filtering enabled. @see ShapeDef.
 /// Notes:
 /// - this function must be thread-safe
 /// - this is only called if one of the two shapes has enabled custom filtering
@@ -142,7 +142,7 @@ typedef float b3RestitutionCallback(float restitutionA, uint64_t userMaterialIdA
 /// Return false if you want to disable the collision
 /// @warning Do not attempt to modify the world inside this callback
 /// @ingroup world
-typedef bool b3CustomFilterFcn(b3ShapeId shapeIdA, b3ShapeId shapeIdB, void *context);
+typedef bool CustomFilterFcn(Shape shapeIdA, Shape shapeIdB, void *context);
 
 /// Prototype for a pre-solve callback.
 /// This is called after a contact is updated. This allows you to inspect a
@@ -157,14 +157,14 @@ typedef bool b3CustomFilterFcn(b3ShapeId shapeIdA, b3ShapeId shapeIdB, void *con
 /// full contact manifold.
 /// @warning Do not attempt to modify the world inside this callback
 /// @ingroup world
-typedef bool b3PreSolveFcn(b3ShapeId shapeIdA, b3ShapeId shapeIdB, b3Pos point, vec.vec3 normal, void *context);
+typedef bool PreSolveFcn(Shape shapeIdA, Shape shapeIdB, vec.vec3 point, vec.vec3 normal, void *context);
 
 /// Prototype callback for overlap queries.
 /// Called for each shape found in the query.
-/// @see b3World_OverlapAABB
+/// @see overlap_box
 /// @return false to terminate the query.
 /// @ingroup world
-typedef bool b3OverlapResultFcn(b3ShapeId shapeId, void *context);
+typedef bool OverlapResultFcn(Shape shapeId, void *context);
 
 /// Prototype callback for ray casts.
 /// Called for each shape found in the query. You control how the ray cast
@@ -183,15 +183,15 @@ typedef bool b3OverlapResultFcn(b3ShapeId shapeId, void *context);
 /// @param childIndex the child shape index for compound shapes
 /// @param context the user context
 /// @return -1 to filter, 0 to terminate, fraction to clip the ray for closest hit, 1 to continue
-/// @see b3World_CastRay
+/// @see cast_ray
 /// @ingroup world
-typedef float b3CastResultFcn(b3ShapeId shapeId, b3Pos point, vec.vec3 normal, float fraction, uint64_t userMaterialId,
+typedef float CastResultFcn(Shape shapeId, vec.vec3 point, vec.vec3 normal, float fraction, uint64_t userMaterialId,
                                int triangleIndex, int childIndex, void *context);
 
 /// Optional world capacities that can be use to avoid run-time allocations. The biggest benefit of these it to avoid
 /// the associated memory copy costs for large worlds.
 /// @ingroup world
-typedef struct b3Capacity {
+struct Capacity {
     /// Number of expected static shapes.
     int staticShapeCount;
 
@@ -206,11 +206,11 @@ typedef struct b3Capacity {
 
     /// Number of expected contacts.
     int contactCount;
-} b3Capacity;
+};
 
-/// World definition used to create a simulation world. Must be initialized using b3DefaultWorldDef.
+/// World definition used to create a simulation world. Must be initialized using default_world_def.
 /// @ingroup world
-typedef struct b3WorldDef {
+struct WorldDef {
     /// Gravity vector. Box3D has no up-vector defined.
     vec.vec3 gravity;
 
@@ -220,7 +220,7 @@ typedef struct b3WorldDef {
 
     /// Number of iterations of the restitution solver. More iterations can lead to less box
     /// spinning.
-    /// @see B3_MAX_RESTITUTION_ITERATIONS
+    /// @see MAX_RESTITUTION_ITERATIONS
     int restitutionIterations;
 
     /// Enable full contact propagation in the restitution solver. Expensive.
@@ -251,10 +251,10 @@ typedef struct b3WorldDef {
     float isotropicInertiaTolerance;
 
     /// Optional mixing callback for friction. The default uses sqrt(frictionA * frictionB).
-    b3FrictionCallback *frictionCallback;
+    FrictionCallback *frictionCallback;
 
     /// Optional mixing callback for restitution. The default uses max(restitutionA, restitutionB).
-    b3RestitutionCallback *restitutionCallback;
+    RestitutionCallback *restitutionCallback;
 
     /// Can bodies go to sleep to improve performance
     bool enableSleep;
@@ -265,16 +265,16 @@ typedef struct b3WorldDef {
     /// Number of workers to use with the provided task system. Box3D performs best when using only
     /// performance cores and accessing a single L2 cache. Efficiency cores and hyper-threading
     /// provide little benefit and may even harm performance. This is clamped to the range [1,
-    /// B3_MAX_WORKERS]. Using a value above 1 will turn on multithreading. If task callbacks are
+    /// MAX_WORKERS]. Using a value above 1 will turn on multithreading. If task callbacks are
     /// provided then Box3D will use the user provided task system. Otherwise Box3D will create
     /// threads and use an internal scheduler.
     uint32_t workerCount;
 
     /// function to spawn task
-    b3EnqueueTaskCallback *enqueueTask;
+    EnqueueTaskCallback *enqueueTask;
 
     /// function to finish a task. Blocks and helps make progress.
-    b3FinishTaskCallback *finishTask;
+    FinishTaskCallback *finishTask;
 
     /// User context that is provided to enqueueTask and finishTask
     void *userTaskContext;
@@ -283,57 +283,57 @@ typedef struct b3WorldDef {
     void *userData;
 
     /// Used to create debug draw shapes. This is called when a shape is
-    /// first drawn using b3DebugDraw.
-    b3CreateDebugShapeCallback *createDebugShape;
+    /// first drawn using DebugDraw.
+    CreateDebugShapeCallback *createDebugShape;
 
     /// Used to destroy debug draw shapes. This is called when a shape is modified or destroyed.
-    b3DestroyDebugShapeCallback *destroyDebugShape;
+    DestroyDebugShapeCallback *destroyDebugShape;
 
     /// This is passed to the debug shape callbacks to provide a user context.
     void *userDebugShapeContext;
 
     /// Optional initial capacities
-    b3Capacity capacity;
+    Capacity capacity;
 
     /// Used internally to detect a valid definition. DO NOT SET.
     int internalValue;
-} b3WorldDef;
+};
 
 /// Use this to initialize your world definition
 /// @ingroup world
-b3WorldDef b3DefaultWorldDef(void);
+WorldDef default_world_def(void);
 
 /// The body simulation type.
 /// Each body is one of these three types. The type determines how the body behaves in the
 /// simulation.
 /// @ingroup body
-typedef enum b3BodyType {
+enum BodyType {
     /// zero mass, zero velocity, may be manually moved
-    b3_staticBody = 0,
+    STATIC_BODY = 0,
 
     /// zero mass, velocity set by user, moved by solver
-    b3_kinematicBody = 1,
+    KINEMATIC_BODY = 1,
 
     /// positive mass, velocity determined by forces, moved by solver
-    b3_dynamicBody = 2,
+    DYNAMIC_BODY = 2,
 
     /// number of body types
-    b3_bodyTypeCount,
-} b3BodyType;
+    BODY_TYPE_COUNT,
+};
 
 /// A body definition holds all the data needed to construct a rigid body.
 /// You can safely re-use body definitions. Shapes are added to a body after construction.
 /// Body definitions are temporary objects used to bundle creation parameters.
-/// Must be initialized using b3DefaultBodyDef().
+/// Must be initialized using default_body_def().
 /// @ingroup body
-typedef struct b3BodyDef {
+struct BodyDef {
     /// The body type: static, kinematic, or dynamic.
-    b3BodyType type;
+    BodyType type;
 
     /// The initial world position of the body. Bodies should be created with the desired position.
     /// @note Creating bodies at the origin and then moving them nearly doubles the cost of body
     /// creation, especially if the body is moved after shapes have been added.
-    b3Pos position;
+    vec.vec3 position;
 
     /// The initial world rotation of the body.
     vec.quat rotation;
@@ -417,16 +417,16 @@ typedef struct b3BodyDef {
 
     /// Used internally to detect a valid definition. DO NOT SET.
     int internalValue;
-} b3BodyDef;
+};
 
 /// Use this to initialize your body definition
 /// @ingroup body
-b3BodyDef b3DefaultBodyDef(void);
+BodyDef default_body_def(void);
 
 /// This is used to filter collision on shapes. It affects shape-vs-shape collision
-/// and shape-versus-query collision (such as b3World_CastRay).
+/// and shape-versus-query collision (such as cast_ray).
 /// @ingroup shape
-typedef struct b3Filter {
+struct Filter {
     /// The collision category bits. Normally you would just set one bit. The category bits should
     /// represent your application object types. For example:
     /// @code{.cpp}
@@ -457,21 +457,21 @@ typedef struct b3Filter {
     /// ragdoll self-collision. In this case you would give each ragdoll a unique negative group
     /// index and apply that group index to all shapes on the ragdoll.
     int groupIndex;
-} b3Filter;
+};
 
 /// Use this to initialize your filter
 /// @ingroup shape
-b3Filter b3DefaultFilter(void);
+Filter default_filter(void);
 
 
 /// Use this to initialize your surface material
 /// @ingroup shape
-collision.SurfaceMaterial b3DefaultSurfaceMaterial(void);
+collision.SurfaceMaterial default_surface_material(void);
 
 
 /// Used to create a shape
 /// @ingroup shape
-typedef struct b3ShapeDef {
+struct ShapeDef {
     /// Optional shape name for debugging
     const char *name;
 
@@ -491,14 +491,14 @@ typedef struct b3ShapeDef {
     /// The density, usually in kg/m^3.
     float density;
 
-    /// Explosion scale for b3World_Explode. non-dimensional
+    /// Explosion scale for explode. non-dimensional
     float explosionScale;
 
     /// Contact filtering data.
-    b3Filter filter;
+    Filter filter;
 
     /// Enable custom filtering. Only one of the two shapes needs to enable custom filtering. See
-    /// b3WorldDef.
+    /// WorldDef.
     bool enableCustomFiltering;
 
     /// A sensor shape generates overlap events but never generates a collision response.
@@ -532,7 +532,7 @@ typedef struct b3ShapeDef {
     bool invokeContactCreation;
 
     /// Should the body update the mass properties when this shape is created. Default is true.
-    /// Warning: if this is false, you MUST call b3Body_ApplyMassFromShapes or b3Body_SetMassData
+    /// Warning: if this is false, you MUST call apply_mass_from_shapes or set_mass_data
     /// before simulating the world.
     bool updateBodyMass;
 
@@ -545,15 +545,15 @@ typedef struct b3ShapeDef {
     /// Used internally to detect a valid definition. DO NOT SET.
     int internalValue;
 
-} b3ShapeDef;
+};
 
 /// Use this to initialize your shape definition
 /// @ingroup shape
-b3ShapeDef b3DefaultShapeDef(void);
+ShapeDef default_shape_def(void);
 
 /// Profiling data. Times are in milliseconds.
 /// @ingroup world
-typedef struct b3Profile {
+struct Profile {
     float step;                ///<
     float pairs;               ///<
     float collide;             ///<
@@ -577,11 +577,11 @@ typedef struct b3Profile {
     float bullets;             ///<
     float sleepIslands;        ///<
     float sensors;             ///<
-} b3Profile;
+};
 
 /// Counters that give details of the simulation size.
 /// @ingroup world
-typedef struct b3Counters {
+struct Counters {
     int64_t byte_count;                    ///<
     int bodyCount;                        ///<
     int shapeCount;                       ///<
@@ -614,41 +614,41 @@ typedef struct b3Counters {
 
     /// Maximum TOI root solver iterations.
     int root_iterations;
-} b3Counters;
+};
 
-/// Joint type enumeration. This is useful because all joint types use b3JointId and sometimes you
+/// Joint type enumeration. This is useful because all joint types use Joint and sometimes you
 /// want to get the type of a joint.
 /// @ingroup joint
-typedef enum b3JointType {
-    b3_parallelJoint,
-    b3_distanceJoint,
-    b3_filterJoint,
-    b3_motorJoint,
-    b3_prismaticJoint,
-    b3_revoluteJoint,
-    b3_sphericalJoint,
-    b3_weldJoint,
-    b3_wheelJoint,
-    b3_moverJoint,
-    b3_pogoJoint,
-    b3_motionLockJoint,
-    b3_tireJoint,
-} b3JointType;
+enum JointType {
+    PARALLEL_JOINT,
+    DISTANCE_JOINT,
+    FILTER_JOINT,
+    MOTOR_JOINT,
+    PRISMATIC_JOINT,
+    REVOLUTE_JOINT,
+    SPHERICAL_JOINT,
+    WELD_JOINT,
+    WHEEL_JOINT,
+    MOVER_JOINT,
+    POGO_JOINT,
+    MOTION_LOCK_JOINT,
+    TIRE_JOINT,
+};
 
 /// Base joint definition used by all joint types. The local frames are measured from the
 /// body's origin rather than the center of mass because:
 /// 1. You might not know where the center of mass will be.
 /// 2. If you add/remove shapes from a body and recompute the mass, the joints will be broken.
 /// @ingroup joint
-typedef struct b3JointDef {
+struct JointDef {
     /// User data pointer
     void *userData;
 
     /// The first attached body
-    b3BodyId bodyIdA;
+    Body bodyIdA;
 
     /// The second attached body
-    b3BodyId bodyIdB;
+    Body bodyIdB;
 
     /// The first local joint frame
     vec.transform localFrameA;
@@ -676,15 +676,15 @@ typedef struct b3JointDef {
 
     /// Used internally to detect a valid definition. DO NOT SET.
     int internalValue;
-} b3JointDef;
+};
 
 /// Distance joint definition.
 /// Connects a point on body A with a point on body B by a segment.
 /// Useful for ropes and springs.
 /// @ingroup distance_joint
-typedef struct b3DistanceJointDef {
+struct DistanceJointDef {
     /// Base joint definition
-    b3JointDef base;
+    JointDef base;
 
     /// The rest length of this joint. Clamped to a stable minimum value.
     float length;
@@ -722,17 +722,17 @@ typedef struct b3DistanceJointDef {
 
     /// The desired motor speed, usually in meters per second
     float motorSpeed;
-} b3DistanceJointDef;
+};
 
 /// Use this to initialize your joint definition
 /// @ingroup distance_joint
-b3DistanceJointDef b3DefaultDistanceJointDef(void);
+DistanceJointDef default_distance_joint_def(void);
 
 /// A motor joint is used to control the relative position and velocity between two bodies.
 /// @ingroup motor_joint
-typedef struct b3MotorJointDef {
+struct MotorJointDef {
     /// Base joint definition
-    b3JointDef base;
+    JointDef base;
 
     /// The desired linear velocity
     vec.vec3 linearVelocity;
@@ -763,36 +763,36 @@ typedef struct b3MotorJointDef {
 
     /// Maximum spring torque in newton-meters
     float maxSpringTorque;
-} b3MotorJointDef;
+};
 
 /// Use this to initialize your joint definition
 /// @ingroup motor_joint
-b3MotorJointDef b3DefaultMotorJointDef(void);
+MotorJointDef default_motor_joint_def(void);
 
 /// A mover joint is used to move a dynamic character mover through velocity commands. Force is only
 /// applied in the xz plane of joint frame B. Does not affect rotation.
 /// @ingroup mover_joint
-typedef struct b3MoverJointDef {
+struct MoverJointDef {
     /// Base joint definition
-    b3JointDef base;
+    JointDef base;
 
     /// The desired linear velocity
     vec.vec3 linearVelocity;
 
     /// The maximum motor force in newtons.
     float maxForce;
-} b3MoverJointDef;
+};
 
 /// Use this to initialize your joint definition
 /// @ingroup mover_joint
-b3MoverJointDef b3DefaultMoverJointDef(void);
+MoverJointDef default_mover_joint_def(void);
 
 /// The pogo joint is used for the dynamic character mover. The pogo axis is along the frame B
 /// y-axis.
 /// @ingroup pogo_joint
-typedef struct b3PogoJointDef {
+struct PogoJointDef {
     /// Base joint definition
-    b3JointDef base;
+    JointDef base;
 
     /// Normal vector at the contact
     vec.vec3 normal;
@@ -819,29 +819,29 @@ typedef struct b3PogoJointDef {
     /// The initial pogo internal velocity. The pogo is typically recreated every frame. This gives
     /// a way to move the internal state forward for smoother spring behavior.
     float velocity;
-} b3PogoJointDef;
+};
 
 /// Use this to initialize your joint definition
 /// @ingroup pogo_joint
-b3PogoJointDef b3DefaultPogoJointDef(void);
+PogoJointDef default_pogo_joint_def(void);
 
 /// A filter joint is used to disable collision between two specific bodies.
 /// @ingroup filter_joint
-typedef struct b3FilterJointDef {
+struct FilterJointDef {
     /// Base joint definition
-    b3JointDef base;
-} b3FilterJointDef;
+    JointDef base;
+};
 
 /// Use this to initialize your joint definition
 /// @ingroup filter_joint
-b3FilterJointDef b3DefaultFilterJointDef(void);
+FilterJointDef default_filter_joint_def(void);
 
 /// Parallel joint definition. Constrains the angle between axis z in body A and axis z in body B
 /// using a spring. Useful to keep a body upright.
 /// @ingroup parallel_joint
-typedef struct b3ParallelJointDef {
+struct ParallelJointDef {
     /// Base joint definition
-    b3JointDef base;
+    JointDef base;
 
     /// The spring stiffness Hertz, cycles per second
     float hertz;
@@ -852,19 +852,19 @@ typedef struct b3ParallelJointDef {
     /// The maximum spring torque, typically in newton-meters.
     float maxTorque;
 
-} b3ParallelJointDef;
+};
 
 /// Use this to initialize your joint definition
 /// @ingroup parallel_joint
-b3ParallelJointDef b3DefaultParallelJointDef(void);
+ParallelJointDef default_parallel_joint_def(void);
 
 /// A motion lock joint is designed to restriction motion to a point, line, plane. It
 /// can also be used to simulate 2D planar motion. All restrictions are relative to the joint
 /// frame in body A.
 /// @ingroup motion_lock_joint
-typedef struct b3MotionLockJointDef {
+struct MotionLockJointDef {
     /// Base joint definition
-    b3JointDef base;
+    JointDef base;
 
     /// Lock movement along the x axis.
     bool lockLinearX;
@@ -877,19 +877,19 @@ typedef struct b3MotionLockJointDef {
 
     /// Only allow rotation about the frame A z-axis.
     bool lockAngularXY;
-} b3MotionLockJointDef;
+};
 
 /// Use this to initialize your joint definition.
 /// @ingroup motion_lock_joint
-b3MotionLockJointDef b3DefaultMotionLockJointDef(void);
+MotionLockJointDef default_motion_lock_joint_def(void);
 
 /// Prismatic joint definition. Body B may slide along the x-axis in local frame A.
 /// Body B cannot rotate relative to body A. The joint translation is zero when the
 /// local frame origins coincide in world space.
 /// @ingroup prismatic_joint
-typedef struct b3PrismaticJointDef {
+struct PrismaticJointDef {
     /// Base joint definition
-    b3JointDef base;
+    JointDef base;
 
     /// Enable a linear spring along the prismatic joint axis
     bool enableSpring;
@@ -921,18 +921,18 @@ typedef struct b3PrismaticJointDef {
 
     /// The desired motor speed, typically in meters per second
     float motorSpeed;
-} b3PrismaticJointDef;
+};
 
 /// Use this to initialize your joint definition
 /// @ingroup prismatic_joint
-b3PrismaticJointDef b3DefaultPrismaticJointDef(void);
+PrismaticJointDef default_prismatic_joint_def(void);
 
 /// Revolute joint definition. A point on body B is fixed to a point on body A.
 /// Allows relative rotation about the z-axis.
 /// @ingroup revolute_joint
-typedef struct b3RevoluteJointDef {
+struct RevoluteJointDef {
     /// Base joint definition.
-    b3JointDef base;
+    JointDef base;
 
     /// The bodyB angle minus bodyA angle in the reference state (radians).
     /// This defines the zero angle for the joint limit.
@@ -967,18 +967,18 @@ typedef struct b3RevoluteJointDef {
 
     /// The desired motor speed in radians per second.
     float motorSpeed;
-} b3RevoluteJointDef;
+};
 
 /// Use this to initialize your joint definition.
 /// @ingroup revolute_joint
-b3RevoluteJointDef b3DefaultRevoluteJointDef(void);
+RevoluteJointDef default_revolute_joint_def(void);
 
 /// Spherical joint definition. A point on body B is fixed to a point on body A.
 /// Allows rotation about the shared point.
 /// @ingroup spherical_joint
-typedef struct b3SphericalJointDef {
+struct SphericalJointDef {
     /// Base joint definition
-    b3JointDef base;
+    JointDef base;
 
     /// Enable a rotational spring that attempts to align the two joint frames. Avoid creating a conflict
     /// between the spring and the limits. A conflict can lead to undesirable rotation.
@@ -1017,17 +1017,17 @@ typedef struct b3SphericalJointDef {
 
     /// The desired motor angular velocity in joint frame A in radians per second.
     vec.vec3 motorVelocity;
-} b3SphericalJointDef;
+};
 
 /// Use this to initialize your joint definition.
 /// @ingroup spherical_joint
-b3SphericalJointDef b3DefaultSphericalJointDef(void);
+SphericalJointDef default_spherical_joint_def(void);
 
 /// Tire joint definition. The axle is along the local z-axis in body B.
 /// @ingroup tire_joint
-typedef struct b3TireJointDef {
+struct TireJointDef {
     /// Base joint definition.
-    b3JointDef base;
+    JointDef base;
 
     /// The contact normal.
     vec.vec3 normal;
@@ -1088,20 +1088,20 @@ typedef struct b3TireJointDef {
 
     /// The longitudinal friction impulse brought forward from the previous tire joint.
     float rolling_impulse;
-} b3TireJointDef;
+};
 
 /// Use this to initialize your joint definition.
 /// @ingroup tire_joint
-b3TireJointDef b3DefaultTireJointDef(void);
+TireJointDef default_tire_joint_def(void);
 
 /// Weld joint definition
 /// Connects two bodies together rigidly. This constraint provides springs to mimic
 /// soft-body simulation.
 /// @note The approximate solver in Box3D cannot hold many bodies together rigidly
 /// @ingroup weld_joint
-typedef struct b3WeldJointDef {
+struct WeldJointDef {
     /// Base joint definition
-    b3JointDef base;
+    JointDef base;
 
     /// Linear stiffness expressed as Hertz (cycles per second). Use zero for maximum stiffness.
     float linearHertz;
@@ -1114,11 +1114,11 @@ typedef struct b3WeldJointDef {
 
     /// Linear damping ratio, non-dimensional. Use 1 for critical damping.
     float angularDampingRatio;
-} b3WeldJointDef;
+};
 
 /// Use this to initialize your joint definition
 /// @ingroup weld_joint
-b3WeldJointDef b3DefaultWeldJointDef(void);
+WeldJointDef default_weld_joint_def(void);
 
 /// Wheel joint definition
 /// Body A is the chassis and body B is the wheel.
@@ -1126,9 +1126,9 @@ b3WeldJointDef b3DefaultWeldJointDef(void);
 /// The wheel translates along the local x-axis in frame A.
 /// The wheel can optionally steer along the x-axis in frame A.
 /// @ingroup wheel_joint
-typedef struct b3WheelJointDef {
+struct WheelJointDef {
     /// Base joint definition
-    b3JointDef base;
+    JointDef base;
 
     /// Enable a linear spring along the local axis
     bool enableSuspensionSpring;
@@ -1180,21 +1180,21 @@ typedef struct b3WheelJointDef {
 
     /// The upper steering angle in radians
     float upperSteeringLimit;
-} b3WheelJointDef;
+};
 
 /// Use this to initialize your joint definition
 /// @ingroup wheel_joint
-b3WheelJointDef b3DefaultWheelJointDef(void);
+WheelJointDef default_wheel_joint_def(void);
 
 /// The explosion definition is used to configure options for explosions. Explosions
 /// consider shape geometry when computing the impulse.
 /// @ingroup world
-typedef struct b3ExplosionDef {
+struct ExplosionDef {
     /// Mask bits to filter shapes
     uint64_t maskBits;
 
     /// The center of the explosion in world space
-    b3Pos position;
+    vec.vec3 position;
 
     /// The radius of the explosion
     float radius;
@@ -1206,11 +1206,11 @@ typedef struct b3ExplosionDef {
     /// is facing the explosion. Explosions only apply to spheres, capsules, and hulls. This
     /// may be negative for implosions.
     float impulsePerArea;
-} b3ExplosionDef;
+};
 
 /// Use this to initialize your explosion definition
 /// @ingroup world
-b3ExplosionDef b3DefaultExplosionDef(void);
+ExplosionDef default_explosion_def(void);
 
 /**
  * @defgroup event Events
@@ -1231,99 +1231,99 @@ b3ExplosionDef b3DefaultExplosionDef(void);
  */
 
 /// A begin-touch event is generated when a shape starts to overlap a sensor shape.
-typedef struct b3SensorBeginTouchEvent {
+struct SensorBeginTouchEvent {
     /// The id of the sensor shape
-    b3ShapeId sensorShapeId;
+    Shape sensorShapeId;
 
     /// The id of the shape that began touching the sensor shape
-    b3ShapeId visitorShapeId;
-} b3SensorBeginTouchEvent;
+    Shape visitorShapeId;
+};
 
 /// An end touch event is generated when a shape stops overlapping a sensor shape.
 /// These include things like setting the transform, destroying a body or shape, or changing
 /// a filter. You will also get an end event if the sensor or visitor are destroyed.
-/// Therefore you should always confirm the shape id is valid using b3Shape_IsValid.
-typedef struct b3SensorEndTouchEvent {
+/// Therefore you should always confirm the shape id is valid using is_valid.
+struct SensorEndTouchEvent {
     /// The id of the sensor shape
     /// @warning this shape may have been destroyed
-    /// @see b3Shape_IsValid
-    b3ShapeId sensorShapeId;
+    /// @see is_valid
+    Shape sensorShapeId;
 
     /// The id of the shape that stopped touching the sensor shape
     /// @warning this shape may have been destroyed
-    /// @see b3Shape_IsValid
-    b3ShapeId visitorShapeId;
-} b3SensorEndTouchEvent;
+    /// @see is_valid
+    Shape visitorShapeId;
+};
 
 /// Sensor events are buffered in the world and are available
 /// as begin/end overlap event arrays after the time step is complete.
 /// Note: these may become invalid if bodies and/or shapes are destroyed
-typedef struct b3SensorEvents {
+struct SensorEvents {
     /// Array of sensor begin touch events
-    b3SensorBeginTouchEvent *beginEvents;
+    SensorBeginTouchEvent *beginEvents;
 
     /// Array of sensor end touch events
-    b3SensorEndTouchEvent *endEvents;
+    SensorEndTouchEvent *endEvents;
 
     /// The number of begin touch events
     int beginCount;
 
     /// The number of end touch events
     int endCount;
-} b3SensorEvents;
+};
 
 /// A begin-touch event is generated when two shapes begin touching.
-typedef struct b3ContactBeginTouchEvent {
+struct ContactBeginTouchEvent {
     /// Id of the first shape
-    b3ShapeId shapeIdA;
+    Shape shapeIdA;
 
     /// Id of the second shape
-    b3ShapeId shapeIdB;
+    Shape shapeIdB;
 
     /// The transient contact id. This contact may be destroyed automatically when the world is
-    /// modified or simulated. Use b3Contact_IsValid before using this id.
-    b3ContactId contactId;
-} b3ContactBeginTouchEvent;
+    /// modified or simulated. Use is_valid before using this id.
+    Contact contactId;
+};
 
 /// An end touch event is generated when two shapes stop touching.
 /// You will get an end event if you do anything that destroys contacts previous to the last
 /// world step. These include things like setting the transform, destroying a body
 /// or shape, or changing a filter or body type.
-typedef struct b3ContactEndTouchEvent {
+struct ContactEndTouchEvent {
     /// Id of the first shape
     /// @warning this shape may have been destroyed
-    /// @see b3Shape_IsValid
-    b3ShapeId shapeIdA;
+    /// @see is_valid
+    Shape shapeIdA;
 
     /// Id of the first shape
     /// @warning this shape may have been destroyed
-    /// @see b3Shape_IsValid
-    b3ShapeId shapeIdB;
+    /// @see is_valid
+    Shape shapeIdB;
 
     /// Id of the contact.
     /// @warning this contact may have been destroyed
-    /// @see b3Contact_IsValid
-    b3ContactId contactId;
-} b3ContactEndTouchEvent;
+    /// @see is_valid
+    Contact contactId;
+};
 
 /// A hit touch event is generated when two shapes collide with a speed faster than the hit speed
 /// threshold. This may be reported for speculative contacts that have a confirmed impulse.
-typedef struct b3ContactHitEvent {
+struct ContactHitEvent {
     /// Id of the first shape
-    b3ShapeId shapeIdA;
+    Shape shapeIdA;
 
     /// Id of the second shape
-    b3ShapeId shapeIdB;
+    Shape shapeIdB;
 
     /// Id of the contact.
     /// @warning this contact may have been destroyed
-    /// @see b3Contact_IsValid
-    b3ContactId contactId;
+    /// @see is_valid
+    Contact contactId;
 
     /// Point where the shapes hit at the beginning of the time step.
     /// This is a mid-point between the two surfaces. It could be at speculative
     /// point where the two shapes were not touching at the beginning of the time step.
-    b3Pos point;
+    vec.vec3 point;
 
     /// Normal vector pointing from shape A to shape B
     vec.vec3 normal;
@@ -1337,20 +1337,20 @@ typedef struct b3ContactHitEvent {
     /// User material on shape B
     uint64_t userMaterialIdB;
 
-} b3ContactHitEvent;
+};
 
 /// Contact events are buffered in the world and are available
 /// as event arrays after the time step is complete.
 /// Note: these may become invalid if bodies and/or shapes are destroyed
-typedef struct b3ContactEvents {
+struct ContactEvents {
     /// Array of begin touch events
-    b3ContactBeginTouchEvent *beginEvents;
+    ContactBeginTouchEvent *beginEvents;
 
     /// Array of end touch events
-    b3ContactEndTouchEvent *endEvents;
+    ContactEndTouchEvent *endEvents;
 
     /// Array of hit events
-    b3ContactHitEvent *hitEvents;
+    ContactHitEvent *hitEvents;
 
     /// Number of begin touch events
     int beginCount;
@@ -1360,7 +1360,7 @@ typedef struct b3ContactEvents {
 
     /// Number of hit events
     int hitCount;
-} b3ContactEvents;
+};
 
 /// Body move events triggered when a body moves.
 /// Triggered when a body moves due to simulation. Not reported for bodies moved by the user.
@@ -1369,68 +1369,68 @@ typedef struct b3ContactEvents {
 /// On the other hand if the flag does not indicate the body went to sleep then the application
 /// can treat the actor/entity/object associated with the body as awake.
 /// This is an efficient way for an application to update game object transforms rather than
-/// calling functions such as b3Body_GetTransform() because this data is delivered as a contiguous
+/// calling functions such as transform() because this data is delivered as a contiguous
 /// array and it is only populated with bodies that have moved.
 /// @note If sleeping is disabled all dynamic and kinematic bodies will trigger move events.
-typedef struct b3BodyMoveEvent {
+struct BodyMoveEvent {
     /// The body user data.
     void *userData;
 
     /// The body transform.
-    b3WorldTransform transform;
+    vec.transform transform;
 
     /// The body id.
-    b3BodyId bodyId;
+    Body bodyId;
 
     /// Did the body fall asleep this time step?
     bool fellAsleep;
-} b3BodyMoveEvent;
+};
 
 /// Body events are buffered in the world and are available
 /// as event arrays after the time step is complete.
 /// Note: this data becomes invalid if bodies are destroyed
-typedef struct b3BodyEvents {
+struct BodyEvents {
     /// Array of move events
-    b3BodyMoveEvent *moveEvents;
+    BodyMoveEvent *moveEvents;
 
     /// Number of move events
     int moveCount;
-} b3BodyEvents;
+};
 
 /// Joint events report joints that are awake and have a force and/or torque exceeding the threshold
 /// The observed forces and torques are not returned for efficiency reasons.
-typedef struct b3JointEvent {
+struct JointEvent {
     /// The joint id
-    b3JointId jointId;
+    Joint jointId;
 
     /// The user data from the joint for convenience
     void *userData;
-} b3JointEvent;
+};
 
 /// Joint events are buffered in the world and are available
 /// as event arrays after the time step is complete.
 /// Note: this data becomes invalid if joints are destroyed
-typedef struct b3JointEvents {
+struct JointEvents {
     /// Array of events
-    b3JointEvent *jointEvents;
+    JointEvent *jointEvents;
 
     /// Number of events
     int count;
-} b3JointEvents;
+};
 
 /// The contact data for two shapes. By convention the manifold normal points
 /// from shape A to shape B.
-/// @see b3Shape_GetContactData() and b3Body_GetContactData()
-typedef struct b3ContactData {
+/// @see contact_data() and contact_data()
+struct ContactInfo {
     /// The contact id. You may hold onto this to track a contact across time steps.
-    /// This id may become orphaned. Use b3Contact_IsValid before using it for other functions.
-    b3ContactId contactId;
+    /// This id may become orphaned. Use is_valid before using it for other functions.
+    Contact contactId;
 
     /// The first shape id.
-    b3ShapeId shapeIdA;
+    Shape shapeIdA;
 
     /// The second shape id.
-    b3ShapeId shapeIdB;
+    Shape shapeIdB;
 
     /// The contact manifold. This points to internal data and may become invalid. Do not store
     /// this pointer.
@@ -1439,7 +1439,7 @@ typedef struct b3ContactData {
     /// The number of contact manifolds. For mesh and height-field collision there can be multiple
     /// manifolds.
     int manifoldCount;
-} b3ContactData;
+};
 
 /**@}*/ // event
 
@@ -1454,7 +1454,7 @@ typedef struct b3ContactData {
 /// The query filter is used to filter collisions between queries and shapes. For example,
 /// you may want a ray-cast representing a projectile to hit players and the static environment
 /// but not debris.
-typedef struct b3QueryFilter {
+struct QueryFilter {
     /// The collision category bits of this query. Normally you would just set one bit.
     uint64_t categoryBits;
 
@@ -1472,22 +1472,22 @@ typedef struct b3QueryFilter {
     /// query by, so the same id and name pair identifies the same query across frames. NULL means
     /// none. Ignored when not recording.
     const char *name;
-} b3QueryFilter;
+};
 
 /// Use this to initialize your query filter
-b3QueryFilter b3DefaultQueryFilter(void);
+QueryFilter default_query_filter(void);
 
 /// Low level ray cast input data.
 // (std/physics/space: origin, translation, max_fraction)
-typedef space.Ray b3RayCastInput;
+typedef space.Ray space.Ray;
 
-/// Result from b3World_RayCastClosest.
-typedef struct b3RayResult {
+/// Result from world_ray_cast_closest.
+struct RayResult {
     /// The shape hit.
-    b3ShapeId shapeId;
+    Shape shapeId;
 
     /// The world point of the hit.
-    b3Pos point;
+    vec.vec3 point;
 
     /// The world normal of the shape surface at the hit point.
     vec.vec3 normal;
@@ -1514,7 +1514,7 @@ typedef struct b3RayResult {
 
     /// Did the ray hit? If false, all other data is invalid.
     bool hit;
-} b3RayResult;
+};
 
 
 
@@ -1522,21 +1522,21 @@ typedef struct b3RayResult {
 /// The caller folds the cast shape radius and any world origin into the box, so the tree traversal
 /// stays a conservative box sweep and the precise narrow phase happens per shape in the callback.
 // (std/physics/space: box, translation, max_fraction)
-typedef space.BoxCast b3BoxCastInput;
+typedef space.BoxCast space.BoxCast;
 
 
 
 /// Same type in single precision.
-typedef collision.CastOutput b3WorldCastOutput;
+typedef collision.CastOutput WorldCastOutput;
 
 
 /// Body cast result for ray and shape casts.
-typedef struct b3BodyCastResult {
+struct BodyCastResult {
     /// The shape hit.
-    b3ShapeId shapeId;
+    Shape shapeId;
 
     /// The world point on the shape surface.
-    b3Pos point;
+    vec.vec3 point;
 
     /// The world normal vector on the shape surface.
     vec.vec3 normal;
@@ -1557,10 +1557,10 @@ typedef struct b3BodyCastResult {
 
     /// Did the cast hit? If false, all other fields are invalid.
     bool hit;
-} b3BodyCastResult;
+};
 
 
-const collision.SimplexCache b3_emptyDistanceCache = B3_ZERO_INIT;
+const collision.SimplexCache EMPTY_DISTANCE_CACHE = ZERO_INIT;
 
 
 
@@ -1582,9 +1582,9 @@ const collision.SimplexCache b3_emptyDistanceCache = B3_ZERO_INIT;
  */
 
 
-/// These are collision planes that can be fed to b3SolvePlanes. Normally
+/// These are collision planes that can be fed to solve_planes. Normally
 /// this is assembled by the user from plane results in collision.PlaneResult.
-typedef struct b3CollisionPlane {
+struct CollisionPlane {
     /// The collision plane between the mover and some shape.
     collision.Plane plane;
 
@@ -1592,36 +1592,36 @@ typedef struct b3CollisionPlane {
     /// make the plane collision soft. Usually in meters.
     float pushLimit;
 
-    /// The push on the mover determined by b3SolvePlanes. Usually in meters.
+    /// The push on the mover determined by solve_planes. Usually in meters.
     float push;
 
-    /// Indicates if b3ClipVector should clip against this plane. Should be false for soft
+    /// Indicates if clip_vector should clip against this plane. Should be false for soft
     /// collision.
     bool clipVelocity;
-} b3CollisionPlane;
+};
 
-/// Result returned by b3SolvePlanes.
-typedef struct b3PlaneSolverResult {
+/// Result returned by solve_planes.
+struct PlaneSolverResult {
     /// The final relative translation.
     vec.vec3 delta;
 
     /// The number of iterations used by the plane solver. For diagnostics.
     int iterationCount;
-} b3PlaneSolverResult;
+};
 
 /// Body plane result for movers.
-typedef struct b3BodyPlaneResult {
+struct BodyPlaneResult {
     /// The shape id on the body.
-    b3ShapeId shapeId;
+    Shape shapeId;
 
     /// The plane result.
     collision.PlaneResult result;
-} b3BodyPlaneResult;
+};
 
 /// Body time of impact result for movers.
-typedef struct b3BodyTOIResult {
+struct BodyTOIResult {
     /// The hit point in world space.
-    b3Pos point;
+    vec.vec3 point;
 
     /// The hit normal. Points from the body to the mover.
     vec.vec3 normal;
@@ -1630,16 +1630,16 @@ typedef struct b3BodyTOIResult {
     float fraction;
 
     /// The hit shape.
-    b3ShapeId shapeId;
-} b3BodyTOIResult;
+    Shape shapeId;
+};
 
 /// Used to collect collision planes for character movers.
 /// Return true to continue gathering planes.
-typedef bool b3PlaneResultFcn(b3ShapeId shapeId, const collision.PlaneResult *plane, int planeCount, void *context);
+typedef bool PlaneResultFcn(Shape shapeId, const collision.PlaneResult *plane, int planeCount, void *context);
 
 /// Used to filter shapes for shape casting character movers.
 /// Return true to accept the collision
-typedef bool b3MoverFilterFcn(b3ShapeId shapeId, void *context);
+typedef bool MoverFilterFcn(Shape shapeId, void *context);
 
 /**@}*/ // mover
 
@@ -1656,183 +1656,183 @@ typedef bool b3MoverFilterFcn(b3ShapeId shapeId, void *context);
 /// See https://www.rapidtables.com/web/color/index.html
 /// https://johndecember.com/html/spec/colorsvg.html
 /// https://upload.wikimedia.org/wikipedia/commons/2/2b/SVG_Recognized_color_keyword_names.svg
-typedef enum b3HexColor {
-    b3_colorAliceBlue = 0xF0F8FF,
-    b3_colorAntiqueWhite = 0xFAEBD7,
-    b3_colorAqua = 0x00FFFF,
-    b3_colorAquamarine = 0x7FFFD4,
-    b3_colorAzure = 0xF0FFFF,
-    b3_colorBeige = 0xF5F5DC,
-    b3_colorBisque = 0xFFE4C4,
-    b3_colorBlack = 0x000000,
-    b3_colorBlanchedAlmond = 0xFFEBCD,
-    b3_colorBlue = 0x0000FF,
-    b3_colorBlueViolet = 0x8A2BE2,
-    b3_colorBrown = 0xA52A2A,
-    b3_colorBurlywood = 0xDEB887,
-    b3_colorCadetBlue = 0x5F9EA0,
-    b3_colorChartreuse = 0x7FFF00,
-    b3_colorChocolate = 0xD2691E,
-    b3_colorCoral = 0xFF7F50,
-    b3_colorCornflowerBlue = 0x6495ED,
-    b3_colorCornsilk = 0xFFF8DC,
-    b3_colorCrimson = 0xDC143C,
-    b3_colorCyan = 0x00FFFF,
-    b3_colorDarkBlue = 0x00008B,
-    b3_colorDarkCyan = 0x008B8B,
-    b3_colorDarkGoldenRod = 0xB8860B,
-    b3_colorDarkGray = 0xA9A9A9,
-    b3_colorDarkGreen = 0x006400,
-    b3_colorDarkKhaki = 0xBDB76B,
-    b3_colorDarkMagenta = 0x8B008B,
-    b3_colorDarkOliveGreen = 0x556B2F,
-    b3_colorDarkOrange = 0xFF8C00,
-    b3_colorDarkOrchid = 0x9932CC,
-    b3_colorDarkRed = 0x8B0000,
-    b3_colorDarkSalmon = 0xE9967A,
-    b3_colorDarkSeaGreen = 0x8FBC8F,
-    b3_colorDarkSlateBlue = 0x483D8B,
-    b3_colorDarkSlateGray = 0x2F4F4F,
-    b3_colorDarkTurquoise = 0x00CED1,
-    b3_colorDarkViolet = 0x9400D3,
-    b3_colorDeepPink = 0xFF1493,
-    b3_colorDeepSkyBlue = 0x00BFFF,
-    b3_colorDimGray = 0x696969,
-    b3_colorDodgerBlue = 0x1E90FF,
-    b3_colorFireBrick = 0xB22222,
-    b3_colorFloralWhite = 0xFFFAF0,
-    b3_colorForestGreen = 0x228B22,
-    b3_colorFuchsia = 0xFF00FF,
-    b3_colorGainsboro = 0xDCDCDC,
-    b3_colorGhostWhite = 0xF8F8FF,
-    b3_colorGold = 0xFFD700,
-    b3_colorGoldenRod = 0xDAA520,
-    b3_colorGray = 0x808080,
-    b3_colorGreen = 0x008000,
-    b3_colorGreenYellow = 0xADFF2F,
-    b3_colorHoneyDew = 0xF0FFF0,
-    b3_colorHotPink = 0xFF69B4,
-    b3_colorIndianRed = 0xCD5C5C,
-    b3_colorIndigo = 0x4B0082,
-    b3_colorIvory = 0xFFFFF0,
-    b3_colorKhaki = 0xF0E68C,
-    b3_colorLavender = 0xE6E6FA,
-    b3_colorLavenderBlush = 0xFFF0F5,
-    b3_colorLawnGreen = 0x7CFC00,
-    b3_colorLemonChiffon = 0xFFFACD,
-    b3_colorLightBlue = 0xADD8E6,
-    b3_colorLightCoral = 0xF08080,
-    b3_colorLightCyan = 0xE0FFFF,
-    b3_colorLightGoldenRodYellow = 0xFAFAD2,
-    b3_colorLightGray = 0xD3D3D3,
-    b3_colorLightGreen = 0x90EE90,
-    b3_colorLightPink = 0xFFB6C1,
-    b3_colorLightSalmon = 0xFFA07A,
-    b3_colorLightSeaGreen = 0x20B2AA,
-    b3_colorLightSkyBlue = 0x87CEFA,
-    b3_colorLightSlateGray = 0x778899,
-    b3_colorLightSteelBlue = 0xB0C4DE,
-    b3_colorLightYellow = 0xFFFFE0,
-    b3_colorLime = 0x00FF00,
-    b3_colorLimeGreen = 0x32CD32,
-    b3_colorLinen = 0xFAF0E6,
-    b3_colorMagenta = 0xFF00FF,
-    b3_colorMaroon = 0x800000,
-    b3_colorMediumAquaMarine = 0x66CDAA,
-    b3_colorMediumBlue = 0x0000CD,
-    b3_colorMediumOrchid = 0xBA55D3,
-    b3_colorMediumPurple = 0x9370DB,
-    b3_colorMediumSeaGreen = 0x3CB371,
-    b3_colorMediumSlateBlue = 0x7B68EE,
-    b3_colorMediumSpringGreen = 0x00FA9A,
-    b3_colorMediumTurquoise = 0x48D1CC,
-    b3_colorMediumVioletRed = 0xC71585,
-    b3_colorMidnightBlue = 0x191970,
-    b3_colorMintCream = 0xF5FFFA,
-    b3_colorMistyRose = 0xFFE4E1,
-    b3_colorMoccasin = 0xFFE4B5,
-    b3_colorNavajoWhite = 0xFFDEAD,
-    b3_colorNavy = 0x000080,
-    b3_colorOldLace = 0xFDF5E6,
-    b3_colorOlive = 0x808000,
-    b3_colorOliveDrab = 0x6B8E23,
-    b3_colorOrange = 0xFFA500,
-    b3_colorOrangeRed = 0xFF4500,
-    b3_colorOrchid = 0xDA70D6,
-    b3_colorPaleGoldenRod = 0xEEE8AA,
-    b3_colorPaleGreen = 0x98FB98,
-    b3_colorPaleTurquoise = 0xAFEEEE,
-    b3_colorPaleVioletRed = 0xDB7093,
-    b3_colorPapayaWhip = 0xFFEFD5,
-    b3_colorPeachPuff = 0xFFDAB9,
-    b3_colorPeru = 0xCD853F,
-    b3_colorPink = 0xFFC0CB,
-    b3_colorPlum = 0xDDA0DD,
-    b3_colorPowderBlue = 0xB0E0E6,
-    b3_colorPurple = 0x800080,
-    b3_colorRebeccaPurple = 0x663399,
-    b3_colorRed = 0xFF0000,
-    b3_colorRosyBrown = 0xBC8F8F,
-    b3_colorRoyalBlue = 0x4169E1,
-    b3_colorSaddleBrown = 0x8B4513,
-    b3_colorSalmon = 0xFA8072,
-    b3_colorSandyBrown = 0xF4A460,
-    b3_colorSeaGreen = 0x2E8B57,
-    b3_colorSeaShell = 0xFFF5EE,
-    b3_colorSienna = 0xA0522D,
-    b3_colorSilver = 0xC0C0C0,
-    b3_colorSkyBlue = 0x87CEEB,
-    b3_colorSlateBlue = 0x6A5ACD,
-    b3_colorSlateGray = 0x708090,
-    b3_colorSnow = 0xFFFAFA,
-    b3_colorSpringGreen = 0x00FF7F,
-    b3_colorSteelBlue = 0x4682B4,
-    b3_colorTan = 0xD2B48C,
-    b3_colorTeal = 0x008080,
-    b3_colorThistle = 0xD8BFD8,
-    b3_colorTomato = 0xFF6347,
-    b3_colorTurquoise = 0x40E0D0,
-    b3_colorViolet = 0xEE82EE,
-    b3_colorWheat = 0xF5DEB3,
-    b3_colorWhite = 0xFFFFFF,
-    b3_colorWhiteSmoke = 0xF5F5F5,
-    b3_colorYellow = 0xFFFF00,
-    b3_colorYellowGreen = 0x9ACD32,
+enum HexColor {
+    COLOR_ALICE_BLUE = 0xF0F8FF,
+    COLOR_ANTIQUE_WHITE = 0xFAEBD7,
+    COLOR_AQUA = 0x00FFFF,
+    COLOR_AQUAMARINE = 0x7FFFD4,
+    COLOR_AZURE = 0xF0FFFF,
+    COLOR_BEIGE = 0xF5F5DC,
+    COLOR_BISQUE = 0xFFE4C4,
+    COLOR_BLACK = 0x000000,
+    COLOR_BLANCHED_ALMOND = 0xFFEBCD,
+    COLOR_BLUE = 0x0000FF,
+    COLOR_BLUE_VIOLET = 0x8A2BE2,
+    COLOR_BROWN = 0xA52A2A,
+    COLOR_BURLYWOOD = 0xDEB887,
+    COLOR_CADET_BLUE = 0x5F9EA0,
+    COLOR_CHARTREUSE = 0x7FFF00,
+    COLOR_CHOCOLATE = 0xD2691E,
+    COLOR_CORAL = 0xFF7F50,
+    COLOR_CORNFLOWER_BLUE = 0x6495ED,
+    COLOR_CORNSILK = 0xFFF8DC,
+    COLOR_CRIMSON = 0xDC143C,
+    COLOR_CYAN = 0x00FFFF,
+    COLOR_DARK_BLUE = 0x00008B,
+    COLOR_DARK_CYAN = 0x008B8B,
+    COLOR_DARK_GOLDEN_ROD = 0xB8860B,
+    COLOR_DARK_GRAY = 0xA9A9A9,
+    COLOR_DARK_GREEN = 0x006400,
+    COLOR_DARK_KHAKI = 0xBDB76B,
+    COLOR_DARK_MAGENTA = 0x8B008B,
+    COLOR_DARK_OLIVE_GREEN = 0x556B2F,
+    COLOR_DARK_ORANGE = 0xFF8C00,
+    COLOR_DARK_ORCHID = 0x9932CC,
+    COLOR_DARK_RED = 0x8B0000,
+    COLOR_DARK_SALMON = 0xE9967A,
+    COLOR_DARK_SEA_GREEN = 0x8FBC8F,
+    COLOR_DARK_SLATE_BLUE = 0x483D8B,
+    COLOR_DARK_SLATE_GRAY = 0x2F4F4F,
+    COLOR_DARK_TURQUOISE = 0x00CED1,
+    COLOR_DARK_VIOLET = 0x9400D3,
+    COLOR_DEEP_PINK = 0xFF1493,
+    COLOR_DEEP_SKY_BLUE = 0x00BFFF,
+    COLOR_DIM_GRAY = 0x696969,
+    COLOR_DODGER_BLUE = 0x1E90FF,
+    COLOR_FIRE_BRICK = 0xB22222,
+    COLOR_FLORAL_WHITE = 0xFFFAF0,
+    COLOR_FOREST_GREEN = 0x228B22,
+    COLOR_FUCHSIA = 0xFF00FF,
+    COLOR_GAINSBORO = 0xDCDCDC,
+    COLOR_GHOST_WHITE = 0xF8F8FF,
+    COLOR_GOLD = 0xFFD700,
+    COLOR_GOLDEN_ROD = 0xDAA520,
+    COLOR_GRAY = 0x808080,
+    COLOR_GREEN = 0x008000,
+    COLOR_GREEN_YELLOW = 0xADFF2F,
+    COLOR_HONEY_DEW = 0xF0FFF0,
+    COLOR_HOT_PINK = 0xFF69B4,
+    COLOR_INDIAN_RED = 0xCD5C5C,
+    COLOR_INDIGO = 0x4B0082,
+    COLOR_IVORY = 0xFFFFF0,
+    COLOR_KHAKI = 0xF0E68C,
+    COLOR_LAVENDER = 0xE6E6FA,
+    COLOR_LAVENDER_BLUSH = 0xFFF0F5,
+    COLOR_LAWN_GREEN = 0x7CFC00,
+    COLOR_LEMON_CHIFFON = 0xFFFACD,
+    COLOR_LIGHT_BLUE = 0xADD8E6,
+    COLOR_LIGHT_CORAL = 0xF08080,
+    COLOR_LIGHT_CYAN = 0xE0FFFF,
+    COLOR_LIGHT_GOLDEN_ROD_YELLOW = 0xFAFAD2,
+    COLOR_LIGHT_GRAY = 0xD3D3D3,
+    COLOR_LIGHT_GREEN = 0x90EE90,
+    COLOR_LIGHT_PINK = 0xFFB6C1,
+    COLOR_LIGHT_SALMON = 0xFFA07A,
+    COLOR_LIGHT_SEA_GREEN = 0x20B2AA,
+    COLOR_LIGHT_SKY_BLUE = 0x87CEFA,
+    COLOR_LIGHT_SLATE_GRAY = 0x778899,
+    COLOR_LIGHT_STEEL_BLUE = 0xB0C4DE,
+    COLOR_LIGHT_YELLOW = 0xFFFFE0,
+    COLOR_LIME = 0x00FF00,
+    COLOR_LIME_GREEN = 0x32CD32,
+    COLOR_LINEN = 0xFAF0E6,
+    COLOR_MAGENTA = 0xFF00FF,
+    COLOR_MAROON = 0x800000,
+    COLOR_MEDIUM_AQUA_MARINE = 0x66CDAA,
+    COLOR_MEDIUM_BLUE = 0x0000CD,
+    COLOR_MEDIUM_ORCHID = 0xBA55D3,
+    COLOR_MEDIUM_PURPLE = 0x9370DB,
+    COLOR_MEDIUM_SEA_GREEN = 0x3CB371,
+    COLOR_MEDIUM_SLATE_BLUE = 0x7B68EE,
+    COLOR_MEDIUM_SPRING_GREEN = 0x00FA9A,
+    COLOR_MEDIUM_TURQUOISE = 0x48D1CC,
+    COLOR_MEDIUM_VIOLET_RED = 0xC71585,
+    COLOR_MIDNIGHT_BLUE = 0x191970,
+    COLOR_MINT_CREAM = 0xF5FFFA,
+    COLOR_MISTY_ROSE = 0xFFE4E1,
+    COLOR_MOCCASIN = 0xFFE4B5,
+    COLOR_NAVAJO_WHITE = 0xFFDEAD,
+    COLOR_NAVY = 0x000080,
+    COLOR_OLD_LACE = 0xFDF5E6,
+    COLOR_OLIVE = 0x808000,
+    COLOR_OLIVE_DRAB = 0x6B8E23,
+    COLOR_ORANGE = 0xFFA500,
+    COLOR_ORANGE_RED = 0xFF4500,
+    COLOR_ORCHID = 0xDA70D6,
+    COLOR_PALE_GOLDEN_ROD = 0xEEE8AA,
+    COLOR_PALE_GREEN = 0x98FB98,
+    COLOR_PALE_TURQUOISE = 0xAFEEEE,
+    COLOR_PALE_VIOLET_RED = 0xDB7093,
+    COLOR_PAPAYA_WHIP = 0xFFEFD5,
+    COLOR_PEACH_PUFF = 0xFFDAB9,
+    COLOR_PERU = 0xCD853F,
+    COLOR_PINK = 0xFFC0CB,
+    COLOR_PLUM = 0xDDA0DD,
+    COLOR_POWDER_BLUE = 0xB0E0E6,
+    COLOR_PURPLE = 0x800080,
+    COLOR_REBECCA_PURPLE = 0x663399,
+    COLOR_RED = 0xFF0000,
+    COLOR_ROSY_BROWN = 0xBC8F8F,
+    COLOR_ROYAL_BLUE = 0x4169E1,
+    COLOR_SADDLE_BROWN = 0x8B4513,
+    COLOR_SALMON = 0xFA8072,
+    COLOR_SANDY_BROWN = 0xF4A460,
+    COLOR_SEA_GREEN = 0x2E8B57,
+    COLOR_SEA_SHELL = 0xFFF5EE,
+    COLOR_SIENNA = 0xA0522D,
+    COLOR_SILVER = 0xC0C0C0,
+    COLOR_SKY_BLUE = 0x87CEEB,
+    COLOR_SLATE_BLUE = 0x6A5ACD,
+    COLOR_SLATE_GRAY = 0x708090,
+    COLOR_SNOW = 0xFFFAFA,
+    COLOR_SPRING_GREEN = 0x00FF7F,
+    COLOR_STEEL_BLUE = 0x4682B4,
+    COLOR_TAN = 0xD2B48C,
+    COLOR_TEAL = 0x008080,
+    COLOR_THISTLE = 0xD8BFD8,
+    COLOR_TOMATO = 0xFF6347,
+    COLOR_TURQUOISE = 0x40E0D0,
+    COLOR_VIOLET = 0xEE82EE,
+    COLOR_WHEAT = 0xF5DEB3,
+    COLOR_WHITE = 0xFFFFFF,
+    COLOR_WHITE_SMOKE = 0xF5F5F5,
+    COLOR_YELLOW = 0xFFFF00,
+    COLOR_YELLOW_GREEN = 0x9ACD32,
 
-    b3_colorBox2DRed = 0xDC3132,
-    b3_colorBox2DBlue = 0x30AEBF,
-    b3_colorBox2DGreen = 0x8CC924,
-    b3_colorBox2DYellow = 0xFFEE8C
-} b3HexColor;
+    COLOR_BOX2_D_RED = 0xDC3132,
+    COLOR_BOX2_D_BLUE = 0x30AEBF,
+    COLOR_BOX2_D_GREEN = 0x8CC924,
+    COLOR_BOX2_D_YELLOW = 0xFFEE8C
+};
 
 /// Debug draw material preset. Optionally packed into the unused high byte of a
-/// b3HexColor (or collision.SurfaceMaterial::customColor) to drive the renderer's PBR
+/// HexColor (or collision.SurfaceMaterial::customColor) to drive the renderer's PBR
 /// roughness and metalness. The low 24 bits stay RGB, so a plain 0xRRGGBB color
-/// reads as b3_debugMaterialDefault and keeps the renderer's per-body-type look.
-typedef enum b3DebugMaterial {
-    b3_debugMaterialDefault = 0,
-    b3_debugMaterialMatte,
-    b3_debugMaterialSoft,
-    b3_debugMaterialDead,
-    b3_debugMaterialGlossy,
-    b3_debugMaterialMetallic
-} b3DebugMaterial;
+/// reads as DEBUG_MATERIAL_DEFAULT and keeps the renderer's per-body-type look.
+enum DebugMaterial {
+    DEBUG_MATERIAL_DEFAULT = 0,
+    DEBUG_MATERIAL_MATTE,
+    DEBUG_MATERIAL_SOFT,
+    DEBUG_MATERIAL_DEAD,
+    DEBUG_MATERIAL_GLOSSY,
+    DEBUG_MATERIAL_METALLIC
+};
 
 /// Pack an RGB color with a material preset for debug draw. The preset rides in
 /// the high byte where the color converters ignore it.
-inline uint32_t b3MakeDebugColor(b3HexColor rgb, b3DebugMaterial material) {
+inline uint32_t make_debug_color(HexColor rgb, DebugMaterial material) {
     return ((uint32_t)rgb & 0x00FFFFFFu) | ((uint32_t)material << 24);
 }
 
 /// Get the visualization color assigned to a constraint graph color slot. The last index
-/// (B3_GRAPH_COLOR_COUNT - 1) is the overflow color.
-b3HexColor b3GetGraphColor(int index);
+/// (GRAPH_COLOR_COUNT - 1) is the overflow color.
+HexColor get_graph_color(int index);
 
 /// This is sent to the user for debug shape creation. The user should know the type in case they
 /// have custom sphere or capsule rendering.
-typedef struct b3DebugShape {
+struct DebugShape {
     /// Shape id.
-    b3ShapeId shapeId;
+    Shape shapeId;
 
     /// Shape type.
     collision.ShapeType type;
@@ -1846,43 +1846,43 @@ typedef struct b3DebugShape {
         const collision.Mesh *mesh;                   ///< Mesh shape with scale.
         const collision.Sphere *sphere;               ///< Sphere shape.
     };
-} b3DebugShape;
+};
 
-/// This struct is passed to b3World_Draw to draw a debug view of the simulation world.
+/// This struct is passed to draw to draw a debug view of the simulation world.
 /// Callbacks receive world coordinates. In large world mode the translation is double precision so
 /// it stays accurate far from the origin. Shift into your own camera frame inside the callbacks.
-typedef struct b3DebugDraw {
+struct DebugDraw {
     /// Draws a user shape. The userShape pointer is owned by the application and is known to Box3D
-    /// as an opaque pointer returned from b3CreateDebugShapeCallback. When this is called the drawn
+    /// as an opaque pointer returned from CreateDebugShapeCallback. When this is called the drawn
     /// shape has passed a culling test against drawingBounds below.
-    void (*DrawShapeFcn)(void *userShape, b3WorldTransform transform, b3HexColor color, void *context);
+    void (*DrawShapeFcn)(void *userShape, vec.transform transform, HexColor color, void *context);
 
     /// Draw a line segment.
-    void (*DrawSegmentFcn)(b3Pos p1, b3Pos p2, b3HexColor color, void *context);
+    void (*DrawSegmentFcn)(vec.vec3 p1, vec.vec3 p2, HexColor color, void *context);
 
     /// Draw a transform. Choose your own length scale.
-    void (*DrawTransformFcn)(b3WorldTransform transform, void *context);
+    void (*DrawTransformFcn)(vec.transform transform, void *context);
 
     /// Draw a point.
-    void (*DrawPointFcn)(b3Pos p, float size, b3HexColor color, void *context);
+    void (*DrawPointFcn)(vec.vec3 p, float size, HexColor color, void *context);
 
     /// Draw a sphere.
-    void (*DrawSphereFcn)(b3Pos p, float radius, b3HexColor color, float alpha, void *context);
+    void (*DrawSphereFcn)(vec.vec3 p, float radius, HexColor color, float alpha, void *context);
 
     /// Draw a capsule.
-    void (*DrawCapsuleFcn)(b3Pos p1, b3Pos p2, float radius, b3HexColor color, float alpha, void *context);
+    void (*DrawCapsuleFcn)(vec.vec3 p1, vec.vec3 p2, float radius, HexColor color, float alpha, void *context);
 
     /// Draw a bounding box.
-    void (*DrawBoundsFcn)(b3AABB aabb, b3HexColor color, void *context);
+    void (*DrawBoundsFcn)(space.Box aabb, HexColor color, void *context);
 
     /// Draw an oriented box.
-    void (*DrawBoxFcn)(vec.vec3 extents, b3WorldTransform transform, b3HexColor color, void *context);
+    void (*DrawBoxFcn)(vec.vec3 extents, vec.transform transform, HexColor color, void *context);
 
     /// Draw a string in world space
-    void (*DrawStringFcn)(b3Pos p, const char *s, b3HexColor color, void *context);
+    void (*DrawStringFcn)(vec.vec3 p, const char *s, HexColor color, void *context);
 
     /// World bounds to use for debug draw
-    b3AABB drawingBounds;
+    space.Box drawingBounds;
 
     /// Scale to use when drawing forces
     float forceScale;
@@ -1934,39 +1934,39 @@ typedef struct b3DebugDraw {
 
     /// User context that is passed as an argument to drawing callback functions
     void *context;
-} b3DebugDraw;
+};
 
 /// Create a debug draw struct with default values.
-b3DebugDraw b3DefaultDebugDraw(void);
+DebugDraw default_debug_draw(void);
 
 /**@}*/ // debug_draw
 
 // --- (box3d/types.h ends) ---
 
-const char *b3GetTaskTypeName(b3TaskType type) {
+const char *get_task_type_name(TaskType type) {
     switch (type) {
-        case b3_taskPairs:
+        case TASK_PAIRS:
             return "pairs";
 
-        case b3_taskCollide:
+        case TASK_COLLIDE:
             return "collide";
 
-        case b3_taskTreeRebuild:
+        case TASK_TREE_REBUILD:
             return "tree";
 
-        case b3_taskIslandSplit:
+        case TASK_ISLAND_SPLIT:
             return "split";
 
-        case b3_taskSolver:
+        case TASK_SOLVER:
             return "solve";
 
-        case b3_taskFinalize:
+        case TASK_FINALIZE:
             return "finalize";
 
-        case b3_taskContinuous:
+        case TASK_CONTINUOUS:
             return "continuous";
 
-        case b3_taskSensors:
+        case TASK_SENSORS:
             return "sensors";
 
         default:
@@ -1974,10 +1974,10 @@ const char *b3GetTaskTypeName(b3TaskType type) {
     }
 }
 
-b3WorldDef b3DefaultWorldDef(void) {
-    float lengthUnits = b3GetLengthUnitsPerMeter();
+WorldDef default_world_def(void) {
+    float lengthUnits = get_length_units_per_meter();
 
-    b3WorldDef def = {0};
+    WorldDef def = {0};
     def.gravity.x = 0.0f;
     def.gravity.y = -10.0f;
     def.hitEventThreshold = 1.0f * lengthUnits;
@@ -1995,95 +1995,95 @@ b3WorldDef b3DefaultWorldDef(void) {
 
     def.enableSleep = true;
     def.enableContinuous = true;
-    def.internalValue = B3_SECRET_COOKIE;
+    def.internalValue = SECRET_COOKIE;
     return def;
 }
 
-b3BodyDef b3DefaultBodyDef(void) {
-    b3BodyDef def = {0};
-    def.type = b3_staticBody;
+BodyDef default_body_def(void) {
+    BodyDef def = {0};
+    def.type = STATIC_BODY;
     def.rotation = vec.quat_identity();
-    def.sleepThreshold = 0.05f * b3GetLengthUnitsPerMeter();
+    def.sleepThreshold = 0.05f * get_length_units_per_meter();
     def.safetyFactor = 0.5f;
     def.gravityScale = 1.0f;
     def.enableSleep = true;
     def.isAwake = true;
     def.isEnabled = true;
     def.enableContactRecycling = true;
-    def.internalValue = B3_SECRET_COOKIE;
+    def.internalValue = SECRET_COOKIE;
     return def;
 }
 
-b3Filter b3DefaultFilter(void) {
-    b3Filter filter = { B3_DEFAULT_CATEGORY_BITS, B3_DEFAULT_MASK_BITS, 0 };
+Filter default_filter(void) {
+    Filter filter = { DEFAULT_CATEGORY_BITS, DEFAULT_MASK_BITS, 0 };
     return filter;
 }
 
-b3QueryFilter b3DefaultQueryFilter(void) {
-    b3QueryFilter filter = { B3_DEFAULT_CATEGORY_BITS, B3_DEFAULT_MASK_BITS, 0, NULL };
+QueryFilter default_query_filter(void) {
+    QueryFilter filter = { DEFAULT_CATEGORY_BITS, DEFAULT_MASK_BITS, 0, NULL };
     return filter;
 }
 
-collision.SurfaceMaterial b3DefaultSurfaceMaterial(void) {
+collision.SurfaceMaterial default_surface_material(void) {
     collision.SurfaceMaterial surfaceMaterial = {0};
     surfaceMaterial.friction = 0.6f;
     return surfaceMaterial;
 }
 
-b3ShapeDef b3DefaultShapeDef(void) {
-    float lengthUnits = b3GetLengthUnitsPerMeter();
+ShapeDef default_shape_def(void) {
+    float lengthUnits = get_length_units_per_meter();
 
-    b3ShapeDef def = {0};
-    def.baseMaterial = b3DefaultSurfaceMaterial();
+    ShapeDef def = {0};
+    def.baseMaterial = default_surface_material();
     // density of water
     def.density = 1000.0f / (lengthUnits * lengthUnits * lengthUnits);
     def.explosionScale = 1.0f;
-    def.filter = b3DefaultFilter();
+    def.filter = default_filter();
     def.updateBodyMass = true;
     def.invokeContactCreation = true;
     def.enableSpeculativeContact = true;
-    def.internalValue = B3_SECRET_COOKIE;
+    def.internalValue = SECRET_COOKIE;
     return def;
 }
 
-static void empty_draw_shape(void *userShape, b3WorldTransform transform, b3HexColor color, void *context) {
+static void empty_draw_shape(void *userShape, vec.transform transform, HexColor color, void *context) {
     (void)userShape; (void)transform; (void)color; (void)context;
 }
 
-static void empty_draw_segment(b3Pos p1, b3Pos p2, b3HexColor color, void *context) {
+static void empty_draw_segment(vec.vec3 p1, vec.vec3 p2, HexColor color, void *context) {
     (void)p1; (void)p2; (void)color; (void)context;
 }
 
-static void empty_draw_transform(b3WorldTransform transform, void *context) {
+static void empty_draw_transform(vec.transform transform, void *context) {
     (void)transform; (void)context;
 }
 
-static void empty_draw_point(b3Pos p, float size, b3HexColor color, void *context) {
+static void empty_draw_point(vec.vec3 p, float size, HexColor color, void *context) {
     (void)p; (void)size; (void)color; (void)context;
 }
 
-static void empty_draw_sphere(b3Pos p, float radius, b3HexColor color, float alpha, void *context) {
+static void empty_draw_sphere(vec.vec3 p, float radius, HexColor color, float alpha, void *context) {
     (void)p; (void)radius; (void)color; (void)alpha; (void)context;
 }
 
-static void empty_draw_capsule(b3Pos p1, b3Pos p2, float radius, b3HexColor color, float alpha, void *context) {
+static void empty_draw_capsule(vec.vec3 p1, vec.vec3 p2, float radius, HexColor color, float alpha, void *context) {
     (void)p1; (void)p2; (void)radius; (void)color; (void)alpha; (void)context;
 }
 
-static void empty_draw_bounds(b3AABB aabb, b3HexColor color, void *context) {
+static void empty_draw_bounds(space.Box aabb, HexColor color, void *context) {
     (void)aabb; (void)color; (void)context;
 }
 
-static void empty_draw_box(vec.vec3 extents, b3WorldTransform transform, b3HexColor color, void *context) {
+static void empty_draw_box(vec.vec3 extents, vec.transform transform, HexColor color, void *context) {
     (void)extents; (void)transform; (void)color; (void)context;
 }
 
-static void empty_draw_string(b3Pos p, const char *s, b3HexColor color, void *context) {
+static void empty_draw_string(vec.vec3 p, const char *s, HexColor color, void *context) {
     (void)p; (void)s; (void)color; (void)context;
 }
 
-b3DebugDraw b3DefaultDebugDraw(void) {
-    b3DebugDraw draw = {0};
+DebugDraw default_debug_draw(void) {
+    DebugDraw draw = {0};
 
     // These allow the user to skip some implementations and not hit null exceptions.
     draw.DrawShapeFcn = empty_draw_shape;
@@ -2097,8 +2097,8 @@ b3DebugDraw b3DefaultDebugDraw(void) {
     draw.DrawStringFcn = empty_draw_string;
 
     // Not too small, not too big.
-    float h = 100.0f * b3GetLengthUnitsPerMeter();
-    draw.drawingBounds = (b3AABB){
+    float h = 100.0f * get_length_units_per_meter();
+    draw.drawingBounds = (space.Box){
         .lo = { -h, -h, -h },
         .hi = { h, h, h },
     };

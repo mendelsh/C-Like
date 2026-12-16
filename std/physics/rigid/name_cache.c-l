@@ -1,8 +1,8 @@
 // std/physics/rigid: Box3D's name cache code (from its src/name_cache.c, Erin Catto, MIT:
 // LICENSE), in c-like: the same steps in the same order
 // (tests/std_physics_rigid_determinism: the same bits). One module: the
-// folder std/physics/rigid; see rigid.c-l. What Box3D's C still calls
-// keeps its C name (c.b3...).
+// folder std/physics/rigid; see rigid.c-l. In c-like names (step 264:
+// SOURCE.md).
 #module rigid
 
 #import c
@@ -21,39 +21,39 @@
 
 // --- from src/name_cache.h: its types, inline functions and macros ---
 
-#define B3_NULL_NAME 0u
+#define NULL_NAME 0u
 
-typedef struct b3NameEntry {
+struct NameEntry {
     // Names are used for debugging and I'm favoring simplicity and
     // minimal storage. Collisions will be logged.
     uint32_t hash;
     int length;
     char *name;
-} b3NameEntry;
+};
 
-b3DeclareArray(b3NameEntry);
+DECLARE_ARRAY(NameEntry);
 
 // Name id -> its entry's index (std/map, in Box3D's memory)
-typedef [uint32_t, int, ALLOC = counted.Heap]map.Map b3NameMap;
+typedef [uint32_t, int, ALLOC = counted.Heap]map.Map NameMap;
 
-typedef struct b3NameCache {
-    b3DynamicArray_b3NameEntry entries;
-    b3NameMap *map;
-} b3NameCache;
+struct NameCache {
+    Array_NameEntry entries;
+    NameMap *map;
+};
 
-b3NameCache b3CreateNameCache(void);
-void b3DestroyNameCache(b3NameCache *cache);
+NameCache create_name_cache(void);
+void destroy_name_cache(NameCache *cache);
 
-uint32_t b3AddName(b3NameCache *cache, const char *name);
-const char *b3FindName(const b3NameCache *cache, uint32_t id);
+uint32_t add_name(NameCache *cache, const char *name);
+const char *find_name(const NameCache *cache, uint32_t id);
 
 // Load a name from a recording. Name ownership is transferred.
-void b3LoadName(b3NameCache *cache, uint32_t id, char *name, int length);
+void load_name(NameCache *cache, uint32_t id, char *name, int length);
 
-uint32_t b3Hash32(const void *data, size_t length);
+uint32_t hash32(const void *data, size_t length);
 
-inline const char *b3FindNameWithDefault(const b3NameCache *cache, uint32_t id, const char *def) {
-    const char *name = b3FindName(cache, id);
+inline const char *find_name_with_default(const NameCache *cache, uint32_t id, const char *def) {
+    const char *name = find_name(cache, id);
     return name == NULL ? def : name;
 }
 
@@ -65,7 +65,7 @@ inline const char *b3FindNameWithDefault(const b3NameCache *cache, uint32_t id, 
 // This is designed to hash small strings and while avoiding collisions
 // for a 32-bit hash.
 // Note: changing this will break recordings
-uint32_t b3Hash32(const void *data, size_t length) {
+uint32_t hash32(const void *data, size_t length) {
     // Cast to unsigned to avoid sign extension
     const unsigned char *p = data;
 
@@ -85,32 +85,32 @@ uint32_t b3Hash32(const void *data, size_t length) {
     return h;
 }
 
-b3NameCache b3CreateNameCache(void) {
-    b3NameCache cache = {0};
-    b3Array_Create(cache.entries);
+NameCache create_name_cache(void) {
+    NameCache cache = {0};
+    array_create(cache.entries);
 
     cache.map = map.create_map();
     return cache;
 }
 
-void b3DestroyNameCache(b3NameCache *cache) {
+void destroy_name_cache(NameCache *cache) {
     int count = cache.entries.count;
     for (int i = 0; i < count; ++i) {
-        b3NameEntry *entry = cache.entries.data + i;
+        NameEntry *entry = cache.entries.data + i;
         counted.free_bytes(entry.name, entry.length + 1);
     }
 
-    b3Array_Destroy(cache.entries);
+    array_destroy(cache.entries);
     cache.map.free();
 }
 
-uint32_t b3AddName(b3NameCache *cache, const char *name) {
+uint32_t add_name(NameCache *cache, const char *name) {
     if (name == NULL || name[0] == 0) {
-        return B3_NULL_NAME;
+        return NULL_NAME;
     }
 
     size_t length = strlen(name);
-    uint32_t id = b3Hash32(name, length);
+    uint32_t id = hash32(name, length);
 
     id = id == 0 ? 1 : id;
 
@@ -118,7 +118,7 @@ uint32_t b3AddName(b3NameCache *cache, const char *name) {
     if (found) {
         if (strcmp(cache.entries.data[*found].name, name) != 0) {
             // Different name, same hash
-            b3Log("Hash collision on %s", name);
+            collision.log_message("Hash collision on %s", name);
         }
         return id;
     }
@@ -126,35 +126,35 @@ uint32_t b3AddName(b3NameCache *cache, const char *name) {
     char *clone = counted.alloc_bytes(length + 1);
     memcpy(clone, name, length + 1);
     int index = cache.entries.count;
-    b3NameEntry entry = {
+    NameEntry entry = {
         .hash = id,
         .name = clone,
         .length = (int)length,
     };
 
-    b3Array_Push(cache.entries, entry);
+    array_push(cache.entries, entry);
 
     cache.map.insert(&id, &index);
     return id;
 }
 
-const char *b3FindName(const b3NameCache *cache, uint32_t id) {
+const char *find_name(const NameCache *cache, uint32_t id) {
     int *found = cache.map.get_ptr(&id);
     if (found) {
         int index = *found;
-        const b3NameEntry *entry = b3Array_Get(cache.entries, index);
+        const NameEntry *entry = array_get(cache.entries, index);
         return entry.name;
     }
 
     return NULL;
 }
 
-void b3LoadName(b3NameCache *cache, uint32_t id, char *name, int length) {
+void load_name(NameCache *cache, uint32_t id, char *name, int length) {
     if (name == NULL) {
         return;
     }
 
-    if (name[0] == 0 || id == B3_NULL_NAME) {
+    if (name[0] == 0 || id == NULL_NAME) {
         counted.free_bytes(name, length + 1);
         return;
     }
@@ -165,12 +165,12 @@ void b3LoadName(b3NameCache *cache, uint32_t id, char *name, int length) {
     }
 
     int index = cache.entries.count;
-    b3NameEntry entry = {
+    NameEntry entry = {
         .hash = id,
         .name = name,
         .length = length,
     };
 
-    b3Array_Push(cache.entries, entry);
+    array_push(cache.entries, entry);
     cache.map.insert(&id, &index);
 }

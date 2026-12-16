@@ -7,7 +7,7 @@
 // in none). Islands are only for sleep: one sleeps as a whole. Linking
 // merges two (the bigger kept); unlinking only counts a removed
 // constraint, and the island is split later (union-find), when it would
-// sleep. What Box3D's C still calls keeps its C name (c.b3...).
+// sleep. In c-like names (step 264).
 #module rigid
 
 #import c
@@ -24,23 +24,23 @@
 
 
 // Cached contact data stored in the island for fast contiguous iteration.
-// Avoids touching b3Contact during union-find in b3SplitIsland.
-typedef struct b3ContactLink {
+// Avoids touching ContactData during union-find in split_island.
+struct ContactLink {
     int contactId;
     int bodyIdA;
     int bodyIdB;
-} b3ContactLink;
+};
 
-b3DeclareArray(b3ContactLink);
+DECLARE_ARRAY(ContactLink);
 
 // Cached joint data stored in the island for fast contiguous iteration.
-typedef struct b3JointLink {
+struct JointLink {
     int jointId;
     int bodyIdA;
     int bodyIdB;
-} b3JointLink;
+};
 
-b3DeclareArray(b3JointLink);
+DECLARE_ARRAY(JointLink);
 
 // Deterministic solver
 //
@@ -55,13 +55,13 @@ b3DeclareArray(b3JointLink);
 // Contacts and joints may connect to static bodies, but static bodies are not in the island.
 // https://en.wikipedia.org/wiki/Component_(graph_theory)
 // https://en.wikipedia.org/wiki/Dynamic_connectivity
-typedef struct b3Island {
-    // index of solver set stored in b3World
-    // may be B3_NULL_INDEX
+struct Island {
+    // index of solver set stored in WorldData
+    // may be NULL_INDEX
     int setIndex;
 
     // island index within set
-    // may be B3_NULL_INDEX
+    // may be NULL_INDEX
     int localIndex;
 
     int islandId;
@@ -72,87 +72,87 @@ typedef struct b3Island {
 
     // I tried using a stack array for this but the data pointer goes out of
     // sync when the world island array grows.
-    b3DynamicArray_int bodies;
+    Array_int bodies;
 
     // Contacts and joints that belong to this island. May connect to static
     // bodies not in the island.
-    // Each link has the two body ids so that b3SplitIsland's union-find pass
-    // never needs to touch b3Contact/b3Joint.
-    b3DynamicArray_b3ContactLink contacts;
-    b3DynamicArray_b3JointLink joints;
+    // Each link has the two body ids so that split_island's union-find pass
+    // never needs to touch ContactData/JointData.
+    Array_ContactLink contacts;
+    Array_JointLink joints;
 
-} b3Island;
+};
 
 // This is used to move islands across solver sets
-typedef struct b3IslandSim {
+struct IslandSim {
     int islandId;
-} b3IslandSim;
+};
 
-b3Island *b3CreateIsland(b3World *world, int setIndex);
-void b3DestroyIsland(b3World *world, int islandId);
+Island *create_island(WorldData *world, int setIndex);
+void destroy_island(WorldData *world, int islandId);
 
 // Link contacts into the island graph when it starts having contact points
-void b3LinkContact(b3World *world, b3Contact *contact);
+void link_contact(WorldData *world, ContactData *contact);
 
 // Unlink contact from the island graph when it stops having contact points
-void b3UnlinkContact(b3World *world, b3Contact *contact);
+void unlink_contact(WorldData *world, ContactData *contact);
 
 // Link a joint into the island graph when it is created
-void b3LinkJoint(b3World *world, b3Joint *joint);
+void link_joint(WorldData *world, JointData *joint);
 
 // Unlink a joint from the island graph when it is destroyed
-void b3UnlinkJoint(b3World *world, b3Joint *joint);
+void unlink_joint(WorldData *world, JointData *joint);
 
-void b3SplitIsland(b3World *world, int baseId);
-void b3SplitIslandTask(void *context);
+void split_island(WorldData *world, int baseId);
+void split_island_task(void *context);
 
-void b3ValidateIsland(b3World *world, int islandId);
+void validate_island(WorldData *world, int islandId);
 
 // --- (src/island.h ends) ---
 
-b3Island *b3CreateIsland(b3World *world, int setIndex) {
-    B3_ASSERT(setIndex == b3_awakeSet || setIndex >= b3_firstSleepingSet);
+Island *create_island(WorldData *world, int setIndex) {
+    ASSERT(setIndex == AWAKE_SET || setIndex >= FIRST_SLEEPING_SET);
     int islandId = world.islandIdPool.take();
     if (islandId == world.islands.count) {
-        b3Island emptyIsland = {0};
-        b3Array_Push(world.islands, emptyIsland);
+        Island emptyIsland = {0};
+        array_push(world.islands, emptyIsland);
     } else {
-        B3_ASSERT(world.islands.data[islandId].setIndex == B3_NULL_INDEX);
+        ASSERT(world.islands.data[islandId].setIndex == NULL_INDEX);
     }
-    b3SolverSet *set = b3GetSolverSet(world, setIndex);
-    b3Island *island = b3Array_Get(world.islands, islandId);
+    SolverSet *set = get_solver_set(world, setIndex);
+    Island *island = array_get(world.islands, islandId);
     island.setIndex = setIndex;
     island.localIndex = set.islandSims.count;
     island.islandId = islandId;
-    b3Array_Create(island.bodies);
-    b3Array_Create(island.contacts);
-    b3Array_Create(island.joints);
+    array_create(island.bodies);
+    array_create(island.contacts);
+    array_create(island.joints);
     island.constraintRemoveCount = 0;
-    b3IslandSim *islandSim = b3Array_Emplace(set.islandSims);
+    IslandSim *islandSim = array_emplace(set.islandSims);
     islandSim.islandId = islandId;
     return island;
 }
 
 // (the island empty already)
-void b3DestroyIsland(b3World *world, int islandId) {
-    if (world.splitIslandId == islandId) world.splitIslandId = B3_NULL_INDEX;
-    b3Island *island = b3Array_Get(world.islands, islandId);
-    b3SolverSet *set = b3GetSolverSet(world, island.setIndex);
+void destroy_island(WorldData *world, int islandId) {
+    if (world.splitIslandId == islandId) world.splitIslandId = NULL_INDEX;
+    Island *island = array_get(world.islands, islandId);
+    SolverSet *set = get_solver_set(world, island.setIndex);
     int localIndex = island.localIndex;
     int lastIndex = set.islandSims.count - 1;
-    B3_ASSERT(0 <= localIndex && localIndex <= lastIndex);
+    ASSERT(0 <= localIndex && localIndex <= lastIndex);
     int moveIslandId = set.islandSims.data[lastIndex].islandId;
     set.islandSims.data[localIndex] = set.islandSims.data[lastIndex];
     world.islands.data[moveIslandId].localIndex = localIndex;
     set.islandSims.count -= 1;
     // the island and its id freed (its generation kept)
-    b3Array_Destroy(island.bodies);
-    b3Array_Destroy(island.contacts);
-    b3Array_Destroy(island.joints);
+    array_destroy(island.bodies);
+    array_destroy(island.contacts);
+    array_destroy(island.joints);
     island.constraintRemoveCount = 0;
-    island.localIndex = B3_NULL_INDEX;
-    island.islandId = B3_NULL_INDEX;
-    island.setIndex = B3_NULL_INDEX;
+    island.localIndex = NULL_INDEX;
+    island.islandId = NULL_INDEX;
+    island.setIndex = NULL_INDEX;
     world.islandIdPool.put(islandId);
 }
 
@@ -160,83 +160,83 @@ static {
 
     // One island of the two (the bigger: fewer cache misses), the other's
     // bodies, contacts and joints moved in.
-    int merge_islands(b3World *world, int islandIdA, int islandIdB) {
+    int merge_islands(WorldData *world, int islandIdA, int islandIdB) {
         if (islandIdA == islandIdB) return islandIdA;
-        if (islandIdA == B3_NULL_INDEX) {
-            B3_ASSERT(islandIdB != B3_NULL_INDEX);
+        if (islandIdA == NULL_INDEX) {
+            ASSERT(islandIdB != NULL_INDEX);
             return islandIdB;
         }
-        if (islandIdB == B3_NULL_INDEX) {
-            B3_ASSERT(islandIdA != B3_NULL_INDEX);
+        if (islandIdB == NULL_INDEX) {
+            ASSERT(islandIdA != NULL_INDEX);
             return islandIdA;
         }
-        b3Island *islandA = b3Array_Get(world.islands, islandIdA);
-        b3Island *islandB = b3Array_Get(world.islands, islandIdB);
+        Island *islandA = array_get(world.islands, islandIdA);
+        Island *islandB = array_get(world.islands, islandIdB);
         bool aBigger = islandA.bodies.count >= islandB.bodies.count;
-        b3Island *bigIsland = aBigger ? islandA : islandB;
-        b3Island *smallIsland = aBigger ? islandB : islandA;
+        Island *bigIsland = aBigger ? islandA : islandB;
+        Island *smallIsland = aBigger ? islandB : islandA;
         int bigIslandId = bigIsland.islandId;
-        b3Array_Reserve(bigIsland.bodies, bigIsland.bodies.count + smallIsland.bodies.count);
+        array_reserve(bigIsland.bodies, bigIsland.bodies.count + smallIsland.bodies.count);
         for (int i = 0; i < smallIsland.bodies.count; ++i) {
             int bodyId = smallIsland.bodies.data[i];
-            b3Body *body = b3Array_Get(world.bodies, bodyId);
-            B3_VALIDATE(body.islandId == smallIsland.islandId);
+            BodyData *body = array_get(world.bodies, bodyId);
+            VALIDATE(body.islandId == smallIsland.islandId);
             body.islandId = bigIslandId;
             body.islandIndex = bigIsland.bodies.count;
-            b3Array_Push(bigIsland.bodies, bodyId);
+            array_push(bigIsland.bodies, bodyId);
         }
         if (smallIsland.contacts.count > 0) {
-            b3Array_Reserve(bigIsland.contacts, bigIsland.contacts.count + smallIsland.contacts.count);
+            array_reserve(bigIsland.contacts, bigIsland.contacts.count + smallIsland.contacts.count);
             for (int i = 0; i < smallIsland.contacts.count; ++i) {
-                b3ContactLink *link = &smallIsland.contacts.data[i];
-                b3Contact *contact = b3Array_Get(world.contacts, link.contactId);
+                ContactLink *link = &smallIsland.contacts.data[i];
+                ContactData *contact = array_get(world.contacts, link.contactId);
                 contact.islandId = bigIslandId;
                 contact.islandIndex = bigIsland.contacts.count;
-                b3Array_Push(bigIsland.contacts, *link);
+                array_push(bigIsland.contacts, *link);
             }
         }
         if (smallIsland.joints.count > 0) {
-            b3Array_Reserve(bigIsland.joints, bigIsland.joints.count + smallIsland.joints.count);
+            array_reserve(bigIsland.joints, bigIsland.joints.count + smallIsland.joints.count);
             for (int i = 0; i < smallIsland.joints.count; ++i) {
-                b3JointLink *link = &smallIsland.joints.data[i];
-                b3Joint *joint = b3Array_Get(world.joints, link.jointId);
+                JointLink *link = &smallIsland.joints.data[i];
+                JointData *joint = array_get(world.joints, link.jointId);
                 joint.islandId = bigIslandId;
                 joint.islandIndex = bigIsland.joints.count;
-                b3Array_Push(bigIsland.joints, *link);
+                array_push(bigIsland.joints, *link);
             }
         }
         bigIsland.constraintRemoveCount += smallIsland.constraintRemoveCount;   // (removed constraints counted)
-        b3DestroyIsland(world, smallIsland.islandId);
-        b3ValidateIsland(world, bigIslandId);
+        destroy_island(world, smallIsland.islandId);
+        validate_island(world, bigIslandId);
         return bigIslandId;
     }
 
-    void add_contact_to_island(b3World *world, int islandId, b3Contact *contact) {
-        B3_ASSERT(contact.islandId == B3_NULL_INDEX);
-        B3_ASSERT(contact.islandIndex == B3_NULL_INDEX);
-        b3Island *island = b3Array_Get(world.islands, islandId);
+    void add_contact_to_island(WorldData *world, int islandId, ContactData *contact) {
+        ASSERT(contact.islandId == NULL_INDEX);
+        ASSERT(contact.islandIndex == NULL_INDEX);
+        Island *island = array_get(world.islands, islandId);
         contact.islandId = islandId;
         contact.islandIndex = island.contacts.count;
-        b3ContactLink link;
+        ContactLink link;
         link.contactId = contact.contactId;
         link.bodyIdA = contact.edges[0].bodyId;
         link.bodyIdB = contact.edges[1].bodyId;
-        b3Array_Push(island.contacts, link);
-        b3ValidateIsland(world, islandId);
+        array_push(island.contacts, link);
+        validate_island(world, islandId);
     }
 
-    void add_joint_to_island(b3World *world, int islandId, b3Joint *joint) {
-        B3_ASSERT(joint.islandId == B3_NULL_INDEX);
-        B3_ASSERT(joint.islandIndex == B3_NULL_INDEX);
-        b3Island *island = b3Array_Get(world.islands, islandId);
+    void add_joint_to_island(WorldData *world, int islandId, JointData *joint) {
+        ASSERT(joint.islandId == NULL_INDEX);
+        ASSERT(joint.islandIndex == NULL_INDEX);
+        Island *island = array_get(world.islands, islandId);
         joint.islandId = islandId;
         joint.islandIndex = island.joints.count;
-        b3JointLink link;
+        JointLink link;
         link.jointId = joint.jointId;
         link.bodyIdA = joint.edges[0].bodyId;
         link.bodyIdB = joint.edges[1].bodyId;
-        b3Array_Push(island.joints, link);
-        b3ValidateIsland(world, islandId);
+        array_push(island.joints, link);
+        validate_island(world, islandId);
     }
 
     // Union-find (https://en.wikipedia.org/wiki/Disjoint-set_data_structure):
@@ -274,17 +274,17 @@ static {
 
     // A constraint between bodies a and b in the split: their components
     // joined (static bodies connect nothing), counted in counts (its root's).
-    void union_constraint(b3Body *bodies, int bodyIdA, int bodyIdB, int parents[..], int ranks[..], int contactCounts[..],
+    void union_constraint(BodyData *bodies, int bodyIdA, int bodyIdB, int parents[..], int ranks[..], int contactCounts[..],
                           int jointCounts[..], int counts[..]) {
         int islandIndexA = bodies[bodyIdA].islandIndex;
         int islandIndexB = bodies[bodyIdB].islandIndex;
-        if (islandIndexA != B3_NULL_INDEX && islandIndexB != B3_NULL_INDEX) {
-            B3_VALIDATE(0 <= islandIndexA && islandIndexA < (int)parents.len);
-            B3_VALIDATE(0 <= islandIndexB && islandIndexB < (int)parents.len);
+        if (islandIndexA != NULL_INDEX && islandIndexB != NULL_INDEX) {
+            VALIDATE(0 <= islandIndexA && islandIndexA < (int)parents.len);
+            VALIDATE(0 <= islandIndexB && islandIndexB < (int)parents.len);
             union_nodes(parents, ranks, islandIndexA, islandIndexB, contactCounts, jointCounts);
             counts[find_root(parents, islandIndexA)] += 1;
         } else {
-            int islandIndex = islandIndexA != B3_NULL_INDEX ? islandIndexA : islandIndexB;
+            int islandIndex = islandIndexA != NULL_INDEX ? islandIndexA : islandIndexB;
             counts[find_root(parents, islandIndex)] += 1;
         }
     }
@@ -293,101 +293,101 @@ static {
 
 // A contact into an island (touching now): sleeping bodies on it woken,
 // their islands merged.
-void b3LinkContact(b3World *world, b3Contact *contact) {
-    B3_ASSERT((contact.flags & b3_contactTouchingFlag) != 0);
+void link_contact(WorldData *world, ContactData *contact) {
+    ASSERT((contact.flags & CONTACT_TOUCHING_FLAG) != 0);
     int bodyIdA = contact.edges[0].bodyId;
     int bodyIdB = contact.edges[1].bodyId;
-    b3Body *bodyA = b3Array_Get(world.bodies, bodyIdA);
-    b3Body *bodyB = b3Array_Get(world.bodies, bodyIdB);
-    B3_ASSERT(bodyA.setIndex != b3_disabledSet && bodyB.setIndex != b3_disabledSet);
-    B3_ASSERT(bodyA.setIndex != b3_staticSet || bodyB.setIndex != b3_staticSet);
+    BodyData *bodyA = array_get(world.bodies, bodyIdA);
+    BodyData *bodyB = array_get(world.bodies, bodyIdB);
+    ASSERT(bodyA.setIndex != DISABLED_SET && bodyB.setIndex != DISABLED_SET);
+    ASSERT(bodyA.setIndex != STATIC_SET || bodyB.setIndex != STATIC_SET);
     // one awake, the other asleep: the other woken
-    if (bodyA.setIndex == b3_awakeSet && bodyB.setIndex >= b3_firstSleepingSet) b3WakeSolverSet(world, bodyB.setIndex);
-    if (bodyB.setIndex == b3_awakeSet && bodyA.setIndex >= b3_firstSleepingSet) b3WakeSolverSet(world, bodyA.setIndex);
+    if (bodyA.setIndex == AWAKE_SET && bodyB.setIndex >= FIRST_SLEEPING_SET) wake_solver_set(world, bodyB.setIndex);
+    if (bodyB.setIndex == AWAKE_SET && bodyA.setIndex >= FIRST_SLEEPING_SET) wake_solver_set(world, bodyA.setIndex);
     int islandIdA = bodyA.islandId;
     int islandIdB = bodyB.islandId;
     // (static bodies have none)
-    B3_ASSERT(bodyA.setIndex != b3_staticSet || islandIdA == B3_NULL_INDEX);
-    B3_ASSERT(bodyB.setIndex != b3_staticSet || islandIdB == B3_NULL_INDEX);
-    B3_ASSERT(islandIdA != B3_NULL_INDEX || islandIdB != B3_NULL_INDEX);
+    ASSERT(bodyA.setIndex != STATIC_SET || islandIdA == NULL_INDEX);
+    ASSERT(bodyB.setIndex != STATIC_SET || islandIdB == NULL_INDEX);
+    ASSERT(islandIdA != NULL_INDEX || islandIdB != NULL_INDEX);
     int finalIslandId = merge_islands(world, islandIdA, islandIdB);   // (one of them destroyed)
     add_contact_to_island(world, finalIslandId, contact);
 }
 
 // A contact out of its island (no points now, or destroyed): counted as
 // removed (the island split later).
-void b3UnlinkContact(b3World *world, b3Contact *contact) {
-    B3_ASSERT(contact.islandId != B3_NULL_INDEX);
+void unlink_contact(WorldData *world, ContactData *contact) {
+    ASSERT(contact.islandId != NULL_INDEX);
     int islandId = contact.islandId;
-    b3Island *island = b3Array_Get(world.islands, islandId);
+    Island *island = array_get(world.islands, islandId);
     int removeIndex = contact.islandIndex;
-    B3_ASSERT(0 <= removeIndex && removeIndex < island.contacts.count);
-    B3_ASSERT(island.contacts.data[removeIndex].contactId == contact.contactId);
-    int movedIndex = b3Array_RemoveSwap(island.contacts, removeIndex);
-    if (movedIndex != B3_NULL_INDEX) {
-        b3ContactLink *movedLink = &island.contacts.data[removeIndex];
-        b3Contact *movedContact = b3Array_Get(world.contacts, movedLink.contactId);
-        B3_ASSERT(movedContact.islandIndex == movedIndex);
+    ASSERT(0 <= removeIndex && removeIndex < island.contacts.count);
+    ASSERT(island.contacts.data[removeIndex].contactId == contact.contactId);
+    int movedIndex = array_remove_swap(island.contacts, removeIndex);
+    if (movedIndex != NULL_INDEX) {
+        ContactLink *movedLink = &island.contacts.data[removeIndex];
+        ContactData *movedContact = array_get(world.contacts, movedLink.contactId);
+        ASSERT(movedContact.islandIndex == movedIndex);
         movedContact.islandIndex = removeIndex;
     }
-    contact.islandId = B3_NULL_INDEX;
-    contact.islandIndex = B3_NULL_INDEX;
+    contact.islandId = NULL_INDEX;
+    contact.islandIndex = NULL_INDEX;
     island.constraintRemoveCount += 1;
-    b3ValidateIsland(world, islandId);
+    validate_island(world, islandId);
 }
 
-void b3LinkJoint(b3World *world, b3Joint *joint) {
-    b3Body *bodyA = b3Array_Get(world.bodies, joint.edges[0].bodyId);
-    b3Body *bodyB = b3Array_Get(world.bodies, joint.edges[1].bodyId);
-    B3_ASSERT(bodyA.type == b3_dynamicBody || bodyB.type == b3_dynamicBody);
-    if (bodyA.setIndex == b3_awakeSet && bodyB.setIndex >= b3_firstSleepingSet) {
-        b3WakeSolverSet(world, bodyB.setIndex);
-    } else if (bodyB.setIndex == b3_awakeSet && bodyA.setIndex >= b3_firstSleepingSet) {
-        b3WakeSolverSet(world, bodyA.setIndex);
+void link_joint(WorldData *world, JointData *joint) {
+    BodyData *bodyA = array_get(world.bodies, joint.edges[0].bodyId);
+    BodyData *bodyB = array_get(world.bodies, joint.edges[1].bodyId);
+    ASSERT(bodyA.type == DYNAMIC_BODY || bodyB.type == DYNAMIC_BODY);
+    if (bodyA.setIndex == AWAKE_SET && bodyB.setIndex >= FIRST_SLEEPING_SET) {
+        wake_solver_set(world, bodyB.setIndex);
+    } else if (bodyB.setIndex == AWAKE_SET && bodyA.setIndex >= FIRST_SLEEPING_SET) {
+        wake_solver_set(world, bodyA.setIndex);
     }
     int islandIdA = bodyA.islandId;
     int islandIdB = bodyB.islandId;
-    B3_ASSERT(islandIdA != B3_NULL_INDEX || islandIdB != B3_NULL_INDEX);
+    ASSERT(islandIdA != NULL_INDEX || islandIdB != NULL_INDEX);
     int finalIslandId = merge_islands(world, islandIdA, islandIdB);
     add_joint_to_island(world, finalIslandId, joint);
 }
 
-void b3UnlinkJoint(b3World *world, b3Joint *joint) {
-    if (joint.islandId == B3_NULL_INDEX) return;
+void unlink_joint(WorldData *world, JointData *joint) {
+    if (joint.islandId == NULL_INDEX) return;
     int islandId = joint.islandId;
-    b3Island *island = b3Array_Get(world.islands, islandId);
+    Island *island = array_get(world.islands, islandId);
     int removeIndex = joint.islandIndex;
-    B3_ASSERT(0 <= removeIndex && removeIndex < island.joints.count);
-    B3_ASSERT(island.joints.data[removeIndex].jointId == joint.jointId);
-    int movedIndex = b3Array_RemoveSwap(island.joints, removeIndex);
-    if (movedIndex != B3_NULL_INDEX) {
-        b3JointLink *movedLink = &island.joints.data[removeIndex];
-        b3Joint *movedJoint = b3Array_Get(world.joints, movedLink.jointId);
-        B3_ASSERT(movedJoint.islandIndex == movedIndex);
+    ASSERT(0 <= removeIndex && removeIndex < island.joints.count);
+    ASSERT(island.joints.data[removeIndex].jointId == joint.jointId);
+    int movedIndex = array_remove_swap(island.joints, removeIndex);
+    if (movedIndex != NULL_INDEX) {
+        JointLink *movedLink = &island.joints.data[removeIndex];
+        JointData *movedJoint = array_get(world.joints, movedLink.jointId);
+        ASSERT(movedJoint.islandIndex == movedIndex);
         movedJoint.islandIndex = removeIndex;
     }
-    joint.islandId = B3_NULL_INDEX;
-    joint.islandIndex = B3_NULL_INDEX;
+    joint.islandId = NULL_INDEX;
+    joint.islandIndex = NULL_INDEX;
     island.constraintRemoveCount += 1;
-    b3ValidateIsland(world, islandId);
+    validate_island(world, islandId);
 }
 
 // Island baseId split into its connected parts (union-find over its
 // contacts and joints); still one: kept as it is.
-void b3SplitIsland(b3World *world, int baseId) {
-    b3Island *baseIsland = b3Array_Get(world.islands, baseId);
-    B3_ASSERT(baseIsland.constraintRemoveCount > 0);
-    B3_ASSERT(baseIsland.setIndex == b3_awakeSet);
-    b3ValidateIsland(world, baseId);
+void split_island(WorldData *world, int baseId) {
+    Island *baseIsland = array_get(world.islands, baseId);
+    ASSERT(baseIsland.constraintRemoveCount > 0);
+    ASSERT(baseIsland.setIndex == AWAKE_SET);
+    validate_island(world, baseId);
     // its arrays kept here (making islands may move world.islands: baseIsland no good then)
     int baseBodyCount = baseIsland.bodies.count;
     int *baseBodyIds = baseIsland.bodies.data;
     int baseBodyCapacity = baseIsland.bodies.capacity;
     int baseContactCount = baseIsland.contacts.count;
-    b3ContactLink *baseContacts = baseIsland.contacts.data;
+    ContactLink *baseContacts = baseIsland.contacts.data;
     int baseContactCapacity = baseIsland.contacts.capacity;
     int baseJointCount = baseIsland.joints.count;
-    b3JointLink *baseJoints = baseIsland.joints.data;
+    JointLink *baseJoints = baseIsland.joints.data;
     int baseJointCapacity = baseIsland.joints.capacity;
     Stack *alloc = &world.stack;
     // (no lock: nothing else uses the allocator while this runs; the counts
@@ -403,17 +403,17 @@ void b3SplitIsland(b3World *world, int baseId) {
         contactCounts[i] = 0;
         jointCounts[i] = 0;
     }
-    b3Body *bodies = world.bodies.data;
+    BodyData *bodies = world.bodies.data;
     // the contacts' and joints' components joined, each counted
     for (int i = 0; i < baseContactCount; ++i) {
-        B3_VALIDATE(0 <= baseContacts[i].bodyIdA && baseContacts[i].bodyIdA < world.bodies.count);
-        B3_VALIDATE(0 <= baseContacts[i].bodyIdB && baseContacts[i].bodyIdB < world.bodies.count);
+        VALIDATE(0 <= baseContacts[i].bodyIdA && baseContacts[i].bodyIdA < world.bodies.count);
+        VALIDATE(0 <= baseContacts[i].bodyIdB && baseContacts[i].bodyIdB < world.bodies.count);
         union_constraint(bodies, baseContacts[i].bodyIdA, baseContacts[i].bodyIdB, parents, ranks, contactCounts,
                          jointCounts, contactCounts);
     }
     for (int i = 0; i < baseJointCount; ++i) {
-        B3_VALIDATE(0 <= baseJoints[i].bodyIdA && baseJoints[i].bodyIdA < world.bodies.count);
-        B3_VALIDATE(0 <= baseJoints[i].bodyIdB && baseJoints[i].bodyIdB < world.bodies.count);
+        VALIDATE(0 <= baseJoints[i].bodyIdA && baseJoints[i].bodyIdA < world.bodies.count);
+        VALIDATE(0 <= baseJoints[i].bodyIdB && baseJoints[i].bodyIdB < world.bodies.count);
         union_constraint(bodies, baseJoints[i].bodyIdA, baseJoints[i].bodyIdB, parents, ranks, contactCounts,
                          jointCounts, jointCounts);
     }
@@ -431,7 +431,7 @@ void b3SplitIsland(b3World *world, int baseId) {
         alloc.pop(parents.ptr);
         return;
     }
-    // its arrays taken off it (b3DestroyIsland mustn't free them)
+    // its arrays taken off it (destroy_island mustn't free them)
     baseIsland.bodies.data = NULL;
     baseIsland.bodies.count = 0;
     baseIsland.bodies.capacity = 0;
@@ -444,7 +444,7 @@ void b3SplitIsland(b3World *world, int baseId) {
     baseIsland = NULL;                       // (not to be used below)
     // a root body's new island index (roots only)
     int[..] rootMap = ((int *)alloc.push(baseBodyCount * sizeof(int), "root map"))[0..n];
-    for (size_t i = 0; i < n; ++i) rootMap[i] = B3_NULL_INDEX;
+    for (size_t i = 0; i < n; ++i) rootMap[i] = NULL_INDEX;
     size_t m = (size_t)componentCount;
     int[..] componentBodyCounts = ((int *)alloc.push(componentCount * sizeof(int), "component body counts"))[0..m];
     int[..] componentContactCounts =
@@ -454,7 +454,7 @@ void b3SplitIsland(b3World *world, int baseId) {
     // each root a new island (its counts: the root's)
     for (size_t i = 0; i < n; ++i) {
         int rootIndex = parents[i];
-        if (rootMap[rootIndex] == B3_NULL_INDEX) {
+        if (rootMap[rootIndex] == NULL_INDEX) {
             rootMap[rootIndex] = islandCount;
             componentBodyCounts[islandCount] = 0;
             componentContactCounts[islandCount] = contactCounts[rootIndex];
@@ -463,58 +463,58 @@ void b3SplitIsland(b3World *world, int baseId) {
         }
         componentBodyCounts[rootMap[rootIndex]] += 1;
     }
-    B3_ASSERT(islandCount == componentCount);
+    ASSERT(islandCount == componentCount);
     int[..] islandIds = ((int *)alloc.push(islandCount * sizeof(int), "island ids"))[0..(size_t)islandCount];
     // the new islands, their arrays reserved (no growing, no copying)
     for (int i = 0; i < islandCount; ++i) {
-        b3Island *newIsland = b3CreateIsland(world, b3_awakeSet);   // (baseIsland no good now)
+        Island *newIsland = create_island(world, AWAKE_SET);   // (baseIsland no good now)
         islandIds[i] = newIsland.islandId;
-        b3Array_Reserve(newIsland.bodies, componentBodyCounts[i]);
-        b3Array_Reserve(newIsland.contacts, componentContactCounts[i]);
-        b3Array_Reserve(newIsland.joints, componentJointCounts[i]);
+        array_reserve(newIsland.bodies, componentBodyCounts[i]);
+        array_reserve(newIsland.contacts, componentContactCounts[i]);
+        array_reserve(newIsland.joints, componentJointCounts[i]);
     }
     // the bodies to their islands
     for (int i = 0; i < baseBodyCount; ++i) {
         int bodyId = baseBodyIds[i];
         int root = find_root(parents, i);
         int newIslandId = islandIds[rootMap[root]];
-        b3Body *body = b3Array_Get(world.bodies, bodyId);
-        b3Island *newIsland = b3Array_Get(world.islands, newIslandId);
+        BodyData *body = array_get(world.bodies, bodyId);
+        Island *newIsland = array_get(world.islands, newIslandId);
         body.islandId = newIslandId;
         body.islandIndex = newIsland.bodies.count;
-        B3_VALIDATE(newIsland.bodies.count < newIsland.bodies.capacity);
-        b3Array_Push(newIsland.bodies, bodyId);
+        VALIDATE(newIsland.bodies.count < newIsland.bodies.capacity);
+        array_push(newIsland.bodies, bodyId);
     }
     // the contacts and joints to their bodies' (static bodies have no island)
     for (int i = 0; i < baseContactCount; ++i) {
-        b3ContactLink *link = &baseContacts[i];
-        b3Contact *contact = b3Array_Get(world.contacts, link.contactId);
-        b3Body *bodyA = b3Array_Get(world.bodies, link.bodyIdA);
-        b3Body *bodyB = b3Array_Get(world.bodies, link.bodyIdB);
-        int targetIslandId = bodyA.islandId != B3_NULL_INDEX ? bodyA.islandId : bodyB.islandId;
-        b3Island *targetIsland = b3Array_Get(world.islands, targetIslandId);
+        ContactLink *link = &baseContacts[i];
+        ContactData *contact = array_get(world.contacts, link.contactId);
+        BodyData *bodyA = array_get(world.bodies, link.bodyIdA);
+        BodyData *bodyB = array_get(world.bodies, link.bodyIdB);
+        int targetIslandId = bodyA.islandId != NULL_INDEX ? bodyA.islandId : bodyB.islandId;
+        Island *targetIsland = array_get(world.islands, targetIslandId);
         contact.islandId = targetIslandId;
         contact.islandIndex = targetIsland.contacts.count;
-        B3_VALIDATE(targetIsland.contacts.count < targetIsland.contacts.capacity);
-        b3Array_Push(targetIsland.contacts, *link);
+        VALIDATE(targetIsland.contacts.count < targetIsland.contacts.capacity);
+        array_push(targetIsland.contacts, *link);
     }
     for (int i = 0; i < baseJointCount; ++i) {
-        b3JointLink *link = &baseJoints[i];
-        b3Joint *joint = b3Array_Get(world.joints, link.jointId);
-        b3Body *bodyA = b3Array_Get(world.bodies, link.bodyIdA);
-        b3Body *bodyB = b3Array_Get(world.bodies, link.bodyIdB);
-        int targetIslandId = bodyA.islandId != B3_NULL_INDEX ? bodyA.islandId : bodyB.islandId;
-        b3Island *targetIsland = b3Array_Get(world.islands, targetIslandId);
+        JointLink *link = &baseJoints[i];
+        JointData *joint = array_get(world.joints, link.jointId);
+        BodyData *bodyA = array_get(world.bodies, link.bodyIdA);
+        BodyData *bodyB = array_get(world.bodies, link.bodyIdB);
+        int targetIslandId = bodyA.islandId != NULL_INDEX ? bodyA.islandId : bodyB.islandId;
+        Island *targetIsland = array_get(world.islands, targetIslandId);
         joint.islandId = targetIslandId;
         joint.islandIndex = targetIsland.joints.count;
-        B3_VALIDATE(targetIsland.joints.count < targetIsland.joints.capacity);
-        b3Array_Push(targetIsland.joints, *link);
+        VALIDATE(targetIsland.joints.count < targetIsland.joints.capacity);
+        array_push(targetIsland.joints, *link);
     }
-    b3DestroyIsland(world, baseId);
+    destroy_island(world, baseId);
     // the arrays taken off it freed here; the arena's in LIFO order
     counted.free_bytes(baseBodyIds, baseBodyCapacity * sizeof(int));
-    counted.free_bytes(baseContacts, baseContactCapacity * sizeof(b3ContactLink));
-    counted.free_bytes(baseJoints, baseJointCapacity * sizeof(b3JointLink));
+    counted.free_bytes(baseContacts, baseContactCapacity * sizeof(ContactLink));
+    counted.free_bytes(baseJoints, baseJointCapacity * sizeof(JointLink));
     alloc.pop(islandIds.ptr);
     alloc.pop(componentJointCounts.ptr);
     alloc.pop(componentContactCounts.ptr);
@@ -530,52 +530,52 @@ void b3SplitIsland(b3World *world, int baseId) {
 // memory: can be slow. Contacts and joints with static bodies are in an
 // island but connect nothing; static bodies are in none. (No locks: no
 // other task touches these then.)
-void b3SplitIslandTask(void *context) {
-    uint64_t ticks = b3GetTicks();
-    b3World *world = context;
-    B3_ASSERT(world.splitIslandId != B3_NULL_INDEX);
-    b3SplitIsland(world, world.splitIslandId);
-    world.splitIslandId = B3_NULL_INDEX;
-    world.profile.splitIslands += b3GetMilliseconds(ticks);
+void split_island_task(void *context) {
+    uint64_t ticks = get_ticks();
+    WorldData *world = context;
+    ASSERT(world.splitIslandId != NULL_INDEX);
+    split_island(world, world.splitIslandId);
+    world.splitIslandId = NULL_INDEX;
+    world.profile.splitIslands += get_milliseconds(ticks);
 }
 
-#if B3_ENABLE_VALIDATION
-void b3ValidateIsland(b3World *world, int islandId) {
-    if (islandId == B3_NULL_INDEX) return;
-    b3Island *island = b3Array_Get(world.islands, islandId);
-    B3_ASSERT(island.islandId == islandId);
-    B3_ASSERT(island.setIndex != B3_NULL_INDEX);
-    B3_ASSERT(island.bodies.count > 0);
-    B3_ASSERT(island.bodies.count <= world.bodyIdPool.count());
+#if ENABLE_VALIDATION
+void validate_island(WorldData *world, int islandId) {
+    if (islandId == NULL_INDEX) return;
+    Island *island = array_get(world.islands, islandId);
+    ASSERT(island.islandId == islandId);
+    ASSERT(island.setIndex != NULL_INDEX);
+    ASSERT(island.bodies.count > 0);
+    ASSERT(island.bodies.count <= world.bodyIdPool.count());
     for (int i = 0; i < island.bodies.count; ++i) {
-        b3Body *body = b3Array_Get(world.bodies, island.bodies.data[i]);
-        B3_ASSERT(body.islandId == islandId);
-        B3_ASSERT(body.islandIndex == i);
-        B3_ASSERT(body.setIndex == island.setIndex);
+        BodyData *body = array_get(world.bodies, island.bodies.data[i]);
+        ASSERT(body.islandId == islandId);
+        ASSERT(body.islandIndex == i);
+        ASSERT(body.setIndex == island.setIndex);
     }
     if (island.contacts.count > 0) {
-        B3_ASSERT(island.contacts.count <= world.contactIdPool.count());
+        ASSERT(island.contacts.count <= world.contactIdPool.count());
         for (int i = 0; i < island.contacts.count; ++i) {
-            b3ContactLink *link = &island.contacts.data[i];
-            b3Contact *contact = b3Array_Get(world.contacts, link.contactId);
-            B3_ASSERT(contact.setIndex == island.setIndex);
-            B3_ASSERT(contact.islandId == islandId);
-            B3_ASSERT(contact.islandIndex == i);
+            ContactLink *link = &island.contacts.data[i];
+            ContactData *contact = array_get(world.contacts, link.contactId);
+            ASSERT(contact.setIndex == island.setIndex);
+            ASSERT(contact.islandId == islandId);
+            ASSERT(contact.islandIndex == i);
         }
     }
     if (island.joints.count > 0) {
-        B3_ASSERT(island.joints.count <= world.jointIdPool.count());
+        ASSERT(island.joints.count <= world.jointIdPool.count());
         for (int i = 0; i < island.joints.count; ++i) {
-            b3JointLink *link = &island.joints.data[i];
-            b3Joint *joint = b3Array_Get(world.joints, link.jointId);
-            B3_ASSERT(joint.setIndex == island.setIndex);
-            B3_ASSERT(joint.islandId == islandId);
-            B3_ASSERT(joint.islandIndex == i);
+            JointLink *link = &island.joints.data[i];
+            JointData *joint = array_get(world.joints, link.jointId);
+            ASSERT(joint.setIndex == island.setIndex);
+            ASSERT(joint.islandId == islandId);
+            ASSERT(joint.islandIndex == i);
         }
     }
 }
 #else
-void b3ValidateIsland(b3World *world, int islandId) {
+void validate_island(WorldData *world, int islandId) {
     (void)world;
     (void)islandId;
 }

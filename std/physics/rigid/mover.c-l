@@ -1,8 +1,8 @@
 // std/physics/rigid: Box3D's mover code (from its src/mover.c, Erin Catto, MIT:
 // LICENSE), in c-like: the same steps in the same order
 // (tests/std_physics_rigid_determinism: the same bits). One module: the
-// folder std/physics/rigid; see rigid.c-l. What Box3D's C still calls
-// keeps its C name (c.b3...).
+// folder std/physics/rigid; see rigid.c-l. In c-like names (step 264:
+// SOURCE.md).
 #module rigid
 
 #import c
@@ -17,7 +17,7 @@
 #import std/frame
 
 
-b3PlaneSolverResult b3SolvePlanes(vec.vec3 targetDelta, b3CollisionPlane *planes, int count) {
+PlaneSolverResult solve_planes(vec.vec3 targetDelta, CollisionPlane *planes, int count) {
     for (int i = 0; i < count; ++i) {
         planes[i].push = 0.0f;
     }
@@ -29,7 +29,7 @@ b3PlaneSolverResult b3SolvePlanes(vec.vec3 targetDelta, b3CollisionPlane *planes
     for (iteration = 0; iteration < 20; ++iteration) {
         float totalPush = 0.0f;
         for (int planeIndex = 0; planeIndex < count; ++planeIndex) {
-            b3CollisionPlane *plane = planes + planeIndex;
+            CollisionPlane *plane = planes + planeIndex;
 
             // Add slop to prevent jitter
             float separation = collision.plane_separation(plane.plane, delta) + collision.LINEAR_SLOP;
@@ -51,17 +51,17 @@ b3PlaneSolverResult b3SolvePlanes(vec.vec3 targetDelta, b3CollisionPlane *planes
         }
     }
 
-    return (b3PlaneSolverResult){
+    return (PlaneSolverResult){
         .delta = delta,
         .iterationCount = iteration,
     };
 }
 
-vec.vec3 b3ClipVector(vec.vec3 vector, const b3CollisionPlane *planes, int count) {
+vec.vec3 clip_vector(vec.vec3 vector, const CollisionPlane *planes, int count) {
     vec.vec3 v = vector;
 
     for (int planeIndex = 0; planeIndex < count; ++planeIndex) {
-        const b3CollisionPlane *plane = planes + planeIndex;
+        const CollisionPlane *plane = planes + planeIndex;
         if (plane.push == 0.0f || plane.clipVelocity == false) {
             continue;
         }

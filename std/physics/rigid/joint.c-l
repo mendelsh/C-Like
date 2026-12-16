@@ -1,8 +1,8 @@
 // std/physics/rigid: Box3D's joints (from its src/joint.c, Erin Catto, MIT:
 // LICENSE), in c-like: the same steps in the same order
 // (tests/std_physics_rigid_determinism: the same bits). One module: the
-// folder std/physics/rigid; see rigid.c-l. What Box3D's C still calls
-// keeps its C name (c.b3...).
+// folder std/physics/rigid; see rigid.c-l. In c-like names (step 264:
+// SOURCE.md).
 // (expand: more than C: body.c-l's #macro walks.)
 #module rigid
 
@@ -30,49 +30,49 @@
 /// is an edge. A joint edge belongs to a doubly linked list
 /// maintained in each attached body. Each joint has two joint
 /// nodes, one for each attached body.
-typedef struct b3JointEdge {
+struct JointEdge {
     int bodyId;
     int prevKey;
     int nextKey;
-} b3JointEdge;
+};
 
-// Map from b3JointId to b3Joint in the solver sets
-typedef struct b3Joint {
+// Map from Joint to JointData in the solver sets
+struct JointData {
     void *userData;
 
-    // index of simulation set stored in b3World
-    // B3_NULL_INDEX when slot is free
+    // index of simulation set stored in WorldData
+    // NULL_INDEX when slot is free
     int setIndex;
 
-    // index into the constraint graph color array, may be B3_NULL_INDEX for sleeping/disabled joints
-    // B3_NULL_INDEX when slot is free
+    // index into the constraint graph color array, may be NULL_INDEX for sleeping/disabled joints
+    // NULL_INDEX when slot is free
     int colorIndex;
 
     // joint index within set or graph color
-    // B3_NULL_INDEX when slot is free
+    // NULL_INDEX when slot is free
     int localIndex;
 
-    b3JointEdge edges[2];
+    JointEdge edges[2];
 
     int jointId;
     int islandId;
 
     // Index into the island's joints array for O(1) swap-removal.
-    // B3_NULL_INDEX when not in an island.
+    // NULL_INDEX when not in an island.
     int islandIndex;
 
     float drawScale;
 
-    b3JointType type;
+    JointType type;
 
     // This is monotonically advanced when a body is allocated in this slot
-    // Used to check for invalid b3JointId
+    // Used to check for invalid Joint
     uint16_t generation;
 
     bool collideConnected;
-} b3Joint;
+};
 
-typedef struct b3DistanceJoint {
+struct DistanceJointData {
     float length;
     float hertz;
     float dampingRatio;
@@ -94,15 +94,15 @@ typedef struct b3DistanceJoint {
     vec.vec3 anchor_a;
     vec.vec3 anchor_b;
     vec.vec3 deltaCenter;
-    b3Softness distanceSoftness;
+    Softness distanceSoftness;
     float axialMass;
 
     bool enableSpring;
     bool enableLimit;
     bool enableMotor;
-} b3DistanceJoint;
+};
 
-typedef struct b3MotorJoint {
+struct MotorJointData {
     vec.vec3 linearVelocity;
     vec.vec3 angularVelocity;
     float maxVelocityForce;
@@ -119,8 +119,8 @@ typedef struct b3MotorJoint {
     vec.vec3 linearSpringImpulse;
     vec.vec3 angularSpringImpulse;
 
-    b3Softness linearSpring;
-    b3Softness angularSpring;
+    Softness linearSpring;
+    Softness angularSpring;
 
     int index_a;
     int index_b;
@@ -128,9 +128,9 @@ typedef struct b3MotorJoint {
     vec.transform frameB;
     vec.vec3 deltaCenter;
     vec.mat3 angularMass;
-} b3MotorJoint;
+};
 
-typedef struct b3MoverJoint {
+struct MoverJointData {
     vec.vec3 linearVelocity;
     float maxForce;
 
@@ -141,9 +141,9 @@ typedef struct b3MoverJoint {
     int index_a;
     int index_b;
     float linearMass;
-} b3MoverJoint;
+};
 
-typedef struct b3PogoJoint {
+struct PogoJointData {
     vec.vec3 normal;
     float restLength;
     float hertz;
@@ -159,9 +159,9 @@ typedef struct b3PogoJoint {
     vec.vec3 deltaCenter;
     float linearMass;
     float velocity;
-} b3PogoJoint;
+};
 
-typedef struct b3TireJoint {
+struct TireJointData {
     vec.vec3 localNormal;
     float radius;
     float halfWidth;
@@ -201,13 +201,13 @@ typedef struct b3TireJoint {
     float rollingMass;
     float cosine;
     float contactRadius;
-    b3Softness springSoftness;
-    b3Softness bumpSoftness;
-    b3Softness stopSoftness;
+    Softness springSoftness;
+    Softness bumpSoftness;
+    Softness stopSoftness;
     bool saturated;
-} b3TireJoint;
+};
 
-typedef struct b3MotionLockJoint {
+struct MotionLockJointData {
     vec.transform frameA;
     vec.transform frameB;
     vec.vec3 separation;
@@ -225,9 +225,9 @@ typedef struct b3MotionLockJoint {
 
     // This indicates the linear block solve would have no off-diagonal elements.
     bool diagonal;
-} b3MotionLockJoint;
+};
 
-typedef struct b3ParallelJoint {
+struct ParallelJointData {
     float hertz;
     float dampingRatio;
     float maxTorque;
@@ -240,10 +240,10 @@ typedef struct b3ParallelJoint {
     vec.quat quatB;
     int index_a;
     int index_b;
-    b3Softness softness;
-} b3ParallelJoint;
+    Softness softness;
+};
 
-typedef struct b3PrismaticJoint {
+struct PrismaticJointData {
     collision.Vec2 perpImpulse;
     vec.vec3 angularImpulse;
     float springImpulse;
@@ -268,14 +268,14 @@ typedef struct b3PrismaticJoint {
     vec.vec3 deltaCenter;
     float deltaAngle;
     vec.mat3 rotationMass;
-    b3Softness springSoftness;
+    Softness springSoftness;
 
     bool enableSpring;
     bool enableLimit;
     bool enableMotor;
-} b3PrismaticJoint;
+};
 
-typedef struct b3RevoluteJoint {
+struct RevoluteJointData {
     vec.vec3 linearImpulse;
     collision.Vec2 perpImpulse;
     float springImpulse;
@@ -301,14 +301,14 @@ typedef struct b3RevoluteJoint {
     vec.vec3 deltaCenter;
     float deltaAngle;
     float axialMass;
-    b3Softness springSoftness;
+    Softness springSoftness;
 
     bool enableSpring;
     bool enableMotor;
     bool enableLimit;
-} b3RevoluteJoint;
+};
 
-typedef struct b3SphericalJoint {
+struct SphericalJointData {
     vec.vec3 linearImpulse;
     vec.vec3 springImpulse;
     vec.vec3 motorImpulse;
@@ -335,22 +335,22 @@ typedef struct b3SphericalJoint {
     vec.mat3 rotationMass;
     float swingMass;
     float twistMass;
-    b3Softness springSoftness;
+    Softness springSoftness;
 
     bool enableSpring;
     bool enableMotor;
     bool enableConeLimit;
     bool enableTwistLimit;
-} b3SphericalJoint;
+};
 
-typedef struct b3WeldJoint {
+struct WeldJointData {
     float linearHertz;
     float linearDampingRatio;
     float angularHertz;
     float angularDampingRatio;
 
-    b3Softness linearSpring;
-    b3Softness angularSpring;
+    Softness linearSpring;
+    Softness angularSpring;
     vec.vec3 linearImpulse;
     vec.vec3 angularImpulse;
 
@@ -361,9 +361,9 @@ typedef struct b3WeldJoint {
     vec.vec3 deltaCenter;
 
     vec.mat3 angularMass;
-} b3WeldJoint;
+};
 
-typedef struct b3WheelJoint {
+struct WheelJointData {
     collision.Vec2 linearImpulse;
     collision.Vec2 angularImpulse;
     float spinImpulse;
@@ -394,8 +394,8 @@ typedef struct b3WheelJoint {
     float spinMass;
     float suspensionMass;
     float steeringMass;
-    b3Softness suspensionSoftness;
-    b3Softness steeringSoftness;
+    Softness suspensionSoftness;
+    Softness steeringSoftness;
 
     bool enableSpinMotor;
     bool enableSuspensionSpring;
@@ -403,17 +403,17 @@ typedef struct b3WheelJoint {
     bool enableSteering;
     bool enableSteeringLimit;
     bool enableSteeringMotor;
-} b3WheelJoint;
+};
 
 /// The base joint class. Joints are used to constraint two bodies together in
 /// various fashions. Some joints also feature limits and motors.
-typedef struct b3JointSim {
+struct JointSim {
     int jointId;
 
     int bodyIdA;
     int bodyIdB;
 
-    b3JointType type;
+    JointType type;
 
     // Joint frames local to body origin
     vec.transform localFrameA;
@@ -425,7 +425,7 @@ typedef struct b3JointSim {
     float constraintHertz;
     float constraintDampingRatio;
 
-    b3Softness constraintSoftness;
+    Softness constraintSoftness;
 
     float forceThreshold;
     float torqueThreshold;
@@ -433,124 +433,124 @@ typedef struct b3JointSim {
     bool fixedRotation;
 
     union {
-        b3DistanceJoint distanceJoint;
-        b3MotorJoint motorJoint;
-        b3MoverJoint moverJoint;
-        b3MotionLockJoint motionLockJoint;
-        b3ParallelJoint parallelJoint;
-        b3PogoJoint pogoJoint;
-        b3RevoluteJoint revoluteJoint;
-        b3SphericalJoint sphericalJoint;
-        b3PrismaticJoint prismaticJoint;
-        b3TireJoint tireJoint;
-        b3WeldJoint weldJoint;
-        b3WheelJoint wheelJoint;
+        DistanceJointData distanceJoint;
+        MotorJointData motorJoint;
+        MoverJointData moverJoint;
+        MotionLockJointData motionLockJoint;
+        ParallelJointData parallelJoint;
+        PogoJointData pogoJoint;
+        RevoluteJointData revoluteJoint;
+        SphericalJointData sphericalJoint;
+        PrismaticJointData prismaticJoint;
+        TireJointData tireJoint;
+        WeldJointData weldJoint;
+        WheelJointData wheelJoint;
     };
-} b3JointSim;
+};
 
-void b3DestroyJointInternal(b3World *world, b3Joint *joint, bool wakeBodies);
+void destroy_joint_internal(WorldData *world, JointData *joint, bool wakeBodies);
 
-b3Joint *b3GetJointFullId(b3World *world, b3JointId jointId);
-b3JointSim *b3GetJointSim(b3World *world, b3Joint *joint);
-b3JointSim *b3GetJointSimCheckType(b3JointId jointId, b3JointType type);
+JointData *get_joint_full_id(WorldData *world, Joint jointId);
+JointSim *get_joint_sim(WorldData *world, JointData *joint);
+JointSim *get_joint_sim_check_type(Joint jointId, JointType type);
 
-void b3PrepareJoint(b3JointSim *joint, b3StepContext *context);
-void b3WarmStartJoint(b3JointSim *joint, b3StepContext *context);
-void b3SolveJoint(b3JointSim *joint, b3StepContext *context, bool useBias);
+void prepare_joint(JointSim *joint, StepContext *context);
+void warm_start_joint(JointSim *joint, StepContext *context);
+void solve_joint(JointSim *joint, StepContext *context, bool useBias);
 
-void b3PrepareJoints_Overflow(b3StepContext *context);
-void b3WarmStartJoints_Overflow(b3StepContext *context);
-void b3SolveJoints_Overflow(b3StepContext *context, bool useBias);
+void prepare_joints_overflow(StepContext *context);
+void warm_start_joints_overflow(StepContext *context);
+void solve_joints_overflow(StepContext *context, bool useBias);
 
-void b3GetJointReaction(b3World *world, b3JointSim *sim, float invTimeStep, float *force, float *torque);
+void get_joint_reaction(WorldData *world, JointSim *sim, float invTimeStep, float *force, float *torque);
 
-void b3DrawJoint(b3DebugDraw *draw, b3World *world, b3Joint *joint);
+void draw_joint(DebugDraw *draw, WorldData *world, JointData *joint);
 
-vec.vec3 b3GetDistanceJointForce(b3World *world, b3JointSim *base);
-vec.vec3 b3GetMotorJointForce(b3World *world, b3JointSim *base);
-vec.vec3 b3GetMoverJointForce(b3World *world, b3JointSim *base);
-vec.vec3 b3GetMotionLockJointForce(b3World *world, b3JointSim *base);
-vec.vec3 b3GetPogoJointForce(b3World *world, b3JointSim *base);
-vec.vec3 b3GetTireJointForce(b3World *world, b3JointSim *base);
-vec.vec3 b3GetPrismaticJointForce(b3World *world, b3JointSim *base);
-vec.vec3 b3GetRevoluteJointForce(b3World *world, b3JointSim *base);
-vec.vec3 b3GetSphericalJointForce(b3World *world, b3JointSim *base);
-vec.vec3 b3GetWeldJointForce(b3World *world, b3JointSim *base);
-vec.vec3 b3GetWheelJointForce(b3World *world, b3JointSim *base);
+vec.vec3 get_distance_joint_force(WorldData *world, JointSim *base);
+vec.vec3 get_motor_joint_force(WorldData *world, JointSim *base);
+vec.vec3 get_mover_joint_force(WorldData *world, JointSim *base);
+vec.vec3 get_motion_lock_joint_force(WorldData *world, JointSim *base);
+vec.vec3 get_pogo_joint_force(WorldData *world, JointSim *base);
+vec.vec3 get_tire_joint_force(WorldData *world, JointSim *base);
+vec.vec3 get_prismatic_joint_force(WorldData *world, JointSim *base);
+vec.vec3 get_revolute_joint_force(WorldData *world, JointSim *base);
+vec.vec3 get_spherical_joint_force(WorldData *world, JointSim *base);
+vec.vec3 get_weld_joint_force(WorldData *world, JointSim *base);
+vec.vec3 get_wheel_joint_force(WorldData *world, JointSim *base);
 
-vec.vec3 b3GetMotorJointTorque(b3World *world, b3JointSim *base);
-vec.vec3 b3GetMotionLockJointTorque(b3World *world, b3JointSim *base);
-vec.vec3 b3GetParallelJointTorque(b3World *world, b3JointSim *base);
-vec.vec3 b3GetPrismaticJointTorque(b3World *world, b3JointSim *base);
-vec.vec3 b3GetRevoluteJointTorque(b3World *world, b3JointSim *base);
-vec.vec3 b3GetSphericalJointTorque(b3World *world, b3JointSim *base);
-vec.vec3 b3GetWeldJointTorque(b3World *world, b3JointSim *base);
-vec.vec3 b3GetWheelJointTorque(b3World *world, b3JointSim *base);
+vec.vec3 get_motor_joint_torque(WorldData *world, JointSim *base);
+vec.vec3 get_motion_lock_joint_torque(WorldData *world, JointSim *base);
+vec.vec3 get_parallel_joint_torque(WorldData *world, JointSim *base);
+vec.vec3 get_prismatic_joint_torque(WorldData *world, JointSim *base);
+vec.vec3 get_revolute_joint_torque(WorldData *world, JointSim *base);
+vec.vec3 get_spherical_joint_torque(WorldData *world, JointSim *base);
+vec.vec3 get_weld_joint_torque(WorldData *world, JointSim *base);
+vec.vec3 get_wheel_joint_torque(WorldData *world, JointSim *base);
 
-void b3PrepareDistanceJoint(b3JointSim *base, b3StepContext *context);
-void b3PrepareMotorJoint(b3JointSim *base, b3StepContext *context);
-void b3PrepareMoverJoint(b3JointSim *base, b3StepContext *context);
-void b3PrepareMotionLockJoint(b3JointSim *base, b3StepContext *context);
-void b3PreparePogoJoint(b3JointSim *base, b3StepContext *context);
-void b3PrepareTireJoint(b3JointSim *base, b3StepContext *context);
-void b3PrepareParallelJoint(b3JointSim *base, b3StepContext *context);
-void b3PreparePrismaticJoint(b3JointSim *base, b3StepContext *context);
-void b3PrepareRevoluteJoint(b3JointSim *base, b3StepContext *context);
-void b3PrepareSphericalJoint(b3JointSim *base, b3StepContext *context);
-void b3PrepareWeldJoint(b3JointSim *base, b3StepContext *context);
-void b3PrepareWheelJoint(b3JointSim *base, b3StepContext *context);
+void prepare_distance_joint(JointSim *base, StepContext *context);
+void prepare_motor_joint(JointSim *base, StepContext *context);
+void prepare_mover_joint(JointSim *base, StepContext *context);
+void prepare_motion_lock_joint(JointSim *base, StepContext *context);
+void prepare_pogo_joint(JointSim *base, StepContext *context);
+void prepare_tire_joint(JointSim *base, StepContext *context);
+void prepare_parallel_joint(JointSim *base, StepContext *context);
+void prepare_prismatic_joint(JointSim *base, StepContext *context);
+void prepare_revolute_joint(JointSim *base, StepContext *context);
+void prepare_spherical_joint(JointSim *base, StepContext *context);
+void prepare_weld_joint(JointSim *base, StepContext *context);
+void prepare_wheel_joint(JointSim *base, StepContext *context);
 
-void b3WarmStartDistanceJoint(b3JointSim *base, b3StepContext *context);
-void b3WarmStartMotorJoint(b3JointSim *base, b3StepContext *context);
-void b3WarmStartMoverJoint(b3JointSim *base, b3StepContext *context);
-void b3WarmStartMotionLockJoint(b3JointSim *base, b3StepContext *context);
-void b3WarmStartPogoJoint(b3JointSim *base, b3StepContext *context);
-void b3WarmStartTireJoint(b3JointSim *base, b3StepContext *context);
-void b3WarmStartParallelJoint(b3JointSim *base, b3StepContext *context);
-void b3WarmStartPrismaticJoint(b3JointSim *base, b3StepContext *context);
-void b3WarmStartRevoluteJoint(b3JointSim *base, b3StepContext *context);
-void b3WarmStartSphericalJoint(b3JointSim *base, b3StepContext *context);
-void b3WarmStartWeldJoint(b3JointSim *base, b3StepContext *context);
-void b3WarmStartWheelJoint(b3JointSim *base, b3StepContext *context);
+void warm_start_distance_joint(JointSim *base, StepContext *context);
+void warm_start_motor_joint(JointSim *base, StepContext *context);
+void warm_start_mover_joint(JointSim *base, StepContext *context);
+void warm_start_motion_lock_joint(JointSim *base, StepContext *context);
+void warm_start_pogo_joint(JointSim *base, StepContext *context);
+void warm_start_tire_joint(JointSim *base, StepContext *context);
+void warm_start_parallel_joint(JointSim *base, StepContext *context);
+void warm_start_prismatic_joint(JointSim *base, StepContext *context);
+void warm_start_revolute_joint(JointSim *base, StepContext *context);
+void warm_start_spherical_joint(JointSim *base, StepContext *context);
+void warm_start_weld_joint(JointSim *base, StepContext *context);
+void warm_start_wheel_joint(JointSim *base, StepContext *context);
 
-void b3SolveDistanceJoint(b3JointSim *base, b3StepContext *context, bool useBias);
-void b3SolveMotorJoint(b3JointSim *base, b3StepContext *context);
-void b3SolveMoverJoint(b3JointSim *base, b3StepContext *context);
-void b3SolveMotionLockJoint(b3JointSim *base, b3StepContext *context, bool useBias);
-void b3SolvePogoJoint(b3JointSim *base, b3StepContext *context, bool useBias);
-void b3SolveTireJoint(b3JointSim *base, b3StepContext *context, bool useBias);
-void b3SolveParallelJoint(b3JointSim *base, b3StepContext *context);
-void b3SolvePrismaticJoint(b3JointSim *base, b3StepContext *context, bool useBias);
-void b3SolveRevoluteJoint(b3JointSim *base, b3StepContext *context, bool useBias);
-void b3SolveSphericalJoint(b3JointSim *base, b3StepContext *context, bool useBias);
-void b3SolveWeldJoint(b3JointSim *base, b3StepContext *context, bool useBias);
-void b3SolveWheelJoint(b3JointSim *base, b3StepContext *context, bool useBias);
+void solve_distance_joint(JointSim *base, StepContext *context, bool useBias);
+void solve_motor_joint(JointSim *base, StepContext *context);
+void solve_mover_joint(JointSim *base, StepContext *context);
+void solve_motion_lock_joint(JointSim *base, StepContext *context, bool useBias);
+void solve_pogo_joint(JointSim *base, StepContext *context, bool useBias);
+void solve_tire_joint(JointSim *base, StepContext *context, bool useBias);
+void solve_parallel_joint(JointSim *base, StepContext *context);
+void solve_prismatic_joint(JointSim *base, StepContext *context, bool useBias);
+void solve_revolute_joint(JointSim *base, StepContext *context, bool useBias);
+void solve_spherical_joint(JointSim *base, StepContext *context, bool useBias);
+void solve_weld_joint(JointSim *base, StepContext *context, bool useBias);
+void solve_wheel_joint(JointSim *base, StepContext *context, bool useBias);
 
-void b3DrawDistanceJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform transformA,
-                          b3WorldTransform transformB);
-void b3DrawMoverJoint(b3DebugDraw *draw, b3World *world, b3JointSim *base, b3WorldTransform transformA,
-                       b3WorldTransform transformB);
-void b3DrawMotionLockJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform transformA,
-                            b3WorldTransform transformB, float scale);
-void b3DrawPogoJoint(b3DebugDraw *draw, b3World *world, b3JointSim *base, b3WorldTransform transformA,
-                      b3WorldTransform transformB, float scale);
-void b3DrawTireJoint(b3DebugDraw *draw, b3World *world, b3JointSim *base, b3WorldTransform transformA,
-                      b3WorldTransform transformB, float scale);
-void b3DrawParallelJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform transformA, b3WorldTransform transformB,
+void draw_distance_joint(DebugDraw *draw, JointSim *base, vec.transform transformA,
+                          vec.transform transformB);
+void draw_mover_joint(DebugDraw *draw, WorldData *world, JointSim *base, vec.transform transformA,
+                       vec.transform transformB);
+void draw_motion_lock_joint(DebugDraw *draw, JointSim *base, vec.transform transformA,
+                            vec.transform transformB, float scale);
+void draw_pogo_joint(DebugDraw *draw, WorldData *world, JointSim *base, vec.transform transformA,
+                      vec.transform transformB, float scale);
+void draw_tire_joint(DebugDraw *draw, WorldData *world, JointSim *base, vec.transform transformA,
+                      vec.transform transformB, float scale);
+void draw_parallel_joint(DebugDraw *draw, JointSim *base, vec.transform transformA, vec.transform transformB,
                           float scale);
-void b3DrawPrismaticJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform transformA,
-                           b3WorldTransform transformB, float scale);
-void b3DrawRevoluteJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform transformA, b3WorldTransform transformB,
+void draw_prismatic_joint(DebugDraw *draw, JointSim *base, vec.transform transformA,
+                           vec.transform transformB, float scale);
+void draw_revolute_joint(DebugDraw *draw, JointSim *base, vec.transform transformA, vec.transform transformB,
                           float scale);
-void b3DrawSphericalJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform transformA,
-                           b3WorldTransform transformB, float scale);
-void b3DrawWeldJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform transformA, b3WorldTransform transformB,
+void draw_spherical_joint(DebugDraw *draw, JointSim *base, vec.transform transformA,
+                           vec.transform transformB, float scale);
+void draw_weld_joint(DebugDraw *draw, JointSim *base, vec.transform transformA, vec.transform transformB,
                       float scale);
-void b3DrawWheelJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform transformA, b3WorldTransform transformB,
+void draw_wheel_joint(DebugDraw *draw, JointSim *base, vec.transform transformA, vec.transform transformB,
                        float scale);
 
 // K = [(1/m1 + 1/m2) * eye(2) - skew(r1) * invI1 * skew(r1) - skew(r2) * invI2 * skew(r2)]
-inline vec.vec3 b3SolvePointConstraint(float mA, float mB, vec.mat3 iA, vec.mat3 iB, vec.vec3 rA, vec.vec3 rB,
+inline vec.vec3 solve_point_constraint(float mA, float mB, vec.mat3 iA, vec.mat3 iB, vec.vec3 rA, vec.vec3 rB,
                                              vec.vec3 rhs) {
     float axy = rA.z * iA[1].y - rA.y * iA[2].y;
     float axz = rA.z * iA[1].z - rA.y * iA[2].z;
@@ -593,27 +593,27 @@ inline vec.vec3 b3SolvePointConstraint(float mA, float mB, vec.mat3 iA, vec.mat3
 
 // --- (src/joint.h ends) ---
 
-static b3JointDef default_joint_def(void) {
-    b3JointDef def = {0};
+static JointDef default_joint_def(void) {
+    JointDef def = {0};
     def.localFrameA.q = vec.quat_identity();
     def.localFrameB.q = vec.quat_identity();
     def.forceThreshold = FLT_MAX;
     def.torqueThreshold = FLT_MAX;
     def.constraintHertz = 60.0f;
     def.constraintDampingRatio = 2.0f;
-    def.drawScale = b3GetLengthUnitsPerMeter();
-    def.internalValue = B3_SECRET_COOKIE;
+    def.drawScale = get_length_units_per_meter();
+    def.internalValue = SECRET_COOKIE;
     return def;
 }
 
-b3MotionLockJointDef b3DefaultMotionLockJointDef(void) {
-    b3MotionLockJointDef def = {0};
+MotionLockJointDef default_motion_lock_joint_def(void) {
+    MotionLockJointDef def = {0};
     def.base = default_joint_def();
     return def;
 }
 
-b3ParallelJointDef b3DefaultParallelJointDef(void) {
-    b3ParallelJointDef def = {0};
+ParallelJointDef default_parallel_joint_def(void) {
+    ParallelJointDef def = {0};
     def.base = default_joint_def();
     def.hertz = 1.0f;
     def.dampingRatio = 1.0f;
@@ -621,8 +621,8 @@ b3ParallelJointDef b3DefaultParallelJointDef(void) {
     return def;
 }
 
-b3DistanceJointDef b3DefaultDistanceJointDef(void) {
-    b3DistanceJointDef def = {0};
+DistanceJointDef default_distance_joint_def(void) {
+    DistanceJointDef def = {0};
     def.base = default_joint_def();
     def.lowerSpringForce = -FLT_MAX;
     def.upperSpringForce = FLT_MAX;
@@ -631,31 +631,31 @@ b3DistanceJointDef b3DefaultDistanceJointDef(void) {
     return def;
 }
 
-b3MotorJointDef b3DefaultMotorJointDef(void) {
-    b3MotorJointDef def = {0};
+MotorJointDef default_motor_joint_def(void) {
+    MotorJointDef def = {0};
     def.base = default_joint_def();
     return def;
 }
 
-b3MoverJointDef b3DefaultMoverJointDef(void) {
-    b3MoverJointDef def = {0};
+MoverJointDef default_mover_joint_def(void) {
+    MoverJointDef def = {0};
     def.base = default_joint_def();
     return def;
 }
 
-b3PogoJointDef b3DefaultPogoJointDef(void) {
-    b3PogoJointDef def = {0};
+PogoJointDef default_pogo_joint_def(void) {
+    PogoJointDef def = {0};
     def.base = default_joint_def();
     def.normal = (vec.vec3){0, 1, 0};
     return def;
 }
 
-b3TireJointDef b3DefaultTireJointDef(void) {
-    b3TireJointDef def = {0};
+TireJointDef default_tire_joint_def(void) {
+    TireJointDef def = {0};
     def.base = default_joint_def();
     def.normal = (vec.vec3){0, 1, 0};
-    def.radius = 0.5f * b3GetLengthUnitsPerMeter();
-    def.maxSuspensionLength = 0.1f * b3GetLengthUnitsPerMeter();
+    def.radius = 0.5f * get_length_units_per_meter();
+    def.maxSuspensionLength = 0.1f * get_length_units_per_meter();
     def.restLength = def.maxSuspensionLength;
     def.suspensionHertz = 2.0f;
     def.suspensionDampingRatio = 0.5f;
@@ -668,40 +668,40 @@ b3TireJointDef b3DefaultTireJointDef(void) {
     return def;
 }
 
-b3FilterJointDef b3DefaultFilterJointDef(void) {
-    b3FilterJointDef def = {0};
+FilterJointDef default_filter_joint_def(void) {
+    FilterJointDef def = {0};
     def.base = default_joint_def();
     return def;
 }
 
-b3PrismaticJointDef b3DefaultPrismaticJointDef(void) {
-    b3PrismaticJointDef def = {0};
+PrismaticJointDef default_prismatic_joint_def(void) {
+    PrismaticJointDef def = {0};
     def.base = default_joint_def();
     return def;
 }
 
-b3RevoluteJointDef b3DefaultRevoluteJointDef(void) {
-    b3RevoluteJointDef def = {0};
+RevoluteJointDef default_revolute_joint_def(void) {
+    RevoluteJointDef def = {0};
     def.base = default_joint_def();
     def.maxSpringTorque = FLT_MAX;
     return def;
 }
 
-b3SphericalJointDef b3DefaultSphericalJointDef(void) {
-    b3SphericalJointDef def = {0};
+SphericalJointDef default_spherical_joint_def(void) {
+    SphericalJointDef def = {0};
     def.base = default_joint_def();
     def.targetRotation = vec.quat_identity();
     return def;
 }
 
-b3WeldJointDef b3DefaultWeldJointDef(void) {
-    b3WeldJointDef def = {0};
+WeldJointDef default_weld_joint_def(void) {
+    WeldJointDef def = {0};
     def.base = default_joint_def();
     return def;
 }
 
-b3WheelJointDef b3DefaultWheelJointDef(void) {
-    b3WheelJointDef def = {0};
+WheelJointDef default_wheel_joint_def(void) {
+    WheelJointDef def = {0};
     def.base = default_joint_def();
     def.enableSuspensionSpring = true;
     def.suspensionHertz = 1.0f;
@@ -711,43 +711,43 @@ b3WheelJointDef b3DefaultWheelJointDef(void) {
     return def;
 }
 
-b3ExplosionDef b3DefaultExplosionDef(void) {
-    b3ExplosionDef def = {0};
-    def.maskBits = B3_DEFAULT_MASK_BITS;
+ExplosionDef default_explosion_def(void) {
+    ExplosionDef def = {0};
+    def.maskBits = DEFAULT_MASK_BITS;
     return def;
 }
 
-b3Joint *b3GetJointFullId(b3World *world, b3JointId jointId) {
+JointData *get_joint_full_id(WorldData *world, Joint jointId) {
     int id = jointId.index1 - 1;
-    b3Joint *joint = b3Array_Get(world.joints, id);
-    B3_ASSERT(joint.jointId == id && joint.generation == jointId.generation);
+    JointData *joint = array_get(world.joints, id);
+    ASSERT(joint.jointId == id && joint.generation == jointId.generation);
     return joint;
 }
 
-b3JointSim *b3GetJointSim(b3World *world, b3Joint *joint) {
-    if (joint.setIndex == b3_awakeSet) {
-        B3_ASSERT(0 <= joint.colorIndex && joint.colorIndex < B3_GRAPH_COLOR_COUNT);
-        b3GraphColor *color = world.constraintGraph.colors + joint.colorIndex;
-        return b3Array_Get(color.jointSims, joint.localIndex);
+JointSim *get_joint_sim(WorldData *world, JointData *joint) {
+    if (joint.setIndex == AWAKE_SET) {
+        ASSERT(0 <= joint.colorIndex && joint.colorIndex < GRAPH_COLOR_COUNT);
+        GraphColor *color = world.constraintGraph.colors + joint.colorIndex;
+        return array_get(color.jointSims, joint.localIndex);
     }
 
-    b3SolverSet *set = b3GetSolverSet(world, joint.setIndex);
-    return b3Array_Get(set.jointSims, joint.localIndex);
+    SolverSet *set = get_solver_set(world, joint.setIndex);
+    return array_get(set.jointSims, joint.localIndex);
 }
 
-b3JointSim *b3GetJointSimCheckType(b3JointId jointId, b3JointType type) {
+JointSim *get_joint_sim_check_type(Joint jointId, JointType type) {
     (void)type;
-    b3World *world = b3GetWorld(jointId.world0);
-    b3Joint *joint = b3GetJointFullId(world, jointId);
-    B3_ASSERT(joint.type == type);
-    b3JointSim *jointSim = b3GetJointSim(world, joint);
-    B3_ASSERT(jointSim.type == type);
+    WorldData *world = get_world(jointId.world0);
+    JointData *joint = get_joint_full_id(world, jointId);
+    ASSERT(joint.type == type);
+    JointSim *jointSim = get_joint_sim(world, joint);
+    ASSERT(jointSim.type == type);
     return jointSim;
 }
 
-static void destroy_contacts_between_bodies(b3World *world, b3Body *bodyA, b3Body *bodyB) {
+static void destroy_contacts_between_bodies(WorldData *world, BodyData *bodyA, BodyData *bodyB) {
     // use the smaller of the two contact lists
-    b3Body *fewer = bodyA.contactCount < bodyB.contactCount ? bodyA : bodyB;
+    BodyData *fewer = bodyA.contactCount < bodyB.contactCount ? bodyA : bodyB;
     int otherBodyId = fewer == bodyA ? bodyB.id : bodyA.id;
 
     // no need to wake bodies when a joint removes collision between them
@@ -756,14 +756,14 @@ static void destroy_contacts_between_bodies(b3World *world, b3Body *bodyA, b3Bod
     // destroy the contacts (the walk reads the next first: this unlinks)
     EACH_CONTACT_EDGE(world, fewer, contact, edgeIndex, {
         if (contact.edges[edgeIndex ^ 1].bodyId == otherBodyId) {
-            b3DestroyContact(world, contact, wakeBodies);
+            destroy_contact(world, contact, wakeBodies);
         }
     })
 
-    b3ValidateSolverSets(world);
+    validate_solver_sets(world);
 }
 
-static bool is_valid_joint_def(const b3JointDef *def) {
+static bool is_valid_joint_def(const JointDef *def) {
     return collision.is_valid_transform(def.localFrameA) && collision.is_valid_transform(def.localFrameB) &&
            collision.is_valid_float(def.forceThreshold) && def.forceThreshold >= 0.0f &&
            collision.is_valid_float(def.torqueThreshold) && def.torqueThreshold >= 0.0f &&
@@ -772,20 +772,20 @@ static bool is_valid_joint_def(const b3JointDef *def) {
            collision.is_valid_float(def.drawScale);
 }
 
-typedef struct b3JointPair {
-    b3Joint *joint;
-    b3JointSim *jointSim;
-} b3JointPair;
+struct JointPair {
+    JointData *joint;
+    JointSim *jointSim;
+};
 
-static b3JointPair create_joint(b3World *world, const b3JointDef *def, b3JointType type) {
-    B3_ASSERT(collision.is_valid_transform(def.localFrameA));
-    B3_ASSERT(collision.is_valid_transform(def.localFrameB));
-    B3_ASSERT(world.worldId == def.bodyIdA.world0);
-    B3_ASSERT(world.worldId == def.bodyIdB.world0);
-    B3_ASSERT(B3_ID_EQUALS(def.bodyIdA, def.bodyIdB) == false);
+static JointPair create_joint(WorldData *world, const JointDef *def, JointType type) {
+    ASSERT(collision.is_valid_transform(def.localFrameA));
+    ASSERT(collision.is_valid_transform(def.localFrameB));
+    ASSERT(world.worldId == def.bodyIdA.world0);
+    ASSERT(world.worldId == def.bodyIdB.world0);
+    ASSERT(ID_EQUALS(def.bodyIdA, def.bodyIdB) == false);
 
-    b3Body *bodyA = b3GetBodyFullId(world, def.bodyIdA);
-    b3Body *bodyB = b3GetBodyFullId(world, def.bodyIdB);
+    BodyData *bodyA = get_body_full_id(world, def.bodyIdA);
+    BodyData *bodyB = get_body_full_id(world, def.bodyIdB);
 
     // If the joint prevents collisions, then destroy all contacts between attached bodies.
     // Do this first so world arrays are not disturbed in the following code.
@@ -800,99 +800,99 @@ static b3JointPair create_joint(b3World *world, const b3JointDef *def, b3JointTy
     // Create joint id and joint
     int jointId = world.jointIdPool.take();
     if (jointId == world.joints.count) {
-        b3Array_Push(world.joints, (b3Joint){0});
+        array_push(world.joints, (JointData){0});
     }
 
-    b3Joint *joint = b3Array_Get(world.joints, jointId);
+    JointData *joint = array_get(world.joints, jointId);
     joint.jointId = jointId;
     joint.userData = def.userData;
     joint.generation += 1;
-    joint.setIndex = B3_NULL_INDEX;
-    joint.colorIndex = B3_NULL_INDEX;
-    joint.localIndex = B3_NULL_INDEX;
-    joint.islandId = B3_NULL_INDEX;
-    joint.islandIndex = B3_NULL_INDEX;
+    joint.setIndex = NULL_INDEX;
+    joint.colorIndex = NULL_INDEX;
+    joint.localIndex = NULL_INDEX;
+    joint.islandId = NULL_INDEX;
+    joint.islandIndex = NULL_INDEX;
     joint.drawScale = def.drawScale;
     joint.type = type;
     joint.collideConnected = def.collideConnected;
 
     // first in each body's list of joints
-    [b3Joint]link_edge(world.joints.data, jointId, 0, bodyIdA, &bodyA.headJointKey, &bodyA.jointCount);
-    [b3Joint]link_edge(world.joints.data, jointId, 1, bodyIdB, &bodyB.headJointKey, &bodyB.jointCount);
+    [JointData]link_edge(world.joints.data, jointId, 0, bodyIdA, &bodyA.headJointKey, &bodyA.jointCount);
+    [JointData]link_edge(world.joints.data, jointId, 1, bodyIdB, &bodyB.headJointKey, &bodyB.jointCount);
 
-    b3JointSim *jointSim;
+    JointSim *jointSim;
 
-    if (bodyA.setIndex == b3_disabledSet || bodyB.setIndex == b3_disabledSet) {
+    if (bodyA.setIndex == DISABLED_SET || bodyB.setIndex == DISABLED_SET) {
         // if either body is disabled, create in disabled set
-        b3SolverSet *set = b3GetSolverSet(world, b3_disabledSet);
-        joint.setIndex = b3_disabledSet;
+        SolverSet *set = get_solver_set(world, DISABLED_SET);
+        joint.setIndex = DISABLED_SET;
         joint.localIndex = set.jointSims.count;
 
-        jointSim = b3Array_Emplace(set.jointSims);
-        memset(jointSim, 0, sizeof(b3JointSim));
+        jointSim = array_emplace(set.jointSims);
+        memset(jointSim, 0, sizeof(JointSim));
 
         jointSim.jointId = jointId;
         jointSim.bodyIdA = bodyIdA;
         jointSim.bodyIdB = bodyIdB;
-    } else if (bodyA.type != b3_dynamicBody && bodyB.type != b3_dynamicBody) {
+    } else if (bodyA.type != DYNAMIC_BODY && bodyB.type != DYNAMIC_BODY) {
         // joint is not attached to a dynamic body
-        b3SolverSet *set = b3GetSolverSet(world, b3_staticSet);
-        joint.setIndex = b3_staticSet;
+        SolverSet *set = get_solver_set(world, STATIC_SET);
+        joint.setIndex = STATIC_SET;
         joint.localIndex = set.jointSims.count;
 
-        jointSim = b3Array_Emplace(set.jointSims);
-        memset(jointSim, 0, sizeof(b3JointSim));
+        jointSim = array_emplace(set.jointSims);
+        memset(jointSim, 0, sizeof(JointSim));
 
         jointSim.jointId = jointId;
         jointSim.bodyIdA = bodyIdA;
         jointSim.bodyIdB = bodyIdB;
-    } else if (bodyA.setIndex == b3_awakeSet || bodyB.setIndex == b3_awakeSet) {
+    } else if (bodyA.setIndex == AWAKE_SET || bodyB.setIndex == AWAKE_SET) {
         // if either body is sleeping, wake it
-        if (maxSetIndex >= b3_firstSleepingSet) {
-            b3WakeSolverSet(world, maxSetIndex);
+        if (maxSetIndex >= FIRST_SLEEPING_SET) {
+            wake_solver_set(world, maxSetIndex);
         }
 
-        joint.setIndex = b3_awakeSet;
+        joint.setIndex = AWAKE_SET;
 
-        jointSim = b3CreateJointInGraph(world, joint);
+        jointSim = create_joint_in_graph(world, joint);
         jointSim.jointId = jointId;
         jointSim.bodyIdA = bodyIdA;
         jointSim.bodyIdB = bodyIdB;
     } else {
         // joint connected between sleeping and/or static bodies
-        B3_ASSERT(bodyA.setIndex >= b3_firstSleepingSet || bodyB.setIndex >= b3_firstSleepingSet);
-        B3_ASSERT(bodyA.setIndex != b3_staticSet || bodyB.setIndex != b3_staticSet);
+        ASSERT(bodyA.setIndex >= FIRST_SLEEPING_SET || bodyB.setIndex >= FIRST_SLEEPING_SET);
+        ASSERT(bodyA.setIndex != STATIC_SET || bodyB.setIndex != STATIC_SET);
 
         // joint should go into the sleeping set (not static set)
         int setIndex = maxSetIndex;
 
-        b3SolverSet *set = b3GetSolverSet(world, setIndex);
+        SolverSet *set = get_solver_set(world, setIndex);
         joint.setIndex = setIndex;
         joint.localIndex = set.jointSims.count;
 
-        jointSim = b3Array_Emplace(set.jointSims);
-        memset(jointSim, 0, sizeof(b3JointSim));
+        jointSim = array_emplace(set.jointSims);
+        memset(jointSim, 0, sizeof(JointSim));
 
         jointSim.jointId = jointId;
         jointSim.bodyIdA = bodyIdA;
         jointSim.bodyIdB = bodyIdB;
 
-        if (bodyA.setIndex != bodyB.setIndex && bodyA.setIndex >= b3_firstSleepingSet &&
-             bodyB.setIndex >= b3_firstSleepingSet) {
+        if (bodyA.setIndex != bodyB.setIndex && bodyA.setIndex >= FIRST_SLEEPING_SET &&
+             bodyB.setIndex >= FIRST_SLEEPING_SET) {
             // merge sleeping sets
-            b3MergeSolverSets(world, bodyA.setIndex, bodyB.setIndex);
-            B3_ASSERT(bodyA.setIndex == bodyB.setIndex);
+            merge_solver_sets(world, bodyA.setIndex, bodyB.setIndex);
+            ASSERT(bodyA.setIndex == bodyB.setIndex);
 
             // fix potentially invalid set index
             setIndex = bodyA.setIndex;
 
-            b3SolverSet *mergedSet = b3GetSolverSet(world, setIndex);
+            SolverSet *mergedSet = get_solver_set(world, setIndex);
 
             // Careful! The joint sim pointer was orphaned by the set merge.
-            jointSim = b3Array_Get(mergedSet.jointSims, joint.localIndex);
+            jointSim = array_get(mergedSet.jointSims, joint.localIndex);
         }
 
-        B3_ASSERT(joint.setIndex == setIndex);
+        ASSERT(joint.setIndex == setIndex);
     }
 
     jointSim.localFrameA = def.localFrameA;
@@ -900,110 +900,110 @@ static b3JointPair create_joint(b3World *world, const b3JointDef *def, b3JointTy
     jointSim.type = type;
     jointSim.constraintHertz = def.constraintHertz;
     jointSim.constraintDampingRatio = def.constraintDampingRatio;
-    jointSim.constraintSoftness = (b3Softness){
+    jointSim.constraintSoftness = (Softness){
         .biasRate = 0.0f,
         .massScale = 1.0f,
         .impulseScale = 0.0f,
     };
 
-    B3_ASSERT(collision.is_valid_float(def.forceThreshold) && def.forceThreshold >= 0.0f);
-    B3_ASSERT(collision.is_valid_float(def.torqueThreshold) && def.torqueThreshold >= 0.0f);
+    ASSERT(collision.is_valid_float(def.forceThreshold) && def.forceThreshold >= 0.0f);
+    ASSERT(collision.is_valid_float(def.torqueThreshold) && def.torqueThreshold >= 0.0f);
 
     jointSim.forceThreshold = def.forceThreshold;
     jointSim.torqueThreshold = def.torqueThreshold;
 
-    B3_ASSERT(jointSim.jointId == jointId);
-    B3_ASSERT(jointSim.bodyIdA == bodyIdA);
-    B3_ASSERT(jointSim.bodyIdB == bodyIdB);
+    ASSERT(jointSim.jointId == jointId);
+    ASSERT(jointSim.bodyIdA == bodyIdA);
+    ASSERT(jointSim.bodyIdB == bodyIdB);
 
-    if (joint.setIndex > b3_disabledSet) {
+    if (joint.setIndex > DISABLED_SET) {
         // Add edge to island graph
-        b3LinkJoint(world, joint);
+        link_joint(world, joint);
     }
 
-    b3ValidateSolverSets(world);
+    validate_solver_sets(world);
 
-    return (b3JointPair){ joint, jointSim };
+    return (JointPair){ joint, jointSim };
 }
 
-void b3Joint_SetConstraintTuning(b3JointId jointId, float hertz, float dampingRatio) {
-    B3_CHECK_INPUT(collision.is_valid_float(hertz) && hertz >= 0.0f);
-    B3_CHECK_INPUT(collision.is_valid_float(dampingRatio) && dampingRatio >= 0.0f);
+void set_constraint_tuning(Joint jointId, float hertz, float dampingRatio) {
+    CHECK_INPUT(collision.is_valid_float(hertz) && hertz >= 0.0f);
+    CHECK_INPUT(collision.is_valid_float(dampingRatio) && dampingRatio >= 0.0f);
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, JointSetConstraintTuning, jointId, hertz, dampingRatio);
-    b3Joint *joint = b3GetJointFullId(world, jointId);
-    b3JointSim *base = b3GetJointSim(world, joint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, JointSetConstraintTuning, jointId, hertz, dampingRatio);
+    JointData *joint = get_joint_full_id(world, jointId);
+    JointSim *base = get_joint_sim(world, joint);
     base.constraintHertz = hertz;
     base.constraintDampingRatio = dampingRatio;
 }
 
-void b3Joint_GetConstraintTuning(b3JointId jointId, float *hertz, float *dampingRatio) {
-    b3World *world = b3GetWorld(jointId.world0);
-    b3Joint *joint = b3GetJointFullId(world, jointId);
-    b3JointSim *base = b3GetJointSim(world, joint);
+void constraint_tuning(Joint jointId, float *hertz, float *dampingRatio) {
+    WorldData *world = get_world(jointId.world0);
+    JointData *joint = get_joint_full_id(world, jointId);
+    JointSim *base = get_joint_sim(world, joint);
     *hertz = base.constraintHertz;
     *dampingRatio = base.constraintDampingRatio;
 }
 
-void b3Joint_SetForceThreshold(b3JointId jointId, float threshold) {
-    B3_CHECK_INPUT(collision.is_valid_float(threshold) && threshold >= 0.0f);
+void set_force_threshold(Joint jointId, float threshold) {
+    CHECK_INPUT(collision.is_valid_float(threshold) && threshold >= 0.0f);
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, JointSetForceThreshold, jointId, threshold);
-    b3Joint *joint = b3GetJointFullId(world, jointId);
-    b3JointSim *base = b3GetJointSim(world, joint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, JointSetForceThreshold, jointId, threshold);
+    JointData *joint = get_joint_full_id(world, jointId);
+    JointSim *base = get_joint_sim(world, joint);
     base.forceThreshold = threshold;
 }
 
-float b3Joint_GetForceThreshold(b3JointId jointId) {
-    b3World *world = b3GetWorld(jointId.world0);
-    b3Joint *joint = b3GetJointFullId(world, jointId);
-    b3JointSim *base = b3GetJointSim(world, joint);
+float force_threshold(Joint jointId) {
+    WorldData *world = get_world(jointId.world0);
+    JointData *joint = get_joint_full_id(world, jointId);
+    JointSim *base = get_joint_sim(world, joint);
     return base.forceThreshold;
 }
 
-void b3Joint_SetTorqueThreshold(b3JointId jointId, float threshold) {
-    B3_CHECK_INPUT(collision.is_valid_float(threshold) && threshold >= 0.0f);
+void set_torque_threshold(Joint jointId, float threshold) {
+    CHECK_INPUT(collision.is_valid_float(threshold) && threshold >= 0.0f);
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, JointSetTorqueThreshold, jointId, threshold);
-    b3Joint *joint = b3GetJointFullId(world, jointId);
-    b3JointSim *base = b3GetJointSim(world, joint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, JointSetTorqueThreshold, jointId, threshold);
+    JointData *joint = get_joint_full_id(world, jointId);
+    JointSim *base = get_joint_sim(world, joint);
     base.torqueThreshold = threshold;
 }
 
-float b3Joint_GetTorqueThreshold(b3JointId jointId) {
-    b3World *world = b3GetWorld(jointId.world0);
-    b3Joint *joint = b3GetJointFullId(world, jointId);
-    b3JointSim *base = b3GetJointSim(world, joint);
+float torque_threshold(Joint jointId) {
+    WorldData *world = get_world(jointId.world0);
+    JointData *joint = get_joint_full_id(world, jointId);
+    JointSim *base = get_joint_sim(world, joint);
     return base.torqueThreshold;
 }
 
-b3JointId b3CreateDistanceJoint(b3WorldId worldId, const b3DistanceJointDef *def) {
-    B3_CHECK_JOINT_DEF(def);
-    B3_CHECK_INPUT_RETURN(is_valid_joint_def(&def.base), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.length) && def.length > 0.0f, (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.hertz), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.dampingRatio), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.minLength), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.maxLength), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.maxMotorForce), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.motorSpeed), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.lowerSpringForce), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.upperSpringForce), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(def.lowerSpringForce <= def.upperSpringForce, (b3JointId){0});
+DistanceJoint create_distance_joint(World worldId, const DistanceJointDef *def) {
+    CHECK_JOINT_DEF(def);
+    CHECK_INPUT_RETURN(is_valid_joint_def(&def.base), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.length) && def.length > 0.0f, (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.hertz), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.dampingRatio), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.minLength), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.maxLength), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.maxMotorForce), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.motorSpeed), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.lowerSpringForce), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.upperSpringForce), (Joint){0});
+    CHECK_INPUT_RETURN(def.lowerSpringForce <= def.upperSpringForce, (Joint){0});
 
-    b3World *world = b3GetUnlockedWorldFromId(worldId);
+    WorldData *world = get_unlocked_world_from_id(worldId);
     if (world == NULL) {
-        return (b3JointId){0};
+        return (Joint){0};
     }
 
-    b3JointPair pair = create_joint(world, &def.base, b3_distanceJoint);
+    JointPair pair = create_joint(world, &def.base, DISTANCE_JOINT);
 
-    b3JointSim *joint = pair.jointSim;
+    JointSim *joint = pair.jointSim;
 
-    joint.distanceJoint = (b3DistanceJoint){0};
+    joint.distanceJoint = (DistanceJointData){0};
     joint.distanceJoint.length = math.max(def.length, collision.LINEAR_SLOP);
     joint.distanceJoint.hertz = def.hertz;
     joint.distanceJoint.dampingRatio = def.dampingRatio;
@@ -1021,34 +1021,34 @@ b3JointId b3CreateDistanceJoint(b3WorldId worldId, const b3DistanceJointDef *def
     joint.distanceJoint.upperImpulse = 0.0f;
     joint.distanceJoint.motorImpulse = 0.0f;
 
-    b3JointId jointId = { joint.jointId + 1, world.worldId, pair.joint.generation };
-    B3_REC_CREATE(world, CreateDistanceJoint, jointId, worldId, *def);
+    Joint jointId = { joint.jointId + 1, world.worldId, pair.joint.generation };
+    REC_CREATE(world, CreateDistanceJoint, jointId, worldId, *def);
     return jointId;
 }
 
-b3JointId b3CreateMotorJoint(b3WorldId worldId, const b3MotorJointDef *def) {
-    B3_CHECK_JOINT_DEF(def);
-    B3_CHECK_INPUT_RETURN(is_valid_joint_def(&def.base), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_vec3(def.linearVelocity), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.maxVelocityForce), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_vec3(def.angularVelocity), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.maxVelocityTorque), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.linearHertz), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.linearDampingRatio), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.maxSpringForce), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.angularHertz), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.angularDampingRatio), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.maxSpringTorque), (b3JointId){0});
+MotorJoint create_motor_joint(World worldId, const MotorJointDef *def) {
+    CHECK_JOINT_DEF(def);
+    CHECK_INPUT_RETURN(is_valid_joint_def(&def.base), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_vec3(def.linearVelocity), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.maxVelocityForce), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_vec3(def.angularVelocity), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.maxVelocityTorque), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.linearHertz), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.linearDampingRatio), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.maxSpringForce), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.angularHertz), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.angularDampingRatio), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.maxSpringTorque), (Joint){0});
 
-    b3World *world = b3GetUnlockedWorldFromId(worldId);
+    WorldData *world = get_unlocked_world_from_id(worldId);
     if (world == NULL) {
-        return (b3JointId){0};
+        return (Joint){0};
     }
 
-    b3JointPair pair = create_joint(world, &def.base, b3_motorJoint);
-    b3JointSim *joint = pair.jointSim;
+    JointPair pair = create_joint(world, &def.base, MOTOR_JOINT);
+    JointSim *joint = pair.jointSim;
 
-    joint.motorJoint = (b3MotorJoint){0};
+    joint.motorJoint = (MotorJointData){0};
     joint.motorJoint.linearVelocity = def.linearVelocity;
     joint.motorJoint.maxVelocityForce = def.maxVelocityForce;
     joint.motorJoint.angularVelocity = def.angularVelocity;
@@ -1060,56 +1060,56 @@ b3JointId b3CreateMotorJoint(b3WorldId worldId, const b3MotorJointDef *def) {
     joint.motorJoint.angularDampingRatio = def.angularDampingRatio;
     joint.motorJoint.maxSpringTorque = def.maxSpringTorque;
 
-    b3JointId jointId = { joint.jointId + 1, world.worldId, pair.joint.generation };
-    B3_REC_CREATE(world, CreateMotorJoint, jointId, worldId, *def);
+    Joint jointId = { joint.jointId + 1, world.worldId, pair.joint.generation };
+    REC_CREATE(world, CreateMotorJoint, jointId, worldId, *def);
     return jointId;
 }
 
-b3JointId b3CreateMoverJoint(b3WorldId worldId, const b3MoverJointDef *def) {
-    B3_CHECK_JOINT_DEF(def);
-    B3_CHECK_INPUT_RETURN(is_valid_joint_def(&def.base), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_vec3(def.linearVelocity), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.maxForce) && def.maxForce >= 0.0f, (b3JointId){0});
+MoverJoint create_mover_joint(World worldId, const MoverJointDef *def) {
+    CHECK_JOINT_DEF(def);
+    CHECK_INPUT_RETURN(is_valid_joint_def(&def.base), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_vec3(def.linearVelocity), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.maxForce) && def.maxForce >= 0.0f, (Joint){0});
 
-    b3World *world = b3GetUnlockedWorldFromId(worldId);
+    WorldData *world = get_unlocked_world_from_id(worldId);
     if (world == NULL) {
-        return (b3JointId){0};
+        return (Joint){0};
     }
 
-    b3JointPair pair = create_joint(world, &def.base, b3_moverJoint);
-    b3JointSim *joint = pair.jointSim;
+    JointPair pair = create_joint(world, &def.base, MOVER_JOINT);
+    JointSim *joint = pair.jointSim;
 
-    joint.moverJoint = (b3MoverJoint){0};
+    joint.moverJoint = (MoverJointData){0};
     joint.moverJoint.linearVelocity = def.linearVelocity;
     joint.moverJoint.maxForce = def.maxForce;
 
-    b3JointId jointId = { joint.jointId + 1, world.worldId, pair.joint.generation };
-    B3_REC_CREATE(world, CreateMoverJoint, jointId, worldId, *def);
+    Joint jointId = { joint.jointId + 1, world.worldId, pair.joint.generation };
+    REC_CREATE(world, CreateMoverJoint, jointId, worldId, *def);
     return jointId;
 }
 
-b3JointId b3CreatePogoJoint(b3WorldId worldId, const b3PogoJointDef *def) {
-    B3_CHECK_JOINT_DEF(def);
-    B3_CHECK_INPUT_RETURN(is_valid_joint_def(&def.base), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_vec3(def.normal) && collision.is_normalized(def.normal), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.restLength) && def.restLength >= 0.0f, (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.hertz) && def.hertz >= 0.0f, (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.dampingRatio) && def.dampingRatio >= 0.0f, (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.maxTensionForce) && def.maxTensionForce >= 0.0f, (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.maxCompressionForce) && def.maxCompressionForce >= 0.0f,
-                           (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.impulse), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.velocity), (b3JointId){0});
+PogoJoint create_pogo_joint(World worldId, const PogoJointDef *def) {
+    CHECK_JOINT_DEF(def);
+    CHECK_INPUT_RETURN(is_valid_joint_def(&def.base), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_vec3(def.normal) && collision.is_normalized(def.normal), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.restLength) && def.restLength >= 0.0f, (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.hertz) && def.hertz >= 0.0f, (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.dampingRatio) && def.dampingRatio >= 0.0f, (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.maxTensionForce) && def.maxTensionForce >= 0.0f, (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.maxCompressionForce) && def.maxCompressionForce >= 0.0f,
+                           (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.impulse), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.velocity), (Joint){0});
 
-    b3World *world = b3GetUnlockedWorldFromId(worldId);
+    WorldData *world = get_unlocked_world_from_id(worldId);
     if (world == NULL) {
-        return (b3JointId){0};
+        return (Joint){0};
     }
 
-    b3JointPair pair = create_joint(world, &def.base, b3_pogoJoint);
-    b3JointSim *joint = pair.jointSim;
+    JointPair pair = create_joint(world, &def.base, POGO_JOINT);
+    JointSim *joint = pair.jointSim;
 
-    joint.pogoJoint = (b3PogoJoint){0};
+    joint.pogoJoint = (PogoJointData){0};
     joint.pogoJoint.normal = def.normal;
     joint.pogoJoint.restLength = def.restLength;
     joint.pogoJoint.hertz = def.hertz;
@@ -1119,52 +1119,52 @@ b3JointId b3CreatePogoJoint(b3WorldId worldId, const b3PogoJointDef *def) {
     joint.pogoJoint.impulse = def.impulse;
     joint.pogoJoint.velocity = def.velocity;
 
-    b3JointId jointId = { joint.jointId + 1, world.worldId, pair.joint.generation };
-    B3_REC_CREATE(world, CreatePogoJoint, jointId, worldId, *def);
+    Joint jointId = { joint.jointId + 1, world.worldId, pair.joint.generation };
+    REC_CREATE(world, CreatePogoJoint, jointId, worldId, *def);
     return jointId;
 }
 
-b3JointId b3CreateTireJoint(b3WorldId worldId, const b3TireJointDef *def) {
-    B3_CHECK_JOINT_DEF(def);
-    B3_CHECK_INPUT_RETURN(is_valid_joint_def(&def.base), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_vec3(def.normal) && collision.is_normalized(def.normal), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.radius) && def.radius >= 0.0f, (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.halfWidth) && 0.0f <= def.halfWidth && def.halfWidth <= def.radius,
-                           (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.maxSuspensionLength) && def.maxSuspensionLength >= 0.0f,
-                           (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.restLength) && def.restLength >= 0.0f, (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.suspensionHertz) && def.suspensionHertz >= 0.0f, (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.suspensionDampingRatio) && def.suspensionDampingRatio >= 0.0f,
-                           (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.bumpDampingRatio) && def.bumpDampingRatio >= 0.0f, (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.maxSuspensionForce) && def.maxSuspensionForce >= 0.0f,
-                           (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.bumpStopHertz) && def.bumpStopHertz >= 0.0f, (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.bumpStopDampingRatio) && def.bumpStopDampingRatio >= 0.0f,
-                           (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.lateralFriction) && def.lateralFriction >= 0.0f, (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.rollingFriction) && def.rollingFriction >= 0.0f, (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.rolling_resistance) && def.rolling_resistance >= 0.0f,
-                           (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.brakeForce) && def.brakeForce >= 0.0f, (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.tireForceHeight), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.suspensionImpulse), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.stopImpulse), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.lateralImpulse), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.rolling_impulse), (b3JointId){0});
+TireJoint create_tire_joint(World worldId, const TireJointDef *def) {
+    CHECK_JOINT_DEF(def);
+    CHECK_INPUT_RETURN(is_valid_joint_def(&def.base), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_vec3(def.normal) && collision.is_normalized(def.normal), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.radius) && def.radius >= 0.0f, (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.halfWidth) && 0.0f <= def.halfWidth && def.halfWidth <= def.radius,
+                           (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.maxSuspensionLength) && def.maxSuspensionLength >= 0.0f,
+                           (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.restLength) && def.restLength >= 0.0f, (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.suspensionHertz) && def.suspensionHertz >= 0.0f, (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.suspensionDampingRatio) && def.suspensionDampingRatio >= 0.0f,
+                           (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.bumpDampingRatio) && def.bumpDampingRatio >= 0.0f, (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.maxSuspensionForce) && def.maxSuspensionForce >= 0.0f,
+                           (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.bumpStopHertz) && def.bumpStopHertz >= 0.0f, (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.bumpStopDampingRatio) && def.bumpStopDampingRatio >= 0.0f,
+                           (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.lateralFriction) && def.lateralFriction >= 0.0f, (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.rollingFriction) && def.rollingFriction >= 0.0f, (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.rolling_resistance) && def.rolling_resistance >= 0.0f,
+                           (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.brakeForce) && def.brakeForce >= 0.0f, (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.tireForceHeight), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.suspensionImpulse), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.stopImpulse), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.lateralImpulse), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.rolling_impulse), (Joint){0});
 
-    b3World *world = b3GetUnlockedWorldFromId(worldId);
+    WorldData *world = get_unlocked_world_from_id(worldId);
     if (world == NULL) {
-        return (b3JointId){0};
+        return (Joint){0};
     }
 
-    b3JointPair pair = create_joint(world, &def.base, b3_tireJoint);
-    b3JointSim *joint = pair.jointSim;
+    JointPair pair = create_joint(world, &def.base, TIRE_JOINT);
+    JointSim *joint = pair.jointSim;
 
-    vec.quat rotationA = b3GetBodyTransform(world, joint.bodyIdA).q;
+    vec.quat rotationA = get_body_transform(world, joint.bodyIdA).q;
 
-    joint.tireJoint = (b3TireJoint){0};
+    joint.tireJoint = (TireJointData){0};
     joint.tireJoint.localNormal = vec.quat_inv_rotate(rotationA, def.normal);
     joint.tireJoint.radius = def.radius;
     joint.tireJoint.halfWidth = def.halfWidth;
@@ -1185,104 +1185,104 @@ b3JointId b3CreateTireJoint(b3WorldId worldId, const b3TireJointDef *def) {
     joint.tireJoint.stopImpulse = math.max(def.stopImpulse, 0.0f);
     joint.tireJoint.lateralImpulse = def.lateralImpulse;
     joint.tireJoint.rolling_impulse = def.rolling_impulse;
-    joint.tireJoint.index_a = B3_NULL_INDEX;
-    joint.tireJoint.index_b = B3_NULL_INDEX;
+    joint.tireJoint.index_a = NULL_INDEX;
+    joint.tireJoint.index_b = NULL_INDEX;
 
-    b3JointId jointId = { joint.jointId + 1, world.worldId, pair.joint.generation };
-    B3_REC_CREATE(world, CreateTireJoint, jointId, worldId, *def);
+    Joint jointId = { joint.jointId + 1, world.worldId, pair.joint.generation };
+    REC_CREATE(world, CreateTireJoint, jointId, worldId, *def);
     return jointId;
 }
 
-b3JointId b3CreateFilterJoint(b3WorldId worldId, const b3FilterJointDef *def) {
-    B3_CHECK_JOINT_DEF(def);
-    B3_CHECK_INPUT_RETURN(is_valid_joint_def(&def.base), (b3JointId){0});
+Joint create_filter_joint(World worldId, const FilterJointDef *def) {
+    CHECK_JOINT_DEF(def);
+    CHECK_INPUT_RETURN(is_valid_joint_def(&def.base), (Joint){0});
 
-    b3World *world = b3GetUnlockedWorldFromId(worldId);
+    WorldData *world = get_unlocked_world_from_id(worldId);
     if (world == NULL) {
-        return (b3JointId){0};
+        return (Joint){0};
     }
 
-    b3JointPair pair = create_joint(world, &def.base, b3_filterJoint);
+    JointPair pair = create_joint(world, &def.base, FILTER_JOINT);
 
-    b3JointSim *joint = pair.jointSim;
+    JointSim *joint = pair.jointSim;
 
-    b3JointId jointId = { joint.jointId + 1, world.worldId, pair.joint.generation };
-    B3_REC_CREATE(world, CreateFilterJoint, jointId, worldId, *def);
+    Joint jointId = { joint.jointId + 1, world.worldId, pair.joint.generation };
+    REC_CREATE(world, CreateFilterJoint, jointId, worldId, *def);
     return jointId;
 }
 
-b3JointId b3CreateMotionLockJoint(b3WorldId worldId, const b3MotionLockJointDef *def) {
-    B3_CHECK_JOINT_DEF(def);
-    B3_CHECK_INPUT_RETURN(is_valid_joint_def(&def.base), (b3JointId){0});
+MotionLockJoint create_motion_lock_joint(World worldId, const MotionLockJointDef *def) {
+    CHECK_JOINT_DEF(def);
+    CHECK_INPUT_RETURN(is_valid_joint_def(&def.base), (Joint){0});
 
-    b3World *world = b3GetUnlockedWorldFromId(worldId);
+    WorldData *world = get_unlocked_world_from_id(worldId);
     if (world == NULL) {
-        return (b3JointId){0};
+        return (Joint){0};
     }
 
-    b3JointPair pair = create_joint(world, &def.base, b3_motionLockJoint);
+    JointPair pair = create_joint(world, &def.base, MOTION_LOCK_JOINT);
 
-    b3JointSim *joint = pair.jointSim;
+    JointSim *joint = pair.jointSim;
 
-    joint.motionLockJoint = (b3MotionLockJoint){0};
+    joint.motionLockJoint = (MotionLockJointData){0};
     joint.motionLockJoint.lockLinear[0] = def.lockLinearX;
     joint.motionLockJoint.lockLinear[1] = def.lockLinearY;
     joint.motionLockJoint.lockLinear[2] = def.lockLinearZ;
     joint.motionLockJoint.lockRotationXY = def.lockAngularXY;
 
-    b3JointId jointId = { joint.jointId + 1, world.worldId, pair.joint.generation };
-    B3_REC_CREATE(world, CreateMotionLockJoint, jointId, worldId, *def);
+    Joint jointId = { joint.jointId + 1, world.worldId, pair.joint.generation };
+    REC_CREATE(world, CreateMotionLockJoint, jointId, worldId, *def);
     return jointId;
 }
 
-b3JointId b3CreateParallelJoint(b3WorldId worldId, const b3ParallelJointDef *def) {
-    B3_CHECK_JOINT_DEF(def);
-    B3_CHECK_INPUT_RETURN(is_valid_joint_def(&def.base), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.hertz) && def.hertz >= 0.0f, (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.dampingRatio) && def.dampingRatio >= 0.0f, (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.maxTorque) && def.maxTorque >= 0.0f, (b3JointId){0});
+ParallelJoint create_parallel_joint(World worldId, const ParallelJointDef *def) {
+    CHECK_JOINT_DEF(def);
+    CHECK_INPUT_RETURN(is_valid_joint_def(&def.base), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.hertz) && def.hertz >= 0.0f, (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.dampingRatio) && def.dampingRatio >= 0.0f, (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.maxTorque) && def.maxTorque >= 0.0f, (Joint){0});
 
-    b3World *world = b3GetUnlockedWorldFromId(worldId);
+    WorldData *world = get_unlocked_world_from_id(worldId);
     if (world == NULL) {
-        return (b3JointId){0};
+        return (Joint){0};
     }
 
-    b3JointPair pair = create_joint(world, &def.base, b3_parallelJoint);
+    JointPair pair = create_joint(world, &def.base, PARALLEL_JOINT);
 
-    b3JointSim *joint = pair.jointSim;
+    JointSim *joint = pair.jointSim;
 
-    joint.parallelJoint = (b3ParallelJoint){0};
+    joint.parallelJoint = (ParallelJointData){0};
     joint.parallelJoint.hertz = def.hertz;
     joint.parallelJoint.dampingRatio = def.dampingRatio;
     joint.parallelJoint.maxTorque = def.maxTorque;
 
-    b3JointId jointId = { joint.jointId + 1, world.worldId, pair.joint.generation };
-    B3_REC_CREATE(world, CreateParallelJoint, jointId, worldId, *def);
+    Joint jointId = { joint.jointId + 1, world.worldId, pair.joint.generation };
+    REC_CREATE(world, CreateParallelJoint, jointId, worldId, *def);
     return jointId;
 }
 
-b3JointId b3CreatePrismaticJoint(b3WorldId worldId, const b3PrismaticJointDef *def) {
-    B3_CHECK_JOINT_DEF(def);
-    B3_CHECK_INPUT_RETURN(is_valid_joint_def(&def.base), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.hertz), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.dampingRatio), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.targetTranslation), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.lowerTranslation), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.upperTranslation), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.maxMotorForce), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.motorSpeed), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(def.lowerTranslation <= def.upperTranslation, (b3JointId){0});
+PrismaticJoint create_prismatic_joint(World worldId, const PrismaticJointDef *def) {
+    CHECK_JOINT_DEF(def);
+    CHECK_INPUT_RETURN(is_valid_joint_def(&def.base), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.hertz), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.dampingRatio), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.targetTranslation), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.lowerTranslation), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.upperTranslation), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.maxMotorForce), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.motorSpeed), (Joint){0});
+    CHECK_INPUT_RETURN(def.lowerTranslation <= def.upperTranslation, (Joint){0});
 
-    b3World *world = b3GetUnlockedWorldFromId(worldId);
+    WorldData *world = get_unlocked_world_from_id(worldId);
     if (world == NULL) {
-        return (b3JointId){0};
+        return (Joint){0};
     }
 
-    b3JointPair pair = create_joint(world, &def.base, b3_prismaticJoint);
+    JointPair pair = create_joint(world, &def.base, PRISMATIC_JOINT);
 
-    b3JointSim *joint = pair.jointSim;
+    JointSim *joint = pair.jointSim;
 
-    joint.prismaticJoint = (b3PrismaticJoint){0};
+    joint.prismaticJoint = (PrismaticJointData){0};
     joint.prismaticJoint.hertz = def.hertz;
     joint.prismaticJoint.dampingRatio = def.dampingRatio;
     joint.prismaticJoint.targetTranslation = def.targetTranslation;
@@ -1294,33 +1294,33 @@ b3JointId b3CreatePrismaticJoint(b3WorldId worldId, const b3PrismaticJointDef *d
     joint.prismaticJoint.enableLimit = def.enableLimit;
     joint.prismaticJoint.enableMotor = def.enableMotor;
 
-    b3JointId jointId = { joint.jointId + 1, world.worldId, pair.joint.generation };
-    B3_REC_CREATE(world, CreatePrismaticJoint, jointId, worldId, *def);
+    Joint jointId = { joint.jointId + 1, world.worldId, pair.joint.generation };
+    REC_CREATE(world, CreatePrismaticJoint, jointId, worldId, *def);
     return jointId;
 }
 
-b3JointId b3CreateRevoluteJoint(b3WorldId worldId, const b3RevoluteJointDef *def) {
-    B3_CHECK_JOINT_DEF(def);
-    B3_CHECK_INPUT_RETURN(is_valid_joint_def(&def.base), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.targetAngle), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.hertz), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.dampingRatio), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.maxSpringTorque), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.lowerAngle), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.upperAngle), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.maxMotorTorque), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.motorSpeed), (b3JointId){0});
+RevoluteJoint create_revolute_joint(World worldId, const RevoluteJointDef *def) {
+    CHECK_JOINT_DEF(def);
+    CHECK_INPUT_RETURN(is_valid_joint_def(&def.base), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.targetAngle), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.hertz), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.dampingRatio), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.maxSpringTorque), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.lowerAngle), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.upperAngle), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.maxMotorTorque), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.motorSpeed), (Joint){0});
 
-    b3World *world = b3GetUnlockedWorldFromId(worldId);
+    WorldData *world = get_unlocked_world_from_id(worldId);
     if (world == NULL) {
-        return (b3JointId){0};
+        return (Joint){0};
     }
 
-    b3JointPair pair = create_joint(world, &def.base, b3_revoluteJoint);
+    JointPair pair = create_joint(world, &def.base, REVOLUTE_JOINT);
 
-    b3JointSim *joint = pair.jointSim;
+    JointSim *joint = pair.jointSim;
 
-    joint.revoluteJoint = (b3RevoluteJoint){0};
+    joint.revoluteJoint = (RevoluteJointData){0};
     joint.revoluteJoint.hertz = def.hertz;
     joint.revoluteJoint.dampingRatio = def.dampingRatio;
     joint.revoluteJoint.maxSpringTorque = math.max(0.0f, def.maxSpringTorque);
@@ -1337,35 +1337,35 @@ b3JointId b3CreateRevoluteJoint(b3WorldId worldId, const b3RevoluteJointDef *def
     joint.revoluteJoint.enableLimit = def.enableLimit;
     joint.revoluteJoint.enableMotor = def.enableMotor;
 
-    b3JointId jointId = { joint.jointId + 1, world.worldId, pair.joint.generation };
-    B3_REC_CREATE(world, CreateRevoluteJoint, jointId, worldId, *def);
+    Joint jointId = { joint.jointId + 1, world.worldId, pair.joint.generation };
+    REC_CREATE(world, CreateRevoluteJoint, jointId, worldId, *def);
     return jointId;
 }
 
-b3JointId b3CreateSphericalJoint(b3WorldId worldId, const b3SphericalJointDef *def) {
-    B3_CHECK_JOINT_DEF(def);
-    B3_CHECK_INPUT_RETURN(is_valid_joint_def(&def.base), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.hertz), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.dampingRatio), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_quat(def.targetRotation), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.coneAngle) && 0.0f <= def.coneAngle &&
+SphericalJoint create_spherical_joint(World worldId, const SphericalJointDef *def) {
+    CHECK_JOINT_DEF(def);
+    CHECK_INPUT_RETURN(is_valid_joint_def(&def.base), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.hertz), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.dampingRatio), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_quat(def.targetRotation), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.coneAngle) && 0.0f <= def.coneAngle &&
                                def.coneAngle <= 0.99f * collision.PI,
-                           (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.lowerTwistAngle), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.upperTwistAngle), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.maxMotorTorque), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_vec3(def.motorVelocity), (b3JointId){0});
+                           (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.lowerTwistAngle), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.upperTwistAngle), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.maxMotorTorque), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_vec3(def.motorVelocity), (Joint){0});
 
-    b3World *world = b3GetUnlockedWorldFromId(worldId);
+    WorldData *world = get_unlocked_world_from_id(worldId);
     if (world == NULL) {
-        return (b3JointId){0};
+        return (Joint){0};
     }
 
-    b3JointPair pair = create_joint(world, &def.base, b3_sphericalJoint);
+    JointPair pair = create_joint(world, &def.base, SPHERICAL_JOINT);
 
-    b3JointSim *joint = pair.jointSim;
+    JointSim *joint = pair.jointSim;
 
-    joint.sphericalJoint = (b3SphericalJoint){0};
+    joint.sphericalJoint = (SphericalJointData){0};
     joint.sphericalJoint.hertz = def.hertz;
     joint.sphericalJoint.dampingRatio = def.dampingRatio;
     joint.sphericalJoint.targetRotation = def.targetRotation;
@@ -1383,68 +1383,68 @@ b3JointId b3CreateSphericalJoint(b3WorldId worldId, const b3SphericalJointDef *d
     joint.sphericalJoint.enableTwistLimit = def.enableTwistLimit;
     joint.sphericalJoint.enableMotor = def.enableMotor;
 
-    b3JointId jointId = { joint.jointId + 1, world.worldId, pair.joint.generation };
-    B3_REC_CREATE(world, CreateSphericalJoint, jointId, worldId, *def);
+    Joint jointId = { joint.jointId + 1, world.worldId, pair.joint.generation };
+    REC_CREATE(world, CreateSphericalJoint, jointId, worldId, *def);
     return jointId;
 }
 
-b3JointId b3CreateWeldJoint(b3WorldId worldId, const b3WeldJointDef *def) {
-    B3_CHECK_JOINT_DEF(def);
-    B3_CHECK_INPUT_RETURN(is_valid_joint_def(&def.base), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.angularHertz) && def.angularHertz >= 0.0f, (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.angularDampingRatio) && def.angularDampingRatio >= 0.0f,
-                           (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.linearHertz) && def.linearHertz >= 0.0f, (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.linearDampingRatio) && def.linearDampingRatio >= 0.0f,
-                           (b3JointId){0});
+WeldJoint create_weld_joint(World worldId, const WeldJointDef *def) {
+    CHECK_JOINT_DEF(def);
+    CHECK_INPUT_RETURN(is_valid_joint_def(&def.base), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.angularHertz) && def.angularHertz >= 0.0f, (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.angularDampingRatio) && def.angularDampingRatio >= 0.0f,
+                           (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.linearHertz) && def.linearHertz >= 0.0f, (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.linearDampingRatio) && def.linearDampingRatio >= 0.0f,
+                           (Joint){0});
 
-    b3World *world = b3GetUnlockedWorldFromId(worldId);
+    WorldData *world = get_unlocked_world_from_id(worldId);
     if (world == NULL) {
-        return (b3JointId){0};
+        return (Joint){0};
     }
 
-    b3JointPair pair = create_joint(world, &def.base, b3_weldJoint);
+    JointPair pair = create_joint(world, &def.base, WELD_JOINT);
 
-    b3JointSim *joint = pair.jointSim;
+    JointSim *joint = pair.jointSim;
 
-    joint.weldJoint = (b3WeldJoint){0};
+    joint.weldJoint = (WeldJointData){0};
     joint.weldJoint.linearHertz = def.linearHertz;
     joint.weldJoint.linearDampingRatio = def.linearDampingRatio;
     joint.weldJoint.angularHertz = def.angularHertz;
     joint.weldJoint.angularDampingRatio = def.angularDampingRatio;
 
-    b3JointId jointId = { joint.jointId + 1, world.worldId, pair.joint.generation };
-    B3_REC_CREATE(world, CreateWeldJoint, jointId, worldId, *def);
+    Joint jointId = { joint.jointId + 1, world.worldId, pair.joint.generation };
+    REC_CREATE(world, CreateWeldJoint, jointId, worldId, *def);
     return jointId;
 }
 
-b3JointId b3CreateWheelJoint(b3WorldId worldId, const b3WheelJointDef *def) {
-    B3_CHECK_JOINT_DEF(def);
-    B3_CHECK_INPUT_RETURN(is_valid_joint_def(&def.base), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.suspensionHertz), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.suspensionDampingRatio), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.lowerSuspensionLimit), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.upperSuspensionLimit), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.maxSpinTorque), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.spinSpeed), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.steeringHertz), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.steeringDampingRatio), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.targetSteeringAngle), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.maxSteeringTorque), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.lowerSteeringLimit), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(collision.is_valid_float(def.upperSteeringLimit), (b3JointId){0});
-    B3_CHECK_INPUT_RETURN(def.lowerSuspensionLimit <= def.upperSuspensionLimit, (b3JointId){0});
+WheelJoint create_wheel_joint(World worldId, const WheelJointDef *def) {
+    CHECK_JOINT_DEF(def);
+    CHECK_INPUT_RETURN(is_valid_joint_def(&def.base), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.suspensionHertz), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.suspensionDampingRatio), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.lowerSuspensionLimit), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.upperSuspensionLimit), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.maxSpinTorque), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.spinSpeed), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.steeringHertz), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.steeringDampingRatio), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.targetSteeringAngle), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.maxSteeringTorque), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.lowerSteeringLimit), (Joint){0});
+    CHECK_INPUT_RETURN(collision.is_valid_float(def.upperSteeringLimit), (Joint){0});
+    CHECK_INPUT_RETURN(def.lowerSuspensionLimit <= def.upperSuspensionLimit, (Joint){0});
 
-    b3World *world = b3GetUnlockedWorldFromId(worldId);
+    WorldData *world = get_unlocked_world_from_id(worldId);
     if (world == NULL) {
-        return (b3JointId){0};
+        return (Joint){0};
     }
 
-    b3JointPair pair = create_joint(world, &def.base, b3_wheelJoint);
+    JointPair pair = create_joint(world, &def.base, WHEEL_JOINT);
 
-    b3JointSim *joint = pair.jointSim;
+    JointSim *joint = pair.jointSim;
 
-    joint.wheelJoint = (b3WheelJoint){0};
+    joint.wheelJoint = (WheelJointData){0};
     joint.wheelJoint.enableSuspensionSpring = def.enableSuspensionSpring;
     joint.wheelJoint.suspensionHertz = def.suspensionHertz;
     joint.wheelJoint.suspensionDampingRatio = def.suspensionDampingRatio;
@@ -1464,151 +1464,151 @@ b3JointId b3CreateWheelJoint(b3WorldId worldId, const b3WheelJointDef *def) {
     joint.wheelJoint.lowerSteeringLimit = def.lowerSteeringLimit;
     joint.wheelJoint.upperSteeringLimit = def.upperSteeringLimit;
 
-    b3JointId jointId = { joint.jointId + 1, world.worldId, pair.joint.generation };
-    B3_REC_CREATE(world, CreateWheelJoint, jointId, worldId, *def);
+    Joint jointId = { joint.jointId + 1, world.worldId, pair.joint.generation };
+    REC_CREATE(world, CreateWheelJoint, jointId, worldId, *def);
     return jointId;
 }
 
-void b3DestroyJointInternal(b3World *world, b3Joint *joint, bool wakeBodies) {
+void destroy_joint_internal(WorldData *world, JointData *joint, bool wakeBodies) {
     int jointId = joint.jointId;
 
     int idA = joint.edges[0].bodyId;
     int idB = joint.edges[1].bodyId;
-    b3Body *bodyA = b3Array_Get(world.bodies, idA);
-    b3Body *bodyB = b3Array_Get(world.bodies, idB);
+    BodyData *bodyA = array_get(world.bodies, idA);
+    BodyData *bodyB = array_get(world.bodies, idB);
 
     // out of each body's list of joints
-    [b3Joint]unlink_edge(world.joints.data, jointId, 0, &bodyA.headJointKey, &bodyA.jointCount);
-    [b3Joint]unlink_edge(world.joints.data, jointId, 1, &bodyB.headJointKey, &bodyB.jointCount);
+    [JointData]unlink_edge(world.joints.data, jointId, 0, &bodyA.headJointKey, &bodyA.jointCount);
+    [JointData]unlink_edge(world.joints.data, jointId, 1, &bodyB.headJointKey, &bodyB.jointCount);
 
-    if (joint.islandId != B3_NULL_INDEX) {
-        B3_ASSERT(joint.setIndex > b3_disabledSet);
-        b3UnlinkJoint(world, joint);
+    if (joint.islandId != NULL_INDEX) {
+        ASSERT(joint.setIndex > DISABLED_SET);
+        unlink_joint(world, joint);
     } else {
-        B3_ASSERT(joint.setIndex <= b3_disabledSet);
+        ASSERT(joint.setIndex <= DISABLED_SET);
     }
 
     // Remove joint from solver set that owns it
     int setIndex = joint.setIndex;
     int localIndex = joint.localIndex;
 
-    if (setIndex == b3_awakeSet) {
-        b3RemoveJointFromGraph(world, joint.edges[0].bodyId, joint.edges[1].bodyId, joint.colorIndex, localIndex);
+    if (setIndex == AWAKE_SET) {
+        remove_joint_from_graph(world, joint.edges[0].bodyId, joint.edges[1].bodyId, joint.colorIndex, localIndex);
     } else {
-        b3SolverSet *set = b3GetSolverSet(world, setIndex);
-        int movedIndex = b3Array_RemoveSwap(set.jointSims, localIndex);
-        if (movedIndex != B3_NULL_INDEX) {
+        SolverSet *set = get_solver_set(world, setIndex);
+        int movedIndex = array_remove_swap(set.jointSims, localIndex);
+        if (movedIndex != NULL_INDEX) {
             // Fix moved joint
-            b3JointSim *movedJointSim = set.jointSims.data + localIndex;
+            JointSim *movedJointSim = set.jointSims.data + localIndex;
             int movedId = movedJointSim.jointId;
-            b3Joint *movedJoint = b3Array_Get(world.joints, movedId);
-            B3_ASSERT(movedJoint.localIndex == movedIndex);
+            JointData *movedJoint = array_get(world.joints, movedId);
+            ASSERT(movedJoint.localIndex == movedIndex);
             movedJoint.localIndex = localIndex;
         }
     }
 
     // Free joint and id (preserve joint revision)
-    joint.setIndex = B3_NULL_INDEX;
-    joint.localIndex = B3_NULL_INDEX;
-    joint.colorIndex = B3_NULL_INDEX;
-    joint.jointId = B3_NULL_INDEX;
+    joint.setIndex = NULL_INDEX;
+    joint.localIndex = NULL_INDEX;
+    joint.colorIndex = NULL_INDEX;
+    joint.jointId = NULL_INDEX;
     world.jointIdPool.put(jointId);
 
     if (wakeBodies) {
-        b3WakeBody(world, bodyA);
-        b3WakeBody(world, bodyB);
+        wake_body(world, bodyA);
+        wake_body(world, bodyB);
     }
 
-    b3ValidateSolverSets(world);
+    validate_solver_sets(world);
 }
 
-void b3DestroyJoint(b3JointId jointId, bool wakeAttached) {
-    b3World *world = b3GetWorld(jointId.world0);
+void destroy(Joint jointId, bool wakeAttached) {
+    WorldData *world = get_world(jointId.world0);
     if (world == NULL) {
         return;
     }
 
-    B3_REC(world, DestroyJoint, jointId, wakeAttached);
+    REC(world, DestroyJoint, jointId, wakeAttached);
 
-    b3Joint *joint = b3GetJointFullId(world, jointId);
+    JointData *joint = get_joint_full_id(world, jointId);
 
-    b3DestroyJointInternal(world, joint, wakeAttached);
+    destroy_joint_internal(world, joint, wakeAttached);
 }
 
-b3JointType b3Joint_GetType(b3JointId jointId) {
-    b3World *world = b3GetWorld(jointId.world0);
-    b3Joint *joint = b3GetJointFullId(world, jointId);
+JointType type(Joint jointId) {
+    WorldData *world = get_world(jointId.world0);
+    JointData *joint = get_joint_full_id(world, jointId);
     return joint.type;
 }
 
-b3BodyId b3Joint_GetBodyA(b3JointId jointId) {
-    b3World *world = b3GetWorld(jointId.world0);
-    b3Joint *joint = b3GetJointFullId(world, jointId);
-    return b3MakeBodyId(world, joint.edges[0].bodyId);
+Body body_a(Joint jointId) {
+    WorldData *world = get_world(jointId.world0);
+    JointData *joint = get_joint_full_id(world, jointId);
+    return make_body_id(world, joint.edges[0].bodyId);
 }
 
-b3BodyId b3Joint_GetBodyB(b3JointId jointId) {
-    b3World *world = b3GetWorld(jointId.world0);
-    b3Joint *joint = b3GetJointFullId(world, jointId);
-    return b3MakeBodyId(world, joint.edges[1].bodyId);
+Body body_b(Joint jointId) {
+    WorldData *world = get_world(jointId.world0);
+    JointData *joint = get_joint_full_id(world, jointId);
+    return make_body_id(world, joint.edges[1].bodyId);
 }
 
-b3WorldId b3Joint_GetWorld(b3JointId jointId) {
-    b3World *world = b3GetWorld(jointId.world0);
-    return (b3WorldId){ (uint16_t)(jointId.world0 + 1), world.generation };
+World world(Joint jointId) {
+    WorldData *world = get_world(jointId.world0);
+    return (World){ (uint16_t)(jointId.world0 + 1), world.generation };
 }
 
-void b3Joint_SetLocalFrameA(b3JointId jointId, vec.transform localFrame) {
-    B3_CHECK_INPUT(collision.is_valid_transform(localFrame));
+void set_local_frame_a(Joint jointId, vec.transform localFrame) {
+    CHECK_INPUT(collision.is_valid_transform(localFrame));
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, JointSetLocalFrameA, jointId, localFrame);
-    b3Joint *joint = b3GetJointFullId(world, jointId);
-    b3JointSim *jointSim = b3GetJointSim(world, joint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, JointSetLocalFrameA, jointId, localFrame);
+    JointData *joint = get_joint_full_id(world, jointId);
+    JointSim *jointSim = get_joint_sim(world, joint);
     jointSim.localFrameA = localFrame;
 }
 
-vec.transform b3Joint_GetLocalFrameA(b3JointId jointId) {
-    b3World *world = b3GetWorld(jointId.world0);
-    b3Joint *joint = b3GetJointFullId(world, jointId);
-    b3JointSim *jointSim = b3GetJointSim(world, joint);
+vec.transform local_frame_a(Joint jointId) {
+    WorldData *world = get_world(jointId.world0);
+    JointData *joint = get_joint_full_id(world, jointId);
+    JointSim *jointSim = get_joint_sim(world, joint);
     return jointSim.localFrameA;
 }
 
-void b3Joint_SetLocalFrameB(b3JointId jointId, vec.transform localFrame) {
-    B3_CHECK_INPUT(collision.is_valid_transform(localFrame));
+void set_local_frame_b(Joint jointId, vec.transform localFrame) {
+    CHECK_INPUT(collision.is_valid_transform(localFrame));
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, JointSetLocalFrameB, jointId, localFrame);
-    b3Joint *joint = b3GetJointFullId(world, jointId);
-    b3JointSim *jointSim = b3GetJointSim(world, joint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, JointSetLocalFrameB, jointId, localFrame);
+    JointData *joint = get_joint_full_id(world, jointId);
+    JointSim *jointSim = get_joint_sim(world, joint);
     jointSim.localFrameB = localFrame;
 }
 
-vec.transform b3Joint_GetLocalFrameB(b3JointId jointId) {
-    b3World *world = b3GetWorld(jointId.world0);
-    b3Joint *joint = b3GetJointFullId(world, jointId);
-    b3JointSim *jointSim = b3GetJointSim(world, joint);
+vec.transform local_frame_b(Joint jointId) {
+    WorldData *world = get_world(jointId.world0);
+    JointData *joint = get_joint_full_id(world, jointId);
+    JointSim *jointSim = get_joint_sim(world, joint);
     return jointSim.localFrameB;
 }
 
-void b3Joint_SetCollideConnected(b3JointId jointId, bool shouldCollide) {
-    b3World *world = b3GetUnlockedWorld(jointId.world0);
+void set_collide_connected(Joint jointId, bool shouldCollide) {
+    WorldData *world = get_unlocked_world(jointId.world0);
     if (world == NULL) {
         return;
     }
 
-    B3_REC(world, JointSetCollideConnected, jointId, shouldCollide);
+    REC(world, JointSetCollideConnected, jointId, shouldCollide);
 
-    b3Joint *joint = b3GetJointFullId(world, jointId);
+    JointData *joint = get_joint_full_id(world, jointId);
     if (joint.collideConnected == shouldCollide) {
         return;
     }
 
     joint.collideConnected = shouldCollide;
 
-    b3Body *bodyA = b3Array_Get(world.bodies, joint.edges[0].bodyId);
-    b3Body *bodyB = b3Array_Get(world.bodies, joint.edges[1].bodyId);
+    BodyData *bodyA = array_get(world.bodies, joint.edges[0].bodyId);
+    BodyData *bodyB = array_get(world.bodies, joint.edges[1].bodyId);
 
     if (shouldCollide) {
         // need to tell the broad-phase to look for new pairs for one of the
@@ -1616,10 +1616,10 @@ void b3Joint_SetCollideConnected(b3JointId jointId, bool shouldCollide) {
         int shapeCountA = bodyA.shapeCount;
         int shapeCountB = bodyB.shapeCount;
 
-        b3Body *fewer = shapeCountA < shapeCountB ? bodyA : bodyB;
+        BodyData *fewer = shapeCountA < shapeCountB ? bodyA : bodyB;
         EACH_SHAPE(world, fewer, shape, {
-            if (shape.proxyKey != B3_NULL_INDEX) {
-                b3BroadPhase_MarkProxyMovedSerial(&world.broadPhase, shape.proxyKey);
+            if (shape.proxyKey != NULL_INDEX) {
+                broad_phase_mark_proxy_moved_serial(&world.broadPhase, shape.proxyKey);
             }
         })
     } else {
@@ -1627,114 +1627,114 @@ void b3Joint_SetCollideConnected(b3JointId jointId, bool shouldCollide) {
     }
 }
 
-bool b3Joint_GetCollideConnected(b3JointId jointId) {
-    b3World *world = b3GetWorld(jointId.world0);
-    b3Joint *joint = b3GetJointFullId(world, jointId);
+bool collide_connected(Joint jointId) {
+    WorldData *world = get_world(jointId.world0);
+    JointData *joint = get_joint_full_id(world, jointId);
     return joint.collideConnected;
 }
 
-void b3Joint_SetUserData(b3JointId jointId, void *userData) {
-    b3World *world = b3GetWorld(jointId.world0);
-    b3Joint *joint = b3GetJointFullId(world, jointId);
+void set_user_data(Joint jointId, void *userData) {
+    WorldData *world = get_world(jointId.world0);
+    JointData *joint = get_joint_full_id(world, jointId);
     joint.userData = userData;
 }
 
-void *b3Joint_GetUserData(b3JointId jointId) {
-    b3World *world = b3GetWorld(jointId.world0);
-    b3Joint *joint = b3GetJointFullId(world, jointId);
+void *user_data(Joint jointId) {
+    WorldData *world = get_world(jointId.world0);
+    JointData *joint = get_joint_full_id(world, jointId);
     return joint.userData;
 }
 
-void b3Joint_WakeBodies(b3JointId jointId) {
-    b3World *world = b3GetUnlockedWorld(jointId.world0);
+void wake_bodies(Joint jointId) {
+    WorldData *world = get_unlocked_world(jointId.world0);
     if (world == NULL) {
         return;
     }
 
-    B3_REC(world, JointWakeBodies, jointId);
+    REC(world, JointWakeBodies, jointId);
 
     world.locked = true;
     defer world.locked = false;
 
-    b3Joint *joint = b3GetJointFullId(world, jointId);
-    b3Body *bodyA = b3Array_Get(world.bodies, joint.edges[0].bodyId);
-    b3Body *bodyB = b3Array_Get(world.bodies, joint.edges[1].bodyId);
+    JointData *joint = get_joint_full_id(world, jointId);
+    BodyData *bodyA = array_get(world.bodies, joint.edges[0].bodyId);
+    BodyData *bodyB = array_get(world.bodies, joint.edges[1].bodyId);
 
-    b3WakeBody(world, bodyA);
-    b3WakeBody(world, bodyB);
+    wake_body(world, bodyA);
+    wake_body(world, bodyB);
 
 }
 
-bool b3Joint_IsAwake(b3JointId jointId) {
-    b3World *world = b3GetWorld(jointId.world0);
-    b3Joint *joint = b3GetJointFullId(world, jointId);
+bool is_awake(Joint jointId) {
+    WorldData *world = get_world(jointId.world0);
+    JointData *joint = get_joint_full_id(world, jointId);
 
     // Cheaper than checking if the bodies are awake.
-    return joint.setIndex == b3_awakeSet;
+    return joint.setIndex == AWAKE_SET;
 }
 
-static vec.vec3 get_joint_sim_torque(b3World *world, b3JointSim *base) {
+static vec.vec3 get_joint_sim_torque(WorldData *world, JointSim *base) {
     switch (base.type) {
-        case b3_parallelJoint:
-            return b3GetParallelJointTorque(world, base);
+        case PARALLEL_JOINT:
+            return get_parallel_joint_torque(world, base);
 
-        case b3_distanceJoint:
+        case DISTANCE_JOINT:
             return (vec.vec3){0, 0, 0};
 
-        case b3_filterJoint:
+        case FILTER_JOINT:
             return (vec.vec3){0, 0, 0};
 
-        case b3_motorJoint:
-            return b3GetMotorJointTorque(world, base);
+        case MOTOR_JOINT:
+            return get_motor_joint_torque(world, base);
 
-        case b3_prismaticJoint:
-            return b3GetPrismaticJointTorque(world, base);
+        case PRISMATIC_JOINT:
+            return get_prismatic_joint_torque(world, base);
 
-        case b3_revoluteJoint:
-            return b3GetRevoluteJointTorque(world, base);
+        case REVOLUTE_JOINT:
+            return get_revolute_joint_torque(world, base);
 
-        case b3_sphericalJoint:
-            return b3GetSphericalJointTorque(world, base);
+        case SPHERICAL_JOINT:
+            return get_spherical_joint_torque(world, base);
 
-        case b3_weldJoint:
-            return b3GetWeldJointTorque(world, base);
+        case WELD_JOINT:
+            return get_weld_joint_torque(world, base);
 
-        case b3_wheelJoint:
-            return b3GetWheelJointTorque(world, base);
+        case WHEEL_JOINT:
+            return get_wheel_joint_torque(world, base);
 
-        case b3_moverJoint:
-        case b3_pogoJoint:
-        case b3_tireJoint:
+        case MOVER_JOINT:
+        case POGO_JOINT:
+        case TIRE_JOINT:
             return (vec.vec3){0, 0, 0};
 
-        case b3_motionLockJoint:
-            return b3GetMotionLockJointTorque(world, base);
+        case MOTION_LOCK_JOINT:
+            return get_motion_lock_joint_torque(world, base);
 
         default:
-            B3_ASSERT(false);
+            ASSERT(false);
             return (vec.vec3){0, 0, 0};
     }
 }
 
-void b3GetJointReaction(b3World *world, b3JointSim *sim, float invTimeStep, float *force, float *torque) {
+void get_joint_reaction(WorldData *world, JointSim *sim, float invTimeStep, float *force, float *torque) {
     float linearImpulse = 0.0f;
 
     switch (sim.type) {
-        case b3_distanceJoint: {
-            b3DistanceJoint *joint = &sim.distanceJoint;
+        case DISTANCE_JOINT: {
+            DistanceJointData *joint = &sim.distanceJoint;
             linearImpulse =
                 math.abs(joint.impulse + joint.lowerImpulse - joint.upperImpulse + joint.motorImpulse);
         }
         break;
 
-        case b3_motorJoint: {
-            b3MotorJoint *joint = &sim.motorJoint;
+        case MOTOR_JOINT: {
+            MotorJointData *joint = &sim.motorJoint;
             linearImpulse = vec.length(joint.linearVelocityImpulse + joint.linearSpringImpulse);
         }
         break;
 
-        case b3_prismaticJoint: {
-            b3PrismaticJoint *joint = &sim.prismaticJoint;
+        case PRISMATIC_JOINT: {
+            PrismaticJointData *joint = &sim.prismaticJoint;
             vec.vec3 impulse = {
                 joint.motorImpulse + joint.lowerImpulse - joint.upperImpulse,
                 joint.perpImpulse.x,
@@ -1744,20 +1744,20 @@ void b3GetJointReaction(b3World *world, b3JointSim *sim, float invTimeStep, floa
         }
         break;
 
-        case b3_revoluteJoint:
+        case REVOLUTE_JOINT:
             linearImpulse = vec.length(sim.revoluteJoint.linearImpulse);
             break;
 
-        case b3_sphericalJoint:
+        case SPHERICAL_JOINT:
             linearImpulse = vec.length(sim.sphericalJoint.linearImpulse);
             break;
 
-        case b3_weldJoint:
+        case WELD_JOINT:
             linearImpulse = vec.length(sim.weldJoint.linearImpulse);
             break;
 
-        case b3_wheelJoint: {
-            b3WheelJoint *joint = &sim.wheelJoint;
+        case WHEEL_JOINT: {
+            WheelJointData *joint = &sim.wheelJoint;
             collision.Vec2 perpImpulse = joint.linearImpulse;
             float axialImpulse =
                 joint.suspensionSpringImpulse + joint.lowerSuspensionImpulse - joint.upperSuspensionImpulse;
@@ -1766,16 +1766,16 @@ void b3GetJointReaction(b3World *world, b3JointSim *sim, float invTimeStep, floa
         }
         break;
 
-        case b3_moverJoint:
+        case MOVER_JOINT:
             linearImpulse = collision.length2(sim.moverJoint.impulse);
             break;
 
-        case b3_pogoJoint:
+        case POGO_JOINT:
             linearImpulse = math.abs(sim.pogoJoint.impulse);
             break;
 
-        case b3_tireJoint: {
-            b3TireJoint *joint = &sim.tireJoint;
+        case TIRE_JOINT: {
+            TireJointData *joint = &sim.tireJoint;
             vec.vec3 impulse = {
                 joint.suspensionImpulse + joint.stopImpulse,
                 joint.lateralImpulse,
@@ -1785,7 +1785,7 @@ void b3GetJointReaction(b3World *world, b3JointSim *sim, float invTimeStep, floa
         }
         break;
 
-        case b3_motionLockJoint:
+        case MOTION_LOCK_JOINT:
             linearImpulse = vec.length(sim.motionLockJoint.linearImpulse);
             break;
 
@@ -1799,89 +1799,89 @@ void b3GetJointReaction(b3World *world, b3JointSim *sim, float invTimeStep, floa
     *torque = vec.length(torqueVector);
 }
 
-static vec.vec3 get_joint_constraint_force(b3World *world, b3Joint *joint) {
-    b3JointSim *base = b3GetJointSim(world, joint);
+static vec.vec3 get_joint_constraint_force(WorldData *world, JointData *joint) {
+    JointSim *base = get_joint_sim(world, joint);
 
     switch (joint.type) {
-        case b3_parallelJoint:
+        case PARALLEL_JOINT:
             return (vec.vec3){0, 0, 0};
 
-        case b3_distanceJoint:
-            return b3GetDistanceJointForce(world, base);
+        case DISTANCE_JOINT:
+            return get_distance_joint_force(world, base);
 
-        case b3_filterJoint:
+        case FILTER_JOINT:
             return (vec.vec3){0, 0, 0};
 
-        case b3_motorJoint:
-            return b3GetMotorJointForce(world, base);
+        case MOTOR_JOINT:
+            return get_motor_joint_force(world, base);
 
-        case b3_prismaticJoint:
-            return b3GetPrismaticJointForce(world, base);
+        case PRISMATIC_JOINT:
+            return get_prismatic_joint_force(world, base);
 
-        case b3_revoluteJoint:
-            return b3GetRevoluteJointForce(world, base);
+        case REVOLUTE_JOINT:
+            return get_revolute_joint_force(world, base);
 
-        case b3_sphericalJoint:
-            return b3GetSphericalJointForce(world, base);
+        case SPHERICAL_JOINT:
+            return get_spherical_joint_force(world, base);
 
-        case b3_weldJoint:
-            return b3GetWeldJointForce(world, base);
+        case WELD_JOINT:
+            return get_weld_joint_force(world, base);
 
-        case b3_wheelJoint:
-            return b3GetWheelJointForce(world, base);
+        case WHEEL_JOINT:
+            return get_wheel_joint_force(world, base);
 
-        case b3_moverJoint:
-            return b3GetMoverJointForce(world, base);
+        case MOVER_JOINT:
+            return get_mover_joint_force(world, base);
 
-        case b3_pogoJoint:
-            return b3GetPogoJointForce(world, base);
+        case POGO_JOINT:
+            return get_pogo_joint_force(world, base);
 
-        case b3_tireJoint:
-            return b3GetTireJointForce(world, base);
+        case TIRE_JOINT:
+            return get_tire_joint_force(world, base);
 
-        case b3_motionLockJoint:
-            return b3GetMotionLockJointForce(world, base);
+        case MOTION_LOCK_JOINT:
+            return get_motion_lock_joint_force(world, base);
 
         default:
-            B3_ASSERT(false);
+            ASSERT(false);
             return (vec.vec3){0, 0, 0};
     }
 }
 
-static vec.vec3 get_joint_constraint_torque(b3World *world, b3Joint *joint) {
-    return get_joint_sim_torque(world, b3GetJointSim(world, joint));
+static vec.vec3 get_joint_constraint_torque(WorldData *world, JointData *joint) {
+    return get_joint_sim_torque(world, get_joint_sim(world, joint));
 }
 
-vec.vec3 b3Joint_GetConstraintForce(b3JointId jointId) {
-    b3World *world = b3GetWorld(jointId.world0);
-    b3Joint *joint = b3GetJointFullId(world, jointId);
+vec.vec3 constraint_force(Joint jointId) {
+    WorldData *world = get_world(jointId.world0);
+    JointData *joint = get_joint_full_id(world, jointId);
     return get_joint_constraint_force(world, joint);
 }
 
-vec.vec3 b3Joint_GetConstraintTorque(b3JointId jointId) {
-    b3World *world = b3GetWorld(jointId.world0);
-    b3Joint *joint = b3GetJointFullId(world, jointId);
+vec.vec3 constraint_torque(Joint jointId) {
+    WorldData *world = get_world(jointId.world0);
+    JointData *joint = get_joint_full_id(world, jointId);
     return get_joint_constraint_torque(world, joint);
 }
 
-float b3Joint_GetLinearSeparation(b3JointId jointId) {
-    b3World *world = b3GetWorld(jointId.world0);
-    b3Joint *joint = b3GetJointFullId(world, jointId);
-    b3JointSim *base = b3GetJointSim(world, joint);
+float linear_separation(Joint jointId) {
+    WorldData *world = get_world(jointId.world0);
+    JointData *joint = get_joint_full_id(world, jointId);
+    JointSim *base = get_joint_sim(world, joint);
 
-    b3WorldTransform xfA = b3GetBodyTransform(world, joint.edges[0].bodyId);
-    b3WorldTransform xfB = b3GetBodyTransform(world, joint.edges[1].bodyId);
+    vec.transform xfA = get_body_transform(world, joint.edges[0].bodyId);
+    vec.transform xfB = get_body_transform(world, joint.edges[1].bodyId);
 
-    b3Pos pA = b3TransformWorldPoint(xfA, base.localFrameA.p);
-    b3Pos pB = b3TransformWorldPoint(xfB, base.localFrameB.p);
-    vec.vec3 dp = b3SubPos(pB, pA);
+    vec.vec3 pA = transform_world_point(xfA, base.localFrameA.p);
+    vec.vec3 pB = transform_world_point(xfB, base.localFrameB.p);
+    vec.vec3 dp = sub_pos(pB, pA);
 
     switch (joint.type) {
-        case b3_parallelJoint:
+        case PARALLEL_JOINT:
             return 0.0f;
 
-        case b3_distanceJoint: {
-            b3DistanceJoint *distanceJoint = &base.distanceJoint;
+        case DISTANCE_JOINT: {
+            DistanceJointData *distanceJoint = &base.distanceJoint;
             float length = vec.length(dp);
             if (distanceJoint.enableSpring) {
                 if (distanceJoint.enableLimit) {
@@ -1902,23 +1902,23 @@ float b3Joint_GetLinearSeparation(b3JointId jointId) {
             return math.abs(length - distanceJoint.length);
         }
 
-        case b3_motorJoint:
+        case MOTOR_JOINT:
             return 0.0f;
 
-        case b3_moverJoint:
+        case MOVER_JOINT:
             return 0.0f;
 
-        case b3_pogoJoint:
+        case POGO_JOINT:
             return 0.0f;
 
-        case b3_tireJoint:
+        case TIRE_JOINT:
             return 0.0f;
 
-        case b3_filterJoint:
+        case FILTER_JOINT:
             return 0.0f;
 
-        case b3_motionLockJoint: {
-            b3MotionLockJoint *motionLockJoint = &base.motionLockJoint;
+        case MOTION_LOCK_JOINT: {
+            MotionLockJointData *motionLockJoint = &base.motionLockJoint;
             vec.vec3 localDelta = vec.quat_inv_rotate(vec.quat_mul(xfA.q, base.localFrameA.q), dp);
             localDelta.x = motionLockJoint.lockLinear[0] ? localDelta.x : 0.0f;
             localDelta.y = motionLockJoint.lockLinear[1] ? localDelta.y : 0.0f;
@@ -1926,8 +1926,8 @@ float b3Joint_GetLinearSeparation(b3JointId jointId) {
             return vec.length(localDelta);
         }
 
-        case b3_prismaticJoint: {
-            b3PrismaticJoint *prismaticJoint = &base.prismaticJoint;
+        case PRISMATIC_JOINT: {
+            PrismaticJointData *prismaticJoint = &base.prismaticJoint;
             vec.vec3 axisA = vec.quat_rotate(xfA.q, (vec.vec3){1, 0, 0});
             vec.vec3 perpA = collision.perp(axisA);
             float perpendicularSeparation = math.abs(perpA @ dp);
@@ -1947,14 +1947,14 @@ float b3Joint_GetLinearSeparation(b3JointId jointId) {
             return sqrtf(perpendicularSeparation * perpendicularSeparation + limitSeparation * limitSeparation);
         }
 
-        case b3_revoluteJoint:
+        case REVOLUTE_JOINT:
             return vec.length(dp);
 
-        case b3_sphericalJoint:
+        case SPHERICAL_JOINT:
             return vec.length(dp);
 
-        case b3_weldJoint: {
-            b3WeldJoint *weldJoint = &base.weldJoint;
+        case WELD_JOINT: {
+            WeldJointData *weldJoint = &base.weldJoint;
             if (weldJoint.linearHertz == 0.0f) {
                 return vec.length(dp);
             }
@@ -1962,8 +1962,8 @@ float b3Joint_GetLinearSeparation(b3JointId jointId) {
             return 0.0f;
         }
 
-        case b3_wheelJoint: {
-            b3WheelJoint *wheelJoint = &base.wheelJoint;
+        case WHEEL_JOINT: {
+            WheelJointData *wheelJoint = &base.wheelJoint;
             vec.vec3 axisA = vec.quat_rotate(xfA.q, (vec.vec3){1, 0, 0});
             vec.vec3 perpA = collision.perp(axisA);
             float perpendicularSeparation = math.abs(perpA @ dp);
@@ -1984,47 +1984,47 @@ float b3Joint_GetLinearSeparation(b3JointId jointId) {
         }
 
         default:
-            B3_ASSERT(false);
+            ASSERT(false);
             return 0.0f;
     }
 }
 
-float b3Joint_GetAngularSeparation(b3JointId jointId) {
-    b3World *world = b3GetWorld(jointId.world0);
-    b3Joint *joint = b3GetJointFullId(world, jointId);
-    b3JointSim *base = b3GetJointSim(world, joint);
+float angular_separation(Joint jointId) {
+    WorldData *world = get_world(jointId.world0);
+    JointData *joint = get_joint_full_id(world, jointId);
+    JointSim *base = get_joint_sim(world, joint);
 
-    b3WorldTransform xfA = b3GetBodyTransform(world, joint.edges[0].bodyId);
-    b3WorldTransform xfB = b3GetBodyTransform(world, joint.edges[1].bodyId);
+    vec.transform xfA = get_body_transform(world, joint.edges[0].bodyId);
+    vec.transform xfB = get_body_transform(world, joint.edges[1].bodyId);
 
     vec.quat relQ = vec.quat_inv_mul(xfA.q, xfB.q);
 
     switch (joint.type) {
-        case b3_parallelJoint: {
+        case PARALLEL_JOINT: {
             // Remove hinge angle
             relQ.z = 0.0f;
             return collision.get_quat_angle(relQ);
         }
 
-        case b3_distanceJoint:
+        case DISTANCE_JOINT:
             return 0.0f;
 
-        case b3_motorJoint:
+        case MOTOR_JOINT:
             return 0.0f;
 
-        case b3_moverJoint:
+        case MOVER_JOINT:
             return 0.0f;
 
-        case b3_pogoJoint:
+        case POGO_JOINT:
             return 0.0f;
 
-        case b3_tireJoint:
+        case TIRE_JOINT:
             return 0.0f;
 
-        case b3_filterJoint:
+        case FILTER_JOINT:
             return 0.0f;
 
-        case b3_motionLockJoint: {
+        case MOTION_LOCK_JOINT: {
             if (base.motionLockJoint.lockRotationXY == false) {
                 return 0.0f;
             }
@@ -2034,11 +2034,11 @@ float b3Joint_GetAngularSeparation(b3JointId jointId) {
             return collision.atan2(vec.length(vec.cross(axisA, axisB)), axisA @ axisB);
         }
 
-        case b3_prismaticJoint:
+        case PRISMATIC_JOINT:
             return collision.get_quat_angle(relQ);
 
-        case b3_revoluteJoint: {
-            b3RevoluteJoint *revoluteJoint = &base.revoluteJoint;
+        case REVOLUTE_JOINT: {
+            RevoluteJointData *revoluteJoint = &base.revoluteJoint;
             if (revoluteJoint.enableLimit) {
                 float angle = collision.get_twist_angle(relQ);
                 if (angle < revoluteJoint.lowerAngle) {
@@ -2055,8 +2055,8 @@ float b3Joint_GetAngularSeparation(b3JointId jointId) {
             return collision.get_quat_angle(relQ);
         }
 
-        case b3_sphericalJoint: {
-            b3SphericalJoint *sphericalJoint = &base.sphericalJoint;
+        case SPHERICAL_JOINT: {
+            SphericalJointData *sphericalJoint = &base.sphericalJoint;
             float sum = 0.0f;
             if (sphericalJoint.enableConeLimit) {
                 float swingAngle = collision.get_swing_angle(relQ);
@@ -2072,8 +2072,8 @@ float b3Joint_GetAngularSeparation(b3JointId jointId) {
             return sum;
         }
 
-        case b3_weldJoint: {
-            b3WeldJoint *weldJoint = &base.weldJoint;
+        case WELD_JOINT: {
+            WeldJointData *weldJoint = &base.weldJoint;
             if (weldJoint.angularHertz == 0.0f) {
                 return collision.get_quat_angle(relQ);
             }
@@ -2081,25 +2081,25 @@ float b3Joint_GetAngularSeparation(b3JointId jointId) {
             return 0.0f;
         }
 
-        case b3_wheelJoint:
+        case WHEEL_JOINT:
             // todo
-            B3_ASSERT(false);
+            ASSERT(false);
             return 0.0f;
 
         default:
-            B3_ASSERT(false);
+            ASSERT(false);
             return 0.0f;
     }
 }
 
 #if 0
-void b3Joint_SetSpringRotationTarget(b3JointId jointId, vec.quat relativeBodyRotation, float hertz) {
-    B3_CHECK_INPUT(collision.is_valid_quat(relativeBodyRotation));
-    B3_CHECK_INPUT(collision.is_valid_float(hertz) && hertz > 0.0f);
+void set_spring_rotation_target(Joint jointId, vec.quat relativeBodyRotation, float hertz) {
+    CHECK_INPUT(collision.is_valid_quat(relativeBodyRotation));
+    CHECK_INPUT(collision.is_valid_float(hertz) && hertz > 0.0f);
 
-    b3World *world = b3GetWorld(jointId.world0);
-    b3Joint *joint = b3GetJointFullId(world, jointId);
-    b3JointSim *base = b3GetJointSim(world, joint);
+    WorldData *world = get_world(jointId.world0);
+    JointData *joint = get_joint_full_id(world, jointId);
+    JointSim *base = get_joint_sim(world, joint);
 
     vec.quat qA = base.localFrameA.q;
     vec.quat qB = vec.quat_mul(relativeBodyRotation, base.localFrameB.q);
@@ -2112,12 +2112,12 @@ void b3Joint_SetSpringRotationTarget(b3JointId jointId, vec.quat relativeBodyRot
     vec.quat relQ = vec.quat_inv_mul(qA, qB);
 
     switch (joint.type) {
-        case b3_revoluteJoint:
+        case REVOLUTE_JOINT:
             base.revoluteJoint.targetAngle = collision.get_twist_angle(relQ);
             base.revoluteJoint.hertz = hertz;
             break;
 
-        case b3_sphericalJoint:
+        case SPHERICAL_JOINT:
             base.sphericalJoint.targetRotation = relQ;
             base.sphericalJoint.hertz = hertz;
             break;
@@ -2128,296 +2128,296 @@ void b3Joint_SetSpringRotationTarget(b3JointId jointId, vec.quat relativeBodyRot
 }
 #endif
 
-void b3PrepareJoint(b3JointSim *joint, b3StepContext *context) {
+void prepare_joint(JointSim *joint, StepContext *context) {
     // Clamp joint hertz based on the time step to reduce jitter.
     float hertz = math.min(joint.constraintHertz, 0.25f * context.inv_h);
-    joint.constraintSoftness = b3MakeSoft(hertz, joint.constraintDampingRatio, context.h);
+    joint.constraintSoftness = make_soft(hertz, joint.constraintDampingRatio, context.h);
 
     switch (joint.type) {
-        case b3_parallelJoint:
-            b3PrepareParallelJoint(joint, context);
+        case PARALLEL_JOINT:
+            prepare_parallel_joint(joint, context);
             break;
 
-        case b3_distanceJoint:
-            b3PrepareDistanceJoint(joint, context);
+        case DISTANCE_JOINT:
+            prepare_distance_joint(joint, context);
             break;
 
-        case b3_filterJoint:
+        case FILTER_JOINT:
             break;
 
-        case b3_motorJoint:
-            b3PrepareMotorJoint(joint, context);
+        case MOTOR_JOINT:
+            prepare_motor_joint(joint, context);
             break;
 
-        case b3_prismaticJoint:
-            b3PreparePrismaticJoint(joint, context);
+        case PRISMATIC_JOINT:
+            prepare_prismatic_joint(joint, context);
             break;
 
-        case b3_revoluteJoint:
-            b3PrepareRevoluteJoint(joint, context);
+        case REVOLUTE_JOINT:
+            prepare_revolute_joint(joint, context);
             break;
 
-        case b3_sphericalJoint:
-            b3PrepareSphericalJoint(joint, context);
+        case SPHERICAL_JOINT:
+            prepare_spherical_joint(joint, context);
             break;
 
-        case b3_weldJoint:
-            b3PrepareWeldJoint(joint, context);
+        case WELD_JOINT:
+            prepare_weld_joint(joint, context);
             break;
 
-        case b3_wheelJoint:
-            b3PrepareWheelJoint(joint, context);
+        case WHEEL_JOINT:
+            prepare_wheel_joint(joint, context);
             break;
 
-        case b3_moverJoint:
-            b3PrepareMoverJoint(joint, context);
+        case MOVER_JOINT:
+            prepare_mover_joint(joint, context);
             break;
 
-        case b3_pogoJoint:
-            b3PreparePogoJoint(joint, context);
+        case POGO_JOINT:
+            prepare_pogo_joint(joint, context);
             break;
 
-        case b3_tireJoint:
-            b3PrepareTireJoint(joint, context);
+        case TIRE_JOINT:
+            prepare_tire_joint(joint, context);
             break;
 
-        case b3_motionLockJoint:
-            b3PrepareMotionLockJoint(joint, context);
+        case MOTION_LOCK_JOINT:
+            prepare_motion_lock_joint(joint, context);
             break;
 
         default:
-            B3_ASSERT(false);
+            ASSERT(false);
     }
 }
 
-void b3WarmStartJoint(b3JointSim *joint, b3StepContext *context) {
+void warm_start_joint(JointSim *joint, StepContext *context) {
     switch (joint.type) {
-        case b3_parallelJoint:
-            b3WarmStartParallelJoint(joint, context);
+        case PARALLEL_JOINT:
+            warm_start_parallel_joint(joint, context);
             break;
 
-        case b3_distanceJoint:
-            b3WarmStartDistanceJoint(joint, context);
+        case DISTANCE_JOINT:
+            warm_start_distance_joint(joint, context);
             break;
 
-        case b3_filterJoint:
+        case FILTER_JOINT:
             break;
 
-        case b3_motorJoint:
-            b3WarmStartMotorJoint(joint, context);
+        case MOTOR_JOINT:
+            warm_start_motor_joint(joint, context);
             break;
 
-        case b3_prismaticJoint:
-            b3WarmStartPrismaticJoint(joint, context);
+        case PRISMATIC_JOINT:
+            warm_start_prismatic_joint(joint, context);
             break;
 
-        case b3_revoluteJoint:
-            b3WarmStartRevoluteJoint(joint, context);
+        case REVOLUTE_JOINT:
+            warm_start_revolute_joint(joint, context);
             break;
 
-        case b3_sphericalJoint:
-            b3WarmStartSphericalJoint(joint, context);
+        case SPHERICAL_JOINT:
+            warm_start_spherical_joint(joint, context);
             break;
 
-        case b3_weldJoint:
-            b3WarmStartWeldJoint(joint, context);
+        case WELD_JOINT:
+            warm_start_weld_joint(joint, context);
             break;
 
-        case b3_wheelJoint:
-            b3WarmStartWheelJoint(joint, context);
+        case WHEEL_JOINT:
+            warm_start_wheel_joint(joint, context);
             break;
 
-        case b3_moverJoint:
-            b3WarmStartMoverJoint(joint, context);
+        case MOVER_JOINT:
+            warm_start_mover_joint(joint, context);
             break;
 
-        case b3_pogoJoint:
-            b3WarmStartPogoJoint(joint, context);
+        case POGO_JOINT:
+            warm_start_pogo_joint(joint, context);
             break;
 
-        case b3_tireJoint:
-            b3WarmStartTireJoint(joint, context);
+        case TIRE_JOINT:
+            warm_start_tire_joint(joint, context);
             break;
 
-        case b3_motionLockJoint:
-            b3WarmStartMotionLockJoint(joint, context);
+        case MOTION_LOCK_JOINT:
+            warm_start_motion_lock_joint(joint, context);
             break;
 
         default:
-            B3_ASSERT(false);
+            ASSERT(false);
     }
 }
 
-void b3SolveJoint(b3JointSim *joint, b3StepContext *context, bool useBias) {
+void solve_joint(JointSim *joint, StepContext *context, bool useBias) {
     (void)useBias;
 
     switch (joint.type) {
-        case b3_parallelJoint:
-            b3SolveParallelJoint(joint, context);
+        case PARALLEL_JOINT:
+            solve_parallel_joint(joint, context);
             break;
 
-        case b3_distanceJoint:
-            b3SolveDistanceJoint(joint, context, useBias);
+        case DISTANCE_JOINT:
+            solve_distance_joint(joint, context, useBias);
             break;
 
-        case b3_filterJoint:
+        case FILTER_JOINT:
             break;
 
-        case b3_motorJoint:
-            b3SolveMotorJoint(joint, context);
+        case MOTOR_JOINT:
+            solve_motor_joint(joint, context);
             break;
 
-        case b3_prismaticJoint:
-            b3SolvePrismaticJoint(joint, context, useBias);
+        case PRISMATIC_JOINT:
+            solve_prismatic_joint(joint, context, useBias);
             break;
 
-        case b3_revoluteJoint:
-            b3SolveRevoluteJoint(joint, context, useBias);
+        case REVOLUTE_JOINT:
+            solve_revolute_joint(joint, context, useBias);
             break;
 
-        case b3_sphericalJoint:
-            b3SolveSphericalJoint(joint, context, useBias);
+        case SPHERICAL_JOINT:
+            solve_spherical_joint(joint, context, useBias);
             break;
 
-        case b3_weldJoint:
-            b3SolveWeldJoint(joint, context, useBias);
+        case WELD_JOINT:
+            solve_weld_joint(joint, context, useBias);
             break;
 
-        case b3_wheelJoint:
-            b3SolveWheelJoint(joint, context, useBias);
+        case WHEEL_JOINT:
+            solve_wheel_joint(joint, context, useBias);
             break;
 
-        case b3_moverJoint:
-            b3SolveMoverJoint(joint, context);
+        case MOVER_JOINT:
+            solve_mover_joint(joint, context);
             break;
 
-        case b3_pogoJoint:
-            b3SolvePogoJoint(joint, context, useBias);
+        case POGO_JOINT:
+            solve_pogo_joint(joint, context, useBias);
             break;
 
-        case b3_tireJoint:
-            b3SolveTireJoint(joint, context, useBias);
+        case TIRE_JOINT:
+            solve_tire_joint(joint, context, useBias);
             break;
 
-        case b3_motionLockJoint:
-            b3SolveMotionLockJoint(joint, context, useBias);
+        case MOTION_LOCK_JOINT:
+            solve_motion_lock_joint(joint, context, useBias);
             break;
 
         default:
-            B3_ASSERT(false);
+            ASSERT(false);
     }
 }
 
-void b3PrepareJoints_Overflow(b3StepContext *context) {
+void prepare_joints_overflow(StepContext *context) {
 
-    b3ConstraintGraph *graph = context.graph;
-    b3JointSim *joints = graph.colors[B3_OVERFLOW_INDEX].jointSims.data;
-    int jointCount = graph.colors[B3_OVERFLOW_INDEX].jointSims.count;
+    ConstraintGraph *graph = context.graph;
+    JointSim *joints = graph.colors[OVERFLOW_INDEX].jointSims.data;
+    int jointCount = graph.colors[OVERFLOW_INDEX].jointSims.count;
 
     for (int i = 0; i < jointCount; ++i) {
-        b3JointSim *joint = joints + i;
-        b3PrepareJoint(joint, context);
+        JointSim *joint = joints + i;
+        prepare_joint(joint, context);
     }
 
 }
 
-void b3WarmStartJoints_Overflow(b3StepContext *context) {
+void warm_start_joints_overflow(StepContext *context) {
 
-    b3ConstraintGraph *graph = context.graph;
-    b3JointSim *joints = graph.colors[B3_OVERFLOW_INDEX].jointSims.data;
-    int jointCount = graph.colors[B3_OVERFLOW_INDEX].jointSims.count;
+    ConstraintGraph *graph = context.graph;
+    JointSim *joints = graph.colors[OVERFLOW_INDEX].jointSims.data;
+    int jointCount = graph.colors[OVERFLOW_INDEX].jointSims.count;
 
     for (int i = 0; i < jointCount; ++i) {
-        b3JointSim *joint = joints + i;
-        b3WarmStartJoint(joint, context);
+        JointSim *joint = joints + i;
+        warm_start_joint(joint, context);
     }
 
 }
 
-void b3SolveJoints_Overflow(b3StepContext *context, bool useBias) {
+void solve_joints_overflow(StepContext *context, bool useBias) {
 
-    b3ConstraintGraph *graph = context.graph;
-    b3JointSim *joints = graph.colors[B3_OVERFLOW_INDEX].jointSims.data;
-    int jointCount = graph.colors[B3_OVERFLOW_INDEX].jointSims.count;
+    ConstraintGraph *graph = context.graph;
+    JointSim *joints = graph.colors[OVERFLOW_INDEX].jointSims.data;
+    int jointCount = graph.colors[OVERFLOW_INDEX].jointSims.count;
 
     for (int i = 0; i < jointCount; ++i) {
-        b3JointSim *joint = joints + i;
-        b3SolveJoint(joint, context, useBias);
+        JointSim *joint = joints + i;
+        solve_joint(joint, context, useBias);
     }
 
 }
 
-void b3DrawJoint(b3DebugDraw *draw, b3World *world, b3Joint *joint) {
-    b3Body *bodyA = b3Array_Get(world.bodies, joint.edges[0].bodyId);
-    b3Body *bodyB = b3Array_Get(world.bodies, joint.edges[1].bodyId);
-    if (bodyA.setIndex == b3_disabledSet || bodyB.setIndex == b3_disabledSet) {
+void draw_joint(DebugDraw *draw, WorldData *world, JointData *joint) {
+    BodyData *bodyA = array_get(world.bodies, joint.edges[0].bodyId);
+    BodyData *bodyB = array_get(world.bodies, joint.edges[1].bodyId);
+    if (bodyA.setIndex == DISABLED_SET || bodyB.setIndex == DISABLED_SET) {
         return;
     }
 
-    b3JointSim *jointSim = b3GetJointSim(world, joint);
+    JointSim *jointSim = get_joint_sim(world, joint);
 
-    b3WorldTransform transformA = b3GetBodyTransformQuick(world, bodyA);
-    b3WorldTransform transformB = b3GetBodyTransformQuick(world, bodyB);
-    b3Pos pA = b3TransformWorldPoint(transformA, jointSim.localFrameA.p);
-    b3Pos pB = b3TransformWorldPoint(transformB, jointSim.localFrameB.p);
+    vec.transform transformA = get_body_transform_quick(world, bodyA);
+    vec.transform transformB = get_body_transform_quick(world, bodyB);
+    vec.vec3 pA = transform_world_point(transformA, jointSim.localFrameA.p);
+    vec.vec3 pB = transform_world_point(transformB, jointSim.localFrameB.p);
 
-    b3HexColor color = b3_colorDarkSeaGreen;
+    HexColor color = COLOR_DARK_SEA_GREEN;
 
     float scale = math.max(0.0001f, draw.jointScale * joint.drawScale);
 
     switch (joint.type) {
-        case b3_parallelJoint:
-            b3DrawParallelJoint(draw, jointSim, transformA, transformB, scale);
+        case PARALLEL_JOINT:
+            draw_parallel_joint(draw, jointSim, transformA, transformB, scale);
             break;
 
-        case b3_distanceJoint:
-            b3DrawDistanceJoint(draw, jointSim, transformA, transformB);
+        case DISTANCE_JOINT:
+            draw_distance_joint(draw, jointSim, transformA, transformB);
             break;
 
-        case b3_filterJoint:
-            draw.DrawSegmentFcn(pA, pB, b3_colorGold, draw.context);
+        case FILTER_JOINT:
+            draw.DrawSegmentFcn(pA, pB, COLOR_GOLD, draw.context);
             break;
 
-        case b3_motorJoint:
-            draw.DrawSegmentFcn(pA, pB, b3_colorPlum, draw.context);
-            draw.DrawPointFcn(pA, 8.0f, b3_colorYellowGreen, draw.context);
-            draw.DrawPointFcn(pB, 8.0f, b3_colorPlum, draw.context);
+        case MOTOR_JOINT:
+            draw.DrawSegmentFcn(pA, pB, COLOR_PLUM, draw.context);
+            draw.DrawPointFcn(pA, 8.0f, COLOR_YELLOW_GREEN, draw.context);
+            draw.DrawPointFcn(pB, 8.0f, COLOR_PLUM, draw.context);
             break;
 
-        case b3_prismaticJoint:
-            b3DrawPrismaticJoint(draw, jointSim, transformA, transformB, scale);
+        case PRISMATIC_JOINT:
+            draw_prismatic_joint(draw, jointSim, transformA, transformB, scale);
             break;
 
-        case b3_revoluteJoint:
-            b3DrawRevoluteJoint(draw, jointSim, transformA, transformB, scale);
+        case REVOLUTE_JOINT:
+            draw_revolute_joint(draw, jointSim, transformA, transformB, scale);
             break;
 
-        case b3_sphericalJoint:
-            b3DrawSphericalJoint(draw, jointSim, transformA, transformB, scale);
+        case SPHERICAL_JOINT:
+            draw_spherical_joint(draw, jointSim, transformA, transformB, scale);
             break;
 
-        case b3_weldJoint:
-            b3DrawWeldJoint(draw, jointSim, transformA, transformB, scale);
+        case WELD_JOINT:
+            draw_weld_joint(draw, jointSim, transformA, transformB, scale);
             break;
 
-        case b3_wheelJoint:
-            b3DrawWheelJoint(draw, jointSim, transformA, transformB, scale);
+        case WHEEL_JOINT:
+            draw_wheel_joint(draw, jointSim, transformA, transformB, scale);
             break;
 
-        case b3_moverJoint:
-            b3DrawMoverJoint(draw, world, jointSim, transformA, transformB);
+        case MOVER_JOINT:
+            draw_mover_joint(draw, world, jointSim, transformA, transformB);
             break;
 
-        case b3_pogoJoint:
-            b3DrawPogoJoint(draw, world, jointSim, transformA, transformB, scale);
+        case POGO_JOINT:
+            draw_pogo_joint(draw, world, jointSim, transformA, transformB, scale);
             break;
 
-        case b3_tireJoint:
-            b3DrawTireJoint(draw, world, jointSim, transformA, transformB, scale);
+        case TIRE_JOINT:
+            draw_tire_joint(draw, world, jointSim, transformA, transformB, scale);
             break;
 
-        case b3_motionLockJoint:
-            b3DrawMotionLockJoint(draw, jointSim, transformA, transformB, scale);
+        case MOTION_LOCK_JOINT:
+            draw_motion_lock_joint(draw, jointSim, transformA, transformB, scale);
             break;
 
         default:
@@ -2428,30 +2428,30 @@ void b3DrawJoint(b3DebugDraw *draw, b3World *world, b3Joint *joint) {
     }
 
     if (draw.drawGraphColors) {
-        b3HexColor graphColors[B3_GRAPH_COLOR_COUNT] = {
-            b3_colorRed,    b3_colorOrange, b3_colorYellow,    b3_colorGreen,     b3_colorCyan,     b3_colorBlue,
-            b3_colorViolet, b3_colorPink,   b3_colorChocolate, b3_colorGoldenRod, b3_colorCoral,    b3_colorRosyBrown,
-            b3_colorAqua,   b3_colorPeru,   b3_colorLime,      b3_colorGold,      b3_colorPlum,     b3_colorSnow,
-            b3_colorTeal,   b3_colorKhaki,  b3_colorSalmon,    b3_colorPeachPuff, b3_colorHoneyDew, b3_colorBlack,
+        HexColor graphColors[GRAPH_COLOR_COUNT] = {
+            COLOR_RED,    COLOR_ORANGE, COLOR_YELLOW,    COLOR_GREEN,     COLOR_CYAN,     COLOR_BLUE,
+            COLOR_VIOLET, COLOR_PINK,   COLOR_CHOCOLATE, COLOR_GOLDEN_ROD, COLOR_CORAL,    COLOR_ROSY_BROWN,
+            COLOR_AQUA,   COLOR_PERU,   COLOR_LIME,      COLOR_GOLD,      COLOR_PLUM,     COLOR_SNOW,
+            COLOR_TEAL,   COLOR_KHAKI,  COLOR_SALMON,    COLOR_PEACH_PUFF, COLOR_HONEY_DEW, COLOR_BLACK,
         };
 
         int colorIndex = joint.colorIndex;
-        if (colorIndex != B3_NULL_INDEX) {
-            b3Pos p = b3LerpPosition(pA, pB, 0.5f);
+        if (colorIndex != NULL_INDEX) {
+            vec.vec3 p = lerp_position(pA, pB, 0.5f);
             draw.DrawPointFcn(p, 5.0f, graphColors[colorIndex], draw.context);
         }
     }
 
-    if (draw.drawJointExtras && joint.type != b3_moverJoint && joint.type != b3_pogoJoint &&
-         joint.type != b3_tireJoint) {
+    if (draw.drawJointExtras && joint.type != MOVER_JOINT && joint.type != POGO_JOINT &&
+         joint.type != TIRE_JOINT) {
         vec.vec3 force = get_joint_constraint_force(world, joint);
         vec.vec3 torque = get_joint_constraint_torque(world, joint);
-        b3Pos p = b3LerpPosition(pA, pB, 0.5f);
+        vec.vec3 p = lerp_position(pA, pB, 0.5f);
 
-        draw.DrawSegmentFcn(p, b3OffsetPos(p, draw.forceScale * force), b3_colorAzure, draw.context);
+        draw.DrawSegmentFcn(p, offset_pos(p, draw.forceScale * force), COLOR_AZURE, draw.context);
 
         char buffer[64];
         snprintf(buffer, 64, "f = %g, t = %g", vec.length(force), vec.length(torque));
-        draw.DrawStringFcn(p, buffer, b3_colorAzure, draw.context);
+        draw.DrawStringFcn(p, buffer, COLOR_AZURE, draw.context);
     }
 }

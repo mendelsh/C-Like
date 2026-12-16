@@ -1,8 +1,8 @@
 // std/physics/rigid: Box3D's wheel joints (from its src/wheel_joint.c, Erin Catto, MIT:
 // LICENSE), in c-like: the same steps in the same order
 // (tests/std_physics_rigid_determinism: the same bits). One module: the
-// folder std/physics/rigid; see rigid.c-l. What Box3D's C still calls
-// keeps its C name (c.b3...).
+// folder std/physics/rigid; see rigid.c-l. In c-like names (step 264:
+// SOURCE.md).
 #module rigid
 
 #import c
@@ -17,10 +17,10 @@
 #import std/frame
 
 
-void b3WheelJoint_EnableSuspension(b3JointId jointId, bool enableSpring) {
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, WheelJointEnableSuspension, jointId, enableSpring);
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+void enable_suspension(WheelJoint jointId, bool enableSpring) {
+    WorldData *world = get_world(jointId.world0);
+    REC(world, WheelJointEnableSuspension, jointId, enableSpring);
+    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
 
     if (enableSpring != joint.wheelJoint.enableSuspensionSpring) {
         joint.wheelJoint.enableSuspensionSpring = enableSpring;
@@ -28,43 +28,43 @@ void b3WheelJoint_EnableSuspension(b3JointId jointId, bool enableSpring) {
     }
 }
 
-bool b3WheelJoint_IsSuspensionEnabled(b3JointId jointId) {
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+bool is_suspension_enabled(WheelJoint jointId) {
+    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
     return joint.wheelJoint.enableSuspensionSpring;
 }
 
-void b3WheelJoint_SetSuspensionHertz(b3JointId jointId, float hertz) {
-    B3_CHECK_INPUT(collision.is_valid_float(hertz));
+void set_suspension_hertz(WheelJoint jointId, float hertz) {
+    CHECK_INPUT(collision.is_valid_float(hertz));
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, WheelJointSetSuspensionHertz, jointId, hertz);
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, WheelJointSetSuspensionHertz, jointId, hertz);
+    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
     joint.wheelJoint.suspensionHertz = hertz;
 }
 
-float b3WheelJoint_GetSuspensionHertz(b3JointId jointId) {
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+float suspension_hertz(WheelJoint jointId) {
+    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
     return joint.wheelJoint.suspensionHertz;
 }
 
-void b3WheelJoint_SetSuspensionDampingRatio(b3JointId jointId, float dampingRatio) {
-    B3_CHECK_INPUT(collision.is_valid_float(dampingRatio));
+void set_suspension_damping_ratio(WheelJoint jointId, float dampingRatio) {
+    CHECK_INPUT(collision.is_valid_float(dampingRatio));
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, WheelJointSetSuspensionDampingRatio, jointId, dampingRatio);
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, WheelJointSetSuspensionDampingRatio, jointId, dampingRatio);
+    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
     joint.wheelJoint.suspensionDampingRatio = dampingRatio;
 }
 
-float b3WheelJoint_GetSuspensionDampingRatio(b3JointId jointId) {
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+float suspension_damping_ratio(WheelJoint jointId) {
+    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
     return joint.wheelJoint.suspensionDampingRatio;
 }
 
-void b3WheelJoint_EnableSuspensionLimit(b3JointId jointId, bool enableLimit) {
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, WheelJointEnableSuspensionLimit, jointId, enableLimit);
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+void enable_suspension_limit(WheelJoint jointId, bool enableLimit) {
+    WorldData *world = get_world(jointId.world0);
+    REC(world, WheelJointEnableSuspensionLimit, jointId, enableLimit);
+    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
     if (joint.wheelJoint.enableSuspensionLimit != enableLimit) {
         joint.wheelJoint.lowerSuspensionImpulse = 0.0f;
         joint.wheelJoint.upperSuspensionImpulse = 0.0f;
@@ -72,29 +72,29 @@ void b3WheelJoint_EnableSuspensionLimit(b3JointId jointId, bool enableLimit) {
     }
 }
 
-bool b3WheelJoint_IsSuspensionLimitEnabled(b3JointId jointId) {
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+bool is_suspension_limit_enabled(WheelJoint jointId) {
+    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
     return joint.wheelJoint.enableSuspensionLimit;
 }
 
-float b3WheelJoint_GetLowerSuspensionLimit(b3JointId jointId) {
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+float lower_suspension_limit(WheelJoint jointId) {
+    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
     return joint.wheelJoint.lowerSuspensionLimit;
 }
 
-float b3WheelJoint_GetUpperSuspensionLimit(b3JointId jointId) {
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+float upper_suspension_limit(WheelJoint jointId) {
+    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
     return joint.wheelJoint.upperSuspensionLimit;
 }
 
-void b3WheelJoint_SetSuspensionLimits(b3JointId jointId, float lower, float upper) {
-    B3_CHECK_INPUT(collision.is_valid_float(lower));
-    B3_CHECK_INPUT(collision.is_valid_float(upper));
-    B3_CHECK_INPUT(lower <= upper);
+void set_suspension_limits(WheelJoint jointId, float lower, float upper) {
+    CHECK_INPUT(collision.is_valid_float(lower));
+    CHECK_INPUT(collision.is_valid_float(upper));
+    CHECK_INPUT(lower <= upper);
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, WheelJointSetSuspensionLimits, jointId, lower, upper);
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, WheelJointSetSuspensionLimits, jointId, lower, upper);
+    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
     if (lower != joint.wheelJoint.lowerSuspensionLimit || upper != joint.wheelJoint.upperSuspensionLimit) {
         joint.wheelJoint.lowerSuspensionLimit = lower;
         joint.wheelJoint.upperSuspensionLimit = upper;
@@ -103,53 +103,53 @@ void b3WheelJoint_SetSuspensionLimits(b3JointId jointId, float lower, float uppe
     }
 }
 
-void b3WheelJoint_EnableSpinMotor(b3JointId jointId, bool enableMotor) {
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, WheelJointEnableSpinMotor, jointId, enableMotor);
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+void enable_spin_motor(WheelJoint jointId, bool enableMotor) {
+    WorldData *world = get_world(jointId.world0);
+    REC(world, WheelJointEnableSpinMotor, jointId, enableMotor);
+    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
     if (joint.wheelJoint.enableSpinMotor != enableMotor) {
         joint.wheelJoint.spinImpulse = 0.0f;
         joint.wheelJoint.enableSpinMotor = enableMotor;
     }
 }
 
-bool b3WheelJoint_IsSpinMotorEnabled(b3JointId jointId) {
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+bool is_spin_motor_enabled(WheelJoint jointId) {
+    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
     return joint.wheelJoint.enableSpinMotor;
 }
 
-void b3WheelJoint_SetSpinMotorSpeed(b3JointId jointId, float motorSpeed) {
-    B3_CHECK_INPUT(collision.is_valid_float(motorSpeed));
+void set_spin_motor_speed(WheelJoint jointId, float motorSpeed) {
+    CHECK_INPUT(collision.is_valid_float(motorSpeed));
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, WheelJointSetSpinMotorSpeed, jointId, motorSpeed);
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, WheelJointSetSpinMotorSpeed, jointId, motorSpeed);
+    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
     joint.wheelJoint.spinSpeed = motorSpeed;
 }
 
-float b3WheelJoint_GetSpinMotorSpeed(b3JointId jointId) {
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+float spin_motor_speed(WheelJoint jointId) {
+    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
     return joint.wheelJoint.spinSpeed;
 }
 
-void b3WheelJoint_SetMaxSpinTorque(b3JointId jointId, float torque) {
-    B3_CHECK_INPUT(collision.is_valid_float(torque));
+void set_max_spin_torque(WheelJoint jointId, float torque) {
+    CHECK_INPUT(collision.is_valid_float(torque));
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, WheelJointSetMaxSpinTorque, jointId, torque);
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, WheelJointSetMaxSpinTorque, jointId, torque);
+    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
     joint.wheelJoint.maxSpinTorque = torque;
 }
 
-float b3WheelJoint_GetMaxSpinTorque(b3JointId jointId) {
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+float max_spin_torque(WheelJoint jointId) {
+    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
     return joint.wheelJoint.maxSpinTorque;
 }
 
-void b3WheelJoint_EnableSteering(b3JointId jointId, bool flag) {
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, WheelJointEnableSteering, jointId, flag);
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+void enable_steering(WheelJoint jointId, bool flag) {
+    WorldData *world = get_world(jointId.world0);
+    REC(world, WheelJointEnableSteering, jointId, flag);
+    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
     if (joint.wheelJoint.enableSteering != flag) {
         joint.wheelJoint.angularImpulse = (collision.Vec2){ 0.0f, 0.0f };
         joint.wheelJoint.steeringSpringImpulse = 0.0f;
@@ -159,57 +159,57 @@ void b3WheelJoint_EnableSteering(b3JointId jointId, bool flag) {
     }
 }
 
-bool b3WheelJoint_IsSteeringEnabled(b3JointId jointId) {
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+bool is_steering_enabled(WheelJoint jointId) {
+    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
     return joint.wheelJoint.enableSteering;
 }
 
-void b3WheelJoint_SetSteeringHertz(b3JointId jointId, float hertz) {
-    B3_CHECK_INPUT(collision.is_valid_float(hertz));
+void set_steering_hertz(WheelJoint jointId, float hertz) {
+    CHECK_INPUT(collision.is_valid_float(hertz));
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, WheelJointSetSteeringHertz, jointId, hertz);
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, WheelJointSetSteeringHertz, jointId, hertz);
+    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
     joint.wheelJoint.steeringHertz = hertz;
 }
 
-float b3WheelJoint_GetSteeringHertz(b3JointId jointId) {
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+float steering_hertz(WheelJoint jointId) {
+    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
     return joint.wheelJoint.steeringHertz;
 }
 
-void b3WheelJoint_SetSteeringDampingRatio(b3JointId jointId, float dampingRatio) {
-    B3_CHECK_INPUT(collision.is_valid_float(dampingRatio));
+void set_steering_damping_ratio(WheelJoint jointId, float dampingRatio) {
+    CHECK_INPUT(collision.is_valid_float(dampingRatio));
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, WheelJointSetSteeringDampingRatio, jointId, dampingRatio);
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, WheelJointSetSteeringDampingRatio, jointId, dampingRatio);
+    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
     joint.wheelJoint.steeringDampingRatio = dampingRatio;
 }
 
-float b3WheelJoint_GetSteeringDampingRatio(b3JointId jointId) {
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+float steering_damping_ratio(WheelJoint jointId) {
+    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
     return joint.wheelJoint.steeringDampingRatio;
 }
 
-void b3WheelJoint_SetMaxSteeringTorque(b3JointId jointId, float maxTorque) {
-    B3_CHECK_INPUT(collision.is_valid_float(maxTorque));
+void set_max_steering_torque(WheelJoint jointId, float maxTorque) {
+    CHECK_INPUT(collision.is_valid_float(maxTorque));
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, WheelJointSetMaxSteeringTorque, jointId, maxTorque);
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, WheelJointSetMaxSteeringTorque, jointId, maxTorque);
+    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
     joint.wheelJoint.maxSteeringTorque = maxTorque;
 }
 
-float b3WheelJoint_GetMaxSteeringTorque(b3JointId jointId) {
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+float max_steering_torque(WheelJoint jointId) {
+    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
     return joint.wheelJoint.maxSteeringTorque;
 }
 
-void b3WheelJoint_EnableSteeringLimit(b3JointId jointId, bool flag) {
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, WheelJointEnableSteeringLimit, jointId, flag);
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+void enable_steering_limit(WheelJoint jointId, bool flag) {
+    WorldData *world = get_world(jointId.world0);
+    REC(world, WheelJointEnableSteeringLimit, jointId, flag);
+    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
     if (joint.wheelJoint.enableSteeringLimit != flag) {
         joint.wheelJoint.lowerSteeringImpulse = 0.0f;
         joint.wheelJoint.upperSteeringImpulse = 0.0f;
@@ -217,72 +217,72 @@ void b3WheelJoint_EnableSteeringLimit(b3JointId jointId, bool flag) {
     }
 }
 
-bool b3WheelJoint_IsSteeringLimitEnabled(b3JointId jointId) {
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+bool is_steering_limit_enabled(WheelJoint jointId) {
+    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
     return joint.wheelJoint.enableSteeringLimit;
 }
 
-float b3WheelJoint_GetLowerSteeringLimit(b3JointId jointId) {
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+float lower_steering_limit(WheelJoint jointId) {
+    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
     return joint.wheelJoint.lowerSteeringLimit;
 }
 
-float b3WheelJoint_GetUpperSteeringLimit(b3JointId jointId) {
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+float upper_steering_limit(WheelJoint jointId) {
+    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
     return joint.wheelJoint.upperSteeringLimit;
 }
 
-void b3WheelJoint_SetSteeringLimits(b3JointId jointId, float lowerRadians, float upperRadians) {
-    B3_CHECK_INPUT(collision.is_valid_float(lowerRadians));
-    B3_CHECK_INPUT(collision.is_valid_float(upperRadians));
-    B3_CHECK_INPUT(lowerRadians <= upperRadians);
+void set_steering_limits(WheelJoint jointId, float lowerRadians, float upperRadians) {
+    CHECK_INPUT(collision.is_valid_float(lowerRadians));
+    CHECK_INPUT(collision.is_valid_float(upperRadians));
+    CHECK_INPUT(lowerRadians <= upperRadians);
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, WheelJointSetSteeringLimits, jointId, lowerRadians, upperRadians);
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, WheelJointSetSteeringLimits, jointId, lowerRadians, upperRadians);
+    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
     joint.wheelJoint.lowerSteeringLimit = lowerRadians;
     joint.wheelJoint.upperSteeringLimit = upperRadians;
 }
 
-void b3WheelJoint_SetTargetSteeringAngle(b3JointId jointId, float radians) {
-    B3_CHECK_INPUT(collision.is_valid_float(radians));
+void set_target_steering_angle(WheelJoint jointId, float radians) {
+    CHECK_INPUT(collision.is_valid_float(radians));
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, WheelJointSetTargetSteeringAngle, jointId, radians);
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, WheelJointSetTargetSteeringAngle, jointId, radians);
+    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
     joint.wheelJoint.targetSteeringAngle = radians;
 }
 
-float b3WheelJoint_GetTargetSteeringAngle(b3JointId jointId) {
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+float target_steering_angle(WheelJoint jointId) {
+    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
     return joint.wheelJoint.targetSteeringAngle;
 }
 
-float b3WheelJoint_GetSpinSpeed(b3JointId jointId) {
-    b3World *world = b3GetWorld(jointId.world0);
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+float spin_speed(WheelJoint jointId) {
+    WorldData *world = get_world(jointId.world0);
+    JointSim *base = get_joint_sim_check_type(jointId, WHEEL_JOINT);
 
     int idA = base.bodyIdA;
     int idB = base.bodyIdB;
 
-    b3Body *bodyA = b3Array_Get(world.bodies, idA);
-    b3Body *bodyB = b3Array_Get(world.bodies, idB);
+    BodyData *bodyA = array_get(world.bodies, idA);
+    BodyData *bodyB = array_get(world.bodies, idB);
 
-    b3SolverSet *setB = b3GetSolverSet(world, bodyB.setIndex);
+    SolverSet *setB = get_solver_set(world, bodyB.setIndex);
     int localIndexB = bodyB.localIndex;
-    b3BodySim *bodySimB = b3Array_Get(setB.bodySims, localIndexB);
+    BodySim *bodySimB = array_get(setB.bodySims, localIndexB);
 
     vec.quat quatB = vec.quat_mul(bodySimB.transform.q, base.localFrameB.q);
     vec.vec3 spinAxis = vec.quat_rotate(quatB, (vec.vec3){0, 0, 1});
 
     vec.vec3 wA = (vec.vec3){0, 0, 0};
-    b3BodyState *stateA = b3GetBodyState(world, bodyA);
+    BodyState *stateA = get_body_state(world, bodyA);
     if (stateA != NULL) {
         wA = stateA.angularVelocity;
     }
 
     vec.vec3 wB = (vec.vec3){0, 0, 0};
-    b3BodyState *stateB = b3GetBodyState(world, bodyB);
+    BodyState *stateB = get_body_state(world, bodyB);
     if (stateB != NULL) {
         wB = stateB.angularVelocity;
     }
@@ -291,30 +291,30 @@ float b3WheelJoint_GetSpinSpeed(b3JointId jointId) {
     return speed;
 }
 
-float b3WheelJoint_GetSpinTorque(b3JointId jointId) {
-    b3World *world = b3GetWorld(jointId.world0);
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+float spin_torque(WheelJoint jointId) {
+    WorldData *world = get_world(jointId.world0);
+    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
     return world.inv_h * joint.wheelJoint.spinImpulse;
 }
 
-float b3WheelJoint_GetSteeringAngle(b3JointId jointId) {
-    b3World *world = b3GetWorld(jointId.world0);
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+float steering_angle(WheelJoint jointId) {
+    WorldData *world = get_world(jointId.world0);
+    JointSim *base = get_joint_sim_check_type(jointId, WHEEL_JOINT);
 
     int idA = base.bodyIdA;
     int idB = base.bodyIdB;
 
-    b3Body *bodyA = b3Array_Get(world.bodies, idA);
-    b3Body *bodyB = b3Array_Get(world.bodies, idB);
+    BodyData *bodyA = array_get(world.bodies, idA);
+    BodyData *bodyB = array_get(world.bodies, idB);
 
-    b3SolverSet *setA = b3GetSolverSet(world, bodyA.setIndex);
-    b3SolverSet *setB = b3GetSolverSet(world, bodyB.setIndex);
+    SolverSet *setA = get_solver_set(world, bodyA.setIndex);
+    SolverSet *setB = get_solver_set(world, bodyB.setIndex);
 
     int localIndexA = bodyA.localIndex;
     int localIndexB = bodyB.localIndex;
 
-    b3BodySim *bodySimA = b3Array_Get(setA.bodySims, localIndexA);
-    b3BodySim *bodySimB = b3Array_Get(setB.bodySims, localIndexB);
+    BodySim *bodySimA = array_get(setA.bodySims, localIndexA);
+    BodySim *bodySimB = array_get(setB.bodySims, localIndexB);
 
     vec.quat quatA = vec.quat_mul(bodySimA.transform.q, base.localFrameA.q);
     vec.quat quatB = vec.quat_mul(bodySimB.transform.q, base.localFrameB.q);
@@ -329,15 +329,15 @@ float b3WheelJoint_GetSteeringAngle(b3JointId jointId) {
     return collision.atan2(ss, cs);
 }
 
-float b3WheelJoint_GetSteeringTorque(b3JointId jointId) {
-    b3World *world = b3GetWorld(jointId.world0);
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+float steering_torque(WheelJoint jointId) {
+    WorldData *world = get_world(jointId.world0);
+    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
     return world.inv_h * joint.wheelJoint.steeringSpringImpulse;
 }
 
-vec.vec3 b3GetWheelJointForce(b3World *world, b3JointSim *base) {
-    b3WorldTransform transformA = b3GetBodyTransform(world, base.bodyIdA);
-    b3WheelJoint *joint = &base.wheelJoint;
+vec.vec3 get_wheel_joint_force(WorldData *world, JointSim *base) {
+    vec.transform transformA = get_body_transform(world, base.bodyIdA);
+    WheelJointData *joint = &base.wheelJoint;
 
     // impulse in joint space
     vec.vec3 impulse = {
@@ -357,13 +357,13 @@ vec.vec3 b3GetWheelJointForce(b3World *world, b3JointSim *base) {
     return force;
 }
 
-vec.vec3 b3GetWheelJointTorque(b3World *world, b3JointSim *base) {
-    B3_ASSERT(base.type == b3_wheelJoint);
+vec.vec3 get_wheel_joint_torque(WorldData *world, JointSim *base) {
+    ASSERT(base.type == WHEEL_JOINT);
 
-    b3WheelJoint *joint = &base.wheelJoint;
+    WheelJointData *joint = &base.wheelJoint;
 
-    b3WorldTransform transformA = b3GetBodyTransform(world, base.bodyIdA);
-    b3WorldTransform transformB = b3GetBodyTransform(world, base.bodyIdB);
+    vec.transform transformA = get_body_transform(world, base.bodyIdA);
+    vec.transform transformB = get_body_transform(world, base.bodyIdB);
     vec.quat quatA = vec.quat_mul(transformA.q, base.localFrameA.q);
     vec.quat quatB = vec.quat_mul(transformB.q, base.localFrameB.q);
     if (quatA @ quatB < 0.0f) {
@@ -399,27 +399,27 @@ vec.vec3 b3GetWheelJointTorque(b3World *world, b3JointSim *base) {
 
 // See constraints.pdf
 
-void b3PrepareWheelJoint(b3JointSim *base, b3StepContext *context) {
-    B3_ASSERT(base.type == b3_wheelJoint);
+void prepare_wheel_joint(JointSim *base, StepContext *context) {
+    ASSERT(base.type == WHEEL_JOINT);
 
     // chase body id to the solver set where the body lives
     int idA = base.bodyIdA;
     int idB = base.bodyIdB;
 
-    b3World *world = context.world;
+    WorldData *world = context.world;
 
-    b3Body *bodyA = b3Array_Get(world.bodies, idA);
-    b3Body *bodyB = b3Array_Get(world.bodies, idB);
+    BodyData *bodyA = array_get(world.bodies, idA);
+    BodyData *bodyB = array_get(world.bodies, idB);
 
-    B3_ASSERT(bodyA.setIndex == b3_awakeSet || bodyB.setIndex == b3_awakeSet);
-    b3SolverSet *setA = b3GetFixedSolverSet(world, bodyA.setIndex);
-    b3SolverSet *setB = b3GetFixedSolverSet(world, bodyB.setIndex);
+    ASSERT(bodyA.setIndex == AWAKE_SET || bodyB.setIndex == AWAKE_SET);
+    SolverSet *setA = get_fixed_solver_set(world, bodyA.setIndex);
+    SolverSet *setB = get_fixed_solver_set(world, bodyB.setIndex);
 
     int localIndexA = bodyA.localIndex;
     int localIndexB = bodyB.localIndex;
 
-    b3BodySim *bodySimA = b3Array_Get(setA.bodySims, localIndexA);
-    b3BodySim *bodySimB = b3Array_Get(setB.bodySims, localIndexB);
+    BodySim *bodySimA = array_get(setA.bodySims, localIndexA);
+    BodySim *bodySimB = array_get(setB.bodySims, localIndexB);
 
     base.invMassA = bodySimA.invMass;
     base.invMassB = bodySimB.invMass;
@@ -429,10 +429,10 @@ void b3PrepareWheelJoint(b3JointSim *base, b3StepContext *context) {
     vec.mat3 invInertiaSum = base.invIA + base.invIB;
     base.fixedRotation = collision.determinant(invInertiaSum) < 1000.0f * FLT_MIN;
 
-    b3WheelJoint *joint = &base.wheelJoint;
+    WheelJointData *joint = &base.wheelJoint;
 
-    joint.index_a = bodyA.setIndex == b3_awakeSet ? localIndexA : B3_NULL_INDEX;
-    joint.index_b = bodyB.setIndex == b3_awakeSet ? localIndexB : B3_NULL_INDEX;
+    joint.index_a = bodyA.setIndex == AWAKE_SET ? localIndexA : NULL_INDEX;
+    joint.index_b = bodyB.setIndex == AWAKE_SET ? localIndexB : NULL_INDEX;
 
     // Compute joint anchor frames with world space rotation, relative to center of mass
     joint.frameA.q = vec.quat_mul(bodySimA.transform.q, base.localFrameA.q);
@@ -441,7 +441,7 @@ void b3PrepareWheelJoint(b3JointSim *base, b3StepContext *context) {
     joint.frameB.p = vec.quat_rotate(bodySimB.transform.q, base.localFrameB.p - bodySimB.local_center);
 
     // Compute the initial center delta. Incremental position updates are relative to this.
-    joint.deltaCenter = b3SubPos(bodySimB.center, bodySimA.center);
+    joint.deltaCenter = sub_pos(bodySimB.center, bodySimA.center);
 
     vec.vec3 rA = joint.frameA.p;
     vec.vec3 rB = joint.frameB.p;
@@ -461,8 +461,8 @@ void b3PrepareWheelJoint(b3JointSim *base, b3StepContext *context) {
         joint.suspensionMass = k > 0.0f ? 1.0f / k : 0.0f;
     }
 
-    joint.suspensionSoftness = b3MakeSoft(joint.suspensionHertz, joint.suspensionDampingRatio, context.h);
-    joint.steeringSoftness = b3MakeSoft(joint.steeringHertz, joint.steeringDampingRatio, context.h);
+    joint.suspensionSoftness = make_soft(joint.suspensionHertz, joint.suspensionDampingRatio, context.h);
+    joint.steeringSoftness = make_soft(joint.steeringHertz, joint.steeringDampingRatio, context.h);
 
     {
         // Rotation axis is the z-axis of body A.
@@ -503,8 +503,8 @@ void b3PrepareWheelJoint(b3JointSim *base, b3StepContext *context) {
     }
 }
 
-void b3WarmStartWheelJoint(b3JointSim *base, b3StepContext *context) {
-    B3_ASSERT(base.type == b3_wheelJoint);
+void warm_start_wheel_joint(JointSim *base, StepContext *context) {
+    ASSERT(base.type == WHEEL_JOINT);
 
     float mA = base.invMassA;
     float mB = base.invMassB;
@@ -512,12 +512,12 @@ void b3WarmStartWheelJoint(b3JointSim *base, b3StepContext *context) {
     vec.mat3 iB = base.invIB;
 
     // dummy state for static bodies
-    b3BodyState dummyState = b3_identityBodyState;
+    BodyState dummyState = IDENTITY_BODY_STATE;
 
-    b3WheelJoint *joint = &base.wheelJoint;
+    WheelJointData *joint = &base.wheelJoint;
 
-    b3BodyState *stateA = joint.index_a == B3_NULL_INDEX ? &dummyState : context.states + joint.index_a;
-    b3BodyState *stateB = joint.index_b == B3_NULL_INDEX ? &dummyState : context.states + joint.index_b;
+    BodyState *stateA = joint.index_a == NULL_INDEX ? &dummyState : context.states + joint.index_a;
+    BodyState *stateB = joint.index_b == NULL_INDEX ? &dummyState : context.states + joint.index_b;
 
     vec.vec3 rA = vec.quat_rotate(stateA.deltaRotation, joint.frameA.p);
     vec.vec3 rB = vec.quat_rotate(stateB.deltaRotation, joint.frameB.p);
@@ -575,19 +575,19 @@ void b3WarmStartWheelJoint(b3JointSim *base, b3StepContext *context) {
             collision.blend3(angularImpulseX, perpAxisX, angularImpulseY, perpAxisY, joint.spinImpulse, spinAxis);
     }
 
-    if (stateA.flags & b3_dynamicFlag) {
+    if (stateA.flags & DYNAMIC_FLAG) {
         stateA.linearVelocity = stateA.linearVelocity - mA * linearImpulse;
         stateA.angularVelocity = stateA.angularVelocity - iA @ (angularImpulseA + angularImpulse);
     }
 
-    if (stateB.flags & b3_dynamicFlag) {
+    if (stateB.flags & DYNAMIC_FLAG) {
         stateB.linearVelocity = stateB.linearVelocity + mB * linearImpulse;
         stateB.angularVelocity = stateB.angularVelocity + iB @ (angularImpulseB + angularImpulse);
     }
 }
 
-void b3SolveWheelJoint(b3JointSim *base, b3StepContext *context, bool useBias) {
-    B3_ASSERT(base.type == b3_wheelJoint);
+void solve_wheel_joint(JointSim *base, StepContext *context, bool useBias) {
+    ASSERT(base.type == WHEEL_JOINT);
 
     float mA = base.invMassA;
     float mB = base.invMassB;
@@ -595,12 +595,12 @@ void b3SolveWheelJoint(b3JointSim *base, b3StepContext *context, bool useBias) {
     vec.mat3 iB = base.invIB;
 
     // dummy state for static bodies
-    b3BodyState dummyState = b3_identityBodyState;
+    BodyState dummyState = IDENTITY_BODY_STATE;
 
-    b3WheelJoint *joint = &base.wheelJoint;
+    WheelJointData *joint = &base.wheelJoint;
 
-    b3BodyState *stateA = joint.index_a == B3_NULL_INDEX ? &dummyState : context.states + joint.index_a;
-    b3BodyState *stateB = joint.index_b == B3_NULL_INDEX ? &dummyState : context.states + joint.index_b;
+    BodyState *stateA = joint.index_a == NULL_INDEX ? &dummyState : context.states + joint.index_a;
+    BodyState *stateB = joint.index_b == NULL_INDEX ? &dummyState : context.states + joint.index_b;
 
     vec.vec3 vA = stateA.linearVelocity;
     vec.vec3 wA = stateA.angularVelocity;
@@ -944,64 +944,64 @@ void b3SolveWheelJoint(b3JointSim *base, b3StepContext *context, bool useBias) {
         wB = wB + iB @ (deltaImpulse.x * sBy + deltaImpulse.y * sBz);
     }
 
-    if (stateA.flags & b3_dynamicFlag) {
+    if (stateA.flags & DYNAMIC_FLAG) {
         stateA.linearVelocity = vA;
         stateA.angularVelocity = wA;
     }
 
-    if (stateB.flags & b3_dynamicFlag) {
+    if (stateB.flags & DYNAMIC_FLAG) {
         stateB.linearVelocity = vB;
         stateB.angularVelocity = wB;
     }
 }
 
 #if 0
-void b3WheelJoint_Dump() {
+void dump() {
     int32 indexA = joint.bodyA.joint.islandIndex;
     int32 indexB = joint.bodyB.joint.islandIndex;
 
-    b3Dump("  b3WheelJointDef jd;\n");
-    b3Dump("  jd.bodyA = sims[%d];\n", indexA);
-    b3Dump("  jd.bodyB = sims[%d];\n", indexB);
-    b3Dump("  jd.collideConnected = bool(%d);\n", joint.collideConnected);
-    b3Dump("  jd.localAnchorA.Set(%.9g, %.9g);\n", joint.localAnchorA.x, joint.localAnchorA.y);
-    b3Dump("  jd.localAnchorB.Set(%.9g, %.9g);\n", joint.localAnchorB.x, joint.localAnchorB.y);
-    b3Dump("  jd.referenceAngle = %.9g;\n", joint.referenceAngle);
-    b3Dump("  jd.enableLimit = bool(%d);\n", joint.enableLimit);
-    b3Dump("  jd.lowerAngle = %.9g;\n", joint.lowerAngle);
-    b3Dump("  jd.upperAngle = %.9g;\n", joint.upperAngle);
-    b3Dump("  jd.enableMotor = bool(%d);\n", joint.enableMotor);
-    b3Dump("  jd.motorSpeed = %.9g;\n", joint.motorSpeed);
-    b3Dump("  jd.maxMotorTorque = %.9g;\n", joint.maxMotorTorque);
-    b3Dump("  joints[%d] = joint->world->CreateJoint(&jd);\n", joint.index);
+    dump_text("  WheelJointDef jd;\n");
+    dump_text("  jd.bodyA = sims[%d];\n", indexA);
+    dump_text("  jd.bodyB = sims[%d];\n", indexB);
+    dump_text("  jd.collideConnected = bool(%d);\n", joint.collideConnected);
+    dump_text("  jd.localAnchorA.Set(%.9g, %.9g);\n", joint.localAnchorA.x, joint.localAnchorA.y);
+    dump_text("  jd.localAnchorB.Set(%.9g, %.9g);\n", joint.localAnchorB.x, joint.localAnchorB.y);
+    dump_text("  jd.referenceAngle = %.9g;\n", joint.referenceAngle);
+    dump_text("  jd.enableLimit = bool(%d);\n", joint.enableLimit);
+    dump_text("  jd.lowerAngle = %.9g;\n", joint.lowerAngle);
+    dump_text("  jd.upperAngle = %.9g;\n", joint.upperAngle);
+    dump_text("  jd.enableMotor = bool(%d);\n", joint.enableMotor);
+    dump_text("  jd.motorSpeed = %.9g;\n", joint.motorSpeed);
+    dump_text("  jd.maxMotorTorque = %.9g;\n", joint.maxMotorTorque);
+    dump_text("  joints[%d] = joint->world->CreateJoint(&jd);\n", joint.index);
 }
 #endif
 
-void b3DrawWheelJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform transformA, b3WorldTransform transformB, float scale) {
-    B3_ASSERT(base.type == b3_wheelJoint);
+void draw_wheel_joint(DebugDraw *draw, JointSim *base, vec.transform transformA, vec.transform transformB, float scale) {
+    ASSERT(base.type == WHEEL_JOINT);
 
-    b3WheelJoint *joint = &base.wheelJoint;
+    WheelJointData *joint = &base.wheelJoint;
 
-    b3WorldTransform frameA = b3MulWorldTransforms(transformA, base.localFrameA);
-    b3WorldTransform frameB = b3MulWorldTransforms(transformB, base.localFrameB);
+    vec.transform frameA = mul_world_transforms(transformA, base.localFrameA);
+    vec.transform frameB = mul_world_transforms(transformB, base.localFrameB);
 
     vec.mat3 matrixA = vec.quat_mat3(frameA.q);
     vec.mat3 matrixB = vec.quat_mat3(frameB.q);
 
-    draw.DrawSegmentFcn(frameA.p, frameB.p, b3_colorBlue, draw.context);
+    draw.DrawSegmentFcn(frameA.p, frameB.p, COLOR_BLUE, draw.context);
 
     if (joint.enableSuspensionLimit) {
-        b3Pos lower = b3OffsetPos(frameA.p, joint.lowerSuspensionLimit * matrixA[0]);
-        b3Pos upper = b3OffsetPos(frameA.p, joint.upperSuspensionLimit * matrixA[0]);
+        vec.vec3 lower = offset_pos(frameA.p, joint.lowerSuspensionLimit * matrixA[0]);
+        vec.vec3 upper = offset_pos(frameA.p, joint.upperSuspensionLimit * matrixA[0]);
         vec.vec3 perp = matrixA[1];
-        draw.DrawSegmentFcn(lower, upper, b3_colorGray, draw.context);
-        draw.DrawSegmentFcn(b3OffsetPos(lower, -0.1f * scale * perp), b3OffsetPos(lower, 0.1f * scale * perp),
-                              b3_colorGreen, draw.context);
-        draw.DrawSegmentFcn(b3OffsetPos(upper, -0.1f * scale * perp), b3OffsetPos(upper, 0.1f * scale * perp),
-                              b3_colorRed, draw.context);
+        draw.DrawSegmentFcn(lower, upper, COLOR_GRAY, draw.context);
+        draw.DrawSegmentFcn(offset_pos(lower, -0.1f * scale * perp), offset_pos(lower, 0.1f * scale * perp),
+                              COLOR_GREEN, draw.context);
+        draw.DrawSegmentFcn(offset_pos(upper, -0.1f * scale * perp), offset_pos(upper, 0.1f * scale * perp),
+                              COLOR_RED, draw.context);
     } else {
-        draw.DrawSegmentFcn(b3OffsetPos(frameA.p, -1.0f * scale * matrixA[0]),
-                              b3OffsetPos(frameA.p, 1.0f * scale * matrixA[0]), b3_colorGray, draw.context);
+        draw.DrawSegmentFcn(offset_pos(frameA.p, -1.0f * scale * matrixA[0]),
+                              offset_pos(frameA.p, 1.0f * scale * matrixA[0]), COLOR_GRAY, draw.context);
     }
 
     if (joint.enableSteering && joint.enableSteeringLimit) {
@@ -1016,7 +1016,7 @@ void b3DrawWheelJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform tran
 
         // vec.quat relQ = vec.quat_inv_mul(quatA, quatB);
 
-        b3WorldTransform frame = {
+        vec.transform frame = {
             .p = frameB.p,
             .q = frameA.q,
         };
@@ -1028,7 +1028,7 @@ void b3DrawWheelJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform tran
 
         collision.CosSin cs = collision.compute_cos_sin(lower);
         collision.CosSin delta = collision.compute_cos_sin((upper - lower) / sliceCount);
-        b3Pos vertex1 = b3TransformWorldPoint(frame, (vec.vec3){ 0.0f, -radius * cs.sine, radius * cs.cosine });
+        vec.vec3 vertex1 = transform_world_point(frame, (vec.vec3){ 0.0f, -radius * cs.sine, radius * cs.cosine });
 
         for (int index = 0; index < sliceCount; ++index) {
             float cosine = delta.cosine * cs.cosine - delta.sine * cs.sine;
@@ -1036,24 +1036,24 @@ void b3DrawWheelJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform tran
             cs.cosine = cosine;
             cs.sine = sine;
 
-            b3Pos vertex2 = b3TransformWorldPoint(frame, (vec.vec3){ 0.0f, -radius * cs.sine, radius * cs.cosine });
+            vec.vec3 vertex2 = transform_world_point(frame, (vec.vec3){ 0.0f, -radius * cs.sine, radius * cs.cosine });
 
             if (index == 0) {
-                draw.DrawSegmentFcn(frame.p, vertex1, b3_colorCyan, draw.context);
+                draw.DrawSegmentFcn(frame.p, vertex1, COLOR_CYAN, draw.context);
             }
 
             if (index == sliceCount - 1) {
-                draw.DrawSegmentFcn(vertex2, frame.p, b3_colorCyan, draw.context);
+                draw.DrawSegmentFcn(vertex2, frame.p, COLOR_CYAN, draw.context);
             }
-            draw.DrawSegmentFcn(vertex1, vertex2, b3_colorCyan, draw.context);
+            draw.DrawSegmentFcn(vertex1, vertex2, COLOR_CYAN, draw.context);
 
             vertex1 = vertex2;
         }
     }
 
-    draw.DrawSegmentFcn(b3OffsetPos(frameB.p, -0.5f * scale * matrixB[2]),
-                          b3OffsetPos(frameB.p, 0.5f * scale * matrixB[2]), b3_colorMagenta, draw.context);
+    draw.DrawSegmentFcn(offset_pos(frameB.p, -0.5f * scale * matrixB[2]),
+                          offset_pos(frameB.p, 0.5f * scale * matrixB[2]), COLOR_MAGENTA, draw.context);
 
-    draw.DrawPointFcn(frameA.p, 5.0f, b3_colorGray, draw.context);
-    draw.DrawPointFcn(frameB.p, 5.0f, b3_colorDimGray, draw.context);
+    draw.DrawPointFcn(frameA.p, 5.0f, COLOR_GRAY, draw.context);
+    draw.DrawPointFcn(frameB.p, 5.0f, COLOR_DIM_GRAY, draw.context);
 }

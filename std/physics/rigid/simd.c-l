@@ -21,13 +21,13 @@
 
 // The wide solver's width: 4 (SSE2, NEON, plain C). 8 (AVX2) is Box3D's
 // other build of the wide files (plan.c-l: AVX2).
-#define B3_SIMD_WIDTH 4
-#define B3_WIDE_ALIGNMENT ( 4 * B3_SIMD_WIDTH )
+#define SIMD_WIDTH 4
+#define WIDE_ALIGNMENT ( 4 * SIMD_WIDTH )
 
 // 0, 0.5 and 1 in every lane
-#define b3_zeroV simd.splat3(0.0f)
-#define b3_halfV simd.splat3(0.5f)
-#define b3_oneV simd.splat3(1.0f)
+#define ZERO_V simd.splat3(0.0f)
+#define HALF_V simd.splat3(0.5f)
+#define ONE_V simd.splat3(1.0f)
 
 // (a box in registers, its overlap and union: std/physics/space, space.BoxV)
 

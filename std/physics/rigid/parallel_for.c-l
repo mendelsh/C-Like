@@ -1,8 +1,8 @@
 // std/physics/rigid: Box3D's parallel for code (from its src/parallel_for.c, Erin Catto, MIT:
 // LICENSE), in c-like: the same steps in the same order
 // (tests/std_physics_rigid_determinism: the same bits). One module: the
-// folder std/physics/rigid; see rigid.c-l. What Box3D's C still calls
-// keeps its C name (c.b3...).
+// folder std/physics/rigid; see rigid.c-l. In c-like names (step 264:
+// SOURCE.md).
 #module rigid
 
 #import c
@@ -24,32 +24,32 @@
 // todo rename files to task.c and task.h
 
 
-// A staged parallel for (b3StageParallelFor): its items cut by std/thread's
+// A staged parallel for (stage_parallel_for): its items cut by std/thread's
 // Blocks (Box3D's sizes), its tasks the step's batch's. The callback is a
 // thread.BlockFn: fn(start, end, worker, context), worker stable across
 // its calls from one task (an index into per-worker state, e.g.
 // world->taskContexts.data + workerIndex).
-typedef struct b3ParallelForTask {
+struct ParallelForTask {
     thread.Blocks *shared;
     int workerIndex;
-} b3ParallelForTask;
+};
 
-void b3ResetTaskBatch(b3StepContext *stepContext);
-void b3AddTask(b3StepContext *stepContext, b3TaskType type, b3TaskCallback *fcn, void *context);
-void b3StageDeferredTask(b3StepContext *stepContext, b3TaskType type, b3TaskCallback *fcn, void *context);
+void reset_task_batch(StepContext *stepContext);
+void add_task(StepContext *stepContext, TaskType type, TaskCallback *fcn, void *context);
+void stage_deferred_task(StepContext *stepContext, TaskType type, TaskCallback *fcn, void *context);
 
 // Divide [0, itemCount) into blocks and add up to world->workerCount tasks to the current
 // batch. Each task loops, atomically claiming the next unclaimed block until the range is
 // drained. minRange is the minimum block size. Block size grows once itemCount exceeds
 // 32 * workerCount * minRange so block count stays bounded.
-void b3StageParallelFor(b3World *world, b3TaskType type, thread.BlockFn *callback, int itemCount, int minRange,
+void stage_parallel_for(WorldData *world, TaskType type, thread.BlockFn *callback, int itemCount, int minRange,
                          void *context);
 
 // --- (src/parallel_for.h ends) ---
 
 static void run_step_task(void *taskContext) {
-    b3StepTask *task = taskContext;
-    b3StepContext *stepContext = task.stepContext;
+    StepTask *task = taskContext;
+    StepContext *stepContext = task.stepContext;
 
     task.fcn(task.context);
 
@@ -65,22 +65,22 @@ static void run_step_task(void *taskContext) {
     }
 }
 
-void b3ResetTaskBatch(b3StepContext *stepContext) {
+void reset_task_batch(StepContext *stepContext) {
     stepContext.batchTaskBase = 1;
     stepContext.batchTaskCount = 0;
     stepContext.joinTree = false;
 }
 
-void b3AddTask(b3StepContext *stepContext, b3TaskType type, b3TaskCallback *fcn, void *context) {
+void add_task(StepContext *stepContext, TaskType type, TaskCallback *fcn, void *context) {
     int index = stepContext.batchTaskBase + stepContext.batchTaskCount;
-    B3_ASSERT(1 <= index && index < B3_STEP_TASK_CAPACITY);
+    ASSERT(1 <= index && index < STEP_TASK_CAPACITY);
 
-    b3StepTask *stepTask = stepContext.stepTasks + index;
+    StepTask *stepTask = stepContext.stepTasks + index;
     stepTask.fcn = fcn;
     stepTask.context = context;
     stepTask.stepContext = stepContext;
 
-    stepContext.tasks[index] = (b3Task){
+    stepContext.tasks[index] = (Task){
         .fcn = run_step_task,
         .context = stepTask,
         .type = type,
@@ -91,15 +91,15 @@ void b3AddTask(b3StepContext *stepContext, b3TaskType type, b3TaskCallback *fcn,
     stepContext.taskCount += 1;
 }
 
-void b3StageDeferredTask(b3StepContext *stepContext, b3TaskType type, b3TaskCallback *fcn, void *context) {
-    B3_ASSERT(stepContext.treeStaged == false);
+void stage_deferred_task(StepContext *stepContext, TaskType type, TaskCallback *fcn, void *context) {
+    ASSERT(stepContext.treeStaged == false);
 
-    b3StepTask *stepTask = stepContext.stepTasks + 0;
+    StepTask *stepTask = stepContext.stepTasks + 0;
     stepTask.fcn = fcn;
     stepTask.context = context;
     stepTask.stepContext = stepContext;
 
-    stepContext.tasks[0] = (b3Task){
+    stepContext.tasks[0] = (Task){
         .fcn = run_step_task,
         .context = stepTask,
         .type = type,
@@ -112,31 +112,31 @@ void b3StageDeferredTask(b3StepContext *stepContext, b3TaskType type, b3TaskCall
 }
 
 static void parallel_for_trampoline(void *taskContext) {
-    b3ParallelForTask *task = (b3ParallelForTask *)taskContext;
+    ParallelForTask *task = (ParallelForTask *)taskContext;
     task.shared.work(task.workerIndex);
 }
 
-void b3StageParallelFor(b3World *world, b3TaskType type, thread.BlockFn *callback, int itemCount, int minRange,
+void stage_parallel_for(WorldData *world, TaskType type, thread.BlockFn *callback, int itemCount, int minRange,
                          void *context) {
     if (itemCount <= 0) {
         return;
     }
 
     int workerCount = world.workerCount;
-    B3_ASSERT(0 < workerCount && workerCount <= B3_MAX_WORKERS);
+    ASSERT(0 < workerCount && workerCount <= MAX_WORKERS);
 
     // Blocks of minRange, up to 32 a worker; larger past that (std/thread's
     // Blocks: Box3D's sizes)
-    b3StepContext *stepContext = world.stepContext;
+    StepContext *stepContext = world.stepContext;
     thread.Blocks *shared = &stepContext.parallelFor;
     *shared = thread.blocks(itemCount, minRange, workerCount, callback, context);
 
     // No point enqueueing more tasks than blocks.
     int taskCount = shared.tasks();
     for (int i = 0; i < taskCount; ++i) {
-        b3ParallelForTask *task = stepContext.parallelForTasks + i;
+        ParallelForTask *task = stepContext.parallelForTasks + i;
         task.shared = shared;
         task.workerIndex = i;
-        b3AddTask(stepContext, type, parallel_for_trampoline, task);
+        add_task(stepContext, type, parallel_for_trampoline, task);
     }
 }

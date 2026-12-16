@@ -1,8 +1,8 @@
 // std/physics/rigid: Box3D's motor joints (from its src/motor_joint.c, Erin Catto, MIT:
 // LICENSE), in c-like: the same steps in the same order
 // (tests/std_physics_rigid_determinism: the same bits). One module: the
-// folder std/physics/rigid; see rigid.c-l. What Box3D's C still calls
-// keeps its C name (c.b3...).
+// folder std/physics/rigid; see rigid.c-l. In c-like names (step 264:
+// SOURCE.md).
 #module rigid
 
 #import c
@@ -17,152 +17,152 @@
 #import std/frame
 
 
-void b3MotorJoint_SetLinearVelocity(b3JointId jointId, vec.vec3 velocity) {
-    B3_CHECK_INPUT(collision.is_valid_vec3(velocity));
+void set_linear_velocity(MotorJoint jointId, vec.vec3 velocity) {
+    CHECK_INPUT(collision.is_valid_vec3(velocity));
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, MotorJointSetLinearVelocity, jointId, velocity);
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, MotorJointSetLinearVelocity, jointId, velocity);
+    JointSim *joint = get_joint_sim_check_type(jointId, MOTOR_JOINT);
     joint.motorJoint.linearVelocity = velocity;
 }
 
-vec.vec3 b3MotorJoint_GetLinearVelocity(b3JointId jointId) {
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+vec.vec3 linear_velocity(MotorJoint jointId) {
+    JointSim *joint = get_joint_sim_check_type(jointId, MOTOR_JOINT);
     return joint.motorJoint.linearVelocity;
 }
 
-void b3MotorJoint_SetAngularVelocity(b3JointId jointId, vec.vec3 velocity) {
-    B3_CHECK_INPUT(collision.is_valid_vec3(velocity));
+void set_angular_velocity(MotorJoint jointId, vec.vec3 velocity) {
+    CHECK_INPUT(collision.is_valid_vec3(velocity));
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, MotorJointSetAngularVelocity, jointId, velocity);
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, MotorJointSetAngularVelocity, jointId, velocity);
+    JointSim *joint = get_joint_sim_check_type(jointId, MOTOR_JOINT);
     joint.motorJoint.angularVelocity = velocity;
 }
 
-vec.vec3 b3MotorJoint_GetAngularVelocity(b3JointId jointId) {
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+vec.vec3 angular_velocity(MotorJoint jointId) {
+    JointSim *joint = get_joint_sim_check_type(jointId, MOTOR_JOINT);
     return joint.motorJoint.angularVelocity;
 }
 
-void b3MotorJoint_SetMaxVelocityTorque(b3JointId jointId, float maxTorque) {
-    B3_CHECK_INPUT(collision.is_valid_float(maxTorque));
+void set_max_velocity_torque(MotorJoint jointId, float maxTorque) {
+    CHECK_INPUT(collision.is_valid_float(maxTorque));
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, MotorJointSetMaxVelocityTorque, jointId, maxTorque);
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, MotorJointSetMaxVelocityTorque, jointId, maxTorque);
+    JointSim *joint = get_joint_sim_check_type(jointId, MOTOR_JOINT);
     joint.motorJoint.maxVelocityTorque = maxTorque;
 }
 
-float b3MotorJoint_GetMaxVelocityTorque(b3JointId jointId) {
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+float max_velocity_torque(MotorJoint jointId) {
+    JointSim *joint = get_joint_sim_check_type(jointId, MOTOR_JOINT);
     return joint.motorJoint.maxVelocityTorque;
 }
 
-void b3MotorJoint_SetMaxVelocityForce(b3JointId jointId, float maxForce) {
-    B3_CHECK_INPUT(collision.is_valid_float(maxForce));
+void set_max_velocity_force(MotorJoint jointId, float maxForce) {
+    CHECK_INPUT(collision.is_valid_float(maxForce));
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, MotorJointSetMaxVelocityForce, jointId, maxForce);
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, MotorJointSetMaxVelocityForce, jointId, maxForce);
+    JointSim *joint = get_joint_sim_check_type(jointId, MOTOR_JOINT);
     joint.motorJoint.maxVelocityForce = maxForce;
 }
 
-float b3MotorJoint_GetMaxVelocityForce(b3JointId jointId) {
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+float max_velocity_force(MotorJoint jointId) {
+    JointSim *joint = get_joint_sim_check_type(jointId, MOTOR_JOINT);
     return joint.motorJoint.maxVelocityForce;
 }
 
-void b3MotorJoint_SetLinearHertz(b3JointId jointId, float hertz) {
-    B3_CHECK_INPUT(collision.is_valid_float(hertz));
+void set_linear_hertz(MotorJoint jointId, float hertz) {
+    CHECK_INPUT(collision.is_valid_float(hertz));
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, MotorJointSetLinearHertz, jointId, hertz);
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, MotorJointSetLinearHertz, jointId, hertz);
+    JointSim *joint = get_joint_sim_check_type(jointId, MOTOR_JOINT);
     joint.motorJoint.linearHertz = hertz;
 }
 
-float b3MotorJoint_GetLinearHertz(b3JointId jointId) {
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+float linear_hertz(MotorJoint jointId) {
+    JointSim *joint = get_joint_sim_check_type(jointId, MOTOR_JOINT);
     return joint.motorJoint.linearHertz;
 }
 
-void b3MotorJoint_SetLinearDampingRatio(b3JointId jointId, float damping) {
-    B3_CHECK_INPUT(collision.is_valid_float(damping));
+void set_linear_damping_ratio(MotorJoint jointId, float damping) {
+    CHECK_INPUT(collision.is_valid_float(damping));
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, MotorJointSetLinearDampingRatio, jointId, damping);
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, MotorJointSetLinearDampingRatio, jointId, damping);
+    JointSim *joint = get_joint_sim_check_type(jointId, MOTOR_JOINT);
     joint.motorJoint.linearDampingRatio = damping;
 }
 
-float b3MotorJoint_GetLinearDampingRatio(b3JointId jointId) {
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+float linear_damping_ratio(MotorJoint jointId) {
+    JointSim *joint = get_joint_sim_check_type(jointId, MOTOR_JOINT);
     return joint.motorJoint.linearDampingRatio;
 }
 
-void b3MotorJoint_SetAngularHertz(b3JointId jointId, float hertz) {
-    B3_CHECK_INPUT(collision.is_valid_float(hertz));
+void set_angular_hertz(MotorJoint jointId, float hertz) {
+    CHECK_INPUT(collision.is_valid_float(hertz));
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, MotorJointSetAngularHertz, jointId, hertz);
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, MotorJointSetAngularHertz, jointId, hertz);
+    JointSim *joint = get_joint_sim_check_type(jointId, MOTOR_JOINT);
     joint.motorJoint.angularHertz = hertz;
 }
 
-float b3MotorJoint_GetAngularHertz(b3JointId jointId) {
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+float angular_hertz(MotorJoint jointId) {
+    JointSim *joint = get_joint_sim_check_type(jointId, MOTOR_JOINT);
     return joint.motorJoint.angularHertz;
 }
 
-void b3MotorJoint_SetAngularDampingRatio(b3JointId jointId, float damping) {
-    B3_CHECK_INPUT(collision.is_valid_float(damping));
+void set_angular_damping_ratio(MotorJoint jointId, float damping) {
+    CHECK_INPUT(collision.is_valid_float(damping));
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, MotorJointSetAngularDampingRatio, jointId, damping);
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, MotorJointSetAngularDampingRatio, jointId, damping);
+    JointSim *joint = get_joint_sim_check_type(jointId, MOTOR_JOINT);
     joint.motorJoint.angularDampingRatio = damping;
 }
 
-float b3MotorJoint_GetAngularDampingRatio(b3JointId jointId) {
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+float angular_damping_ratio(MotorJoint jointId) {
+    JointSim *joint = get_joint_sim_check_type(jointId, MOTOR_JOINT);
     return joint.motorJoint.angularDampingRatio;
 }
 
-void b3MotorJoint_SetMaxSpringForce(b3JointId jointId, float maxForce) {
-    B3_CHECK_INPUT(collision.is_valid_float(maxForce));
+void set_max_spring_force(MotorJoint jointId, float maxForce) {
+    CHECK_INPUT(collision.is_valid_float(maxForce));
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, MotorJointSetMaxSpringForce, jointId, maxForce);
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, MotorJointSetMaxSpringForce, jointId, maxForce);
+    JointSim *joint = get_joint_sim_check_type(jointId, MOTOR_JOINT);
     joint.motorJoint.maxSpringForce = math.max(0.0f, maxForce);
 }
 
-float b3MotorJoint_GetMaxSpringForce(b3JointId jointId) {
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+float max_spring_force(MotorJoint jointId) {
+    JointSim *joint = get_joint_sim_check_type(jointId, MOTOR_JOINT);
     return joint.motorJoint.maxSpringForce;
 }
 
-void b3MotorJoint_SetMaxSpringTorque(b3JointId jointId, float maxTorque) {
-    B3_CHECK_INPUT(collision.is_valid_float(maxTorque));
+void set_max_spring_torque(MotorJoint jointId, float maxTorque) {
+    CHECK_INPUT(collision.is_valid_float(maxTorque));
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, MotorJointSetMaxSpringTorque, jointId, maxTorque);
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, MotorJointSetMaxSpringTorque, jointId, maxTorque);
+    JointSim *joint = get_joint_sim_check_type(jointId, MOTOR_JOINT);
     joint.motorJoint.maxSpringTorque = math.max(0.0f, maxTorque);
 }
 
-float b3MotorJoint_GetMaxSpringTorque(b3JointId jointId) {
-    b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+float max_spring_torque(MotorJoint jointId) {
+    JointSim *joint = get_joint_sim_check_type(jointId, MOTOR_JOINT);
     return joint.motorJoint.maxSpringTorque;
 }
 
-vec.vec3 b3GetMotorJointForce(b3World *world, b3JointSim *base) {
+vec.vec3 get_motor_joint_force(WorldData *world, JointSim *base) {
     vec.vec3 force = world.inv_h * (base.motorJoint.linearVelocityImpulse + base.motorJoint.linearSpringImpulse);
     return force;
 }
 
-vec.vec3 b3GetMotorJointTorque(b3World *world, b3JointSim *base) {
+vec.vec3 get_motor_joint_torque(WorldData *world, JointSim *base) {
     return world.inv_h * (base.motorJoint.angularVelocityImpulse + base.motorJoint.angularSpringImpulse);
 }
 
@@ -180,28 +180,28 @@ vec.vec3 b3GetMotorJointTorque(b3World *world, b3JointSim *base) {
 // J = [0 0 -1 0 0 1]
 // K = invI1 + invI2
 
-void b3PrepareMotorJoint(b3JointSim *base, b3StepContext *context) {
-    B3_ASSERT(base.type == b3_motorJoint);
+void prepare_motor_joint(JointSim *base, StepContext *context) {
+    ASSERT(base.type == MOTOR_JOINT);
 
     // chase body id to the solver set where the body lives
     int idA = base.bodyIdA;
     int idB = base.bodyIdB;
 
-    b3World *world = context.world;
+    WorldData *world = context.world;
 
-    b3Body *bodyA = b3Array_Get(world.bodies, idA);
-    b3Body *bodyB = b3Array_Get(world.bodies, idB);
+    BodyData *bodyA = array_get(world.bodies, idA);
+    BodyData *bodyB = array_get(world.bodies, idB);
 
-    B3_ASSERT(bodyA.setIndex == b3_awakeSet || bodyB.setIndex == b3_awakeSet);
+    ASSERT(bodyA.setIndex == AWAKE_SET || bodyB.setIndex == AWAKE_SET);
 
-    b3SolverSet *setA = b3GetFixedSolverSet(world, bodyA.setIndex);
-    b3SolverSet *setB = b3GetFixedSolverSet(world, bodyB.setIndex);
+    SolverSet *setA = get_fixed_solver_set(world, bodyA.setIndex);
+    SolverSet *setB = get_fixed_solver_set(world, bodyB.setIndex);
 
     int localIndexA = bodyA.localIndex;
     int localIndexB = bodyB.localIndex;
 
-    b3BodySim *bodySimA = b3Array_Get(setA.bodySims, localIndexA);
-    b3BodySim *bodySimB = b3Array_Get(setB.bodySims, localIndexB);
+    BodySim *bodySimA = array_get(setA.bodySims, localIndexA);
+    BodySim *bodySimB = array_get(setB.bodySims, localIndexB);
 
     base.invMassA = bodySimA.invMass;
     base.invMassB = bodySimB.invMass;
@@ -211,9 +211,9 @@ void b3PrepareMotorJoint(b3JointSim *base, b3StepContext *context) {
     vec.mat3 invInertiaSum = base.invIA + base.invIB;
     base.fixedRotation = collision.determinant(invInertiaSum) < 1000.0f * FLT_MIN;
 
-    b3MotorJoint *joint = &base.motorJoint;
-    joint.index_a = bodyA.setIndex == b3_awakeSet ? localIndexA : B3_NULL_INDEX;
-    joint.index_b = bodyB.setIndex == b3_awakeSet ? localIndexB : B3_NULL_INDEX;
+    MotorJointData *joint = &base.motorJoint;
+    joint.index_a = bodyA.setIndex == AWAKE_SET ? localIndexA : NULL_INDEX;
+    joint.index_b = bodyB.setIndex == AWAKE_SET ? localIndexB : NULL_INDEX;
 
     // Compute joint anchor frames with world space rotation, relative to center of mass
     joint.frameA.q = vec.quat_mul(bodySimA.transform.q, base.localFrameA.q);
@@ -222,10 +222,10 @@ void b3PrepareMotorJoint(b3JointSim *base, b3StepContext *context) {
     joint.frameB.p = vec.quat_rotate(bodySimB.transform.q, base.localFrameB.p - bodySimB.local_center);
 
     // Compute the initial center delta. Incremental position updates are relative to this.
-    joint.deltaCenter = b3SubPos(bodySimB.center, bodySimA.center);
+    joint.deltaCenter = sub_pos(bodySimB.center, bodySimA.center);
 
-    joint.linearSpring = b3MakeSoft(joint.linearHertz, joint.linearDampingRatio, context.h);
-    joint.angularSpring = b3MakeSoft(joint.angularHertz, joint.angularDampingRatio, context.h);
+    joint.linearSpring = make_soft(joint.linearHertz, joint.linearDampingRatio, context.h);
+    joint.angularSpring = make_soft(joint.angularHertz, joint.angularDampingRatio, context.h);
 
     joint.angularMass = collision.invert_matrix(invInertiaSum);
 
@@ -254,21 +254,21 @@ void b3PrepareMotorJoint(b3JointSim *base, b3StepContext *context) {
     }
 }
 
-void b3WarmStartMotorJoint(b3JointSim *base, b3StepContext *context) {
-    B3_ASSERT(base.type == b3_motorJoint);
+void warm_start_motor_joint(JointSim *base, StepContext *context) {
+    ASSERT(base.type == MOTOR_JOINT);
 
     float mA = base.invMassA;
     float mB = base.invMassB;
     vec.mat3 iA = base.invIA;
     vec.mat3 iB = base.invIB;
 
-    b3MotorJoint *joint = &base.motorJoint;
+    MotorJointData *joint = &base.motorJoint;
 
     // dummy state for static bodies
-    b3BodyState dummyState = b3_identityBodyState;
+    BodyState dummyState = IDENTITY_BODY_STATE;
 
-    b3BodyState *stateA = joint.index_a == B3_NULL_INDEX ? &dummyState : context.states + joint.index_a;
-    b3BodyState *stateB = joint.index_b == B3_NULL_INDEX ? &dummyState : context.states + joint.index_b;
+    BodyState *stateA = joint.index_a == NULL_INDEX ? &dummyState : context.states + joint.index_a;
+    BodyState *stateB = joint.index_b == NULL_INDEX ? &dummyState : context.states + joint.index_b;
 
     vec.vec3 rA = vec.quat_rotate(stateA.deltaRotation, joint.frameA.p);
     vec.vec3 rB = vec.quat_rotate(stateB.deltaRotation, joint.frameB.p);
@@ -276,21 +276,21 @@ void b3WarmStartMotorJoint(b3JointSim *base, b3StepContext *context) {
     vec.vec3 linearImpulse = joint.linearVelocityImpulse + joint.linearSpringImpulse;
     vec.vec3 angularImpulse = joint.angularVelocityImpulse + joint.angularSpringImpulse;
 
-    if (stateA.flags & b3_dynamicFlag) {
+    if (stateA.flags & DYNAMIC_FLAG) {
         stateA.linearVelocity = stateA.linearVelocity - mA * linearImpulse;
         stateA.angularVelocity =
             stateA.angularVelocity - iA @ (vec.cross(rA, linearImpulse) + angularImpulse);
     }
 
-    if (stateB.flags & b3_dynamicFlag) {
+    if (stateB.flags & DYNAMIC_FLAG) {
         stateB.linearVelocity = stateB.linearVelocity + mB * linearImpulse;
         stateB.angularVelocity =
             stateB.angularVelocity + iB @ (vec.cross(rB, linearImpulse) + angularImpulse);
     }
 }
 
-void b3SolveMotorJoint(b3JointSim *base, b3StepContext *context) {
-    B3_ASSERT(base.type == b3_motorJoint);
+void solve_motor_joint(JointSim *base, StepContext *context) {
+    ASSERT(base.type == MOTOR_JOINT);
 
     float mA = base.invMassA;
     float mB = base.invMassB;
@@ -298,11 +298,11 @@ void b3SolveMotorJoint(b3JointSim *base, b3StepContext *context) {
     vec.mat3 iB = base.invIB;
 
     // dummy state for static bodies
-    b3BodyState dummyState = b3_identityBodyState;
+    BodyState dummyState = IDENTITY_BODY_STATE;
 
-    b3MotorJoint *joint = &base.motorJoint;
-    b3BodyState *stateA = joint.index_a == B3_NULL_INDEX ? &dummyState : context.states + joint.index_a;
-    b3BodyState *stateB = joint.index_b == B3_NULL_INDEX ? &dummyState : context.states + joint.index_b;
+    MotorJointData *joint = &base.motorJoint;
+    BodyState *stateA = joint.index_a == NULL_INDEX ? &dummyState : context.states + joint.index_a;
+    BodyState *stateB = joint.index_b == NULL_INDEX ? &dummyState : context.states + joint.index_b;
 
     vec.vec3 vA = stateA.linearVelocity;
     vec.vec3 wA = stateA.angularVelocity;
@@ -376,7 +376,7 @@ void b3SolveMotorJoint(b3JointSim *base, b3StepContext *context) {
 
         vec.vec3 cdot = vB + vec.cross(wB, rB) - (vA + vec.cross(wA, rA));
 
-        vec.vec3 b = b3SolvePointConstraint(mA, mB, base.invIA, base.invIB, rA, rB, cdot + bias);
+        vec.vec3 b = solve_point_constraint(mA, mB, base.invIA, base.invIB, rA, rB, cdot + bias);
 
         vec.vec3 oldImpulse = joint.linearSpringImpulse;
         vec.vec3 impulse = -massScale * b - impulseScale * oldImpulse;
@@ -400,7 +400,7 @@ void b3SolveMotorJoint(b3JointSim *base, b3StepContext *context) {
         vec.vec3 cdot = vB + vec.cross(wB, rB) - (vA + vec.cross(wA, rA));
         cdot = cdot - joint.linearVelocity;
 
-        vec.vec3 b = b3SolvePointConstraint(mA, mB, base.invIA, base.invIB, rA, rB, cdot);
+        vec.vec3 b = solve_point_constraint(mA, mB, base.invIA, base.invIB, rA, rB, cdot);
         vec.vec3 impulse = -b;
 
         vec.vec3 oldImpulse = joint.linearVelocityImpulse;
@@ -419,12 +419,12 @@ void b3SolveMotorJoint(b3JointSim *base, b3StepContext *context) {
         wB = wB + iB @ vec.cross(rB, impulse);
     }
 
-    if (stateA.flags & b3_dynamicFlag) {
+    if (stateA.flags & DYNAMIC_FLAG) {
         stateA.linearVelocity = vA;
         stateA.angularVelocity = wA;
     }
 
-    if (stateB.flags & b3_dynamicFlag) {
+    if (stateB.flags & DYNAMIC_FLAG) {
         stateB.linearVelocity = vB;
         stateB.angularVelocity = wB;
     }

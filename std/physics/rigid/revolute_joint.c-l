@@ -1,8 +1,8 @@
 // std/physics/rigid: Box3D's revolute joints (from its src/revolute_joint.c, Erin Catto, MIT:
 // LICENSE), in c-like: the same steps in the same order
 // (tests/std_physics_rigid_determinism: the same bits). One module: the
-// folder std/physics/rigid; see rigid.c-l. What Box3D's C still calls
-// keeps its C name (c.b3...).
+// folder std/physics/rigid; see rigid.c-l. In c-like names (step 264:
+// SOURCE.md).
 #module rigid
 
 #import c
@@ -45,10 +45,10 @@
 // J = [0 0 -E 0 0 E]
 // K = invIA + invIB
 
-void b3RevoluteJoint_EnableLimit(b3JointId jointId, bool enableLimit) {
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, RevoluteJointEnableLimit, jointId, enableLimit);
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+void enable_limit(RevoluteJoint jointId, bool enableLimit) {
+    WorldData *world = get_world(jointId.world0);
+    REC(world, RevoluteJointEnableLimit, jointId, enableLimit);
+    JointSim *base = get_joint_sim_check_type(jointId, REVOLUTE_JOINT);
     if (enableLimit != base.revoluteJoint.enableLimit) {
         base.revoluteJoint.lowerImpulse = 0.0f;
         base.revoluteJoint.upperImpulse = 0.0f;
@@ -56,41 +56,41 @@ void b3RevoluteJoint_EnableLimit(b3JointId jointId, bool enableLimit) {
     base.revoluteJoint.enableLimit = enableLimit;
 }
 
-bool b3RevoluteJoint_IsLimitEnabled(b3JointId jointId) {
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+bool is_limit_enabled(RevoluteJoint jointId) {
+    JointSim *base = get_joint_sim_check_type(jointId, REVOLUTE_JOINT);
     return base.revoluteJoint.enableLimit;
 }
 
-float b3RevoluteJoint_GetLowerLimit(b3JointId jointId) {
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+float lower_limit(RevoluteJoint jointId) {
+    JointSim *base = get_joint_sim_check_type(jointId, REVOLUTE_JOINT);
     return base.revoluteJoint.lowerAngle;
 }
 
-float b3RevoluteJoint_GetUpperLimit(b3JointId jointId) {
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+float upper_limit(RevoluteJoint jointId) {
+    JointSim *base = get_joint_sim_check_type(jointId, REVOLUTE_JOINT);
     return base.revoluteJoint.upperAngle;
 }
 
-void b3RevoluteJoint_SetLimits(b3JointId jointId, float lowerLimitRadians, float upperLimitRadians) {
-    B3_CHECK_INPUT(collision.is_valid_float(lowerLimitRadians));
-    B3_CHECK_INPUT(collision.is_valid_float(upperLimitRadians));
+void set_limits(RevoluteJoint jointId, float lowerLimitRadians, float upperLimitRadians) {
+    CHECK_INPUT(collision.is_valid_float(lowerLimitRadians));
+    CHECK_INPUT(collision.is_valid_float(upperLimitRadians));
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, RevoluteJointSetLimits, jointId, lowerLimitRadians, upperLimitRadians);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, RevoluteJointSetLimits, jointId, lowerLimitRadians, upperLimitRadians);
 
     float lowerAngle = math.min(lowerLimitRadians, upperLimitRadians);
     float upperAngle = math.max(lowerLimitRadians, upperLimitRadians);
 
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+    JointSim *base = get_joint_sim_check_type(jointId, REVOLUTE_JOINT);
     base.revoluteJoint.lowerAngle = collision.clamp_float(lowerAngle, -0.99f * collision.PI, 0.99f * collision.PI);
     base.revoluteJoint.upperAngle = collision.clamp_float(upperAngle, -0.99f * collision.PI, 0.99f * collision.PI);
 }
 
-float b3RevoluteJoint_GetAngle(b3JointId jointId) {
-    b3World *world = b3GetWorld(jointId.world0);
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
-    b3WorldTransform transformA = b3GetBodyTransform(world, base.bodyIdA);
-    b3WorldTransform transformB = b3GetBodyTransform(world, base.bodyIdB);
+float angle(RevoluteJoint jointId) {
+    WorldData *world = get_world(jointId.world0);
+    JointSim *base = get_joint_sim_check_type(jointId, REVOLUTE_JOINT);
+    vec.transform transformA = get_body_transform(world, base.bodyIdA);
+    vec.transform transformB = get_body_transform(world, base.bodyIdB);
 
     vec.quat quatA = vec.quat_mul(transformA.q, base.localFrameA.q);
     vec.quat quatB = vec.quat_mul(transformB.q, base.localFrameB.q);
@@ -105,133 +105,133 @@ float b3RevoluteJoint_GetAngle(b3JointId jointId) {
     return collision.get_twist_angle(relQ);
 }
 
-void b3RevoluteJoint_EnableSpring(b3JointId jointId, bool enableSpring) {
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, RevoluteJointEnableSpring, jointId, enableSpring);
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+void enable_spring(RevoluteJoint jointId, bool enableSpring) {
+    WorldData *world = get_world(jointId.world0);
+    REC(world, RevoluteJointEnableSpring, jointId, enableSpring);
+    JointSim *base = get_joint_sim_check_type(jointId, REVOLUTE_JOINT);
     if (enableSpring != base.revoluteJoint.enableSpring) {
         base.revoluteJoint.springImpulse = 0.0f;
     }
     base.revoluteJoint.enableSpring = enableSpring;
 }
 
-bool b3RevoluteJoint_IsSpringEnabled(b3JointId jointId) {
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+bool is_spring_enabled(RevoluteJoint jointId) {
+    JointSim *base = get_joint_sim_check_type(jointId, REVOLUTE_JOINT);
     return base.revoluteJoint.enableSpring;
 }
 
-void b3RevoluteJoint_SetTargetAngle(b3JointId jointId, float targetRadians) {
-    B3_CHECK_INPUT(collision.is_valid_float(targetRadians) && -collision.PI <= targetRadians && targetRadians <= collision.PI);
+void set_target_angle(RevoluteJoint jointId, float targetRadians) {
+    CHECK_INPUT(collision.is_valid_float(targetRadians) && -collision.PI <= targetRadians && targetRadians <= collision.PI);
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, RevoluteJointSetTargetAngle, jointId, targetRadians);
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, RevoluteJointSetTargetAngle, jointId, targetRadians);
+    JointSim *base = get_joint_sim_check_type(jointId, REVOLUTE_JOINT);
     base.revoluteJoint.targetAngle = targetRadians;
 }
 
-float b3RevoluteJoint_GetTargetAngle(b3JointId jointId) {
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+float target_angle(RevoluteJoint jointId) {
+    JointSim *base = get_joint_sim_check_type(jointId, REVOLUTE_JOINT);
     return base.revoluteJoint.targetAngle;
 }
 
-void b3RevoluteJoint_SetSpringHertz(b3JointId jointId, float hertz) {
-    B3_CHECK_INPUT(collision.is_valid_float(hertz) && hertz >= 0.0f);
+void set_spring_hertz(RevoluteJoint jointId, float hertz) {
+    CHECK_INPUT(collision.is_valid_float(hertz) && hertz >= 0.0f);
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, RevoluteJointSetSpringHertz, jointId, hertz);
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, RevoluteJointSetSpringHertz, jointId, hertz);
+    JointSim *base = get_joint_sim_check_type(jointId, REVOLUTE_JOINT);
     base.revoluteJoint.hertz = hertz;
 }
 
-float b3RevoluteJoint_GetSpringHertz(b3JointId jointId) {
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+float spring_hertz(RevoluteJoint jointId) {
+    JointSim *base = get_joint_sim_check_type(jointId, REVOLUTE_JOINT);
     return base.revoluteJoint.hertz;
 }
 
-void b3RevoluteJoint_SetSpringDampingRatio(b3JointId jointId, float dampingRatio) {
-    B3_CHECK_INPUT(collision.is_valid_float(dampingRatio) && dampingRatio >= 0.0f);
+void set_spring_damping_ratio(RevoluteJoint jointId, float dampingRatio) {
+    CHECK_INPUT(collision.is_valid_float(dampingRatio) && dampingRatio >= 0.0f);
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, RevoluteJointSetSpringDampingRatio, jointId, dampingRatio);
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, RevoluteJointSetSpringDampingRatio, jointId, dampingRatio);
+    JointSim *base = get_joint_sim_check_type(jointId, REVOLUTE_JOINT);
     base.revoluteJoint.dampingRatio = dampingRatio;
 }
 
-float b3RevoluteJoint_GetSpringDampingRatio(b3JointId jointId) {
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+float spring_damping_ratio(RevoluteJoint jointId) {
+    JointSim *base = get_joint_sim_check_type(jointId, REVOLUTE_JOINT);
     return base.revoluteJoint.dampingRatio;
 }
 
-void b3RevoluteJoint_SetMaxSpringTorque(b3JointId jointId, float torque) {
-    B3_CHECK_INPUT(collision.is_valid_float(torque) && torque >= 0.0f);
+void set_max_spring_torque(RevoluteJoint jointId, float torque) {
+    CHECK_INPUT(collision.is_valid_float(torque) && torque >= 0.0f);
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, RevoluteJointSetMaxSpringTorque, jointId, torque);
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, RevoluteJointSetMaxSpringTorque, jointId, torque);
+    JointSim *base = get_joint_sim_check_type(jointId, REVOLUTE_JOINT);
     base.revoluteJoint.maxSpringTorque = torque;
 }
 
-float b3RevoluteJoint_GetMaxSpringTorque(b3JointId jointId) {
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+float max_spring_torque(RevoluteJoint jointId) {
+    JointSim *base = get_joint_sim_check_type(jointId, REVOLUTE_JOINT);
     return base.revoluteJoint.maxSpringTorque;
 }
 
-void b3RevoluteJoint_EnableMotor(b3JointId jointId, bool enableMotor) {
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, RevoluteJointEnableMotor, jointId, enableMotor);
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+void enable_motor(RevoluteJoint jointId, bool enableMotor) {
+    WorldData *world = get_world(jointId.world0);
+    REC(world, RevoluteJointEnableMotor, jointId, enableMotor);
+    JointSim *base = get_joint_sim_check_type(jointId, REVOLUTE_JOINT);
     if (enableMotor != base.revoluteJoint.enableMotor) {
         base.revoluteJoint.motorImpulse = 0.0f;
     }
     base.revoluteJoint.enableMotor = enableMotor;
 }
 
-bool b3RevoluteJoint_IsMotorEnabled(b3JointId jointId) {
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+bool is_motor_enabled(RevoluteJoint jointId) {
+    JointSim *base = get_joint_sim_check_type(jointId, REVOLUTE_JOINT);
     return base.revoluteJoint.enableMotor;
 }
 
-void b3RevoluteJoint_SetMotorSpeed(b3JointId jointId, float motorSpeed) {
-    B3_CHECK_INPUT(collision.is_valid_float(motorSpeed));
+void set_motor_speed(RevoluteJoint jointId, float motorSpeed) {
+    CHECK_INPUT(collision.is_valid_float(motorSpeed));
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, RevoluteJointSetMotorSpeed, jointId, motorSpeed);
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, RevoluteJointSetMotorSpeed, jointId, motorSpeed);
+    JointSim *base = get_joint_sim_check_type(jointId, REVOLUTE_JOINT);
     base.revoluteJoint.motorSpeed = motorSpeed;
 }
 
-float b3RevoluteJoint_GetMotorSpeed(b3JointId jointId) {
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+float motor_speed(RevoluteJoint jointId) {
+    JointSim *base = get_joint_sim_check_type(jointId, REVOLUTE_JOINT);
     return base.revoluteJoint.motorSpeed;
 }
 
-void b3RevoluteJoint_SetMaxMotorTorque(b3JointId jointId, float maxForce) {
-    B3_CHECK_INPUT(collision.is_valid_float(maxForce) && maxForce >= 0.0f);
+void set_max_motor_torque(RevoluteJoint jointId, float maxForce) {
+    CHECK_INPUT(collision.is_valid_float(maxForce) && maxForce >= 0.0f);
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, RevoluteJointSetMaxMotorTorque, jointId, maxForce);
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, RevoluteJointSetMaxMotorTorque, jointId, maxForce);
+    JointSim *base = get_joint_sim_check_type(jointId, REVOLUTE_JOINT);
     base.revoluteJoint.maxMotorTorque = maxForce;
 }
 
-float b3RevoluteJoint_GetMaxMotorTorque(b3JointId jointId) {
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+float max_motor_torque(RevoluteJoint jointId) {
+    JointSim *base = get_joint_sim_check_type(jointId, REVOLUTE_JOINT);
     return base.revoluteJoint.maxMotorTorque;
 }
 
-float b3RevoluteJoint_GetMotorTorque(b3JointId jointId) {
-    b3World *world = b3GetWorld(jointId.world0);
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+float motor_torque(RevoluteJoint jointId) {
+    WorldData *world = get_world(jointId.world0);
+    JointSim *base = get_joint_sim_check_type(jointId, REVOLUTE_JOINT);
     return world.inv_h * base.revoluteJoint.motorImpulse;
 }
 
-vec.vec3 b3GetRevoluteJointForce(b3World *world, b3JointSim *base) {
+vec.vec3 get_revolute_joint_force(WorldData *world, JointSim *base) {
     vec.vec3 force = world.inv_h * base.revoluteJoint.linearImpulse;
     return force;
 }
 
-vec.vec3 b3GetRevoluteJointTorque(b3World *world, b3JointSim *base) {
-    b3RevoluteJoint *joint = &base.revoluteJoint;
+vec.vec3 get_revolute_joint_torque(WorldData *world, JointSim *base) {
+    RevoluteJointData *joint = &base.revoluteJoint;
 
     float axialImpulse = joint.springImpulse + joint.motorImpulse + joint.lowerImpulse - joint.upperImpulse;
     vec.vec3 angularImpulse =
@@ -241,23 +241,23 @@ vec.vec3 b3GetRevoluteJointTorque(b3World *world, b3JointSim *base) {
     return world.inv_h * angularImpulse;
 }
 
-void b3PrepareRevoluteJoint(b3JointSim *base, b3StepContext *context) {
-    B3_ASSERT(base.type == b3_revoluteJoint);
+void prepare_revolute_joint(JointSim *base, StepContext *context) {
+    ASSERT(base.type == REVOLUTE_JOINT);
 
-    b3World *world = context.world;
+    WorldData *world = context.world;
 
-    b3Body *bodyA = b3Array_Get(world.bodies, base.bodyIdA);
-    b3Body *bodyB = b3Array_Get(world.bodies, base.bodyIdB);
+    BodyData *bodyA = array_get(world.bodies, base.bodyIdA);
+    BodyData *bodyB = array_get(world.bodies, base.bodyIdB);
 
-    B3_ASSERT(bodyA.setIndex == b3_awakeSet || bodyB.setIndex == b3_awakeSet);
-    b3SolverSet *setA = b3GetFixedSolverSet(world, bodyA.setIndex);
-    b3SolverSet *setB = b3GetFixedSolverSet(world, bodyB.setIndex);
+    ASSERT(bodyA.setIndex == AWAKE_SET || bodyB.setIndex == AWAKE_SET);
+    SolverSet *setA = get_fixed_solver_set(world, bodyA.setIndex);
+    SolverSet *setB = get_fixed_solver_set(world, bodyB.setIndex);
 
     int localIndexA = bodyA.localIndex;
     int localIndexB = bodyB.localIndex;
 
-    b3BodySim *bodySimA = b3Array_Get(setA.bodySims, localIndexA);
-    b3BodySim *bodySimB = b3Array_Get(setB.bodySims, localIndexB);
+    BodySim *bodySimA = array_get(setA.bodySims, localIndexA);
+    BodySim *bodySimB = array_get(setB.bodySims, localIndexB);
 
     base.invMassA = bodySimA.invMass;
     base.invMassB = bodySimB.invMass;
@@ -267,9 +267,9 @@ void b3PrepareRevoluteJoint(b3JointSim *base, b3StepContext *context) {
     vec.mat3 invInertiaSum = base.invIA + base.invIB;
     base.fixedRotation = collision.determinant(invInertiaSum) < 1000.0f * FLT_MIN;
 
-    b3RevoluteJoint *joint = &base.revoluteJoint;
-    joint.index_a = bodyA.setIndex == b3_awakeSet ? localIndexA : B3_NULL_INDEX;
-    joint.index_b = bodyB.setIndex == b3_awakeSet ? localIndexB : B3_NULL_INDEX;
+    RevoluteJointData *joint = &base.revoluteJoint;
+    joint.index_a = bodyA.setIndex == AWAKE_SET ? localIndexA : NULL_INDEX;
+    joint.index_b = bodyB.setIndex == AWAKE_SET ? localIndexB : NULL_INDEX;
 
     // Compute joint anchor frames with world space rotation, relative to center of mass
     // Avoid round-off here as much as possible.
@@ -281,7 +281,7 @@ void b3PrepareRevoluteJoint(b3JointSim *base, b3StepContext *context) {
     joint.frameB.q = vec.quat_mul(bodySimB.transform.q, base.localFrameB.q);
     joint.frameB.p = vec.quat_rotate(bodySimB.transform.q, base.localFrameB.p - bodySimB.local_center);
 
-    joint.deltaCenter = b3SubPos(bodySimB.center, bodySimA.center);
+    joint.deltaCenter = sub_pos(bodySimB.center, bodySimA.center);
 
     {
         // Rotation axis is the z-axis of body A.
@@ -304,7 +304,7 @@ void b3PrepareRevoluteJoint(b3JointSim *base, b3StepContext *context) {
         joint.perpAxisY = 0.5f * vec.quat_rotate(joint.frameA.q, relQ.w * (vec.vec3){0, 1, 0} + vec.cross(relQ.xyz, (vec.vec3){0, 1, 0}));
     }
 
-    joint.springSoftness = b3MakeSoft(joint.hertz, joint.dampingRatio, context.h);
+    joint.springSoftness = make_soft(joint.hertz, joint.dampingRatio, context.h);
 
     if (context.enableWarmStarting == false) {
         joint.linearImpulse = (vec.vec3){0, 0, 0};
@@ -322,8 +322,8 @@ void b3PrepareRevoluteJoint(b3JointSim *base, b3StepContext *context) {
     }
 }
 
-void b3WarmStartRevoluteJoint(b3JointSim *base, b3StepContext *context) {
-    B3_ASSERT(base.type == b3_revoluteJoint);
+void warm_start_revolute_joint(JointSim *base, StepContext *context) {
+    ASSERT(base.type == REVOLUTE_JOINT);
 
     float mA = base.invMassA;
     float mB = base.invMassB;
@@ -331,12 +331,12 @@ void b3WarmStartRevoluteJoint(b3JointSim *base, b3StepContext *context) {
     vec.mat3 iB = base.invIB;
 
     // dummy state for static bodies
-    b3BodyState dummyState = b3_identityBodyState;
+    BodyState dummyState = IDENTITY_BODY_STATE;
 
-    b3RevoluteJoint *joint = &base.revoluteJoint;
+    RevoluteJointData *joint = &base.revoluteJoint;
 
-    b3BodyState *stateA = joint.index_a == B3_NULL_INDEX ? &dummyState : context.states + joint.index_a;
-    b3BodyState *stateB = joint.index_b == B3_NULL_INDEX ? &dummyState : context.states + joint.index_b;
+    BodyState *stateA = joint.index_a == NULL_INDEX ? &dummyState : context.states + joint.index_a;
+    BodyState *stateB = joint.index_b == NULL_INDEX ? &dummyState : context.states + joint.index_b;
 
     vec.vec3 vA = stateA.linearVelocity;
     vec.vec3 wA = stateA.angularVelocity;
@@ -357,29 +357,29 @@ void b3WarmStartRevoluteJoint(b3JointSim *base, b3StepContext *context) {
     vB = vB + mB * joint.linearImpulse;
     wB = wB + iB @ (vec.cross(rB, joint.linearImpulse) + angularImpulse);
 
-    if (stateA.flags & b3_dynamicFlag) {
+    if (stateA.flags & DYNAMIC_FLAG) {
         stateA.linearVelocity = vA;
         stateA.angularVelocity = wA;
     }
 
-    if (stateB.flags & b3_dynamicFlag) {
+    if (stateB.flags & DYNAMIC_FLAG) {
         stateB.linearVelocity = vB;
         stateB.angularVelocity = wB;
     }
 }
 
-void b3SolveRevoluteJoint(b3JointSim *base, b3StepContext *context, bool useBias) {
+void solve_revolute_joint(JointSim *base, StepContext *context, bool useBias) {
     float mA = base.invMassA;
     float mB = base.invMassB;
     vec.mat3 iA = base.invIA;
     vec.mat3 iB = base.invIB;
 
     // dummy state for static bodies
-    b3BodyState dummyState = b3_identityBodyState;
+    BodyState dummyState = IDENTITY_BODY_STATE;
 
-    b3RevoluteJoint *joint = &base.revoluteJoint;
-    b3BodyState *stateA = joint.index_a == B3_NULL_INDEX ? &dummyState : context.states + joint.index_a;
-    b3BodyState *stateB = joint.index_b == B3_NULL_INDEX ? &dummyState : context.states + joint.index_b;
+    RevoluteJointData *joint = &base.revoluteJoint;
+    BodyState *stateA = joint.index_a == NULL_INDEX ? &dummyState : context.states + joint.index_a;
+    BodyState *stateB = joint.index_b == NULL_INDEX ? &dummyState : context.states + joint.index_b;
 
     vec.vec3 vA = stateA.linearVelocity;
     vec.vec3 wA = stateA.angularVelocity;
@@ -559,7 +559,7 @@ void b3SolveRevoluteJoint(b3JointSim *base, b3StepContext *context, bool useBias
             impulseScale = base.constraintSoftness.impulseScale;
         }
 
-        vec.vec3 b = b3SolvePointConstraint(mA, mB, base.invIA, base.invIB, rA, rB, cdot + bias);
+        vec.vec3 b = solve_point_constraint(mA, mB, base.invIA, base.invIB, rA, rB, cdot + bias);
 
         vec.vec3 impulse = -massScale * b - impulseScale * joint.linearImpulse;
         joint.linearImpulse = joint.linearImpulse + impulse;
@@ -570,35 +570,35 @@ void b3SolveRevoluteJoint(b3JointSim *base, b3StepContext *context, bool useBias
         wB = wB + iB @ vec.cross(rB, impulse);
     }
 
-    if (stateA.flags & b3_dynamicFlag) {
+    if (stateA.flags & DYNAMIC_FLAG) {
         stateA.linearVelocity = vA;
         stateA.angularVelocity = wA;
     }
 
-    if (stateB.flags & b3_dynamicFlag) {
+    if (stateB.flags & DYNAMIC_FLAG) {
         stateB.linearVelocity = vB;
         stateB.angularVelocity = wB;
     }
 }
 
-void b3DrawRevoluteJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform transformA, b3WorldTransform transformB,
+void draw_revolute_joint(DebugDraw *draw, JointSim *base, vec.transform transformA, vec.transform transformB,
                           float scale) {
-    b3WorldTransform frameA = b3MulWorldTransforms(transformA, base.localFrameA);
+    vec.transform frameA = mul_world_transforms(transformA, base.localFrameA);
 
     float length1 = 0.1f * scale;
     draw.DrawSegmentFcn(frameA.p,
-                          b3OffsetPos(frameA.p, length1 * vec.quat_rotate(frameA.q, (vec.vec3){1, 0, 0})),
-                          b3_colorRed, draw.context);
+                          offset_pos(frameA.p, length1 * vec.quat_rotate(frameA.q, (vec.vec3){1, 0, 0})),
+                          COLOR_RED, draw.context);
     draw.DrawSegmentFcn(frameA.p,
-                          b3OffsetPos(frameA.p, length1 * vec.quat_rotate(frameA.q, (vec.vec3){0, 1, 0})),
-                          b3_colorGreen, draw.context);
+                          offset_pos(frameA.p, length1 * vec.quat_rotate(frameA.q, (vec.vec3){0, 1, 0})),
+                          COLOR_GREEN, draw.context);
     draw.DrawSegmentFcn(frameA.p,
-                          b3OffsetPos(frameA.p, length1 * vec.quat_rotate(frameA.q, (vec.vec3){0, 0, 1})),
-                          b3_colorBlue, draw.context);
+                          offset_pos(frameA.p, length1 * vec.quat_rotate(frameA.q, (vec.vec3){0, 0, 1})),
+                          COLOR_BLUE, draw.context);
 
-    b3WorldTransform frameB = b3MulWorldTransforms(transformB, base.localFrameB);
+    vec.transform frameB = mul_world_transforms(transformB, base.localFrameB);
 
-    b3RevoluteJoint *joint = &base.revoluteJoint;
+    RevoluteJointData *joint = &base.revoluteJoint;
     enum {
         kSliceCount = 16
     };
@@ -626,18 +626,18 @@ void b3DrawRevoluteJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform t
             vec.vec3 vertex2 = { wedgeRadius * collision.cos(alpha2), wedgeRadius * collision.sin(alpha2), 0.0f };
 
             if (index == 0) {
-                draw.DrawSegmentFcn(frameA.p, b3TransformWorldPoint(frameA, vertex1), b3_colorCyan, draw.context);
+                draw.DrawSegmentFcn(frameA.p, transform_world_point(frameA, vertex1), COLOR_CYAN, draw.context);
             }
 
             if (index == kSliceCount - 1) {
-                draw.DrawSegmentFcn(b3TransformWorldPoint(frameA, vertex2), frameA.p, b3_colorCyan, draw.context);
+                draw.DrawSegmentFcn(transform_world_point(frameA, vertex2), frameA.p, COLOR_CYAN, draw.context);
             }
-            draw.DrawSegmentFcn(b3TransformWorldPoint(frameA, vertex1), b3TransformWorldPoint(frameA, vertex2),
-                                  b3_colorCyan, draw.context);
+            draw.DrawSegmentFcn(transform_world_point(frameA, vertex1), transform_world_point(frameA, vertex2),
+                                  COLOR_CYAN, draw.context);
         }
 
         float twistAngle = collision.get_twist_angle(relQ);
         vec.vec3 p2 = { wedgeRadius * collision.cos(twistAngle), wedgeRadius * collision.sin(twistAngle), 0.0f };
-        draw.DrawSegmentFcn(frameA.p, b3TransformWorldPoint(frameA, p2), b3_colorYellow, draw.context);
+        draw.DrawSegmentFcn(frameA.p, transform_world_point(frameA, p2), COLOR_YELLOW, draw.context);
     }
 }

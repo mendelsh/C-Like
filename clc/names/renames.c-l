@@ -309,6 +309,14 @@ static {
         case ast.MEMBER:             // a.x: only a
             visit(r, n.kids[0]);
             return;
+        case ast.CALL:               // offsetof(T, field): the field is no module name
+            if (n.kids.len == 3 && n.kids[0].kind == ast.NAME &&
+                text.is_name(&r.toks[n.kids[0].first], "offsetof")) {
+                visit(r, n.kids[1]);
+                return;
+            }
+            for (size_t i = 0; i < n.kids.len; i++) visit(r, n.kids[i]);
+            break;
         case ast.UNARY:              // &&done: a label, not a module name
             if (str.eq(r.toks[n.op].text, "&&")) return;
             for (size_t i = 0; i < n.kids.len; i++) visit(r, n.kids[i]);

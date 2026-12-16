@@ -19,49 +19,50 @@
 int main(int argc, char **argv) {
     int base = argc > 1 ? atoi(argv[1]) : 40;
     int threads = argc > 2 ? atoi(argv[2]) : 0;
-    rigid.World w = rigid.world({{0, -9.81f, 0}}, threads);
-    defer w.free();
+    rigid.World w = rigid.new_world({{0, -9.81f, 0}}, threads);
+    defer w.destroy();
+    int substeps = 4;
     if (argc > 4) {
-        w.set_contact((float)atof(argv[3]), 10, 3);
-        w.substeps = atoi(argv[4]);
+        w.set_contact_tuning((float)atof(argv[3]), 10, 3);
+        substeps = atoi(argv[4]);
     }
-    w.add(rigid.body(rigid.box({{200, 0.5f, 200}}), {{0, -0.5f, 0}}, 0));
-    size_t first = w.bodies.len;
+    w.add(rigid.solid(rigid.cuboid({{200, 0.5f, 200}}), {{0, -0.5f, 0}}, 0));
+    [rigid.Body]list.List bodies = {};
+    defer bodies.free();
     for (int row = 0; row < base; row++) {
         for (int i = 0; i < base - row; i++) {
             float x = (float)i - (float)(base - row - 1) / 2;
-            w.add(rigid.body(rigid.box({{0.5f, 0.5f, 0.5f}}), {{x, 0.5f + row, 0}}, 1));
+            bodies.push(w.add(rigid.solid(rigid.cuboid({{0.5f, 0.5f, 0.5f}}), {{x, 0.5f + row, 0}}, 1)));
         }
     }
-    size_t boxes = w.bodies.len - first;
+    size_t boxes = bodies.len;
     float dt = 1 / 60.0f;
     // settling (soft contacts give a little under the weight: the top
     // sinks), then standing: does anything still move?
     uint64_t t0 = time.now_ns();
-    for (int f = 0; f < 60; f++) w.step(dt);
+    for (int f = 0; f < 60; f++) w.step(dt, substeps);
     double settle = time.since(t0) / 60;
-    size_t top_box = w.bodies.len - 1;
-    float sag = (float)base - 0.5f - w.pos((uint32_t)top_box).y;
+    float sag = (float)base - 0.5f - bodies[boxes - 1].position().y;
     [vec.vec3]list.List was = {};
     defer was.free();
-    for (size_t i = first; i < w.bodies.len; i++) was.push(w.pos((uint32_t)i));
+    for (size_t i = 0; i < boxes; i++) was.push(bodies[i].position());
     t0 = time.now_ns();
-    for (int f = 0; f < 240; f++) w.step(dt);
+    for (int f = 0; f < 240; f++) w.step(dt, substeps);
     double stand = time.since(t0) / 240;
     float drift = 0;
-    for (size_t i = first; i < w.bodies.len; i++) drift = math.max(drift, vec.length(w.pos((uint32_t)i) - was[i - first]));
+    for (size_t i = 0; i < boxes; i++) drift = math.max(drift, vec.length(bodies[i].position() - was[i]));
     printf("%zu boxes (base %d): settled, the top %.2f cm lower; then 4 s standing: the most any box moved %.3f mm\n",
            boxes, base, sag * 100, drift * 1000);
     printf("a step: %.2f ms settling, %.2f ms standing (asleep)\n", settle * 1e3, stand * 1e3);
     // a heavy ball, fast, at its middle
-    rigid.Body ball = rigid.body(rigid.sphere(0.5f), {{-(float)base, (float)base / 3, 0}}, 50);
+    rigid.Solid ball = rigid.solid(rigid.ball(0.5f), {{-(float)base, (float)base / 3, 0}}, 50);
     ball.vel = (vec.vec3){{30, 0, 0}};
     w.add(ball);
     t0 = time.now_ns();
-    for (int f = 0; f < 180; f++) w.step(dt);
+    for (int f = 0; f < 180; f++) w.step(dt, substeps);
     double fall = time.since(t0) / 180;
     size_t fell = 0;
-    for (size_t i = first; i < first + boxes; i++) fell += vec.length(w.pos((uint32_t)i) - was[i - first]) > 0.5f;
+    for (size_t i = 0; i < boxes; i++) fell += vec.length(bodies[i].position() - was[i]) > 0.5f;
     printf("hit: %.2f ms a step after; %zu of %zu boxes knocked from their place\n", fall * 1e3, fell, boxes);
     return 0;
 }

@@ -1,8 +1,8 @@
 // std/physics/rigid: Box3D's prismatic joints (from its src/prismatic_joint.c, Erin Catto, MIT:
 // LICENSE), in c-like: the same steps in the same order
 // (tests/std_physics_rigid_determinism: the same bits). One module: the
-// folder std/physics/rigid; see rigid.c-l. What Box3D's C still calls
-// keeps its C name (c.b3...).
+// folder std/physics/rigid; see rigid.c-l. In c-like names (step 264:
+// SOURCE.md).
 #module rigid
 
 #import c
@@ -55,10 +55,10 @@
 // So:
 // Cdot + max(C1, 0)/h >= 0
 
-void b3PrismaticJoint_EnableLimit(b3JointId jointId, bool enableLimit) {
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, PrismaticJointEnableLimit, jointId, enableLimit);
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+void enable_limit(PrismaticJoint jointId, bool enableLimit) {
+    WorldData *world = get_world(jointId.world0);
+    REC(world, PrismaticJointEnableLimit, jointId, enableLimit);
+    JointSim *base = get_joint_sim_check_type(jointId, PRISMATIC_JOINT);
     if (enableLimit != base.prismaticJoint.enableLimit) {
         base.prismaticJoint.lowerImpulse = 0.0f;
         base.prismaticJoint.upperImpulse = 0.0f;
@@ -66,167 +66,167 @@ void b3PrismaticJoint_EnableLimit(b3JointId jointId, bool enableLimit) {
     base.prismaticJoint.enableLimit = enableLimit;
 }
 
-bool b3PrismaticJoint_IsLimitEnabled(b3JointId jointId) {
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+bool is_limit_enabled(PrismaticJoint jointId) {
+    JointSim *base = get_joint_sim_check_type(jointId, PRISMATIC_JOINT);
     return base.prismaticJoint.enableLimit;
 }
 
-float b3PrismaticJoint_GetLowerLimit(b3JointId jointId) {
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+float lower_limit(PrismaticJoint jointId) {
+    JointSim *base = get_joint_sim_check_type(jointId, PRISMATIC_JOINT);
     return base.prismaticJoint.lowerTranslation;
 }
 
-float b3PrismaticJoint_GetUpperLimit(b3JointId jointId) {
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+float upper_limit(PrismaticJoint jointId) {
+    JointSim *base = get_joint_sim_check_type(jointId, PRISMATIC_JOINT);
     return base.prismaticJoint.upperTranslation;
 }
 
-void b3PrismaticJoint_SetLimits(b3JointId jointId, float lower, float upper) {
-    B3_CHECK_INPUT(collision.is_valid_float(lower));
-    B3_CHECK_INPUT(collision.is_valid_float(upper));
+void set_limits(PrismaticJoint jointId, float lower, float upper) {
+    CHECK_INPUT(collision.is_valid_float(lower));
+    CHECK_INPUT(collision.is_valid_float(upper));
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, PrismaticJointSetLimits, jointId, lower, upper);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, PrismaticJointSetLimits, jointId, lower, upper);
     float lowerAngle = math.min(lower, upper);
     float upperAngle = math.max(lower, upper);
 
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+    JointSim *base = get_joint_sim_check_type(jointId, PRISMATIC_JOINT);
     base.prismaticJoint.lowerTranslation = lowerAngle;
     base.prismaticJoint.upperTranslation = upperAngle;
 }
 
-float b3PrismaticJoint_GetTranslation(b3JointId jointId) {
-    b3World *world = b3GetWorld(jointId.world0);
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
-    b3WorldTransform transformA = b3GetBodyTransform(world, base.bodyIdA);
-    b3WorldTransform transformB = b3GetBodyTransform(world, base.bodyIdB);
+float translation(PrismaticJoint jointId) {
+    WorldData *world = get_world(jointId.world0);
+    JointSim *base = get_joint_sim_check_type(jointId, PRISMATIC_JOINT);
+    vec.transform transformA = get_body_transform(world, base.bodyIdA);
+    vec.transform transformB = get_body_transform(world, base.bodyIdB);
 
     vec.vec3 jointAxis = vec.quat_rotate(base.localFrameA.q, (vec.vec3){1, 0, 0});
     jointAxis = vec.quat_rotate(transformA.q, jointAxis);
 
     vec.vec3 anchorA = vec.quat_rotate(transformA.q, base.localFrameA.p);
     vec.vec3 anchorB = vec.quat_rotate(transformB.q, base.localFrameB.p);
-    vec.vec3 d = b3SubPos(transformB.p, transformA.p) + (anchorB - anchorA);
+    vec.vec3 d = sub_pos(transformB.p, transformA.p) + (anchorB - anchorA);
     float translation = d @ jointAxis;
     return translation;
 }
 
-void b3PrismaticJoint_EnableSpring(b3JointId jointId, bool enableSpring) {
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, PrismaticJointEnableSpring, jointId, enableSpring);
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+void enable_spring(PrismaticJoint jointId, bool enableSpring) {
+    WorldData *world = get_world(jointId.world0);
+    REC(world, PrismaticJointEnableSpring, jointId, enableSpring);
+    JointSim *base = get_joint_sim_check_type(jointId, PRISMATIC_JOINT);
     if (enableSpring != base.prismaticJoint.enableSpring) {
         base.prismaticJoint.springImpulse = 0.0f;
     }
     base.prismaticJoint.enableSpring = enableSpring;
 }
 
-bool b3PrismaticJoint_IsSpringEnabled(b3JointId jointId) {
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+bool is_spring_enabled(PrismaticJoint jointId) {
+    JointSim *base = get_joint_sim_check_type(jointId, PRISMATIC_JOINT);
     return base.prismaticJoint.enableSpring;
 }
 
-void b3PrismaticJoint_SetTargetTranslation(b3JointId jointId, float targetTranslation) {
-    B3_CHECK_INPUT(collision.is_valid_float(targetTranslation));
+void set_target_translation(PrismaticJoint jointId, float targetTranslation) {
+    CHECK_INPUT(collision.is_valid_float(targetTranslation));
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, PrismaticJointSetTargetTranslation, jointId, targetTranslation);
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, PrismaticJointSetTargetTranslation, jointId, targetTranslation);
+    JointSim *base = get_joint_sim_check_type(jointId, PRISMATIC_JOINT);
     base.prismaticJoint.targetTranslation = targetTranslation;
 }
 
-float b3PrismaticJoint_GetTargetTranslation(b3JointId jointId) {
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+float target_translation(PrismaticJoint jointId) {
+    JointSim *base = get_joint_sim_check_type(jointId, PRISMATIC_JOINT);
     return base.prismaticJoint.targetTranslation;
 }
 
-void b3PrismaticJoint_SetSpringHertz(b3JointId jointId, float hertz) {
-    B3_CHECK_INPUT(collision.is_valid_float(hertz) && hertz >= 0.0f);
+void set_spring_hertz(PrismaticJoint jointId, float hertz) {
+    CHECK_INPUT(collision.is_valid_float(hertz) && hertz >= 0.0f);
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, PrismaticJointSetSpringHertz, jointId, hertz);
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, PrismaticJointSetSpringHertz, jointId, hertz);
+    JointSim *base = get_joint_sim_check_type(jointId, PRISMATIC_JOINT);
     base.prismaticJoint.hertz = hertz;
 }
 
-float b3PrismaticJoint_GetSpringHertz(b3JointId jointId) {
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+float spring_hertz(PrismaticJoint jointId) {
+    JointSim *base = get_joint_sim_check_type(jointId, PRISMATIC_JOINT);
     return base.prismaticJoint.hertz;
 }
 
-void b3PrismaticJoint_SetSpringDampingRatio(b3JointId jointId, float dampingRatio) {
-    B3_CHECK_INPUT(collision.is_valid_float(dampingRatio) && dampingRatio >= 0.0f);
+void set_spring_damping_ratio(PrismaticJoint jointId, float dampingRatio) {
+    CHECK_INPUT(collision.is_valid_float(dampingRatio) && dampingRatio >= 0.0f);
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, PrismaticJointSetSpringDampingRatio, jointId, dampingRatio);
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, PrismaticJointSetSpringDampingRatio, jointId, dampingRatio);
+    JointSim *base = get_joint_sim_check_type(jointId, PRISMATIC_JOINT);
     base.prismaticJoint.dampingRatio = dampingRatio;
 }
 
-float b3PrismaticJoint_GetSpringDampingRatio(b3JointId jointId) {
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+float spring_damping_ratio(PrismaticJoint jointId) {
+    JointSim *base = get_joint_sim_check_type(jointId, PRISMATIC_JOINT);
     return base.prismaticJoint.dampingRatio;
 }
 
-void b3PrismaticJoint_EnableMotor(b3JointId jointId, bool enableMotor) {
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, PrismaticJointEnableMotor, jointId, enableMotor);
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+void enable_motor(PrismaticJoint jointId, bool enableMotor) {
+    WorldData *world = get_world(jointId.world0);
+    REC(world, PrismaticJointEnableMotor, jointId, enableMotor);
+    JointSim *base = get_joint_sim_check_type(jointId, PRISMATIC_JOINT);
     if (enableMotor != base.prismaticJoint.enableMotor) {
         base.prismaticJoint.motorImpulse = 0.0f;
     }
     base.prismaticJoint.enableMotor = enableMotor;
 }
 
-bool b3PrismaticJoint_IsMotorEnabled(b3JointId jointId) {
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+bool is_motor_enabled(PrismaticJoint jointId) {
+    JointSim *base = get_joint_sim_check_type(jointId, PRISMATIC_JOINT);
     return base.prismaticJoint.enableMotor;
 }
 
-void b3PrismaticJoint_SetMotorSpeed(b3JointId jointId, float motorSpeed) {
-    B3_CHECK_INPUT(collision.is_valid_float(motorSpeed));
+void set_motor_speed(PrismaticJoint jointId, float motorSpeed) {
+    CHECK_INPUT(collision.is_valid_float(motorSpeed));
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, PrismaticJointSetMotorSpeed, jointId, motorSpeed);
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, PrismaticJointSetMotorSpeed, jointId, motorSpeed);
+    JointSim *base = get_joint_sim_check_type(jointId, PRISMATIC_JOINT);
     base.prismaticJoint.motorSpeed = motorSpeed;
 }
 
-float b3PrismaticJoint_GetMotorSpeed(b3JointId jointId) {
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+float motor_speed(PrismaticJoint jointId) {
+    JointSim *base = get_joint_sim_check_type(jointId, PRISMATIC_JOINT);
     return base.prismaticJoint.motorSpeed;
 }
 
-void b3PrismaticJoint_SetMaxMotorForce(b3JointId jointId, float maxForce) {
-    B3_CHECK_INPUT(collision.is_valid_float(maxForce) && maxForce >= 0.0f);
+void set_max_motor_force(PrismaticJoint jointId, float maxForce) {
+    CHECK_INPUT(collision.is_valid_float(maxForce) && maxForce >= 0.0f);
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, PrismaticJointSetMaxMotorForce, jointId, maxForce);
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, PrismaticJointSetMaxMotorForce, jointId, maxForce);
+    JointSim *base = get_joint_sim_check_type(jointId, PRISMATIC_JOINT);
     base.prismaticJoint.maxMotorForce = maxForce;
 }
 
-float b3PrismaticJoint_GetMaxMotorForce(b3JointId jointId) {
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+float max_motor_force(PrismaticJoint jointId) {
+    JointSim *base = get_joint_sim_check_type(jointId, PRISMATIC_JOINT);
     return base.prismaticJoint.maxMotorForce;
 }
 
-float b3PrismaticJoint_GetMotorForce(b3JointId jointId) {
-    b3World *world = b3GetWorld(jointId.world0);
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+float motor_force(PrismaticJoint jointId) {
+    WorldData *world = get_world(jointId.world0);
+    JointSim *base = get_joint_sim_check_type(jointId, PRISMATIC_JOINT);
     return world.inv_h * base.prismaticJoint.motorImpulse;
 }
 
-float b3PrismaticJoint_GetSpeed(b3JointId jointId) {
-    b3World *world = b3GetWorld(jointId.world0);
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+float speed(PrismaticJoint jointId) {
+    WorldData *world = get_world(jointId.world0);
+    JointSim *base = get_joint_sim_check_type(jointId, PRISMATIC_JOINT);
 
-    b3Body *bodyA = b3Array_Get(world.bodies, base.bodyIdA);
-    b3Body *bodyB = b3Array_Get(world.bodies, base.bodyIdB);
-    b3BodySim *bodySimA = b3GetBodySim(world, bodyA);
-    b3BodySim *bodySimB = b3GetBodySim(world, bodyB);
-    b3BodyState *stateA = b3GetBodyState(world, bodyA);
-    b3BodyState *stateB = b3GetBodyState(world, bodyB);
+    BodyData *bodyA = array_get(world.bodies, base.bodyIdA);
+    BodyData *bodyB = array_get(world.bodies, base.bodyIdB);
+    BodySim *bodySimA = get_body_sim(world, bodyA);
+    BodySim *bodySimB = get_body_sim(world, bodyB);
+    BodyState *stateA = get_body_state(world, bodyA);
+    BodyState *stateB = get_body_state(world, bodyB);
 
     vec.quat qA = bodySimA.transform.q;
     vec.quat qB = bodySimB.transform.q;
@@ -236,7 +236,7 @@ float b3PrismaticJoint_GetSpeed(b3JointId jointId) {
     vec.vec3 rB = vec.quat_rotate(qB, base.localFrameB.p - bodySimB.local_center);
 
     // Difference the centers in double so the speed stays exact far from the origin.
-    vec.vec3 d = b3SubPos(bodySimB.center, bodySimA.center) + (rB - rA);
+    vec.vec3 d = sub_pos(bodySimB.center, bodySimA.center) + (rB - rA);
 
     vec.vec3 vA = stateA ? stateA.linearVelocity : (vec.vec3){0, 0, 0};
     vec.vec3 vB = stateB ? stateB.linearVelocity : (vec.vec3){0, 0, 0};
@@ -250,9 +250,9 @@ float b3PrismaticJoint_GetSpeed(b3JointId jointId) {
     return speed;
 }
 
-vec.vec3 b3GetPrismaticJointForce(b3World *world, b3JointSim *base) {
-    b3WorldTransform transformA = b3GetBodyTransform(world, base.bodyIdA);
-    b3PrismaticJoint *joint = &base.prismaticJoint;
+vec.vec3 get_prismatic_joint_force(WorldData *world, JointSim *base) {
+    vec.transform transformA = get_body_transform(world, base.bodyIdA);
+    PrismaticJointData *joint = &base.prismaticJoint;
 
     // impulse in joint space
     vec.vec3 impulse = {
@@ -272,27 +272,27 @@ vec.vec3 b3GetPrismaticJointForce(b3World *world, b3JointSim *base) {
     return force;
 }
 
-vec.vec3 b3GetPrismaticJointTorque(b3World *world, b3JointSim *base) {
+vec.vec3 get_prismatic_joint_torque(WorldData *world, JointSim *base) {
     return world.inv_h * base.prismaticJoint.angularImpulse;
 }
 
-void b3PreparePrismaticJoint(b3JointSim *base, b3StepContext *context) {
-    B3_ASSERT(base.type == b3_prismaticJoint);
+void prepare_prismatic_joint(JointSim *base, StepContext *context) {
+    ASSERT(base.type == PRISMATIC_JOINT);
 
-    b3World *world = context.world;
+    WorldData *world = context.world;
 
-    b3Body *bodyA = b3Array_Get(world.bodies, base.bodyIdA);
-    b3Body *bodyB = b3Array_Get(world.bodies, base.bodyIdB);
+    BodyData *bodyA = array_get(world.bodies, base.bodyIdA);
+    BodyData *bodyB = array_get(world.bodies, base.bodyIdB);
 
-    B3_ASSERT(bodyA.setIndex == b3_awakeSet || bodyB.setIndex == b3_awakeSet);
-    b3SolverSet *setA = b3GetFixedSolverSet(world, bodyA.setIndex);
-    b3SolverSet *setB = b3GetFixedSolverSet(world, bodyB.setIndex);
+    ASSERT(bodyA.setIndex == AWAKE_SET || bodyB.setIndex == AWAKE_SET);
+    SolverSet *setA = get_fixed_solver_set(world, bodyA.setIndex);
+    SolverSet *setB = get_fixed_solver_set(world, bodyB.setIndex);
 
     int localIndexA = bodyA.localIndex;
     int localIndexB = bodyB.localIndex;
 
-    b3BodySim *bodySimA = b3Array_Get(setA.bodySims, localIndexA);
-    b3BodySim *bodySimB = b3Array_Get(setB.bodySims, localIndexB);
+    BodySim *bodySimA = array_get(setA.bodySims, localIndexA);
+    BodySim *bodySimB = array_get(setB.bodySims, localIndexB);
 
     base.invMassA = bodySimA.invMass;
     base.invMassB = bodySimB.invMass;
@@ -302,9 +302,9 @@ void b3PreparePrismaticJoint(b3JointSim *base, b3StepContext *context) {
     vec.mat3 invInertiaSum = base.invIA + base.invIB;
     base.fixedRotation = collision.determinant(invInertiaSum) < 1000.0f * FLT_MIN;
 
-    b3PrismaticJoint *joint = &base.prismaticJoint;
-    joint.index_a = bodyA.setIndex == b3_awakeSet ? localIndexA : B3_NULL_INDEX;
-    joint.index_b = bodyB.setIndex == b3_awakeSet ? localIndexB : B3_NULL_INDEX;
+    PrismaticJointData *joint = &base.prismaticJoint;
+    joint.index_a = bodyA.setIndex == AWAKE_SET ? localIndexA : NULL_INDEX;
+    joint.index_b = bodyB.setIndex == AWAKE_SET ? localIndexB : NULL_INDEX;
 
     // Compute joint anchor frames with world space rotation, relative to center of mass
     joint.frameA.q = vec.quat_mul(bodySimA.transform.q, base.localFrameA.q);
@@ -312,7 +312,7 @@ void b3PreparePrismaticJoint(b3JointSim *base, b3StepContext *context) {
     joint.frameB.q = vec.quat_mul(bodySimB.transform.q, base.localFrameB.q);
     joint.frameB.p = vec.quat_rotate(bodySimB.transform.q, base.localFrameB.p - bodySimB.local_center);
 
-    joint.deltaCenter = b3SubPos(bodySimB.center, bodySimA.center);
+    joint.deltaCenter = sub_pos(bodySimB.center, bodySimA.center);
     joint.rotationMass = collision.invert_matrix(invInertiaSum);
 
     // Initial joint axes in world space
@@ -321,7 +321,7 @@ void b3PreparePrismaticJoint(b3JointSim *base, b3StepContext *context) {
     joint.perpAxisY = matrixA[1];
     joint.perpAxisZ = matrixA[2];
 
-    joint.springSoftness = b3MakeSoft(joint.hertz, joint.dampingRatio, context.h);
+    joint.springSoftness = make_soft(joint.hertz, joint.dampingRatio, context.h);
 
     if (context.enableWarmStarting == false) {
         joint.perpImpulse = (collision.Vec2){ 0.0f, 0.0f };
@@ -335,8 +335,8 @@ void b3PreparePrismaticJoint(b3JointSim *base, b3StepContext *context) {
     }
 }
 
-void b3WarmStartPrismaticJoint(b3JointSim *base, b3StepContext *context) {
-    B3_ASSERT(base.type == b3_prismaticJoint);
+void warm_start_prismatic_joint(JointSim *base, StepContext *context) {
+    ASSERT(base.type == PRISMATIC_JOINT);
 
     float mA = base.invMassA;
     float mB = base.invMassB;
@@ -344,12 +344,12 @@ void b3WarmStartPrismaticJoint(b3JointSim *base, b3StepContext *context) {
     vec.mat3 iB = base.invIB;
 
     // dummy state for static bodies
-    b3BodyState dummyState = b3_identityBodyState;
+    BodyState dummyState = IDENTITY_BODY_STATE;
 
-    b3PrismaticJoint *joint = &base.prismaticJoint;
+    PrismaticJointData *joint = &base.prismaticJoint;
 
-    b3BodyState *stateA = joint.index_a == B3_NULL_INDEX ? &dummyState : context.states + joint.index_a;
-    b3BodyState *stateB = joint.index_b == B3_NULL_INDEX ? &dummyState : context.states + joint.index_b;
+    BodyState *stateA = joint.index_a == NULL_INDEX ? &dummyState : context.states + joint.index_a;
+    BodyState *stateB = joint.index_b == NULL_INDEX ? &dummyState : context.states + joint.index_b;
 
     // todo make this code and the wheel joint more similar
 
@@ -383,29 +383,29 @@ void b3WarmStartPrismaticJoint(b3JointSim *base, b3StepContext *context) {
     vB = vB + mB * P;
     wB = wB + iB @ LB;
 
-    if (stateA.flags & b3_dynamicFlag) {
+    if (stateA.flags & DYNAMIC_FLAG) {
         stateA.linearVelocity = vA;
         stateA.angularVelocity = wA;
     }
 
-    if (stateB.flags & b3_dynamicFlag) {
+    if (stateB.flags & DYNAMIC_FLAG) {
         stateB.linearVelocity = vB;
         stateB.angularVelocity = wB;
     }
 }
 
-void b3SolvePrismaticJoint(b3JointSim *base, b3StepContext *context, bool useBias) {
+void solve_prismatic_joint(JointSim *base, StepContext *context, bool useBias) {
     float mA = base.invMassA;
     float mB = base.invMassB;
     vec.mat3 iA = base.invIA;
     vec.mat3 iB = base.invIB;
 
     // dummy state for static bodies
-    b3BodyState dummyState = b3_identityBodyState;
+    BodyState dummyState = IDENTITY_BODY_STATE;
 
-    b3PrismaticJoint *joint = &base.prismaticJoint;
-    b3BodyState *stateA = joint.index_a == B3_NULL_INDEX ? &dummyState : context.states + joint.index_a;
-    b3BodyState *stateB = joint.index_b == B3_NULL_INDEX ? &dummyState : context.states + joint.index_b;
+    PrismaticJointData *joint = &base.prismaticJoint;
+    BodyState *stateA = joint.index_a == NULL_INDEX ? &dummyState : context.states + joint.index_a;
+    BodyState *stateB = joint.index_b == NULL_INDEX ? &dummyState : context.states + joint.index_b;
 
     vec.vec3 vA = stateA.linearVelocity;
     vec.vec3 wA = stateA.angularVelocity;
@@ -627,25 +627,25 @@ void b3SolvePrismaticJoint(b3JointSim *base, b3StepContext *context, bool useBia
         wB = wB + iB @ (deltaImpulse.x * sBy + deltaImpulse.y * sBz);
     }
 
-    B3_ASSERT(collision.is_valid_vec3(vA));
-    B3_ASSERT(collision.is_valid_vec3(wA));
-    B3_ASSERT(collision.is_valid_vec3(vB));
-    B3_ASSERT(collision.is_valid_vec3(wB));
+    ASSERT(collision.is_valid_vec3(vA));
+    ASSERT(collision.is_valid_vec3(wA));
+    ASSERT(collision.is_valid_vec3(vB));
+    ASSERT(collision.is_valid_vec3(wB));
 
-    if (stateA.flags & b3_dynamicFlag) {
+    if (stateA.flags & DYNAMIC_FLAG) {
         stateA.linearVelocity = vA;
         stateA.angularVelocity = wA;
     }
 
-    if (stateB.flags & b3_dynamicFlag) {
+    if (stateB.flags & DYNAMIC_FLAG) {
         stateB.linearVelocity = vB;
         stateB.angularVelocity = wB;
     }
 }
 
-void b3DrawPrismaticJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform transformA, b3WorldTransform transformB, float scale) {
-    b3WorldTransform frameA = b3MulWorldTransforms(transformA, base.localFrameA);
-    b3WorldTransform frameB = b3MulWorldTransforms(transformB, base.localFrameB);
+void draw_prismatic_joint(DebugDraw *draw, JointSim *base, vec.transform transformA, vec.transform transformB, float scale) {
+    vec.transform frameA = mul_world_transforms(transformA, base.localFrameA);
+    vec.transform frameB = mul_world_transforms(transformB, base.localFrameB);
 
     vec.mat3 R = vec.quat_mat3(frameA.q);
     vec.vec3 axis = R[0];
@@ -653,21 +653,21 @@ void b3DrawPrismaticJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform 
     vec.vec3 perpZ = R[2];
 
     float s = 0.2f * scale;
-    draw.DrawSegmentFcn(frameA.p, b3OffsetPos(frameA.p, s * perpY), b3_colorGreen, draw.context);
-    draw.DrawSegmentFcn(frameA.p, b3OffsetPos(frameA.p, s * perpZ), b3_colorBlue, draw.context);
+    draw.DrawSegmentFcn(frameA.p, offset_pos(frameA.p, s * perpY), COLOR_GREEN, draw.context);
+    draw.DrawSegmentFcn(frameA.p, offset_pos(frameA.p, s * perpZ), COLOR_BLUE, draw.context);
 
-    b3PrismaticJoint *joint = &base.prismaticJoint;
+    PrismaticJointData *joint = &base.prismaticJoint;
     if (joint.enableLimit) {
-        b3Pos p1 = b3OffsetPos(frameA.p, joint.lowerTranslation * axis);
-        b3Pos p2 = b3OffsetPos(frameA.p, joint.upperTranslation * axis);
-        draw.DrawSegmentFcn(p1, p2, b3_colorOrange, draw.context);
-        draw.DrawPointFcn(p1, 10.0f, b3_colorGreen, draw.context);
-        draw.DrawPointFcn(p2, 10.0f, b3_colorRed, draw.context);
+        vec.vec3 p1 = offset_pos(frameA.p, joint.lowerTranslation * axis);
+        vec.vec3 p2 = offset_pos(frameA.p, joint.upperTranslation * axis);
+        draw.DrawSegmentFcn(p1, p2, COLOR_ORANGE, draw.context);
+        draw.DrawPointFcn(p1, 10.0f, COLOR_GREEN, draw.context);
+        draw.DrawPointFcn(p2, 10.0f, COLOR_RED, draw.context);
     } else {
-        b3Pos p1 = b3OffsetPos(frameA.p, -0.5f * scale * axis);
-        b3Pos p2 = b3OffsetPos(frameA.p, 0.5f * scale * axis);
-        draw.DrawSegmentFcn(p1, p2, b3_colorOrange, draw.context);
+        vec.vec3 p1 = offset_pos(frameA.p, -0.5f * scale * axis);
+        vec.vec3 p2 = offset_pos(frameA.p, 0.5f * scale * axis);
+        draw.DrawSegmentFcn(p1, p2, COLOR_ORANGE, draw.context);
     }
 
-    draw.DrawPointFcn(frameB.p, 8.0f, b3_colorViolet, draw.context);
+    draw.DrawPointFcn(frameB.p, 8.0f, COLOR_VIOLET, draw.context);
 }

@@ -144,3 +144,21 @@
   `put`, `b3AllocateElement` / `b3FreeElement` `take` / `put`, `b3StackAlloc` / `b3StackFree`
   `push` / `pop`, `b3Bump` `bump`, `b3ArenaSync` `sync`. `arena_allocator.c-l`,
   `block_allocator.c-l`, `id_pool.c-l` and `bitset.c-l` are gone.
+- Its names (step 264) are c-like's, made by a script from Box3D's: no `b3`. Types `b3Foo` are
+  `Foo` (`b3BodyDef` `BodyDef`), with the handles taking the short names: `b3WorldId` is `World`,
+  `b3BodyId` `Body`, `b3ShapeId` `Shape`, `b3JointId` `Joint`, `b3ContactId` `Contact`, and Box3D's
+  records of them `WorldData`, `BodyData`, `ShapeData`, `JointData`, `ContactData` (its public
+  `b3ContactData` is `ContactInfo`); each kind of joint's handle is a typedef of `Joint`
+  (`RevoluteJoint`, ...; its record `RevoluteJointData`), and `create_revolute_joint` gives one.
+  The API's `b3Class_Method(id, ...)` is `method(Class id, ...)`, called on the handle with "Get"
+  dropped: `b3Body_GetPosition(id)` is `id.position()`, `b3RevoluteJoint_SetSpringHertz(j, h)`
+  `j.set_spring_hertz(h)`, `b3DestroyBody(id)` `id.destroy()` (one name, a version for each type:
+  clc's step 263). Other functions snake_case (`b3MakeRot` `make_rot`, `b3RecDispatch_X`
+  `rec_dispatch_X`: the recording's `##` families keep their op names), enum values `b3_staticBody`
+  `STATIC_BODY`, macros `B3_ASSERT` `ASSERT`, constants `b3_nullBodyId` `NULL_BODY`, Box3D's
+  containers `b3Array_Push` `array_push` (`Array_BodyData`, as collision's). No `typedef struct`.
+  The bridges went: `b3Pos` is `vec.vec3`, `b3WorldTransform` `vec.transform`, `b3AABB`
+  `space.Box`, `b3RayCastInput` `space.Ray`, `b3BoxCastInput` `space.BoxCast`. Build flags:
+  `BOX3D_VALIDATE` is `STD_RIGID_VALIDATE`, `B3_ENABLE_ASSERT` `STD_RIGID_ASSERT`. The easy way in
+  (`rigid.new_world`, `w.add(rigid.solid(...))`) gives Box3D's own handles (no second World).
+  Fields and locals keep Box3D's camelCase for one more step.

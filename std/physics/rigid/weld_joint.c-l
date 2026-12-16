@@ -1,8 +1,8 @@
 // std/physics/rigid: Box3D's weld joints (from its src/weld_joint.c, Erin Catto, MIT:
 // LICENSE), in c-like: the same steps in the same order
 // (tests/std_physics_rigid_determinism: the same bits). One module: the
-// folder std/physics/rigid; see rigid.c-l. What Box3D's C still calls
-// keeps its C name (c.b3...).
+// folder std/physics/rigid; see rigid.c-l. In c-like names (step 264:
+// SOURCE.md).
 #module rigid
 
 #import c
@@ -16,88 +16,88 @@
 #import std/frame
 
 
-void b3WeldJoint_SetLinearHertz(b3JointId jointId, float hertz) {
-    B3_CHECK_INPUT(collision.is_valid_float(hertz) && hertz >= 0.0f);
+void set_linear_hertz(WeldJoint jointId, float hertz) {
+    CHECK_INPUT(collision.is_valid_float(hertz) && hertz >= 0.0f);
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, WeldJointSetLinearHertz, jointId, hertz);
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_weldJoint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, WeldJointSetLinearHertz, jointId, hertz);
+    JointSim *base = get_joint_sim_check_type(jointId, WELD_JOINT);
     base.weldJoint.linearHertz = hertz;
 }
 
-float b3WeldJoint_GetLinearHertz(b3JointId jointId) {
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_weldJoint);
+float linear_hertz(WeldJoint jointId) {
+    JointSim *base = get_joint_sim_check_type(jointId, WELD_JOINT);
     return base.weldJoint.linearHertz;
 }
 
-void b3WeldJoint_SetLinearDampingRatio(b3JointId jointId, float dampingRatio) {
-    B3_CHECK_INPUT(collision.is_valid_float(dampingRatio) && dampingRatio >= 0.0f);
+void set_linear_damping_ratio(WeldJoint jointId, float dampingRatio) {
+    CHECK_INPUT(collision.is_valid_float(dampingRatio) && dampingRatio >= 0.0f);
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, WeldJointSetLinearDampingRatio, jointId, dampingRatio);
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_weldJoint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, WeldJointSetLinearDampingRatio, jointId, dampingRatio);
+    JointSim *base = get_joint_sim_check_type(jointId, WELD_JOINT);
     base.weldJoint.linearDampingRatio = dampingRatio;
 }
 
-float b3WeldJoint_GetLinearDampingRatio(b3JointId jointId) {
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_weldJoint);
+float linear_damping_ratio(WeldJoint jointId) {
+    JointSim *base = get_joint_sim_check_type(jointId, WELD_JOINT);
     return base.weldJoint.linearDampingRatio;
 }
 
-void b3WeldJoint_SetAngularHertz(b3JointId jointId, float hertz) {
-    B3_CHECK_INPUT(collision.is_valid_float(hertz) && hertz >= 0.0f);
+void set_angular_hertz(WeldJoint jointId, float hertz) {
+    CHECK_INPUT(collision.is_valid_float(hertz) && hertz >= 0.0f);
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, WeldJointSetAngularHertz, jointId, hertz);
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_weldJoint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, WeldJointSetAngularHertz, jointId, hertz);
+    JointSim *base = get_joint_sim_check_type(jointId, WELD_JOINT);
     base.weldJoint.angularHertz = hertz;
 }
 
-float b3WeldJoint_GetAngularHertz(b3JointId jointId) {
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_weldJoint);
+float angular_hertz(WeldJoint jointId) {
+    JointSim *base = get_joint_sim_check_type(jointId, WELD_JOINT);
     return base.weldJoint.angularHertz;
 }
 
-void b3WeldJoint_SetAngularDampingRatio(b3JointId jointId, float dampingRatio) {
-    B3_CHECK_INPUT(collision.is_valid_float(dampingRatio) && dampingRatio >= 0.0f);
+void set_angular_damping_ratio(WeldJoint jointId, float dampingRatio) {
+    CHECK_INPUT(collision.is_valid_float(dampingRatio) && dampingRatio >= 0.0f);
 
-    b3World *world = b3GetWorld(jointId.world0);
-    B3_REC(world, WeldJointSetAngularDampingRatio, jointId, dampingRatio);
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_weldJoint);
+    WorldData *world = get_world(jointId.world0);
+    REC(world, WeldJointSetAngularDampingRatio, jointId, dampingRatio);
+    JointSim *base = get_joint_sim_check_type(jointId, WELD_JOINT);
     base.weldJoint.angularDampingRatio = dampingRatio;
 }
 
-float b3WeldJoint_GetAngularDampingRatio(b3JointId jointId) {
-    b3JointSim *base = b3GetJointSimCheckType(jointId, b3_weldJoint);
+float angular_damping_ratio(WeldJoint jointId) {
+    JointSim *base = get_joint_sim_check_type(jointId, WELD_JOINT);
     return base.weldJoint.angularDampingRatio;
 }
 
-vec.vec3 b3GetWeldJointForce(b3World *world, b3JointSim *base) {
+vec.vec3 get_weld_joint_force(WorldData *world, JointSim *base) {
     vec.vec3 force = world.inv_h * base.weldJoint.linearImpulse;
     return force;
 }
 
-vec.vec3 b3GetWeldJointTorque(b3World *world, b3JointSim *base) {
+vec.vec3 get_weld_joint_torque(WorldData *world, JointSim *base) {
     return world.inv_h * base.weldJoint.angularImpulse;
 }
 
-void b3PrepareWeldJoint(b3JointSim *base, b3StepContext *context) {
-    B3_ASSERT(base.type == b3_weldJoint);
+void prepare_weld_joint(JointSim *base, StepContext *context) {
+    ASSERT(base.type == WELD_JOINT);
 
-    b3World *world = context.world;
+    WorldData *world = context.world;
 
-    b3Body *bodyA = b3Array_Get(world.bodies, base.bodyIdA);
-    b3Body *bodyB = b3Array_Get(world.bodies, base.bodyIdB);
+    BodyData *bodyA = array_get(world.bodies, base.bodyIdA);
+    BodyData *bodyB = array_get(world.bodies, base.bodyIdB);
 
-    B3_ASSERT(bodyA.setIndex == b3_awakeSet || bodyB.setIndex == b3_awakeSet);
-    b3SolverSet *setA = b3GetFixedSolverSet(world, bodyA.setIndex);
-    b3SolverSet *setB = b3GetFixedSolverSet(world, bodyB.setIndex);
+    ASSERT(bodyA.setIndex == AWAKE_SET || bodyB.setIndex == AWAKE_SET);
+    SolverSet *setA = get_fixed_solver_set(world, bodyA.setIndex);
+    SolverSet *setB = get_fixed_solver_set(world, bodyB.setIndex);
 
     int localIndexA = bodyA.localIndex;
     int localIndexB = bodyB.localIndex;
 
-    b3BodySim *bodySimA = b3Array_Get(setA.bodySims, localIndexA);
-    b3BodySim *bodySimB = b3Array_Get(setB.bodySims, localIndexB);
+    BodySim *bodySimA = array_get(setA.bodySims, localIndexA);
+    BodySim *bodySimB = array_get(setB.bodySims, localIndexB);
 
     base.invMassA = bodySimA.invMass;
     base.invMassB = bodySimB.invMass;
@@ -107,9 +107,9 @@ void b3PrepareWeldJoint(b3JointSim *base, b3StepContext *context) {
     vec.mat3 invInertiaSum = base.invIA + base.invIB;
     base.fixedRotation = collision.determinant(invInertiaSum) < 1000.0f * FLT_MIN;
 
-    b3WeldJoint *joint = &base.weldJoint;
-    joint.index_a = bodyA.setIndex == b3_awakeSet ? localIndexA : B3_NULL_INDEX;
-    joint.index_b = bodyB.setIndex == b3_awakeSet ? localIndexB : B3_NULL_INDEX;
+    WeldJointData *joint = &base.weldJoint;
+    joint.index_a = bodyA.setIndex == AWAKE_SET ? localIndexA : NULL_INDEX;
+    joint.index_b = bodyB.setIndex == AWAKE_SET ? localIndexB : NULL_INDEX;
 
     // Compute joint anchor frames with world space rotation, relative to center of mass
     joint.frameA.q = vec.quat_mul(bodySimA.transform.q, base.localFrameA.q);
@@ -117,19 +117,19 @@ void b3PrepareWeldJoint(b3JointSim *base, b3StepContext *context) {
     joint.frameB.q = vec.quat_mul(bodySimB.transform.q, base.localFrameB.q);
     joint.frameB.p = vec.quat_rotate(bodySimB.transform.q, base.localFrameB.p - bodySimB.local_center);
 
-    joint.deltaCenter = b3SubPos(bodySimB.center, bodySimA.center);
+    joint.deltaCenter = sub_pos(bodySimB.center, bodySimA.center);
     joint.angularMass = collision.invert_matrix(invInertiaSum);
 
     if (joint.linearHertz == 0.0f) {
         joint.linearSpring = base.constraintSoftness;
     } else {
-        joint.linearSpring = b3MakeSoft(joint.linearHertz, joint.linearDampingRatio, context.h);
+        joint.linearSpring = make_soft(joint.linearHertz, joint.linearDampingRatio, context.h);
     }
 
     if (joint.angularHertz == 0.0f) {
         joint.angularSpring = base.constraintSoftness;
     } else {
-        joint.angularSpring = b3MakeSoft(joint.angularHertz, joint.angularDampingRatio, context.h);
+        joint.angularSpring = make_soft(joint.angularHertz, joint.angularDampingRatio, context.h);
     }
 
     if (context.enableWarmStarting == false) {
@@ -140,8 +140,8 @@ void b3PrepareWeldJoint(b3JointSim *base, b3StepContext *context) {
     }
 }
 
-void b3WarmStartWeldJoint(b3JointSim *base, b3StepContext *context) {
-    B3_ASSERT(base.type == b3_weldJoint);
+void warm_start_weld_joint(JointSim *base, StepContext *context) {
+    ASSERT(base.type == WELD_JOINT);
 
     float mA = base.invMassA;
     float mB = base.invMassB;
@@ -149,12 +149,12 @@ void b3WarmStartWeldJoint(b3JointSim *base, b3StepContext *context) {
     vec.mat3 iB = base.invIB;
 
     // dummy state for static bodies
-    b3BodyState dummyState = b3_identityBodyState;
+    BodyState dummyState = IDENTITY_BODY_STATE;
 
-    b3WeldJoint *joint = &base.weldJoint;
+    WeldJointData *joint = &base.weldJoint;
 
-    b3BodyState *stateA = joint.index_a == B3_NULL_INDEX ? &dummyState : context.states + joint.index_a;
-    b3BodyState *stateB = joint.index_b == B3_NULL_INDEX ? &dummyState : context.states + joint.index_b;
+    BodyState *stateA = joint.index_a == NULL_INDEX ? &dummyState : context.states + joint.index_a;
+    BodyState *stateB = joint.index_b == NULL_INDEX ? &dummyState : context.states + joint.index_b;
 
     vec.vec3 vA = stateA.linearVelocity;
     vec.vec3 wA = stateA.angularVelocity;
@@ -170,29 +170,29 @@ void b3WarmStartWeldJoint(b3JointSim *base, b3StepContext *context) {
     vB = vB + mB * joint.linearImpulse;
     wB = wB + iB @ (vec.cross(rB, joint.linearImpulse) + joint.angularImpulse);
 
-    if (stateA.flags & b3_dynamicFlag) {
+    if (stateA.flags & DYNAMIC_FLAG) {
         stateA.linearVelocity = vA;
         stateA.angularVelocity = wA;
     }
 
-    if (stateB.flags & b3_dynamicFlag) {
+    if (stateB.flags & DYNAMIC_FLAG) {
         stateB.linearVelocity = vB;
         stateB.angularVelocity = wB;
     }
 }
 
-void b3SolveWeldJoint(b3JointSim *base, b3StepContext *context, bool useBias) {
+void solve_weld_joint(JointSim *base, StepContext *context, bool useBias) {
     float mA = base.invMassA;
     float mB = base.invMassB;
     vec.mat3 iA = base.invIA;
     vec.mat3 iB = base.invIB;
 
     // dummy state for static bodies
-    b3BodyState dummyState = b3_identityBodyState;
+    BodyState dummyState = IDENTITY_BODY_STATE;
 
-    b3WeldJoint *joint = &base.weldJoint;
-    b3BodyState *stateA = joint.index_a == B3_NULL_INDEX ? &dummyState : context.states + joint.index_a;
-    b3BodyState *stateB = joint.index_b == B3_NULL_INDEX ? &dummyState : context.states + joint.index_b;
+    WeldJointData *joint = &base.weldJoint;
+    BodyState *stateA = joint.index_a == NULL_INDEX ? &dummyState : context.states + joint.index_a;
+    BodyState *stateB = joint.index_b == NULL_INDEX ? &dummyState : context.states + joint.index_b;
 
     vec.vec3 vA = stateA.linearVelocity;
     vec.vec3 wA = stateA.angularVelocity;
@@ -254,7 +254,7 @@ void b3SolveWeldJoint(b3JointSim *base, b3StepContext *context, bool useBias) {
             impulseScale = joint.linearSpring.impulseScale;
         }
 
-        vec.vec3 b = b3SolvePointConstraint(mA, mB, base.invIA, base.invIB, rA, rB, cdot + bias);
+        vec.vec3 b = solve_point_constraint(mA, mB, base.invIA, base.invIB, rA, rB, cdot + bias);
 
         vec.vec3 impulse = -massScale * b - impulseScale * joint.linearImpulse;
         joint.linearImpulse = joint.linearImpulse + impulse;
@@ -265,22 +265,22 @@ void b3SolveWeldJoint(b3JointSim *base, b3StepContext *context, bool useBias) {
         wB = wB + iB @ vec.cross(rB, impulse);
     }
 
-    if (stateA.flags & b3_dynamicFlag) {
+    if (stateA.flags & DYNAMIC_FLAG) {
         stateA.linearVelocity = vA;
         stateA.angularVelocity = wA;
     }
 
-    if (stateB.flags & b3_dynamicFlag) {
+    if (stateB.flags & DYNAMIC_FLAG) {
         stateB.linearVelocity = vB;
         stateB.angularVelocity = wB;
     }
 }
 
-void b3DrawWeldJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform transformA, b3WorldTransform transformB, float scale) {
-    b3WorldTransform frameA = b3MulWorldTransforms(transformA, base.localFrameA);
-    b3WorldTransform frameB = b3MulWorldTransforms(transformB, base.localFrameB);
+void draw_weld_joint(DebugDraw *draw, JointSim *base, vec.transform transformA, vec.transform transformB, float scale) {
+    vec.transform frameA = mul_world_transforms(transformA, base.localFrameA);
+    vec.transform frameB = mul_world_transforms(transformB, base.localFrameB);
 
     vec.vec3 extents = { 0.1f * scale, 0.05f * scale, 0.025f * scale };
-    draw.DrawBoxFcn(extents, frameA, b3_colorDarkOrange, draw.context);
-    draw.DrawBoxFcn(extents, frameB, b3_colorDarkCyan, draw.context);
+    draw.DrawBoxFcn(extents, frameA, COLOR_DARK_ORANGE, draw.context);
+    draw.DrawBoxFcn(extents, frameB, COLOR_DARK_CYAN, draw.context);
 }

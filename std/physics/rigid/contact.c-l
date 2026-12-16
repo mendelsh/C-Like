@@ -18,7 +18,7 @@
 // shape's origin in world space (the solver never needs a static body's
 // transform: world space vectors, with precision); collision.ManifoldPoint's
 // point, in world space, helps debugging; and they're easy to call
-// directly. What Box3D's C still calls keeps its C name (c.b3...).
+// directly. In c-like names (step 264).
 #module rigid
 
 #import c
@@ -26,6 +26,7 @@
 #import std/math
 #import std/physics/collision/counted
 #import std/physics/collision
+#import std/physics/space
 #import std/bitset
 #import std/ids
 #import std/slab
@@ -35,67 +36,67 @@
 // --- from src/contact.h: its types, inline functions and macros ---
 
 
-typedef union b3ContactCache {
+union ContactCache {
     collision.SATCache satCache;
     collision.SimplexCache simplexCache;
-} b3ContactCache;
+};
 
-typedef struct b3TriangleCache {
+struct TriangleCache {
     int triangle_index;
-    b3ContactCache cache;
-} b3TriangleCache;
+    ContactCache cache;
+};
 
-b3DeclareArray(b3TriangleCache);
+DECLARE_ARRAY(TriangleCache);
 
-enum b3ContactFlags {
+enum ContactFlags {
     // Set when the solid shapes are touching.
-    b3_contactTouchingFlag = 0x00000001,
+    CONTACT_TOUCHING_FLAG = 0x00000001,
 
     // Contact has a hit event
-    b3_contactHitEventFlag = 0x00000002,
+    CONTACT_HIT_EVENT_FLAG = 0x00000002,
 
     // This contact wants contact events
-    b3_contactEnableContactEvents = 0x00000004,
+    CONTACT_ENABLE_CONTACT_EVENTS = 0x00000004,
 
     // This is contact is between a dynamic and static body
-    b3_contactStaticFlag = 0x00000008,
+    CONTACT_STATIC_FLAG = 0x00000008,
 
-    b3_contactRecycleFlag = 0x00000010,
+    CONTACT_RECYCLE_FLAG = 0x00000010,
 
     // Set when the shapes are touching
-    b3_simTouchingFlag = 0x00010000,
+    SIM_TOUCHING_FLAG = 0x00010000,
 
     // This contact no longer has overlapping AABBs
-    b3_simDisjoint = 0x00020000,
+    SIM_DISJOINT = 0x00020000,
 
     // This contact started touching
-    b3_simStartedTouching = 0x00040000,
+    SIM_STARTED_TOUCHING = 0x00040000,
 
     // This contact stopped touching
-    b3_simStoppedTouching = 0x00080000,
+    SIM_STOPPED_TOUCHING = 0x00080000,
 
     // This contact has a hit event
-    b3_simEnableHitEvent = 0x00100000,
+    SIM_ENABLE_HIT_EVENT = 0x00100000,
 
     // This contact wants pre-solve events
-    b3_simEnablePreSolveEvents = 0x00200000,
+    SIM_ENABLE_PRE_SOLVE_EVENTS = 0x00200000,
 
     // This is a mesh contact
-    b3_simMeshContact = 0x00400000,
+    SIM_MESH_CONTACT = 0x00400000,
 
     // Relative transform is cached for contact recycling
-    b3_relativeTransformValid = 0x00800000,
+    RELATIVE_TRANSFORM_VALID = 0x00800000,
 
     // Enable speculative contact points
-    b3_enableSpeculativePoints = 0x01000000,
+    ENABLE_SPECULATIVE_POINTS = 0x01000000,
 
     // The narrow phase recycled this contact and deferred the manifold separation
     // update to the contact solver prepare stage. Cleared by the prepare stage.
-    b3_simRecycled = 0x02000000,
+    SIM_RECYCLED = 0x02000000,
 
     // The narrow phase recycled this contact in the previous step. Recycling tends to persist, so
     // this is used to skip prefetching the manifold in the narrow phase. Only used as a hint.
-    b3_simRecycleHint = 0x04000000,
+    SIM_RECYCLE_HINT = 0x04000000,
 };
 
 // A contact edge is used to connect bodies and contacts together
@@ -103,59 +104,59 @@ enum b3ContactFlags {
 // is an edge. A contact edge belongs to a doubly linked list
 // maintained in each attached body. Each contact has two contact
 // edges, one for each attached body.
-typedef struct b3ContactEdge {
+struct ContactEdge {
     int bodyId;
     int prevKey;
     int nextKey;
-} b3ContactEdge;
+};
 
-typedef struct b3MeshContact {
-    b3DynamicArray_b3TriangleCache triangleCache;
-    b3AABB queryBounds;
-} b3MeshContact;
+struct MeshContact {
+    Array_TriangleCache triangleCache;
+    space.Box queryBounds;
+};
 
-typedef struct b3ConvexContact {
-    b3ContactCache cache;
-} b3ConvexContact;
+struct ConvexContact {
+    ContactCache cache;
+};
 
 // Represents the persistent interaction between two shapes
-typedef struct b3Contact {
-    // index of simulation set stored in b3World
-    // B3_NULL_INDEX when slot is free
+struct ContactData {
+    // index of simulation set stored in WorldData
+    // NULL_INDEX when slot is free
     int setIndex;
 
     // index into the constraint graph color array
-    // B3_NULL_INDEX for non-touching or sleeping contacts
-    // B3_NULL_INDEX when slot is free
+    // NULL_INDEX for non-touching or sleeping contacts
+    // NULL_INDEX when slot is free
     int colorIndex;
 
     // contact index within set or graph color
-    // B3_NULL_INDEX when slot is free
+    // NULL_INDEX when slot is free
     int localIndex;
 
-    b3ContactEdge edges[2];
+    ContactEdge edges[2];
     int shapeIdA;
     int shapeIdB;
     int child_index;
 
-    // A contact only belongs to an island if touching, otherwise B3_NULL_INDEX.
+    // A contact only belongs to an island if touching, otherwise NULL_INDEX.
     int islandId;
 
     // Index into the island's contacts array for O(1) swap-removal.
-    // B3_NULL_INDEX when not in an island.
+    // NULL_INDEX when not in an island.
     int islandIndex;
 
-    // Back index into b3World::contacts
+    // Back index into WorldData::contacts
     int contactId;
 
     // Encoded body sim indices to avoid a cache miss accessing the body in the narrow phase.
     int encodedBodySimA;
     int encodedBodySimB;
 
-    // b3ContactFlags
+    // ContactFlags
     uint32_t flags;
 
-    // Use b3ResizeContactManifolds to change the manifold count.
+    // Use resize_contact_manifolds to change the manifold count.
     collision.Manifold *manifolds;
     int manifoldCount;
 
@@ -167,10 +168,10 @@ typedef struct b3Contact {
     // Mixed friction and restitution
     float friction;
 
-    // Usage determined by b3_simMeshContact in simFlags
+    // Usage determined by SIM_MESH_CONTACT in simFlags
     union {
-        b3ConvexContact convexContact;
-        b3MeshContact meshContact;
+        ConvexContact convexContact;
+        MeshContact meshContact;
     };
 
     float restitution;
@@ -178,43 +179,43 @@ typedef struct b3Contact {
     vec.vec3 tangent_velocity;
 
     // This is monotonically advanced when a contact is allocated in this slot
-    // Used to check for invalid b3ContactId
+    // Used to check for invalid Contact
     uint32_t generation;
-} b3Contact;
+};
 
-typedef struct b3ContactSpec {
+struct ContactSpec {
     int contactId;
 
     // Start of the global manifold constraint array
     int manifoldStart;
     uint16_t manifoldCount;
-} b3ContactSpec;
+};
 
-b3DeclareArray(b3ContactSpec);
+DECLARE_ARRAY(ContactSpec);
 
 // Set the manifold count and zero the manifolds. A count of zero releases any heap storage.
-void b3ResizeContactManifolds(b3World *world, b3Contact *contact, int count);
+void resize_contact_manifolds(WorldData *world, ContactData *contact, int count);
 
 // Update the separation of a recycled contact's manifold points using the current body poses.
 // The anchors are kept, same as sub-stepping. This eliminates jitter.
-void b3UpdateRecycledManifolds(b3Contact *contact, const b3BodySim *bodySimA, const b3BodySim *bodySimB);
+void update_recycled_manifolds(ContactData *contact, const BodySim *bodySimA, const BodySim *bodySimB);
 
 // Called by the contact solver prepare stage. If the narrow phase deferred the recycled
 // manifold update, do it now while the manifolds are being loaded anyway.
-void b3PrepareRecycledContact(b3Contact *contact, const b3BodySim *awakeSims, const b3BodySim *staticSims);
+void prepare_recycled_contact(ContactData *contact, const BodySim *awakeSims, const BodySim *staticSims);
 
-void b3InitializeContactRegisters(void);
+void initialize_contact_registers(void);
 
-void b3CreateContact(b3World *world, b3Shape *shapeA, b3Shape *shapeB, int childIndex);
-void b3DestroyContact(b3World *world, b3Contact *contact, bool wakeBodies);
+void create_contact(WorldData *world, ShapeData *shapeA, ShapeData *shapeB, int childIndex);
+void destroy_contact(WorldData *world, ContactData *contact, bool wakeBodies);
 
-bool b3UpdateContact(b3World *world, int workerIndex, b3Contact *contact, b3Shape *shapeA, vec.vec3 localCenterA,
-                      const b3WorldTransform *transformA, b3Shape *shapeB, vec.vec3 localCenterB,
-                      const b3WorldTransform *transformB, bool isFast, const Frame *arena);
+bool update_contact(WorldData *world, int workerIndex, ContactData *contact, ShapeData *shapeA, vec.vec3 localCenterA,
+                      const vec.transform *transformA, ShapeData *shapeB, vec.vec3 localCenterB,
+                      const vec.transform *transformB, bool isFast, const Frame *arena);
 
-bool b3ComputeMeshManifolds(b3World *world, int workerIndex, b3Contact *contact, const b3Shape *shapeA,
-                             const uint16_t *materialMap, const b3WorldTransform *transformA, const b3Shape *shapeB,
-                             const b3WorldTransform *transformB, bool isFast, const Frame *parentArena);
+bool compute_mesh_manifolds(WorldData *world, int workerIndex, ContactData *contact, const ShapeData *shapeA,
+                             const uint16_t *materialMap, const vec.transform *transformA, const ShapeData *shapeB,
+                             const vec.transform *transformB, bool isFast, const Frame *parentArena);
 
 // --- (src/contact.h ends) ---
 
@@ -231,8 +232,8 @@ static {
     bool registers_made = false;
 
     void add_type(collision.ShapeType type1, collision.ShapeType type2) {
-        B3_ASSERT(0 <= type1 && type1 < collision.SHAPE_TYPE_COUNT);
-        B3_ASSERT(0 <= type2 && type2 < collision.SHAPE_TYPE_COUNT);
+        ASSERT(0 <= type1 && type1 < collision.SHAPE_TYPE_COUNT);
+        ASSERT(0 <= type2 && type2 < collision.SHAPE_TYPE_COUNT);
         registers[type1][type2].supported = true;
         registers[type1][type2].primary = true;
         if (type1 != type2) {
@@ -241,16 +242,16 @@ static {
         }
     }
 
-    b3Contact *contact_full_id(b3World *world, b3ContactId contactId) {
+    ContactData *contact_full_id(WorldData *world, Contact contactId) {
         int id = contactId.index1 - 1;
-        b3Contact *contact = b3Array_Get(world.contacts, id);
-        B3_ASSERT(contact.contactId == id && contact.generation == contactId.generation);
+        ContactData *contact = array_get(world.contacts, id);
+        ASSERT(contact.contactId == id && contact.generation == contactId.generation);
         return contact;
     }
 
     // A shape's radius for rolling resistance: a sphere's, a capsule's
     // (hull: a quarter of its inner radius, if asked), else 0.
-    float rolling_radius(const b3Shape *shape, bool hull) {
+    float rolling_radius(const ShapeData *shape, bool hull) {
         if (shape.type == collision.SPHERE_SHAPE) return shape.sphere.radius;
         if (shape.type == collision.CAPSULE_SHAPE) return shape.capsule.radius;
         if (hull && shape.type == collision.HULL_SHAPE) return 0.25f * shape.hull.inner_radius;
@@ -260,31 +261,31 @@ static {
     // A convex pair's manifold (frame A), the old points' impulses kept by
     // feature. false: not touching (then no manifold). The arena's
     // allocations are released on return (a copy of it).
-    bool compute_convex_manifold(b3World *world, int workerIndex, b3Contact *contact, const b3Shape *shapeA,
-                                 const b3WorldTransform *xfA, const b3Shape *shapeB, const b3WorldTransform *xfB,
+    bool compute_convex_manifold(WorldData *world, int workerIndex, ContactData *contact, const ShapeData *shapeA,
+                                 const vec.transform *xfA, const ShapeData *shapeB, const vec.transform *xfB,
                                  const Frame *parentArena) {
         Frame arena = *parentArena;
         collision.ShapeType typeA = shapeA.type;
         collision.ShapeType typeB = shapeB.type;
-        b3ContactCache *cache = &contact.convexContact.cache;
+        ContactCache *cache = &contact.convexContact.cache;
         int pointCapacity = collision.MAX_MANIFOLD_POINTS;
         collision.LocalManifoldPoint *pointBuffer =
             (collision.LocalManifoldPoint *)arena.bump(pointCapacity * sizeof(collision.LocalManifoldPoint));
         collision.LocalManifold geomManifold = {0};
         geomManifold.points = pointBuffer;
-        vec.transform transformBtoA = b3InvMulWorldTransforms(*xfA, *xfB);
+        vec.transform transformBtoA = inv_mul_world_transforms(*xfA, *xfB);
         if (typeA == collision.SPHERE_SHAPE) {
-            B3_ASSERT(typeB == collision.SPHERE_SHAPE);
+            ASSERT(typeB == collision.SPHERE_SHAPE);
             collision.collide_spheres(&geomManifold, pointCapacity, &shapeA.sphere, &shapeB.sphere, transformBtoA);
         } else if (typeA == collision.CAPSULE_SHAPE) {
             if (typeB == collision.SPHERE_SHAPE) {
                 collision.collide_capsule_and_sphere(&geomManifold, pointCapacity, &shapeA.capsule, &shapeB.sphere, transformBtoA);
             } else {
-                B3_ASSERT(typeB == collision.CAPSULE_SHAPE);
+                ASSERT(typeB == collision.CAPSULE_SHAPE);
                 collision.collide_capsules(&geomManifold, pointCapacity, &shapeA.capsule, &shapeB.capsule, transformBtoA);
             }
         } else {
-            B3_ASSERT(typeA == collision.HULL_SHAPE);
+            ASSERT(typeA == collision.HULL_SHAPE);
             if (typeB == collision.SPHERE_SHAPE) {
                 collision.collide_hull_and_sphere(&geomManifold, pointCapacity, shapeA.hull, &shapeB.sphere, transformBtoA,
                                        &cache.simplexCache);
@@ -292,7 +293,7 @@ static {
                 collision.collide_hull_and_capsule(&geomManifold, pointCapacity, shapeA.hull, &shapeB.capsule, transformBtoA,
                                         &cache.simplexCache);
             } else {
-                B3_ASSERT(typeB == collision.HULL_SHAPE);
+                ASSERT(typeB == collision.HULL_SHAPE);
                 collision.collide_hulls_at_width(&geomManifold, pointCapacity, shapeA.hull, shapeB.hull, transformBtoA,
                                       &cache.satCache, world.simdWidth);
                 world.taskContexts.data[workerIndex].satCallCount += 1;
@@ -301,21 +302,21 @@ static {
         }
         if (geomManifold.point_count == 0) {
             // (no call in the usual no-manifold case: hot for contacts not touching)
-            if (contact.manifoldCount > 0) b3ResizeContactManifolds(world, contact, 0);
+            if (contact.manifoldCount > 0) resize_contact_manifolds(world, contact, 0);
             return false;
         }
         collision.ManifoldPoint oldPoints[collision.MAX_MANIFOLD_POINTS];
         int oldCount = 0;
-        B3_ASSERT(contact.manifoldCount <= 1);
+        ASSERT(contact.manifoldCount <= 1);
         if (contact.manifoldCount == 0) {
-            b3ResizeContactManifolds(world, contact, 1);
+            resize_contact_manifolds(world, contact, 1);
         } else {
             const collision.Manifold *oldManifold = contact.manifolds;
             oldCount = oldManifold.point_count;
             memcpy(oldPoints, oldManifold.points, oldCount * sizeof(collision.ManifoldPoint));
         }
         collision.Manifold *manifold = contact.manifolds;
-        B3_ASSERT(0 < geomManifold.point_count && geomManifold.point_count <= collision.MAX_MANIFOLD_POINTS);
+        ASSERT(0 < geomManifold.point_count && geomManifold.point_count <= collision.MAX_MANIFOLD_POINTS);
         manifold.point_count = geomManifold.point_count;
         vec.mat3 matrixA = vec.quat_mat3(xfA.q);
         manifold.normal = matrixA @ geomManifold.normal;
@@ -324,10 +325,10 @@ static {
             const collision.LocalManifoldPoint *source = &geomManifold.points[i];
             collision.ManifoldPoint *target = &manifold.points[i];
             target.anchor_a = matrixA @ source.point;
-            target.anchor_b = target.anchor_a + b3SubPos(xfA.p, xfB.p);
+            target.anchor_b = target.anchor_a + sub_pos(xfA.p, xfB.p);
             target.separation = source.separation;
             target.feature_id = collision.make_feature_id(source.pair);
-            target.triangle_index = B3_NULL_INDEX;
+            target.triangle_index = NULL_INDEX;
             target.triangle_feature = collision.FEATURE_NONE;
             target.mesh_flags = 0;
             target.normal_velocity = 0.0f;
@@ -354,15 +355,15 @@ static {
     // A convex contact updated: its manifold (flip: the shapes were given
     // the other way round), friction, restitution, rolling resistance,
     // tangent velocity, the pre-solve callback, hit events.
-    bool update_convex_contact(b3World *world, int workerIndex, b3Contact *contact, b3Shape *shapeA,
-                               const b3WorldTransform *xfA, b3Shape *shapeB, const b3WorldTransform *xfB, bool flip,
+    bool update_convex_contact(WorldData *world, int workerIndex, ContactData *contact, ShapeData *shapeA,
+                               const vec.transform *xfA, ShapeData *shapeB, const vec.transform *xfB, bool flip,
                                const Frame *arena) {
         bool touching = compute_convex_manifold(world, workerIndex, contact, shapeA, xfA, shapeB, xfB, arena);
         if (touching == false) {
-            B3_ASSERT(contact.manifolds == NULL && contact.manifoldCount == 0);
+            ASSERT(contact.manifolds == NULL && contact.manifoldCount == 0);
             return false;
         }
-        B3_ASSERT(contact.manifoldCount == 1);
+        ASSERT(contact.manifoldCount == 1);
         if (flip) {
             // (the feature ids not flipped: they need only match, and flipping is consistent)
             collision.Manifold *manifold = contact.manifolds;
@@ -375,8 +376,8 @@ static {
                 mp.anchor_b = anchorA;
             }
         }
-        const collision.SurfaceMaterial *materialA = b3GetShapeMaterials(shapeA);
-        const collision.SurfaceMaterial *materialB = b3GetShapeMaterials(shapeB);
+        const collision.SurfaceMaterial *materialA = get_shape_materials(shapeA);
+        const collision.SurfaceMaterial *materialB = get_shape_materials(shapeB);
         // (kept up to date: the shapes' values may change)
         contact.friction =
             world.frictionCallback(materialA.friction, materialA.user_material_id, materialB.friction, materialB.user_material_id);
@@ -391,53 +392,53 @@ static {
         vec.vec3 tangentVelocityA = vec.quat_rotate(xfA.q, materialA.tangent_velocity);
         vec.vec3 tangentVelocityB = vec.quat_rotate(xfB.q, materialB.tangent_velocity);
         contact.tangent_velocity = tangentVelocityA - tangentVelocityB;
-        if (world.preSolveFcn && (contact.flags & b3_simEnablePreSolveEvents) != 0) {
-            b3ShapeId shapeIdA = {shapeA.id + 1, world.worldId, shapeA.generation};
-            b3ShapeId shapeIdB = {shapeB.id + 1, world.worldId, shapeB.generation};
+        if (world.preSolveFcn && (contact.flags & SIM_ENABLE_PRE_SOLVE_EVENTS) != 0) {
+            Shape shapeIdA = {shapeA.id + 1, world.worldId, shapeA.generation};
+            Shape shapeIdB = {shapeB.id + 1, world.worldId, shapeB.generation};
             // (the callback must be thread safe)
             const collision.Manifold *manifold = contact.manifolds;
-            b3Pos point = b3OffsetPos(xfA.p, manifold.points[0].anchor_a);
+            vec.vec3 point = offset_pos(xfA.p, manifold.points[0].anchor_a);
             vec.vec3 normal = manifold.normal;
             touching = world.preSolveFcn(shapeIdA, shapeIdB, point, normal, world.preSolveContext);
             if (touching == false) {
-                b3ResizeContactManifolds(world, contact, 0);        // (the contact disabled)
-                contact.flags &= ~b3_relativeTransformValid;        // (the recycling cache no good)
+                resize_contact_manifolds(world, contact, 0);        // (the contact disabled)
+                contact.flags &= ~RELATIVE_TRANSFORM_VALID;        // (the recycling cache no good)
                 return false;
             }
         }
-        if ((shapeA.flags & b3_enableHitEvents) || (shapeB.flags & b3_enableHitEvents)) {
-            contact.flags |= b3_simEnableHitEvent;
+        if ((shapeA.flags & ENABLE_HIT_EVENTS) || (shapeB.flags & ENABLE_HIT_EVENTS)) {
+            contact.flags |= SIM_ENABLE_HIT_EVENT;
         } else {
-            contact.flags &= ~b3_simEnableHitEvent;
+            contact.flags &= ~SIM_ENABLE_HIT_EVENT;
         }
         return true;
     }
 
     // A mesh's (or height field's) contact: hit events by touching and the shapes' flags.
-    void mesh_hit_events(b3Contact *contact, bool touching, const b3Shape *shapeA, const b3Shape *shapeB) {
-        if (touching && ((shapeA.flags & b3_enableHitEvents) || (shapeB.flags & b3_enableHitEvents))) {
-            contact.flags |= b3_simEnableHitEvent;
+    void mesh_hit_events(ContactData *contact, bool touching, const ShapeData *shapeA, const ShapeData *shapeB) {
+        if (touching && ((shapeA.flags & ENABLE_HIT_EVENTS) || (shapeB.flags & ENABLE_HIT_EVENTS))) {
+            contact.flags |= SIM_ENABLE_HIT_EVENT;
         } else {
-            contact.flags &= ~b3_simEnableHitEvent;
+            contact.flags &= ~SIM_ENABLE_HIT_EVENT;
         }
-        B3_ASSERT((touching == true && contact.manifoldCount > 0) || (touching == false && contact.manifoldCount == 0));
+        ASSERT((touching == true && contact.manifoldCount > 0) || (touching == false && contact.manifoldCount == 0));
     }
 
 }
 
-b3ContactData b3Contact_GetData(b3ContactId contactId) {
-    b3World *world = b3GetWorld(contactId.world0);
-    b3Contact *contact = contact_full_id(world, contactId);
-    const b3Shape *shapeA = b3Array_Get(world.shapes, contact.shapeIdA);
-    const b3Shape *shapeB = b3Array_Get(world.shapes, contact.shapeIdB);
-    b3ContactData data = {0};
+ContactInfo data(Contact contactId) {
+    WorldData *world = get_world(contactId.world0);
+    ContactData *contact = contact_full_id(world, contactId);
+    const ShapeData *shapeA = array_get(world.shapes, contact.shapeIdA);
+    const ShapeData *shapeB = array_get(world.shapes, contact.shapeIdB);
+    ContactInfo data = {0};
     data.contactId = contactId;
-    data.shapeIdA = (b3ShapeId){
+    data.shapeIdA = (Shape){
         .index1 = shapeA.id + 1,
         .world0 = contactId.world0,
         .generation = shapeA.generation,
     };
-    data.shapeIdB = (b3ShapeId){
+    data.shapeIdB = (Shape){
         .index1 = shapeB.id + 1,
         .world0 = contactId.world0,
         .generation = shapeB.generation,
@@ -452,7 +453,7 @@ b3ContactData b3Contact_GetData(b3ContactId contactId) {
     return data;
 }
 
-void b3InitializeContactRegisters(void) {
+void initialize_contact_registers(void) {
     if (registers_made) return;
     add_type(collision.SPHERE_SHAPE, collision.SPHERE_SHAPE);
     add_type(collision.CAPSULE_SHAPE, collision.SPHERE_SHAPE);
@@ -472,12 +473,12 @@ void b3InitializeContactRegisters(void) {
     registers_made = true;
 }
 
-void b3ResizeContactManifolds(b3World *world, b3Contact *contact, int count) {
-    B3_ASSERT(0 <= count && count <= collision.MAX_MANIFOLDS);
+void resize_contact_manifolds(WorldData *world, ContactData *contact, int count) {
+    ASSERT(0 <= count && count <= collision.MAX_MANIFOLDS);
     int oldCount = contact.manifoldCount;
     if (oldCount != count) {
-        b3FreeManifolds(world, contact.manifolds, oldCount);   // (zeroed by the allocator)
-        contact.manifolds = b3AllocateManifolds(world, count);
+        free_manifolds(world, contact.manifolds, oldCount);   // (zeroed by the allocator)
+        contact.manifolds = allocate_manifolds(world, count);
         contact.manifoldCount = count;
     } else if (count > 0) {
         memset(contact.manifolds, 0, count * sizeof(collision.Manifold));
@@ -486,12 +487,12 @@ void b3ResizeContactManifolds(b3World *world, b3Contact *contact, int count) {
 
 // A recycled contact's manifolds: anchors kept, separations updated (as
 // substepping does: no jitter).
-void b3UpdateRecycledManifolds(b3Contact *contact, const b3BodySim *bodySimA, const b3BodySim *bodySimB) {
+void update_recycled_manifolds(ContactData *contact, const BodySim *bodySimA, const BodySim *bodySimB) {
     vec.quat dqA = vec.quat_mul(bodySimA.transform.q, vec.quat_conj(contact.cachedRotationA));
     vec.quat dqB = vec.quat_mul(bodySimB.transform.q, vec.quat_conj(contact.cachedRotationB));
     vec.mat3 matrixA = vec.quat_mat3(dqA);
     vec.mat3 matrixB = vec.quat_mat3(dqB);
-    vec.vec3 dc = b3SubPos(bodySimB.center, bodySimA.center);   // (round-off kept small)
+    vec.vec3 dc = sub_pos(bodySimB.center, bodySimA.center);   // (round-off kept small)
     int manifoldCount = contact.manifoldCount;
     collision.Manifold *manifolds = contact.manifolds;
     for (int manifoldIndex = 0; manifoldIndex < manifoldCount; ++manifoldIndex) {
@@ -510,166 +511,166 @@ void b3UpdateRecycledManifolds(b3Contact *contact, const b3BodySim *bodySimA, co
     }
 }
 
-void b3PrepareRecycledContact(b3Contact *contact, const b3BodySim *awakeSims, const b3BodySim *staticSims) {
-    if ((contact.flags & b3_simRecycled) == 0) return;
+void prepare_recycled_contact(ContactData *contact, const BodySim *awakeSims, const BodySim *staticSims) {
+    if ((contact.flags & SIM_RECYCLED) == 0) return;
     // (in the constraint graph: awake and static bodies only)
     int encodedA = contact.encodedBodySimA;
     int encodedB = contact.encodedBodySimB;
-    B3_ASSERT(encodedA >= 0 || b3IsStaticSimIndex(encodedA));
-    B3_ASSERT(encodedB >= 0 || b3IsStaticSimIndex(encodedB));
-    const b3BodySim *bodySimA = encodedA >= 0 ? awakeSims + encodedA : staticSims - encodedA - 2;
-    const b3BodySim *bodySimB = encodedB >= 0 ? awakeSims + encodedB : staticSims - encodedB - 2;
-    b3UpdateRecycledManifolds(contact, bodySimA, bodySimB);
-    contact.flags &= ~b3_simRecycled;
+    ASSERT(encodedA >= 0 || is_static_sim_index(encodedA));
+    ASSERT(encodedB >= 0 || is_static_sim_index(encodedB));
+    const BodySim *bodySimA = encodedA >= 0 ? awakeSims + encodedA : staticSims - encodedA - 2;
+    const BodySim *bodySimB = encodedB >= 0 ? awakeSims + encodedB : staticSims - encodedB - 2;
+    update_recycled_manifolds(contact, bodySimA, bodySimB);
+    contact.flags &= ~SIM_RECYCLED;
 }
 
 // A contact between two shapes (child childIndex of a compound A): made
 // not touching (it links islands and goes into the constraint graph once
 // touching). Pairs that don't collide: none (mesh and mesh); a pair given
 // the other way round is turned.
-void b3CreateContact(b3World *world, b3Shape *shapeA, b3Shape *shapeB, int childIndex) {
+void create_contact(WorldData *world, ShapeData *shapeA, ShapeData *shapeB, int childIndex) {
     collision.ShapeType typeA = shapeA.type;
     collision.ShapeType typeB = shapeB.type;
-    B3_ASSERT(0 <= typeA && typeA < collision.SHAPE_TYPE_COUNT);
-    B3_ASSERT(0 <= typeB && typeB < collision.SHAPE_TYPE_COUNT);
+    ASSERT(0 <= typeA && typeA < collision.SHAPE_TYPE_COUNT);
+    ASSERT(0 <= typeB && typeB < collision.SHAPE_TYPE_COUNT);
     if (registers[typeA][typeB].supported == false) return;
     if (registers[typeA][typeB].primary == false) {
-        b3CreateContact(world, shapeB, shapeA, childIndex);
+        create_contact(world, shapeB, shapeA, childIndex);
         return;
     }
-    b3Body *bodyA = b3Array_Get(world.bodies, shapeA.bodyId);
-    b3Body *bodyB = b3Array_Get(world.bodies, shapeB.bodyId);
-    B3_ASSERT(bodyA.setIndex != b3_disabledSet && bodyB.setIndex != b3_disabledSet);
-    B3_ASSERT(bodyA.setIndex != b3_staticSet || bodyB.setIndex != b3_staticSet);
+    BodyData *bodyA = array_get(world.bodies, shapeA.bodyId);
+    BodyData *bodyB = array_get(world.bodies, shapeB.bodyId);
+    ASSERT(bodyA.setIndex != DISABLED_SET && bodyB.setIndex != DISABLED_SET);
+    ASSERT(bodyA.setIndex != STATIC_SET || bodyB.setIndex != STATIC_SET);
     // sleeping, not touching: in the disabled set (found touching later:
     // the sleeping islands linked, the contact moved to the merged one; a
     // shape can move a little and then sleep)
-    int setIndex = bodyA.setIndex == b3_awakeSet || bodyB.setIndex == b3_awakeSet ? b3_awakeSet : b3_disabledSet;
-    b3SolverSet *set = b3GetFixedSolverSet(world, setIndex);
+    int setIndex = bodyA.setIndex == AWAKE_SET || bodyB.setIndex == AWAKE_SET ? AWAKE_SET : DISABLED_SET;
+    SolverSet *set = get_fixed_solver_set(world, setIndex);
     int contactId = world.contactIdPool.take();
     if (contactId == world.contacts.count) {
-        b3Contact emptyContact = {0};
-        b3Array_Push(world.contacts, emptyContact);
+        ContactData emptyContact = {0};
+        array_push(world.contacts, emptyContact);
     }
     int shapeIdA = shapeA.id;
     int shapeIdB = shapeB.id;
-    b3Contact *contact = b3Array_Get(world.contacts, contactId);
+    ContactData *contact = array_get(world.contacts, contactId);
     int generation = contact.generation;
-    *contact = (b3Contact){0};
+    *contact = (ContactData){0};
     contact.contactId = contactId;
     contact.generation = generation + 1;
     contact.setIndex = setIndex;
-    contact.colorIndex = B3_NULL_INDEX;
+    contact.colorIndex = NULL_INDEX;
     contact.localIndex = set.contactIndices.count;
-    contact.islandId = B3_NULL_INDEX;
-    contact.islandIndex = B3_NULL_INDEX;
+    contact.islandId = NULL_INDEX;
+    contact.islandIndex = NULL_INDEX;
     contact.shapeIdA = shapeIdA;
     contact.shapeIdB = shapeIdB;
     contact.child_index = childIndex;
-    contact.encodedBodySimA = b3EncodeBodySimIndex(bodyA);
-    contact.encodedBodySimB = b3EncodeBodySimIndex(bodyB);
+    contact.encodedBodySimA = encode_body_sim_index(bodyA);
+    contact.encodedBodySimB = encode_body_sim_index(bodyB);
     if (shapeA.type == collision.MESH_SHAPE || shapeA.type == collision.HEIGHT_SHAPE) {
-        contact.flags |= b3_simMeshContact;
+        contact.flags |= SIM_MESH_CONTACT;
     } else if (shapeA.type == collision.COMPOUND_SHAPE) {
         collision.ChildShape child = collision.get_compound_child(shapeA.compound, childIndex);
-        if (child.type == collision.MESH_SHAPE) contact.flags |= b3_simMeshContact;
+        if (child.type == collision.MESH_SHAPE) contact.flags |= SIM_MESH_CONTACT;
     }
     // (todo, Box3D's: restrictions that make life easier)
-    B3_ASSERT(shapeB.type == collision.SPHERE_SHAPE || shapeB.type == collision.CAPSULE_SHAPE || shapeB.type == collision.HULL_SHAPE);
+    ASSERT(shapeB.type == collision.SPHERE_SHAPE || shapeB.type == collision.CAPSULE_SHAPE || shapeB.type == collision.HULL_SHAPE);
     // either body static? (a dynamic mesh can touch a static convex shape)
-    if (bodyA.type == b3_staticBody || bodyB.type == b3_staticBody) contact.flags |= b3_contactStaticFlag;
-    B3_ASSERT(shapeA.sensorIndex == B3_NULL_INDEX && shapeB.sensorIndex == B3_NULL_INDEX);
-    if ((shapeA.flags & b3_enableContactEvents) || (shapeB.flags & b3_enableContactEvents)) {
-        contact.flags |= b3_contactEnableContactEvents;
+    if (bodyA.type == STATIC_BODY || bodyB.type == STATIC_BODY) contact.flags |= CONTACT_STATIC_FLAG;
+    ASSERT(shapeA.sensorIndex == NULL_INDEX && shapeB.sensorIndex == NULL_INDEX);
+    if ((shapeA.flags & ENABLE_CONTACT_EVENTS) || (shapeB.flags & ENABLE_CONTACT_EVENTS)) {
+        contact.flags |= CONTACT_ENABLE_CONTACT_EVENTS;
     }
-    if ((shapeA.flags & b3_enableSpeculative) && (shapeB.flags & b3_enableSpeculative)) {
-        contact.flags |= b3_enableSpeculativePoints;
+    if ((shapeA.flags & ENABLE_SPECULATIVE) && (shapeB.flags & ENABLE_SPECULATIVE)) {
+        contact.flags |= ENABLE_SPECULATIVE_POINTS;
     }
     // (no speculative collision: no recycling either)
-    if ((bodyA.flags & b3_enableContactRecycling) != 0 && (bodyB.flags & b3_enableContactRecycling) != 0 &&
-        (contact.flags & b3_enableSpeculativePoints) != 0) {
-        contact.flags |= b3_contactRecycleFlag;
+    if ((bodyA.flags & ENABLE_CONTACT_RECYCLING) != 0 && (bodyB.flags & ENABLE_CONTACT_RECYCLING) != 0 &&
+        (contact.flags & ENABLE_SPECULATIVE_POINTS) != 0) {
+        contact.flags |= CONTACT_RECYCLE_FLAG;
     }
-    [b3Contact]link_edge(world.contacts.data, contactId, 0, shapeA.bodyId, &bodyA.headContactKey, &bodyA.contactCount);
-    [b3Contact]link_edge(world.contacts.data, contactId, 1, shapeB.bodyId, &bodyB.headContactKey, &bodyB.contactCount);
-    uint64_t pairKey = b3ShapePairKey(shapeIdA, shapeIdB, childIndex);   // (the pair set: quick lookups)
-    b3AddKey(&world.broadPhase.pairSet, pairKey);
-    b3Array_Push(set.contactIndices, contactId);
+    [ContactData]link_edge(world.contacts.data, contactId, 0, shapeA.bodyId, &bodyA.headContactKey, &bodyA.contactCount);
+    [ContactData]link_edge(world.contacts.data, contactId, 1, shapeB.bodyId, &bodyB.headContactKey, &bodyB.contactCount);
+    uint64_t pairKey = shape_pair_key(shapeIdA, shapeIdB, childIndex);   // (the pair set: quick lookups)
+    add_key(&world.broadPhase.pairSet, pairKey);
+    array_push(set.contactIndices, contactId);
     // rolling resistance (assumed not to change)
     float maxRadius = math.max(rolling_radius(shapeA, false), rolling_radius(shapeB, false));
     contact.rolling_resistance =
-        math.max(b3GetShapeMaterials(shapeA)[0].rolling_resistance, b3GetShapeMaterials(shapeB)[0].rolling_resistance) *
+        math.max(get_shape_materials(shapeA)[0].rolling_resistance, get_shape_materials(shapeB)[0].rolling_resistance) *
         maxRadius;
-    if ((shapeA.flags & b3_enablePreSolveEvents) || (shapeB.flags & b3_enablePreSolveEvents)) {
-        contact.flags |= b3_simEnablePreSolveEvents;
+    if ((shapeA.flags & ENABLE_PRE_SOLVE_EVENTS) || (shapeB.flags & ENABLE_PRE_SOLVE_EVENTS)) {
+        contact.flags |= SIM_ENABLE_PRE_SOLVE_EVENTS;
     }
 }
 
 // A contact destroyed: its proxies no longer overlap, or a body is
 // destroyed, disabled or no longer dynamic, or a shape destroyed, or its
 // filtering changed.
-void b3DestroyContact(b3World *world, b3Contact *contact, bool wakeBodies) {
-    uint64_t pairKey = b3ShapePairKey(contact.shapeIdA, contact.shapeIdB, contact.child_index);
-    b3RemoveKey(&world.broadPhase.pairSet, pairKey);
-    b3ResizeContactManifolds(world, contact, 0);
+void destroy_contact(WorldData *world, ContactData *contact, bool wakeBodies) {
+    uint64_t pairKey = shape_pair_key(contact.shapeIdA, contact.shapeIdB, contact.child_index);
+    remove_key(&world.broadPhase.pairSet, pairKey);
+    resize_contact_manifolds(world, contact, 0);
     int bodyIdA = contact.edges[0].bodyId;
     int bodyIdB = contact.edges[1].bodyId;
-    b3Body *bodyA = b3Array_Get(world.bodies, bodyIdA);
-    b3Body *bodyB = b3Array_Get(world.bodies, bodyIdB);
+    BodyData *bodyA = array_get(world.bodies, bodyIdA);
+    BodyData *bodyB = array_get(world.bodies, bodyIdB);
     uint32_t flags = contact.flags;
-    bool touching = (flags & b3_contactTouchingFlag) != 0;
+    bool touching = (flags & CONTACT_TOUCHING_FLAG) != 0;
     // the end touch event
-    if (touching && (flags & b3_contactEnableContactEvents) != 0) {
+    if (touching && (flags & CONTACT_ENABLE_CONTACT_EVENTS) != 0) {
         uint16_t worldId = world.worldId;
-        const b3Shape *shapeA = b3Array_Get(world.shapes, contact.shapeIdA);
-        const b3Shape *shapeB = b3Array_Get(world.shapes, contact.shapeIdB);
-        b3ShapeId shapeIdA = {shapeA.id + 1, worldId, shapeA.generation};
-        b3ShapeId shapeIdB = {shapeB.id + 1, worldId, shapeB.generation};
-        b3ContactId contactId = {
+        const ShapeData *shapeA = array_get(world.shapes, contact.shapeIdA);
+        const ShapeData *shapeB = array_get(world.shapes, contact.shapeIdB);
+        Shape shapeIdA = {shapeA.id + 1, worldId, shapeA.generation};
+        Shape shapeIdB = {shapeB.id + 1, worldId, shapeB.generation};
+        Contact contactId = {
             .index1 = contact.contactId + 1,
             .world0 = world.worldId,
             .padding = 0,
             .generation = contact.generation,
         };
-        b3ContactEndTouchEvent event = {
+        ContactEndTouchEvent event = {
             .shapeIdA = shapeIdA,
             .shapeIdB = shapeIdB,
             .contactId = contactId,
         };
-        b3Array_Push(world.contactEndEvents[world.endEventArrayIndex], event);
+        array_push(world.contactEndEvents[world.endEventArrayIndex], event);
     }
     int contactId = contact.contactId;
-    [b3Contact]unlink_edge(world.contacts.data, contactId, 0, &bodyA.headContactKey, &bodyA.contactCount);
-    [b3Contact]unlink_edge(world.contacts.data, contactId, 1, &bodyB.headContactKey, &bodyB.contactCount);
-    if (contact.flags & b3_simMeshContact) b3Array_Destroy(contact.meshContact.triangleCache);
+    [ContactData]unlink_edge(world.contacts.data, contactId, 0, &bodyA.headContactKey, &bodyA.contactCount);
+    [ContactData]unlink_edge(world.contacts.data, contactId, 1, &bodyB.headContactKey, &bodyB.contactCount);
+    if (contact.flags & SIM_MESH_CONTACT) array_destroy(contact.meshContact.triangleCache);
     // out of the array that holds it
-    if (contact.islandId != B3_NULL_INDEX) b3UnlinkContact(world, contact);
-    if (contact.colorIndex != B3_NULL_INDEX) {
+    if (contact.islandId != NULL_INDEX) unlink_contact(world, contact);
+    if (contact.colorIndex != NULL_INDEX) {
         // an active constraint
-        B3_ASSERT(contact.setIndex == b3_awakeSet);
-        bool meshContact = contact.flags & b3_simMeshContact;
-        b3RemoveContactFromGraph(world, bodyIdA, bodyIdB, contact.colorIndex, contact.localIndex, meshContact);
+        ASSERT(contact.setIndex == AWAKE_SET);
+        bool meshContact = contact.flags & SIM_MESH_CONTACT;
+        remove_contact_from_graph(world, bodyIdA, bodyIdB, contact.colorIndex, contact.localIndex, meshContact);
     } else {
         // not touching, or asleep, or a sensor
-        B3_ASSERT(contact.setIndex != b3_awakeSet || (contact.flags & b3_contactTouchingFlag) == 0);
-        b3SolverSet *set = b3GetSolverSet(world, contact.setIndex);
+        ASSERT(contact.setIndex != AWAKE_SET || (contact.flags & CONTACT_TOUCHING_FLAG) == 0);
+        SolverSet *set = get_solver_set(world, contact.setIndex);
         int localIndex = contact.localIndex;
-        int movedIndex = b3Array_RemoveSwap(set.contactIndices, localIndex);
-        if (movedIndex != B3_NULL_INDEX) {
+        int movedIndex = array_remove_swap(set.contactIndices, localIndex);
+        if (movedIndex != NULL_INDEX) {
             int movedContactIndex = set.contactIndices.data[localIndex];
-            b3Contact *movedContact = b3Array_Get(world.contacts, movedContactIndex);
+            ContactData *movedContact = array_get(world.contacts, movedContactIndex);
             movedContact.localIndex = localIndex;
         }
     }
     // the contact and its id freed (its generation kept)
-    contact.contactId = B3_NULL_INDEX;
-    contact.setIndex = B3_NULL_INDEX;
-    contact.colorIndex = B3_NULL_INDEX;
-    contact.localIndex = B3_NULL_INDEX;
+    contact.contactId = NULL_INDEX;
+    contact.setIndex = NULL_INDEX;
+    contact.colorIndex = NULL_INDEX;
+    contact.localIndex = NULL_INDEX;
     world.contactIdPool.put(contactId);
     if (wakeBodies && touching) {
-        b3WakeBody(world, bodyA);
-        b3WakeBody(world, bodyB);
+        wake_body(world, bodyA);
+        wake_body(world, bodyB);
     }
 }
 
@@ -677,23 +678,23 @@ void b3DestroyContact(b3World *world, b3Contact *contact, bool wakeBodies) {
 // may not overlap, or be valid). The transforms and the arena come by
 // pointer through the narrow phase: by value, the compiler copies them
 // piece by piece onto the stack (store forwarding stalls).
-bool b3UpdateContact(b3World *world, int workerIndex, b3Contact *contact, b3Shape *shapeA, vec.vec3 localCenterA,
-                       const b3WorldTransform *transformA, b3Shape *shapeB, vec.vec3 localCenterB,
-                       const b3WorldTransform *transformB, bool isFast, const Frame *arena) {
-    b3WorldTransform xfA = *transformA;
-    b3WorldTransform xfB = *transformB;
+bool update_contact(WorldData *world, int workerIndex, ContactData *contact, ShapeData *shapeA, vec.vec3 localCenterA,
+                       const vec.transform *transformA, ShapeData *shapeB, vec.vec3 localCenterB,
+                       const vec.transform *transformB, bool isFast, const Frame *arena) {
+    vec.transform xfA = *transformA;
+    vec.transform xfB = *transformB;
     bool touching;
-    B3_ASSERT(shapeB.type != collision.COMPOUND_SHAPE);
+    ASSERT(shapeB.type != collision.COMPOUND_SHAPE);
     if (shapeA.type == collision.COMPOUND_SHAPE) {
         int childIndex = contact.child_index;
         collision.ChildShape child = collision.get_compound_child(shapeA.compound, childIndex);
         // a shape for the child (the functions take shapes)
-        b3Shape childShapeA;
-        memcpy(&childShapeA, shapeA, sizeof(b3Shape));
+        ShapeData childShapeA;
+        memcpy(&childShapeA, shapeA, sizeof(ShapeData));
         childShapeA.type = child.type;
         if (child.type != collision.MESH_SHAPE) {      // (its own material, not a mesh's)
-            B3_ASSERT(0 <= child.material_indices[0] && child.material_indices[0] < shapeA.material_count);
-            const collision.SurfaceMaterial *parentMaterials = b3GetShapeMaterials(shapeA);
+            ASSERT(0 <= child.material_indices[0] && child.material_indices[0] < shapeA.material_count);
+            const collision.SurfaceMaterial *parentMaterials = get_shape_materials(shapeA);
             childShapeA.material = parentMaterials[child.material_indices[0]];
             childShapeA.materials = NULL;
             childShapeA.material_count = 1;
@@ -709,17 +710,17 @@ bool b3UpdateContact(b3World *world, int workerIndex, b3Contact *contact, b3Shap
             }
         } else if (child.type == collision.HULL_SHAPE) {
             childShapeA.hull = child.hull;
-            b3WorldTransform xfChild = b3MulWorldTransforms(xfA, child.transform);
+            vec.transform xfChild = mul_world_transforms(xfA, child.transform);
             touching = update_convex_contact(world, workerIndex, contact, &childShapeA, &xfChild, shapeB, transformB, false,
                                              arena);
         } else if (child.type == collision.MESH_SHAPE) {
             childShapeA.mesh = child.mesh;
-            b3WorldTransform xfChild = b3MulWorldTransforms(xfA, child.transform);
-            touching = b3ComputeMeshManifolds(world, workerIndex, contact, &childShapeA, child.material_indices, &xfChild,
+            vec.transform xfChild = mul_world_transforms(xfA, child.transform);
+            touching = compute_mesh_manifolds(world, workerIndex, contact, &childShapeA, child.material_indices, &xfChild,
                                               shapeB, transformB, isFast, arena);
             mesh_hit_events(contact, touching, shapeA, shapeB);
         } else {
-            B3_ASSERT(child.type == collision.SPHERE_SHAPE);
+            ASSERT(child.type == collision.SPHERE_SHAPE);
             childShapeA.sphere = child.sphere;
             if (shapeB.type == collision.CAPSULE_SHAPE || shapeB.type == collision.HULL_SHAPE) {
                 touching = update_convex_contact(world, workerIndex, contact, shapeB, transformB, &childShapeA, transformA,
@@ -742,7 +743,7 @@ bool b3UpdateContact(b3World *world, int workerIndex, b3Contact *contact, b3Shap
             }
         }
     } else if (shapeA.type == collision.MESH_SHAPE || shapeA.type == collision.HEIGHT_SHAPE) {
-        touching = b3ComputeMeshManifolds(world, workerIndex, contact, shapeA, NULL, transformA, shapeB, transformB, isFast,
+        touching = compute_mesh_manifolds(world, workerIndex, contact, shapeA, NULL, transformA, shapeB, transformB, isFast,
                                           arena);
         mesh_hit_events(contact, touching, shapeA, shapeB);
     } else {
@@ -761,9 +762,9 @@ bool b3UpdateContact(b3World *world, int workerIndex, b3Contact *contact, b3Shap
                 mp.anchor_b = mp.anchor_b - centerB;
             }
         }
-        contact.flags |= b3_simTouchingFlag;
+        contact.flags |= SIM_TOUCHING_FLAG;
     } else {
-        contact.flags &= ~b3_simTouchingFlag;
+        contact.flags &= ~SIM_TOUCHING_FLAG;
     }
     return touching;
 }

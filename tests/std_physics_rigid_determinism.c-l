@@ -9,6 +9,7 @@
 #import std/physics/rigid
 #import std/vec
 #import std/random
+#import std/list
 
 // FNV-1a over n bytes
 uint64_t fnv(uint64_t h, const void *p, size_t n) {
@@ -20,55 +21,75 @@ uint64_t fnv(uint64_t h, const void *p, size_t n) {
     return h;
 }
 
-uint64_t state(const rigid.World *w) {
+// a world and its bodies, in the order added (hashed in that order)
+struct Scene {
+    rigid.World w;
+    [rigid.Body]list.List bodies;
+};
+
+Scene scene(void) {
+    return {rigid.new_world({{0, -9.81f, 0}}, 1), {}};
+}
+
+void add(Scene *s, rigid.Solid b) {
+    s.bodies.push(s.w.add(b));
+}
+
+void end(Scene *s) {
+    s.w.destroy();
+    s.bodies.free();
+}
+
+uint64_t state(const Scene *s) {
     uint64_t h = 0xcbf29ce484222325ull;
-    for (uint32_t i = 0; i < w.bodies.len; i++) {
-        vec.vec3 p = w.pos(i), v = w.vel(i), s = w.spin(i);
-        vec.quat q = w.rot(i);
+    for (size_t i = 0; i < s.bodies.len; i++) {
+        rigid.Body b = s.bodies[i];
+        vec.vec3 p = b.position(), v = b.linear_velocity(), sp = b.angular_velocity();
+        vec.quat q = b.rotation();
         h = fnv(h, &p, sizeof p);
         h = fnv(h, &q, sizeof q);
         h = fnv(h, &v, sizeof v);
-        h = fnv(h, &s, sizeof s);
+        h = fnv(h, &sp, sizeof sp);
     }
     return h;
 }
 
-void run(const char *name, rigid.World *w, int steps) {
-    printf("%s (%zu bodies):", name, w.bodies.len);
+void run(const char *name, Scene *s, int steps) {
+    printf("%s (%zu bodies):", name, s.bodies.len);
     for (int f = 1; f <= steps; f++) {
-        w.step(1 / 60.0f);
-        if (f % 50 == 0) printf(" %016llx", (unsigned long long)state(w));
+        s.w.step(1 / 60.0f);
+        if (f % 50 == 0) printf(" %016llx", (unsigned long long)state(s));
     }
     printf("\n");
 }
 
-void ground(rigid.World *w) {
-    w.add(rigid.body(rigid.box({{50, 0.5f, 50}}), {{0, -0.5f, 0}}, 0));
+void ground(Scene *s) {
+    add(s, rigid.solid(rigid.cuboid({{50, 0.5f, 50}}), {{0, -0.5f, 0}}, 0));
 }
 
-void pyramid(rigid.World *w, int base, float x0) {
+void pyramid(Scene *s, int base, float x0) {
     for (int row = 0; row < base; row++) {
         for (int i = 0; i < base - row; i++) {
-            w.add(rigid.body(rigid.box({{0.5f, 0.5f, 0.5f}}), {{x0 + (float)i - (float)(base - row - 1) / 2, 0.5f + row, 0}}, 1));
+            add(s, rigid.solid(rigid.cuboid({{0.5f, 0.5f, 0.5f}}), {{x0 + (float)i - (float)(base - row - 1) / 2, 0.5f + row, 0}}, 1));
         }
     }
 }
 
 int main(void) {
     // a pyramid of 210 boxes: settles, sleeps
-    rigid.World w = rigid.world({{0, -9.81f, 0}}, 1);
-    ground(&w);
-    pyramid(&w, 20, 0);
-    run("pyramid", &w, 300);
-    w.free();
+    Scene s = scene();
+    ground(&s);
+    pyramid(&s, 20, 0);
+    run("pyramid", &s, 300);
+    end(&s);
 
     // a rain of spheres and boxes, mixed sizes, frictions and bounces, into a pit
-    w = rigid.world({{0, -9.81f, 0}}, 1);
-    ground(&w);
-    w.add(rigid.body(rigid.box({{0.5f, 3, 6}}), {{-6, 3, 0}}, 0));
-    w.add(rigid.body(rigid.box({{0.5f, 3, 6}}), {{6, 3, 0}}, 0));
-    w.add(rigid.body(rigid.box({{6, 3, 0.5f}}), {{0, 3, -6}}, 0));
-    w.add(rigid.body(rigid.box({{6, 3, 0.5f}}), {{0, 3, 6}}, 0));
+    s = scene();
+    ground(&s);
+    add(&s, rigid.solid(rigid.cuboid({{0.5f, 3, 6}}), {{-6, 3, 0}}, 0));
+    add(&s, rigid.solid(rigid.cuboid({{0.5f, 3, 6}}), {{6, 3, 0}}, 0));
+    add(&s, rigid.solid(rigid.cuboid({{6, 3, 0.5f}}), {{0, 3, -6}}, 0));
+    add(&s, rigid.solid(rigid.cuboid({{6, 3, 0.5f}}), {{0, 3, 6}}, 0));
     random.Rand rnd = random.seeded(11);
     // (each draw its own statement: C leaves the order of the calls in
     // one { } or one call's arguments to the compiler)
@@ -76,26 +97,26 @@ int main(void) {
     for (int i = 0; i < 150; i++) {
         for (int k = 0; k < 13; k++) r[k] = rnd.f32();
         vec.vec3 at = {{r[0] * 9 - 4.5f, 2 + i * 0.25f, r[1] * 9 - 4.5f}};
-        rigid.Shape sh = (i % 2) ? rigid.sphere(0.2f + r[2] * 0.3f) :
-                                   rigid.box({{0.15f + r[2] * 0.3f, 0.15f + r[3] * 0.3f, 0.15f + r[4] * 0.3f}});
-        rigid.Body b = rigid.body(sh, at, 0.5f + r[5]);
+        rigid.Geometry g = (i % 2) ? rigid.ball(0.2f + r[2] * 0.3f) :
+                                     rigid.cuboid({{0.15f + r[2] * 0.3f, 0.15f + r[3] * 0.3f, 0.15f + r[4] * 0.3f}});
+        rigid.Solid b = rigid.solid(g, at, 0.5f + r[5]);
         b.rot = vec.normalize((vec.quat){{r[6] - 0.5f, r[7] - 0.5f, r[8] - 0.5f, 1}});
         b.spin = (vec.vec3){{r[9] * 4 - 2, r[10] * 4 - 2, r[11] * 4 - 2}};
         b.friction = 0.2f + r[12] * 0.6f;
         b.restitution = r[0] * 0.5f;
-        w.add(b);
+        add(&s, b);
     }
-    run("rain", &w, 400);
-    w.free();
+    run("rain", &s, 400);
+    end(&s);
 
     // a fast heavy ball through a pyramid: continuous collision
-    w = rigid.world({{0, -9.81f, 0}}, 1);
-    ground(&w);
-    pyramid(&w, 10, 0);
-    rigid.Body ball = rigid.body(rigid.sphere(0.4f), {{-15, 2, 0}}, 30);
+    s = scene();
+    ground(&s);
+    pyramid(&s, 10, 0);
+    rigid.Solid ball = rigid.solid(rigid.ball(0.4f), {{-15, 2, 0}}, 30);
     ball.vel = (vec.vec3){{60, 0, 0}};
-    w.add(ball);
-    run("hit", &w, 200);
-    w.free();
+    add(&s, ball);
+    run("hit", &s, 200);
+    end(&s);
     return 0;
 }
