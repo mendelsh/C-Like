@@ -1,0 +1,9 @@
+capsule on its end: at 0.75: yes; on its side: at 0.25: yes; mass 2: yes
+hull: 8 corners kept: yes, at rest at 0.5: yes, mass 3: yes
+hinge pendulum: period 2.007 s: yes; the hinge's angle there: -5 degrees (from where it was made): yes
+ball joint: held at 1 m (within 5 mm): yes
+weld: the beam held out (sags under 1 cm): yes
+ray onto the ground: at y 0, half way, facing up: yes
+ray onto a ball: at its top (1.5), 0.35 of the way: yes
+contact events: one begin, no end: yes
+ball on a mesh: at rest at its radius: yes

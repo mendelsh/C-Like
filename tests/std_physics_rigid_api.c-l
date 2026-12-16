@@ -1,0 +1,154 @@
+// strict
+// std/physics/rigid's API in c-like names, against answers known
+// exactly: capsules and a convex hull at rest (at their heights, their
+// mass as given), a hinge pendulum's period (2 pi sqrt(I / (m g L))), a
+// ball joint holding its length, a weld holding a beam out, rays onto the
+// ground and a ball (where, how far, which way), contact events (one
+// begin as a ball lands), a ball at rest on a triangle mesh.
+#include <stdio.h>
+#import std/physics/rigid
+#import std/physics/collision
+#import std/vec
+#import std/math
+
+const float G = 9.81f;
+
+bool near(float got, float want, float within) {
+    return math.abs(got - want) <= within;
+}
+
+rigid.World ground(rigid.Body *g = NULL, bool events = false) {
+    rigid.World w = rigid.new_world({{0, -G, 0}});
+    rigid.Solid s = rigid.solid(rigid.cuboid({{50, 0.5f, 50}}), {{0, -0.5f, 0}}, 0);
+    s.events = events;
+    rigid.Body b = w.add(s);
+    if (g) *g = b;
+    return w;
+}
+
+void settle(rigid.World w, int frames) {
+    for (int f = 0; f < frames; f++) w.step(1 / 60.0f);
+}
+
+int main(void) {
+    // capsules: standing on an end (its middle at half length + radius),
+    // lying on its side (at its radius)
+    rigid.World w = ground();
+    rigid.Body up = w.add(rigid.solid(rigid.pill(0.5f, 0.25f), {{0, 1, 0}}, 2));
+    rigid.Solid lying = rigid.solid(rigid.pill(0.5f, 0.25f), {{3, 1, 0}}, 2);
+    lying.rot = vec.quat_axis((vec.vec3){{0, 0, 1}}, math.PI_F / 2);
+    rigid.Body down = w.add(lying);
+    settle(w, 180);
+    printf("capsule on its end: at 0.75: %s; on its side: at 0.25: %s; mass 2: %s\n",
+           near(up.position().y, 0.75f, 0.005f) ? "yes" : "no", near(down.position().y, 0.25f, 0.005f) ? "yes" : "no",
+           near(up.mass(), 2, 1e-4f) ? "yes" : "no");
+    w.destroy();
+
+    // a convex hull of a unit cube's corners and points inside: a cube
+    w = ground();
+    vec.vec3 points[12];
+    int n = 0;
+    for (int i = 0; i < 8; i++) {
+        points[n++] = (vec.vec3){{(i & 1) ? 0.5f : -0.5f, (i & 2) ? 0.5f : -0.5f, (i & 4) ? 0.5f : -0.5f}};
+    }
+    points[n++] = (vec.vec3){{0.1f, 0.2f, 0}};
+    points[n++] = (vec.vec3){{-0.2f, 0, 0.3f}};
+    collision.HullData *cube = collision.create_hull(points, n, 64);
+    defer collision.destroy_hull(cube);
+    rigid.Body h = w.add(rigid.solid(rigid.convex(cube), {{0, 2, 0}}, 3));
+    settle(w, 180);
+    printf("hull: 8 corners kept: %s, at rest at 0.5: %s, mass 3: %s\n", cube.vertex_count == 8 ? "yes" : "no",
+           near(h.position().y, 0.5f, 0.005f) ? "yes" : "no", near(h.mass(), 3, 1e-3f) ? "yes" : "no");
+    w.destroy();
+
+    // a hinge pendulum: a small ball 1 m from the axis, started 5 degrees
+    // off; its period 2 pi sqrt(I / (m g L)),
+    // I = m L^2 + 2/5 m r^2 (small swings)
+    w = rigid.new_world({{0, -G, 0}});
+    rigid.Body pivot = w.add(rigid.solid(rigid.cuboid({{0.1f, 0.1f, 0.1f}}), {{0, 3, 0}}, 0));
+    float a5 = 5 * math.PI_F / 180, r = 0.05f;
+    rigid.Body bob = w.add(rigid.solid(rigid.ball(r), {{math.sin(a5), 3 - math.cos(a5), 0}}, 1));
+    rigid.RevoluteJoint hj = w.hinge(pivot, bob, {{0, 3, 0}}, {{0, 0, 1}});
+    float dt = 1 / 240.0f, t = 0, crossings[3];
+    int found = 0;
+    float last_x = bob.position().x;
+    while (found < 3 && t < 10) {
+        w.step(dt, 8);
+        t += dt;
+        float x = bob.position().x;
+        if ((x < 0) != (last_x < 0)) crossings[found++] = t - dt * x / (x - last_x);   // (between the steps)
+        last_x = x;
+    }
+    float period = crossings[2] - crossings[0];
+    float want = 2 * math.PI_F * math.sqrt((1 + 0.4f * r * r) / G);
+    printf("hinge pendulum: period %.3f s: %s; the hinge's angle there: -5 degrees (from where it was made): %s\n", want,
+           found == 3 && near(period, want, want * 0.01f) ? "yes" : "no", near(hj.angle(), -a5, 0.01f) ? "yes" : "no");
+    w.destroy();
+
+    // a ball joint: a ball swung out on it stays its length away
+    w = rigid.new_world({{0, -G, 0}});
+    pivot = w.add(rigid.solid(rigid.cuboid({{0.1f, 0.1f, 0.1f}}), {{0, 3, 0}}, 0));
+    rigid.Solid sb = rigid.solid(rigid.ball(0.1f), {{1, 3, 0}}, 1);
+    sb.vel = (vec.vec3){{0, 0, 2}};
+    bob = w.add(sb);
+    w.ball_joint(pivot, bob, {{0, 3, 0}});
+    float most = 0;
+    for (int f = 0; f < 240; f++) {
+        w.step(1 / 60.0f);
+        most = math.max(most, math.abs(vec.length(bob.position() - (vec.vec3){{0, 3, 0}}) - 1));
+    }
+    printf("ball joint: held at 1 m (within 5 mm): %s\n", most < 0.005f ? "yes" : "no");
+    w.destroy();
+
+    // a weld: a beam held out from a wall
+    w = rigid.new_world({{0, -G, 0}});
+    rigid.Body wall = w.add(rigid.solid(rigid.cuboid({{0.1f, 1, 1}}), {{0, 2, 0}}, 0));
+    rigid.Body beam = w.add(rigid.solid(rigid.cuboid({{1, 0.1f, 0.1f}}), {{1.1f, 2, 0}}, 1));
+    w.weld(wall, beam, {{0.1f, 2, 0}});
+    settle(w, 120);
+    printf("weld: the beam held out (sags under 1 cm): %s\n",
+           vec.length(beam.position() - (vec.vec3){{1.1f, 2, 0}}) < 0.01f ? "yes" : "no");
+    w.destroy();
+
+    // rays: down onto the ground (its top at 0) and onto a ball
+    w = ground();
+    w.add(rigid.solid(rigid.ball(0.5f), {{3, 1, 0}}, 0));
+    rigid.RayResult on_ground = w.cast_ray_closest({{0, 5, 0}}, {{0, -10, 0}}, rigid.default_query_filter());
+    rigid.RayResult on_ball = w.cast_ray_closest({{3, 5, 0}}, {{0, -10, 0}}, rigid.default_query_filter());
+    printf("ray onto the ground: at y 0, half way, facing up: %s\n",
+           on_ground.hit && near(on_ground.point.y, 0, 1e-4f) && near(on_ground.fraction, 0.5f, 1e-5f) &&
+           near(on_ground.normal.y, 1, 1e-5f) ? "yes" : "no");
+    printf("ray onto a ball: at its top (1.5), 0.35 of the way: %s\n",
+           on_ball.hit && near(on_ball.point.y, 1.5f, 1e-4f) && near(on_ball.fraction, 0.35f, 1e-5f) ? "yes" : "no");
+    w.destroy();
+
+    // contact events: a ball dropped once lands once
+    w = ground(NULL, true);
+    rigid.Solid dropped = rigid.solid(rigid.ball(0.5f), {{0, 2, 0}}, 1);
+    dropped.events = true;
+    w.add(dropped);
+    int begins = 0, ends = 0;
+    for (int f = 0; f < 180; f++) {
+        w.step(1 / 60.0f);
+        rigid.ContactEvents ev = w.contact_events();
+        begins += ev.begin_count;
+        ends += ev.end_count;
+    }
+    printf("contact events: one begin, no end: %s\n", begins == 1 && ends == 0 ? "yes" : "no");
+    w.destroy();
+
+    // a ball at rest on a triangle mesh (a grid at y 0)
+    w = rigid.new_world({{0, -G, 0}});
+    collision.MeshData *grid = collision.create_grid_mesh(20, 20, 1, 0, false);
+    defer collision.destroy_mesh(grid);
+    rigid.BodyDef bd = rigid.default_body_def();
+    rigid.Body floor = w.create_body(&bd);
+    rigid.ShapeDef sd = rigid.default_shape_def();
+    floor.create_mesh_shape(&sd, grid, {{1, 1, 1}});
+    rigid.Body ball = w.add(rigid.solid(rigid.ball(0.5f), {{0.3f, 2, 0.2f}}, 1));
+    settle(w, 180);
+    printf("ball on a mesh: at rest at its radius: %s\n",
+           near(ball.position().y, 0.5f, 0.005f) && vec.length(ball.linear_velocity()) < 1e-3f ? "yes" : "no");
+    w.destroy();
+    return 0;
+}

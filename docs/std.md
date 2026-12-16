@@ -848,8 +848,14 @@ The easy way in: `rigid.World w = rigid.new_world(gravity, threads)`
 (threads 0: one a core, up to 8), `rigid.Body b = w.add(rigid.solid(shape,
 pos, mass))` (mass 0: static), `w.step(dt)` (a fixed dt; 4 substeps, or
 `w.step(dt, n)`), `w.destroy()`. Shapes: `rigid.ball(r)`,
-`rigid.cuboid(half)`. A solid's fields before `add`: `pos`, `rot` (a
-quaternion), `vel`, `spin`, `friction` (0.6), `restitution` (0).
+`rigid.cuboid(half)`, `rigid.pill(half_length, r)` (a capsule along y),
+`rigid.convex(hull)` (`collision.create_hull(points, n, max)`; the world
+keeps a copy). A solid's fields before `add`: `pos`, `rot` (a
+quaternion), `vel`, `spin`, `friction` (0.6), `restitution` (0), `events`
+(its contacts in `w.contact_events()`). Joints by a place in the world:
+`w.hinge(a, b, anchor, axis)` (a `rigid.RevoluteJoint`: `j.angle()`,
+`enable_motor`, `enable_limit`, ...), `w.ball_joint(a, b, anchor)`,
+`w.weld(a, b, anchor)`.
 
 What `add` gives is Box3D's body, and all of Box3D's API is there in
 c-like names, called on its handles (`rigid.World`, `Body`, `Shape`,

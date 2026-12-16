@@ -14,11 +14,15 @@
 //     vec.vec3 at = ball.position();       // ball.rotation(), linear_velocity(), ...
 //
 // The easy way in: rigid.new_world, and w.add(rigid.solid(shape, place,
-// mass)) with rigid.ball(radius) or rigid.cuboid(half sizes); a solid's
-// fields before add: pos (its center), rot (a unit quaternion), vel,
-// spin (angular velocity, world, radians a second), mass (0: static),
-// friction (0.6), restitution (0: no bounce). What add gives is a
-// rigid.Body, Box3D's: the whole API works on it.
+// mass)) with rigid.ball(radius), rigid.cuboid(half sizes),
+// rigid.pill(half length, radius) (a capsule along y) or
+// rigid.convex(hull); a solid's fields before add: pos (its center), rot
+// (a unit quaternion), vel, spin (angular velocity, world, radians a
+// second), mass (0: static), friction (0.6), restitution (0: no bounce),
+// events (its contacts in w.contact_events()). What add gives is a
+// rigid.Body, Box3D's: the whole API works on it. Joints by a place in
+// the world: w.hinge(a, b, anchor, axis), w.ball_joint(a, b, anchor),
+// w.weld(a, b, anchor).
 //
 // The whole API is Box3D's in c-like names. Handles: rigid.World, Body,
 // Shape, Joint (and each kind: RevoluteJoint, WheelJoint, ...), Contact;
@@ -65,13 +69,14 @@
 
 // --- the easy way in: a solid (a shape with a mass, placed), added ---
 
-enum Form { BALL = 1, CUBOID = 2 };
+enum Form { BALL = 1, CUBOID = 2, CAPSULE = 3, HULL = 4 };
 
-// A solid's shape: a ball or a cuboid.
+// A solid's shape: a ball, a cuboid, a capsule or a convex hull.
 struct Geometry {
-    int form;                    // BALL, CUBOID
-    vec.vec3 half;               // CUBOID: half its sizes
-    float radius;                // BALL: its radius
+    int form;                    // BALL, CUBOID, CAPSULE, HULL
+    vec.vec3 half;               // CUBOID: half its sizes; CAPSULE: half its length (y)
+    float radius;                // BALL, CAPSULE: its radius
+    const collision.HullData *hull;   // HULL (the world keeps its own copy)
 };
 
 // A body to add (w.add): its shape, place, motion, mass and surface.
@@ -82,14 +87,29 @@ struct Solid {
     vec.vec3 vel, spin;          // velocity; angular velocity (world, radians a second)
     float mass;                  // 0: static
     float friction, restitution;
+    bool events;                 // its contacts' begin and end in w.contact_events()
 };
 
 Geometry ball(float radius) {
-    return {BALL, {{0, 0, 0}}, radius};
+    return {BALL, {{0, 0, 0}}, radius, NULL};
 }
 
 Geometry cuboid(vec.vec3 half) {
-    return {CUBOID, half, 0};
+    return {CUBOID, half, 0, NULL};
+}
+
+// A capsule (a pill) along y: two half balls of radius joined by a cylinder; its
+// centers half_length above and below its middle.
+Geometry pill(float half_length, float radius) {
+    return {CAPSULE, {{0, half_length, 0}}, radius, NULL};
+}
+
+// A convex hull (collision.create_hull(points, n, max), make_box_hull, ...).
+Geometry convex(const collision.HullData *h) {
+    Geometry g = {};
+    g.form = HULL;
+    g.hull = h;
+    return g;
 }
 
 // A solid of geometry g at pos (mass 0: static); friction 0.6, no bounce.
@@ -119,12 +139,17 @@ Body add(World w, Solid s) {
     if (s.rot @ s.rot == 0) s.rot = (vec.quat){{0, 0, 0, 1}};
     s.rot = vec.normalize(s.rot);
     float volume;
+    collision.Capsule cap = {{{0, -s.geometry.half.y, 0}}, {{0, s.geometry.half.y, 0}}, s.geometry.radius};
     if (s.geometry.form == BALL) {
         float r = s.geometry.radius;
         volume = 4.0f / 3 * math.PI_F * r * r * r;
-    } else {
+    } else if (s.geometry.form == CUBOID) {
         vec.vec3 h = s.geometry.half;
         volume = 8 * h.x * h.y * h.z;
+    } else if (s.geometry.form == CAPSULE) {
+        volume = collision.compute_capsule_mass(&cap, 1).mass;            // (density 1: its volume)
+    } else {
+        volume = collision.compute_hull_mass(s.geometry.hull, 1).mass;
     }
     BodyDef bd = default_body_def();
     bd.type = s.mass > 0 ? DYNAMIC_BODY : STATIC_BODY;
@@ -137,15 +162,67 @@ Body add(World w, Solid s) {
     sd.density = s.mass > 0 ? s.mass / volume : 0;                          // (Box3D: mass from density)
     sd.base_material.friction = s.friction;
     sd.base_material.restitution = s.restitution;
+    sd.enable_contact_events = s.events;
     if (s.geometry.form == BALL) {
         collision.Sphere ball = {{0, 0, 0}, s.geometry.radius};
         b.create_sphere_shape(&sd, &ball);
-    } else {
+    } else if (s.geometry.form == CUBOID) {
         vec.vec3 h = s.geometry.half;
         collision.BoxHull hull = collision.make_box_hull(h.x, h.y, h.z);
         b.create_hull_shape(&sd, &hull.base);
+    } else if (s.geometry.form == CAPSULE) {
+        b.create_capsule_shape(&sd, &cap);
+    } else {
+        b.create_hull_shape(&sd, s.geometry.hull);
     }
     return b;
+}
+
+// --- joints by a place in the world ---
+
+static {
+
+    // The turn that takes z to axis (a unit vector).
+    vec.quat z_to(vec.vec3 axis) {
+        vec.vec3 z = {{0, 0, 1}};
+        float d = z @ axis;
+        if (d < -0.9999f) return (vec.quat){{1, 0, 0, 0}};           // (half a turn about x)
+        vec.vec3 c = vec.cross(z, axis);
+        return vec.quat_normalize((vec.quat){{c.x, c.y, c.z, 1 + d}});
+    }
+
+    // a's and b's frames for a joint at anchor (world), its z along axis.
+    void frames(JointDef *base, Body a, Body b, vec.vec3 anchor, vec.vec3 axis) {
+        vec.transform at = {anchor, z_to(vec.normalize(axis))};
+        base.body_id_a = a;
+        base.body_id_b = b;
+        base.local_frame_a = vec.transform_inv_mul(a.transform(), at);
+        base.local_frame_b = vec.transform_inv_mul(b.transform(), at);
+    }
+
+}
+
+// A hinge: b turns about axis (world) through anchor (world) on a; its
+// angle, limits, motor and spring are the joint's (j.angle(),
+// j.enable_motor(true), ...).
+RevoluteJoint hinge(World w, Body a, Body b, vec.vec3 anchor, vec.vec3 axis) {
+    RevoluteJointDef def = default_revolute_joint_def();
+    frames(&def.base, a, b, anchor, axis);
+    return w.create_revolute_joint(&def);
+}
+
+// A ball and socket: b turns any way about anchor (world) on a.
+SphericalJoint ball_joint(World w, Body a, Body b, vec.vec3 anchor) {
+    SphericalJointDef def = default_spherical_joint_def();
+    frames(&def.base, a, b, anchor, (vec.vec3){{0, 0, 1}});
+    return w.create_spherical_joint(&def);
+}
+
+// a and b held as they are now, at anchor (world).
+WeldJoint weld(World w, Body a, Body b, vec.vec3 anchor) {
+    WeldJointDef def = default_weld_joint_def();
+    frames(&def.base, a, b, anchor, (vec.vec3){{0, 0, 1}});
+    return w.create_weld_joint(&def);
 }
 
 // The friction of all of b's shapes (s.set_friction: one shape's).
