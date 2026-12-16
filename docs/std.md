@@ -933,6 +933,15 @@ distance 10.0, energy kept: yes
 
 ## physics/rigid
 
+Three solvers for bodies, each for its own job (`tests/std_physics_known`
+puts the same known answers to them):
+
+| | what | cost | how exact |
+|---|---|---|---|
+| `physics/rigid` | many bodies, contacts, joints: games, scenes | fast (thousands, threads) | roughly: soft contacts (springs), fixed substeps; a pendulum's period within 1%, a top's precession within 20%; Newton's cradle: not (the hit spreads) |
+| `physics/articulated` | bodies in a tree on joints, no contact: robots, mechanisms, pendulums, tops | O(n) a step, double | to a tolerance: no drift; energy and momentum kept to 1e-9 |
+| `physics/exact` | few balls and walls where each contact matters: billiards, the cradle, rolling | small scenes, double | impacts at their times, Newton's law, the exact friction cone: to 1e-9 and better |
+
 Rigid bodies in 3D (float), on [Box3D](https://github.com/erincatto/box3d)
 (Erin Catto's engine, MIT), in c-like (`std/physics/rigid/SOURCE.md`); its
 general parts are physics/space (boxes, the tree) and physics/collision

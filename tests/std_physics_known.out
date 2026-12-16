@@ -1,0 +1,4 @@
+pendulum, 2.00702 s: articulated (1e-6 of it): yes; rigid (1%): yes
+tennis racket: articulated flips: yes, energy (1e-9): yes, angular momentum (1e-9): yes; rigid flips: yes, energy (15%): yes
+top: articulated precesses at its rate (1e-6): yes; rigid (20%): yes
+cradle: exact passes it to the last ball (1e-12): yes; rigid keeps the momentum (1e-3): yes, passes it to the last ball: no

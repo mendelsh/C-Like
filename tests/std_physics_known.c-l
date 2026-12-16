@@ -1,0 +1,192 @@
+// strict
+// Physics known exactly, each on an exact solver (std/physics/articulated,
+// std/physics/exact: to tight tolerances) and on the game solver
+// (std/physics/rigid: roughly, as a game's should, or not at all where
+// its kind of solver can't): a pendulum's period, the tennis racket's
+// flip (energy and angular momentum kept), a top's steady precession,
+// Newton's cradle passing a hit along.
+#include <stdio.h>
+#import std/physics/articulated
+#import std/physics/exact
+#import std/physics/rigid
+#import std/physics/collision
+#import std/list
+#import std/vec
+#import std/math
+
+const double G = 9.81;
+const double PI = 3.14159265358979323846;
+
+const char *yes(bool b) {
+    return b ? "yes" : "no";
+}
+
+// when x crosses 0 going the same way the third time after the first
+// (a period), from samples every dt
+struct Crossings {
+    double at[3];
+    int found;
+    double last;
+};
+
+void sample(Crossings *c, double x, double t, double dt) {
+    if (c.found < 3 && (x < 0) != (c.last < 0) && t > dt) c.at[c.found++] = t - dt * x / (x - c.last);
+    c.last = x;
+}
+
+int main(void) {
+    // --- a pendulum: 1 m, swung out 5 degrees ---
+    double a5 = 5 * PI / 180;
+    double want = 2 * PI * math.sqrt(1 / G) * (1 + a5 * a5 / 16 + 11 * a5 * a5 * a5 * a5 / 3072);
+    {
+        articulated.Tree t = articulated.tree({{0, -G, 0}});
+        defer t.free();
+        t.add(-1, articulated.REVOLUTE, {{0, 0, 1}}, articulated.at({{0, 0, 0}}), articulated.point_mass(1, {{0, -1, 0}}));
+        [double]list.List y = t.state();
+        defer y.free();
+        y[0] = a5;
+        Crossings c = {{0, 0, 0}, 0, y[0]};
+        for (int i = 1; c.found < 3 && i < 10000; i++) {
+            t.advance(y, (i - 1) * 1e-3, i * 1e-3, 1e-12);
+            sample(&c, y[0], i * 1e-3, 1e-3);
+        }
+        printf("pendulum, %.5f s: articulated (1e-6 of it): %s", want, yes(math.abs(c.at[2] - c.at[0] - want) < 1e-6 * want));
+    }
+    {
+        rigid.World w = rigid.new_world({{0, -9.81f, 0}});
+        defer w.destroy();
+        rigid.Body pivot = w.add(rigid.solid(rigid.cuboid({{0.1f, 0.1f, 0.1f}}), {{0, 3, 0}}, 0));
+        rigid.Body bob = w.add(rigid.solid(rigid.ball(0.01f), {{(float)math.sin(a5), 3 - (float)math.cos(a5), 0}}, 1));
+        w.hinge(pivot, bob, {{0, 3, 0}}, {{0, 0, 1}});
+        Crossings c = {{0, 0, 0}, 0, bob.position().x};
+        for (int i = 1; c.found < 3 && i < 2400; i++) {
+            w.step(1 / 240.0f, 8);
+            sample(&c, bob.position().x, i / 240.0, 1 / 240.0);
+        }
+        printf("; rigid (1%%): %s\n", yes(math.abs(c.at[2] - c.at[0] - want) < 0.01 * want));
+    }
+
+    // --- the tennis racket: a free box spun about its middle axis ---
+    {
+        articulated.Tree t = articulated.tree({{0, 0, 0}});
+        defer t.free();
+        int r = t.add(-1, articulated.FREE, {{0, 0, 0}}, articulated.at({{0, 0, 0}}), articulated.box_body(1, {{0.3, 0.1, 0.02}}));
+        [double]list.List y = t.state();
+        defer y.free();
+        int v = t.v_of(r);
+        y[v + 0] = 0.01;
+        y[v + 1] = 5;
+        y[v + 2] = 0.01;
+        double e0 = t.energy(y), low = 5;
+        [double]vec.vec3 p0, l0, p1, l1;
+        t.momentum(y, &p0, &l0);
+        for (int i = 0; i < 1000; i++) {
+            t.advance(y, 0.01 * i, 0.01 * (i + 1), 1e-11);
+            low = math.min(low, y[v + 1]);
+        }
+        t.momentum(y, &p1, &l1);
+        printf("tennis racket: articulated flips: %s, energy (1e-9): %s, angular momentum (1e-9): %s", yes(low < -4.9),
+               yes(math.abs(t.energy(y) - e0) < 1e-9 * e0), yes(vec.length(l1 - l0) < 1e-9 * vec.length(l0)));
+    }
+    {
+        rigid.World w = rigid.new_world({{0, 0, 0}});
+        defer w.destroy();
+        rigid.Solid s = rigid.solid(rigid.cuboid({{0.3f, 0.1f, 0.02f}}), {{0, 0, 0}}, 1);
+        s.spin = (vec.vec3){{0.01f, 5, 0.01f}};
+        rigid.Body r = w.add(s);
+        vec.mat3 in = r.local_rotational_inertia();
+        vec.vec3 w0 = vec.quat_inv_rotate(r.rotation(), r.angular_velocity());
+        float e0 = 0.5f * (w0 @ (in @ w0)), low = 5, e = e0;
+        for (int f = 0; f < 600; f++) {
+            w.step(1 / 60.0f);
+            vec.vec3 wl = vec.quat_inv_rotate(r.rotation(), r.angular_velocity());
+            low = math.min(low, wl.y);
+            e = 0.5f * (wl @ (in @ wl));
+        }
+        printf("; rigid flips: %s, energy (15%%): %s\n", yes(low < -4.5f), yes(math.abs(e - e0) < 0.15f * e0));
+    }
+
+    // --- a top on its point, tilted 0.3 rad, started in steady precession ---
+    {
+        double m = 1, l = 0.1, i1 = 0.01, i3 = 0.02, w3 = 200, tilt = 0.3;
+        articulated.Tree t = articulated.tree({{0, 0, -G}});
+        defer t.free();
+        [3, 3, double]vec.mat it = {};
+        it[0][0] = i1;
+        it[1][1] = i1;
+        it[2][2] = i3;
+        int top = t.add(-1, articulated.SPHERICAL, {{0, 0, 0}}, articulated.at({{0, 0, 0}}), articulated.body(m, {{0, 0, l}}, it));
+        [double]list.List y = t.state();
+        defer y.free();
+        [double]vec.quat q0 = vec.quat_axis(([double]vec.vec3){{1, 0, 0}}, tilt);
+        for (int k = 0; k < 4; k++) y[t.q_of(top) + k] = q0[k];
+        double i1p = i1 + m * l * l, ct = math.cos(tilt);
+        double prec = (i3 * w3 - math.sqrt(i3 * w3 * i3 * w3 - 4 * i1p * ct * m * G * l)) / (2 * i1p * ct);
+        [double]vec.vec3 zb = vec.quat_inv_rotate(q0, ([double]vec.vec3){{0, 0, 1}});
+        [double]vec.vec3 w = zb * prec + ([double]vec.vec3){{0, 0, 1}} * (w3 - prec * ct);
+        for (int k = 0; k < 3; k++) y[t.v_of(top) + k] = w[k];
+        t.advance(y, 0, 2, 1e-12);
+        articulated.Frame f = t.place(y, top);
+        [double]vec.vec3 axis = vec.quat_rotate(f.q, ([double]vec.vec3){{0, 0, 1}});
+        double went = math.atan2(axis.x, -axis.y);
+        printf("top: articulated precesses at its rate (1e-6): %s", yes(math.abs(went - prec * 2) < 1e-6));
+    }
+    {
+        rigid.World w = rigid.new_world({{0, -9.81f, 0}});
+        defer w.destroy();
+        rigid.BodyDef pd = rigid.default_body_def();
+        rigid.Body pivot = w.create_body(&pd);
+        float tilt = 0.3f, l = 0.1f, w3 = 200;
+        vec.quat q0 = vec.quat_axis((vec.vec3){{1, 0, 0}}, tilt);
+        vec.vec3 axis = vec.quat_rotate(q0, (vec.vec3){{0, 1, 0}});
+        collision.HullData *disk = collision.create_cylinder(0.01f, 0.2f, 0, 32);   // (its axis: y)
+        defer collision.destroy_hull(disk);
+        rigid.Solid s = rigid.solid(rigid.convex(disk), axis * l, 1);
+        s.rot = q0;
+        rigid.Body top = w.add(s);
+        w.ball_joint(pivot, top, {{0, 0, 0}});
+        vec.mat3 in = top.local_rotational_inertia();
+        float i1 = in[0][0], i3 = in[1][1], m = top.mass(), ct = math.cos(tilt), i1p = i1 + m * l * l;
+        float prec = (i3 * w3 - math.sqrt(i3 * w3 * i3 * w3 - 4 * i1p * ct * m * 9.81f * l)) / (2 * i1p * ct);
+        top.set_angular_velocity((vec.vec3){{0, prec, 0}} + axis * (w3 - prec * ct));
+        for (int f = 0; f < 480; f++) w.step(1 / 240.0f, 8);
+        vec.vec3 a = vec.quat_rotate(top.rotation(), (vec.vec3){{0, 1, 0}});
+        float went = math.atan2(a.x, a.z);
+        printf("; rigid (20%%): %s\n", yes(math.abs(went - prec * 2) < 0.2f * prec * 2));
+    }
+
+    // --- Newton's cradle: five touching balls, the first one moving ---
+    {
+        exact.World w = exact.world({{0, 0, 0}});
+        defer w.free();
+        for (int i = 0; i < 5; i++) {
+            int b = w.ball({{0.2 * i, 0, 0}}, 0.1, 1);
+            w.balls[b].restitution = 1;
+        }
+        w.balls[0].v = ([double]vec.vec3){{1, 0, 0}};
+        w.advance(1);
+        bool right = true;
+        for (int i = 0; i < 5; i++) right = right && math.abs(w.balls[i].v.x - (i == 4 ? 1 : 0)) < 1e-12;
+        printf("cradle: exact passes it to the last ball (1e-12): %s", yes(right));
+    }
+    {
+        rigid.World w = rigid.new_world({{0, 0, 0}});
+        defer w.destroy();
+        rigid.Body b[5];
+        for (int i = 0; i < 5; i++) {
+            rigid.Solid x = rigid.solid(rigid.ball(0.1f), {{0.2f * i, 0, 0}}, 1);
+            x.restitution = 1;
+            x.friction = 0;
+            if (i == 0) x.vel = (vec.vec3){{1, 0, 0}};
+            b[i] = w.add(x);
+        }
+        for (int f = 0; f < 60; f++) w.step(1 / 60.0f);
+        float sum = 0;
+        for (int i = 0; i < 5; i++) sum += b[i].linear_velocity().x;
+        // (its contacts, soft and solved together, share the hit out: a
+        // game's solver can't do the cradle)
+        printf("; rigid keeps the momentum (1e-3): %s, passes it to the last ball: %s\n", yes(math.abs(sum - 1) < 1e-3f),
+               yes(b[4].linear_velocity().x > 0.9f));
+    }
+    return 0;
+}
