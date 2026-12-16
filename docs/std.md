@@ -28,7 +28,7 @@ All examples build and run (`docs/check.sh`).
 | `bc` | GPU texture compression on the CPU: `bc.encode(px, w, h, bc.BC7, out)` (BC1, BC4, BC5, BC7; threads), `bc.decode`, `bc.bytes`, `bc.half` (a mipmap level), `bc.mipmapped` (all levels) |
 | `ktx` | KTX2 texture files: `ktx.load(path)` (`t.level[k]`: level k's bytes), `ktx.save(path, ktx.BC7_SRGB, w, h, levels)` |
 | [`vec`](#vec) | vectors, matrices, quaternions (`vec3`, `mat4`, `@`) |
-| [`simd`](#simd) | four floats at once (SSE2, NEON, plain C: the same numbers), 3D vectors in registers and four at a time |
+| [`simd`](#simd), `simd8` | four floats at once (SSE2, NEON, plain C: the same numbers), 3D vectors in registers and four at a time; eight at once (AVX2) |
 | [`ode`](#ode) | stepping a system through time: motion (Euler, Verlet, Yoshida 4) and any `y' = f(t, y)` (RK4, RK45 with error control) |
 | [`physics/collision`](#physicscollision) | shapes and how they meet (Box3D's, for any solver): sphere, capsule, convex hull, mesh, height field, compound; mass, bounds, ray and shape casts, GJK distance, time of impact, contact points |
 | [`physics/articulated`](#physicsarticulated) | bodies joined in a tree, in reduced coordinates (no drift): pendulums, chains, robots, a top, a free body; Featherstone's ABA, RNEA, CRBA; double (or float), stepped by std/ode |
@@ -688,6 +688,15 @@ int main(void) {
 ```output
 5 -12 3 36, mask 11
 ```
+
+`std/simd8`: the same operations eight wide (`f32x8`, `vec3x8`; `set`
+takes 8, `transpose` is 8 x 8), the same bits. AVX2 with gcc and clang
+on x64: each function is `__attribute__((target("avx2")))`, so a program
+built without `-mavx2` has them; call them only from a function marked
+the same way, and only where the CPU has AVX2
+(`collision.is_avx2_available()`). Elsewhere (MSVC for now, other CPUs,
+`-DSTD_SIMD_NO_AVX2`): plain C. std/physics/rigid's contact solver runs
+8-wide on it where it can (the same results, ~4% faster).
 
 ## ode
 
