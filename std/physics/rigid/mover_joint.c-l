@@ -22,7 +22,7 @@ void set_linear_velocity(MoverJoint joint_id, vec.vec3 velocity) {
     CHECK_INPUT(collision.is_valid_vec3(velocity));
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, MoverJointSetLinearVelocity, joint_id, velocity);
+    REC(world, mover_joint_set_linear_velocity, joint_id, velocity);
     JointSim *joint = get_joint_sim_check_type(joint_id, MOVER_JOINT);
     joint.mover_joint.linear_velocity = velocity;
 }
@@ -36,7 +36,7 @@ void set_max_velocity_force(MoverJoint joint_id, float max_force) {
     CHECK_INPUT(collision.is_valid_float(max_force) && max_force >= 0.0f);
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, MoverJointSetMaxVelocityForce, joint_id, max_force);
+    REC(world, mover_joint_set_max_velocity_force, joint_id, max_force);
     JointSim *joint = get_joint_sim_check_type(joint_id, MOVER_JOINT);
     joint.mover_joint.max_force = max_force;
 }

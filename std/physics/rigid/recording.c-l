@@ -155,256 +155,398 @@ struct Recording {
     bool have_bounds;
 };
 
-// C type aliases per TAG, used in the X-macro codegen arg structs
-typedef bool RecCType_BOOL;
-typedef int32_t RecCType_I32;
-typedef uint8_t RecCType_U8;
-typedef uint16_t RecCType_U16;
-typedef uint32_t RecCType_U32;
-typedef uint64_t RecCType_U64;
-typedef float RecCType_F32;
-typedef double RecCType_F64;
-typedef vec.vec3 RecCType_VEC3;
-typedef vec.quat RecCType_QUAT;
-typedef vec.transform RecCType_TRANSFORM;
-typedef vec.vec3 RecCType_POSITION;
-typedef vec.transform RecCType_WORLDXF;
-typedef vec.mat3 RecCType_MATRIX3;
-typedef space.Box RecCType_AABB;
-typedef collision.Sphere RecCType_SPHERE;
-typedef collision.Capsule RecCType_CAPSULE;
-typedef QueryFilter RecCType_QUERYFILTER;
-typedef collision.ShapeProxy RecCType_SHAPEPROXY;
-// Geometry reference: a plain u32 id into the trailing registry
-typedef uint32_t RecCType_GEOMID;
-typedef Filter RecCType_FILTER;
-typedef collision.SurfaceMaterial RecCType_MATERIAL;
-typedef collision.MassData RecCType_MASSDATA;
-typedef const char *RecCType_STR;
-typedef World RecCType_WORLDID;
-typedef Body RecCType_BODYID;
-typedef Shape RecCType_SHAPEID;
-typedef Joint RecCType_JOINTID;
-typedef BodyDef RecCType_BODYDEF;
-typedef ShapeDef RecCType_SHAPEDEF;
-typedef ExplosionDef RecCType_EXPLOSIONDEF;
-typedef ParallelJointDef RecCType_PARALLELJOINTDEF;
-typedef MotionLockJointDef RecCType_MOTIONLOCKJOINTDEF;
-typedef DistanceJointDef RecCType_DISTANCEJOINTDEF;
-typedef FilterJointDef RecCType_FILTERJOINTDEF;
-typedef MotorJointDef RecCType_MOTORJOINTDEF;
-typedef PrismaticJointDef RecCType_PRISMATICJOINTDEF;
-typedef RevoluteJointDef RecCType_REVOLUTEJOINTDEF;
-typedef SphericalJointDef RecCType_SPHERICALJOINTDEF;
-typedef WeldJointDef RecCType_WELDJOINTDEF;
-typedef WheelJointDef RecCType_WHEELJOINTDEF;
-typedef MoverJointDef RecCType_MOVERJOINTDEF;
-typedef PogoJointDef RecCType_POGOJOINTDEF;
-typedef TireJointDef RecCType_TIREJOINTDEF;
 
 // Box3D's recording ops (its src/recording_ops.inl, an X-macro list):
-// REC_OPS(OP, ARG) is OP(opcode, Name, RET, ARG(TAG, field) ...) for
-// each op; RET is RET_NONE, RET_BODYID, RET_SHAPEID or RET_JOINTID; the
+// REC_OPS(OP, ARG) is OP(opcode, name, Name, NAME, RET, ARG(tag, Type, field) ...)
+// for each op (its name three ways: functions, its arguments' type, its
+// opcode's constant: macros can't change a name's case); RET is RET_NONE, RET_BODYID, RET_SHAPEID or RET_JOINTID; the
 // ARGs have no commas between them. Opcode ranges: 0x00-0x0F world, 0x10-0x1F
 // body create / destroy, 0x20-0x3F body setters, 0x40-0x4F shape create /
 // destroy, 0x50-0x6F shape setters, 0x80 step, 0x81-0x8F mover and pogo
 // joints, 0x90-0xE7 joints, 0xE8-0xEF queries, 0xF0-0xFF markers.
 #define REC_OPS(OP, ARG) \
-    OP(0x01, DestroyWorld, RET_NONE, ARG(WORLDID, world)) \
-    OP(0x80, Step, RET_NONE, ARG(WORLDID, world) ARG(F32, dt) ARG(I32, sub_step_count)) \
-    OP(0x02, WorldEnableSleeping, RET_NONE, ARG(WORLDID, world) ARG(BOOL, flag)) \
-    OP(0x03, WorldEnableContinuous, RET_NONE, ARG(WORLDID, world) ARG(BOOL, flag)) \
-    OP(0x04, WorldSetRestitutionThreshold, RET_NONE, ARG(WORLDID, world) ARG(F32, value)) \
-    OP(0x05, WorldSetHitEventThreshold, RET_NONE, ARG(WORLDID, world) ARG(F32, value)) \
-    OP(0x06, WorldSetGravity, RET_NONE, ARG(WORLDID, world) ARG(VEC3, gravity)) \
-    OP(0x07, WorldExplode, RET_NONE, ARG(WORLDID, world) ARG(EXPLOSIONDEF, def)) \
-    OP(0x08, WorldSetContactTuning, RET_NONE, ARG(WORLDID, world) ARG(F32, hertz) ARG(F32, damping_ratio) ARG(F32, contact_speed)) \
-    OP(0x09, WorldSetContactRecycleDistance, RET_NONE, ARG(WORLDID, world) ARG(F32, recycle_distance)) \
-    OP(0x0A, WorldSetMaximumLinearSpeed, RET_NONE, ARG(WORLDID, world) ARG(F32, maximum_linear_speed)) \
-    OP(0x0B, WorldEnableWarmStarting, RET_NONE, ARG(WORLDID, world) ARG(BOOL, flag)) \
-    OP(0x0C, WorldRebuildStaticTree, RET_NONE, ARG(WORLDID, world)) \
-    OP(0x0D, WorldEnableSpeculative, RET_NONE, ARG(WORLDID, world) ARG(BOOL, flag)) \
-    OP(0x0E, WorldSetRestitutionIterations, RET_NONE, ARG(WORLDID, world) ARG(I32, iterations)) \
-    OP(0x0F, WorldEnableRestitutionPropagation, RET_NONE, ARG(WORLDID, world) ARG(BOOL, flag)) \
-    OP(0x70, WorldSetIsotropicInertiaTolerance, RET_NONE, ARG(WORLDID, world) ARG(F32, tolerance)) \
-    OP(0x10, CreateBody, RET_BODYID, ARG(WORLDID, world) ARG(BODYDEF, def)) \
-    OP(0x11, DestroyBody, RET_NONE, ARG(BODYID, body)) \
-    OP(0x20, BodySetTransform, RET_NONE, ARG(BODYID, body) ARG(POSITION, position) ARG(QUAT, rotation)) \
-    OP(0x21, BodySetLinearVelocity, RET_NONE, ARG(BODYID, body) ARG(VEC3, v)) \
-    OP(0x22, BodySetType, RET_NONE, ARG(BODYID, body) ARG(I32, type)) \
-    OP(0x23, BodySetName, RET_NONE, ARG(BODYID, body) ARG(STR, name)) \
-    OP(0x24, BodySetAngularVelocity, RET_NONE, ARG(BODYID, body) ARG(VEC3, w)) \
-    OP(0x25, BodySetTargetTransform, RET_NONE, ARG(BODYID, body) ARG(WORLDXF, target) ARG(F32, time_step) ARG(BOOL, wake)) \
-    OP(0x26, BodyApplyForce, RET_NONE, ARG(BODYID, body) ARG(VEC3, force) ARG(POSITION, point) ARG(BOOL, wake)) \
-    OP(0x27, BodyApplyForceToCenter, RET_NONE, ARG(BODYID, body) ARG(VEC3, force) ARG(BOOL, wake)) \
-    OP(0x28, BodyApplyTorque, RET_NONE, ARG(BODYID, body) ARG(VEC3, torque) ARG(BOOL, wake)) \
-    OP(0x29, BodyApplyLinearImpulse, RET_NONE, ARG(BODYID, body) ARG(VEC3, impulse) ARG(POSITION, point) ARG(BOOL, wake)) \
-    OP(0x2A, BodyApplyLinearImpulseToCenter, RET_NONE, ARG(BODYID, body) ARG(VEC3, impulse) ARG(BOOL, wake)) \
-    OP(0x2B, BodyApplyAngularImpulse, RET_NONE, ARG(BODYID, body) ARG(VEC3, impulse) ARG(BOOL, wake)) \
-    OP(0x2C, BodySetMassData, RET_NONE, ARG(BODYID, body) ARG(MASSDATA, mass_data)) \
-    OP(0x2D, BodyApplyMassFromShapes, RET_NONE, ARG(BODYID, body)) \
-    OP(0x2E, BodySetLinearDamping, RET_NONE, ARG(BODYID, body) ARG(F32, damping)) \
-    OP(0x2F, BodySetAngularDamping, RET_NONE, ARG(BODYID, body) ARG(F32, damping)) \
-    OP(0x30, BodySetGravityScale, RET_NONE, ARG(BODYID, body) ARG(F32, scale)) \
-    OP(0x31, BodySetAwake, RET_NONE, ARG(BODYID, body) ARG(BOOL, awake)) \
-    OP(0x32, BodyEnableSleep, RET_NONE, ARG(BODYID, body) ARG(BOOL, flag)) \
-    OP(0x33, BodySetSleepThreshold, RET_NONE, ARG(BODYID, body) ARG(F32, threshold)) \
-    OP(0x34, BodyDisable, RET_NONE, ARG(BODYID, body)) \
-    OP(0x35, BodyEnable, RET_NONE, ARG(BODYID, body)) \
-    OP(0x36, BodySetFixedRotation, RET_NONE, ARG(BODYID, body) ARG(BOOL, flag)) \
-    OP(0x37, BodySetBullet, RET_NONE, ARG(BODYID, body) ARG(BOOL, flag)) \
-    OP(0x38, BodyEnableContactRecycling, RET_NONE, ARG(BODYID, body) ARG(BOOL, flag)) \
-    OP(0x39, BodyEnableHitEvents, RET_NONE, ARG(BODYID, body) ARG(BOOL, flag)) \
-    OP(0x3A, BodyAllowFastRotation, RET_NONE, ARG(BODYID, body) ARG(BOOL, flag)) \
-    OP(0x3B, BodySetSafetyFactor, RET_NONE, ARG(BODYID, body) ARG(F32, value)) \
-    OP(0x40, CreateSphereShape, RET_SHAPEID, ARG(BODYID, body) ARG(SHAPEDEF, def) ARG(SPHERE, sphere)) \
-    OP(0x41, CreateCapsuleShape, RET_SHAPEID, ARG(BODYID, body) ARG(SHAPEDEF, def) ARG(CAPSULE, capsule)) \
-    OP(0x42, CreateHullShape, RET_SHAPEID, ARG(BODYID, body) ARG(SHAPEDEF, def) ARG(GEOMID, geometry_id)) \
-    OP(0x43, CreateMeshShape, RET_SHAPEID, ARG(BODYID, body) ARG(SHAPEDEF, def) ARG(GEOMID, geometry_id) ARG(VEC3, scale)) \
-    OP(0x44, CreateHeightFieldShape, RET_SHAPEID, ARG(BODYID, body) ARG(SHAPEDEF, def) ARG(GEOMID, geometry_id)) \
-    OP(0x45, CreateCompoundShape, RET_SHAPEID, ARG(BODYID, body) ARG(SHAPEDEF, def) ARG(GEOMID, geometry_id)) \
-    OP(0x46, DestroyShape, RET_NONE, ARG(SHAPEID, shape) ARG(BOOL, update_body_mass)) \
-    OP(0x50, ShapeSetDensity, RET_NONE, ARG(SHAPEID, shape) ARG(F32, density) ARG(BOOL, update_body_mass)) \
-    OP(0x51, ShapeSetFriction, RET_NONE, ARG(SHAPEID, shape) ARG(F32, friction)) \
-    OP(0x52, ShapeSetRestitution, RET_NONE, ARG(SHAPEID, shape) ARG(F32, restitution)) \
-    OP(0x53, ShapeSetSurfaceMaterial, RET_NONE, ARG(SHAPEID, shape) ARG(MATERIAL, material)) \
-    OP(0x54, ShapeSetFilter, RET_NONE, ARG(SHAPEID, shape) ARG(FILTER, filter) ARG(BOOL, invoke_contacts)) \
-    OP(0x55, ShapeEnableSensorEvents, RET_NONE, ARG(SHAPEID, shape) ARG(BOOL, flag)) \
-    OP(0x56, ShapeEnableContactEvents, RET_NONE, ARG(SHAPEID, shape) ARG(BOOL, flag)) \
-    OP(0x57, ShapeEnablePreSolveEvents, RET_NONE, ARG(SHAPEID, shape) ARG(BOOL, flag)) \
-    OP(0x58, ShapeEnableHitEvents, RET_NONE, ARG(SHAPEID, shape) ARG(BOOL, flag)) \
-    OP(0x59, ShapeSetSphere, RET_NONE, ARG(SHAPEID, shape) ARG(SPHERE, sphere)) \
-    OP(0x5A, ShapeSetCapsule, RET_NONE, ARG(SHAPEID, shape) ARG(CAPSULE, capsule)) \
-    OP(0x5B, ShapeApplyWind, RET_NONE, ARG(SHAPEID, shape) ARG(VEC3, wind) ARG(F32, drag) ARG(F32, lift) ARG(F32, max_speed) ARG(BOOL, wake)) \
-    OP(0x5C, ShapeSetName, RET_NONE, ARG(SHAPEID, shape) ARG(STR, name)) \
-    OP(0x5D, ShapeSetMeshMaterial, RET_NONE, ARG(SHAPEID, shape) ARG(MATERIAL, material) ARG(I32, index)) \
-    OP(0x5E, ShapeSetHull, RET_NONE, ARG(SHAPEID, shape) ARG(GEOMID, geometry_id)) \
-    OP(0x5F, ShapeSetMesh, RET_NONE, ARG(SHAPEID, shape) ARG(GEOMID, geometry_id) ARG(VEC3, scale)) \
-    OP(0x90, CreateParallelJoint, RET_JOINTID, ARG(WORLDID, world) ARG(PARALLELJOINTDEF, def)) \
-    OP(0x91, CreateDistanceJoint, RET_JOINTID, ARG(WORLDID, world) ARG(DISTANCEJOINTDEF, def)) \
-    OP(0x92, CreateFilterJoint, RET_JOINTID, ARG(WORLDID, world) ARG(FILTERJOINTDEF, def)) \
-    OP(0x93, CreateMotorJoint, RET_JOINTID, ARG(WORLDID, world) ARG(MOTORJOINTDEF, def)) \
-    OP(0x94, CreatePrismaticJoint, RET_JOINTID, ARG(WORLDID, world) ARG(PRISMATICJOINTDEF, def)) \
-    OP(0x95, CreateRevoluteJoint, RET_JOINTID, ARG(WORLDID, world) ARG(REVOLUTEJOINTDEF, def)) \
-    OP(0x96, CreateSphericalJoint, RET_JOINTID, ARG(WORLDID, world) ARG(SPHERICALJOINTDEF, def)) \
-    OP(0x97, CreateWeldJoint, RET_JOINTID, ARG(WORLDID, world) ARG(WELDJOINTDEF, def)) \
-    OP(0x98, CreateWheelJoint, RET_JOINTID, ARG(WORLDID, world) ARG(WHEELJOINTDEF, def)) \
-    OP(0x99, DestroyJoint, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, wake_attached)) \
-    OP(0x9A, JointSetLocalFrameA, RET_NONE, ARG(JOINTID, joint) ARG(TRANSFORM, local_frame)) \
-    OP(0x9B, JointSetLocalFrameB, RET_NONE, ARG(JOINTID, joint) ARG(TRANSFORM, local_frame)) \
-    OP(0x9C, JointSetCollideConnected, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, should_collide)) \
-    OP(0x9D, JointWakeBodies, RET_NONE, ARG(JOINTID, joint)) \
-    OP(0x9E, JointSetConstraintTuning, RET_NONE, ARG(JOINTID, joint) ARG(F32, hertz) ARG(F32, damping_ratio)) \
-    OP(0x9F, JointSetForceThreshold, RET_NONE, ARG(JOINTID, joint) ARG(F32, threshold)) \
-    OP(0xA0, JointSetTorqueThreshold, RET_NONE, ARG(JOINTID, joint) ARG(F32, threshold)) \
-    OP(0xA1, ParallelJointSetSpringHertz, RET_NONE, ARG(JOINTID, joint) ARG(F32, hertz)) \
-    OP(0xA2, ParallelJointSetSpringDampingRatio, RET_NONE, ARG(JOINTID, joint) ARG(F32, damping_ratio)) \
-    OP(0xA3, ParallelJointSetMaxTorque, RET_NONE, ARG(JOINTID, joint) ARG(F32, max_torque)) \
-    OP(0xA4, DistanceJointSetLength, RET_NONE, ARG(JOINTID, joint) ARG(F32, length)) \
-    OP(0xA5, DistanceJointEnableSpring, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, enable_spring)) \
-    OP(0xA6, DistanceJointSetSpringForceRange, RET_NONE, ARG(JOINTID, joint) ARG(F32, lower_force) ARG(F32, upper_force)) \
-    OP(0xA7, DistanceJointSetSpringHertz, RET_NONE, ARG(JOINTID, joint) ARG(F32, hertz)) \
-    OP(0xA8, DistanceJointSetSpringDampingRatio, RET_NONE, ARG(JOINTID, joint) ARG(F32, damping_ratio)) \
-    OP(0xA9, DistanceJointEnableLimit, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, enable_limit)) \
-    OP(0xAA, DistanceJointSetLengthRange, RET_NONE, ARG(JOINTID, joint) ARG(F32, min_length) ARG(F32, max_length)) \
-    OP(0xAB, DistanceJointEnableMotor, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, enable_motor)) \
-    OP(0xAC, DistanceJointSetMotorSpeed, RET_NONE, ARG(JOINTID, joint) ARG(F32, motor_speed)) \
-    OP(0xAD, DistanceJointSetMaxMotorForce, RET_NONE, ARG(JOINTID, joint) ARG(F32, force)) \
-    OP(0xAE, MotorJointSetLinearVelocity, RET_NONE, ARG(JOINTID, joint) ARG(VEC3, velocity)) \
-    OP(0xAF, MotorJointSetAngularVelocity, RET_NONE, ARG(JOINTID, joint) ARG(VEC3, velocity)) \
-    OP(0xB0, MotorJointSetMaxVelocityForce, RET_NONE, ARG(JOINTID, joint) ARG(F32, max_force)) \
-    OP(0xB1, MotorJointSetMaxVelocityTorque, RET_NONE, ARG(JOINTID, joint) ARG(F32, max_torque)) \
-    OP(0xB2, MotorJointSetLinearHertz, RET_NONE, ARG(JOINTID, joint) ARG(F32, hertz)) \
-    OP(0xB3, MotorJointSetLinearDampingRatio, RET_NONE, ARG(JOINTID, joint) ARG(F32, damping)) \
-    OP(0xB4, MotorJointSetAngularHertz, RET_NONE, ARG(JOINTID, joint) ARG(F32, hertz)) \
-    OP(0xB5, MotorJointSetAngularDampingRatio, RET_NONE, ARG(JOINTID, joint) ARG(F32, damping)) \
-    OP(0xB6, MotorJointSetMaxSpringForce, RET_NONE, ARG(JOINTID, joint) ARG(F32, max_force)) \
-    OP(0xB7, MotorJointSetMaxSpringTorque, RET_NONE, ARG(JOINTID, joint) ARG(F32, max_torque)) \
-    OP(0xB8, PrismaticJointEnableSpring, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, enable_spring)) \
-    OP(0xB9, PrismaticJointSetSpringHertz, RET_NONE, ARG(JOINTID, joint) ARG(F32, hertz)) \
-    OP(0xBA, PrismaticJointSetSpringDampingRatio, RET_NONE, ARG(JOINTID, joint) ARG(F32, damping_ratio)) \
-    OP(0xBB, PrismaticJointSetTargetTranslation, RET_NONE, ARG(JOINTID, joint) ARG(F32, translation)) \
-    OP(0xBC, PrismaticJointEnableLimit, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, enable_limit)) \
-    OP(0xBD, PrismaticJointSetLimits, RET_NONE, ARG(JOINTID, joint) ARG(F32, lower) ARG(F32, upper)) \
-    OP(0xBE, PrismaticJointEnableMotor, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, enable_motor)) \
-    OP(0xBF, PrismaticJointSetMotorSpeed, RET_NONE, ARG(JOINTID, joint) ARG(F32, motor_speed)) \
-    OP(0xC0, PrismaticJointSetMaxMotorForce, RET_NONE, ARG(JOINTID, joint) ARG(F32, force)) \
-    OP(0xC1, RevoluteJointEnableSpring, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, enable_spring)) \
-    OP(0xC2, RevoluteJointSetSpringHertz, RET_NONE, ARG(JOINTID, joint) ARG(F32, hertz)) \
-    OP(0xC3, RevoluteJointSetSpringDampingRatio, RET_NONE, ARG(JOINTID, joint) ARG(F32, damping_ratio)) \
-    OP(0xC4, RevoluteJointSetTargetAngle, RET_NONE, ARG(JOINTID, joint) ARG(F32, angle)) \
-    OP(0xC5, RevoluteJointEnableLimit, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, enable_limit)) \
-    OP(0xC6, RevoluteJointSetLimits, RET_NONE, ARG(JOINTID, joint) ARG(F32, lower) ARG(F32, upper)) \
-    OP(0xC7, RevoluteJointEnableMotor, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, enable_motor)) \
-    OP(0xC8, RevoluteJointSetMotorSpeed, RET_NONE, ARG(JOINTID, joint) ARG(F32, motor_speed)) \
-    OP(0xC9, RevoluteJointSetMaxMotorTorque, RET_NONE, ARG(JOINTID, joint) ARG(F32, torque)) \
-    OP(0xCA, SphericalJointEnableConeLimit, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, enable_limit)) \
-    OP(0xCB, SphericalJointSetConeLimit, RET_NONE, ARG(JOINTID, joint) ARG(F32, angle_radians)) \
-    OP(0xCC, SphericalJointEnableTwistLimit, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, enable_limit)) \
-    OP(0xCD, SphericalJointSetTwistLimits, RET_NONE, ARG(JOINTID, joint) ARG(F32, lower) ARG(F32, upper)) \
-    OP(0xCE, SphericalJointEnableSpring, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, enable_spring)) \
-    OP(0xCF, SphericalJointSetSpringHertz, RET_NONE, ARG(JOINTID, joint) ARG(F32, hertz)) \
-    OP(0xD0, SphericalJointSetSpringDampingRatio, RET_NONE, ARG(JOINTID, joint) ARG(F32, damping_ratio)) \
-    OP(0xD1, SphericalJointSetTargetRotation, RET_NONE, ARG(JOINTID, joint) ARG(QUAT, target_rotation)) \
-    OP(0xD2, SphericalJointEnableMotor, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, enable_motor)) \
-    OP(0xD3, SphericalJointSetMotorVelocity, RET_NONE, ARG(JOINTID, joint) ARG(VEC3, motor_velocity)) \
-    OP(0xD4, SphericalJointSetMaxMotorTorque, RET_NONE, ARG(JOINTID, joint) ARG(F32, torque)) \
-    OP(0xD5, WeldJointSetLinearHertz, RET_NONE, ARG(JOINTID, joint) ARG(F32, hertz)) \
-    OP(0xD6, WeldJointSetLinearDampingRatio, RET_NONE, ARG(JOINTID, joint) ARG(F32, damping_ratio)) \
-    OP(0xD7, WeldJointSetAngularHertz, RET_NONE, ARG(JOINTID, joint) ARG(F32, hertz)) \
-    OP(0xD8, WeldJointSetAngularDampingRatio, RET_NONE, ARG(JOINTID, joint) ARG(F32, damping_ratio)) \
-    OP(0xD9, WheelJointEnableSuspension, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, flag)) \
-    OP(0xDA, WheelJointSetSuspensionHertz, RET_NONE, ARG(JOINTID, joint) ARG(F32, hertz)) \
-    OP(0xDB, WheelJointSetSuspensionDampingRatio, RET_NONE, ARG(JOINTID, joint) ARG(F32, damping_ratio)) \
-    OP(0xDC, WheelJointEnableSuspensionLimit, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, flag)) \
-    OP(0xDD, WheelJointSetSuspensionLimits, RET_NONE, ARG(JOINTID, joint) ARG(F32, lower) ARG(F32, upper)) \
-    OP(0xDE, WheelJointEnableSpinMotor, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, flag)) \
-    OP(0xDF, WheelJointSetSpinMotorSpeed, RET_NONE, ARG(JOINTID, joint) ARG(F32, speed)) \
-    OP(0xE0, WheelJointSetMaxSpinTorque, RET_NONE, ARG(JOINTID, joint) ARG(F32, torque)) \
-    OP(0xE1, WheelJointEnableSteering, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, flag)) \
-    OP(0xE2, WheelJointSetSteeringHertz, RET_NONE, ARG(JOINTID, joint) ARG(F32, hertz)) \
-    OP(0xE3, WheelJointSetSteeringDampingRatio, RET_NONE, ARG(JOINTID, joint) ARG(F32, damping_ratio)) \
-    OP(0xE4, WheelJointSetMaxSteeringTorque, RET_NONE, ARG(JOINTID, joint) ARG(F32, torque)) \
-    OP(0xE5, WheelJointEnableSteeringLimit, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, flag)) \
-    OP(0xE6, WheelJointSetSteeringLimits, RET_NONE, ARG(JOINTID, joint) ARG(F32, lower) ARG(F32, upper)) \
-    OP(0xE7, WheelJointSetTargetSteeringAngle, RET_NONE, ARG(JOINTID, joint) ARG(F32, radians)) \
-    OP(0x81, CreateMoverJoint, RET_JOINTID, ARG(WORLDID, world) ARG(MOVERJOINTDEF, def)) \
-    OP(0x82, MoverJointSetLinearVelocity, RET_NONE, ARG(JOINTID, joint) ARG(VEC3, velocity)) \
-    OP(0x83, MoverJointSetMaxVelocityForce, RET_NONE, ARG(JOINTID, joint) ARG(F32, max_force)) \
-    OP(0x84, CreatePogoJoint, RET_JOINTID, ARG(WORLDID, world) ARG(POGOJOINTDEF, def)) \
-    OP(0x85, PogoJointSetRestLength, RET_NONE, ARG(JOINTID, joint) ARG(F32, length)) \
-    OP(0x86, PogoJointSetSpringHertz, RET_NONE, ARG(JOINTID, joint) ARG(F32, hertz)) \
-    OP(0x87, PogoJointSetSpringDampingRatio, RET_NONE, ARG(JOINTID, joint) ARG(F32, damping_ratio)) \
-    OP(0x88, PogoJointSetMaxTensionForce, RET_NONE, ARG(JOINTID, joint) ARG(F32, force)) \
-    OP(0x89, PogoJointSetMaxCompressionForce, RET_NONE, ARG(JOINTID, joint) ARG(F32, force)) \
-    OP(0x8A, PogoJointSetNormal, RET_NONE, ARG(JOINTID, joint) ARG(VEC3, normal)) \
-    OP(0x8B, CreateMotionLockJoint, RET_JOINTID, ARG(WORLDID, world) ARG(MOTIONLOCKJOINTDEF, def)) \
-    OP(0x8C, MotionLockJointEnableLinearLock, RET_NONE, ARG(JOINTID, joint) ARG(I32, axis) ARG(BOOL, flag)) \
-    OP(0x8D, MotionLockJointEnableAngularLock, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, flag)) \
-    OP(0x8E, CreateTireJoint, RET_JOINTID, ARG(WORLDID, world) ARG(TIREJOINTDEF, def)) \
-    OP(0x8F, TireJointSetContact, RET_NONE, ARG(JOINTID, joint) ARG(VEC3, local_point) ARG(VEC3, normal)) \
-    OP(0x71, TireJointSetBrakeForce, RET_NONE, ARG(JOINTID, joint) ARG(F32, force)) \
-    OP(0x72, RevoluteJointSetMaxSpringTorque, RET_NONE, ARG(JOINTID, joint) ARG(F32, torque)) \
-    OP(0xE8, QueryOverlapAABB, RET_NONE, ARG(WORLDID, world) ARG(AABB, aabb) ARG(QUERYFILTER, filter)) \
-    OP(0xE9, QueryOverlapShape, RET_NONE, ARG(WORLDID, world) ARG(POSITION, origin) ARG(SHAPEPROXY, proxy) ARG(QUERYFILTER, filter)) \
-    OP(0xEA, QueryCastRay, RET_NONE, ARG(WORLDID, world) ARG(POSITION, origin) ARG(VEC3, translation) ARG(QUERYFILTER, filter)) \
-    OP(0xEB, QueryCastShape, RET_NONE, ARG(WORLDID, world) ARG(POSITION, origin) ARG(SHAPEPROXY, proxy) ARG(VEC3, translation) ARG(QUERYFILTER, filter)) \
-    OP(0xEC, QueryCastRayClosest, RET_NONE, ARG(WORLDID, world) ARG(POSITION, origin) ARG(VEC3, translation) ARG(QUERYFILTER, filter)) \
-    OP(0xED, QueryCastMover, RET_NONE, ARG(WORLDID, world) ARG(POSITION, origin) ARG(CAPSULE, mover) ARG(VEC3, translation) ARG(QUERYFILTER, filter)) \
-    OP(0xEE, QueryCollideMover, RET_NONE, ARG(WORLDID, world) ARG(POSITION, origin) ARG(CAPSULE, mover) ARG(QUERYFILTER, filter)) \
-    OP(0xEF, QueryTag, RET_NONE, ARG(U64, key)) \
-    OP(0xF1, StateHash, RET_NONE, ARG(WORLDID, world) ARG(U64, hash)) \
-    OP(0xF2, RecordingBounds, RET_NONE, ARG(AABB, bounds))
+    OP(0x01, destroy_world, DestroyWorld, DESTROY_WORLD, RET_NONE, ARG(world_id, World, world)) \
+    OP(0x80, step, Step, STEP, RET_NONE, ARG(world_id, World, world) ARG(f32, float, dt) ARG(i32, int32_t, sub_step_count)) \
+    OP(0x02, world_enable_sleeping, WorldEnableSleeping, WORLD_ENABLE_SLEEPING, RET_NONE, ARG(world_id, World, world) ARG(bool, bool, flag)) \
+    OP(0x03, world_enable_continuous, WorldEnableContinuous, WORLD_ENABLE_CONTINUOUS, RET_NONE, ARG(world_id, World, world) ARG(bool, bool, flag)) \
+    OP(0x04, world_set_restitution_threshold, WorldSetRestitutionThreshold, WORLD_SET_RESTITUTION_THRESHOLD, RET_NONE, ARG(world_id, World, world) ARG(f32, float, value)) \
+    OP(0x05, world_set_hit_event_threshold, WorldSetHitEventThreshold, WORLD_SET_HIT_EVENT_THRESHOLD, RET_NONE, ARG(world_id, World, world) ARG(f32, float, value)) \
+    OP(0x06, world_set_gravity, WorldSetGravity, WORLD_SET_GRAVITY, RET_NONE, ARG(world_id, World, world) ARG(vec3, vec.vec3, gravity)) \
+    OP(0x07, world_explode, WorldExplode, WORLD_EXPLODE, RET_NONE, ARG(world_id, World, world) ARG(explosion_def, ExplosionDef, def)) \
+    OP(0x08, world_set_contact_tuning, WorldSetContactTuning, WORLD_SET_CONTACT_TUNING, RET_NONE, ARG(world_id, World, world) ARG(f32, float, hertz) ARG(f32, float, damping_ratio) ARG(f32, float, contact_speed)) \
+    OP(0x09, world_set_contact_recycle_distance, WorldSetContactRecycleDistance, WORLD_SET_CONTACT_RECYCLE_DISTANCE, RET_NONE, ARG(world_id, World, world) ARG(f32, float, recycle_distance)) \
+    OP(0x0A, world_set_maximum_linear_speed, WorldSetMaximumLinearSpeed, WORLD_SET_MAXIMUM_LINEAR_SPEED, RET_NONE, ARG(world_id, World, world) ARG(f32, float, maximum_linear_speed)) \
+    OP(0x0B, world_enable_warm_starting, WorldEnableWarmStarting, WORLD_ENABLE_WARM_STARTING, RET_NONE, ARG(world_id, World, world) ARG(bool, bool, flag)) \
+    OP(0x0C, world_rebuild_static_tree, WorldRebuildStaticTree, WORLD_REBUILD_STATIC_TREE, RET_NONE, ARG(world_id, World, world)) \
+    OP(0x0D, world_enable_speculative, WorldEnableSpeculative, WORLD_ENABLE_SPECULATIVE, RET_NONE, ARG(world_id, World, world) ARG(bool, bool, flag)) \
+    OP(0x0E, world_set_restitution_iterations, WorldSetRestitutionIterations, WORLD_SET_RESTITUTION_ITERATIONS, RET_NONE, ARG(world_id, World, world) ARG(i32, int32_t, iterations)) \
+    OP(0x0F, world_enable_restitution_propagation, WorldEnableRestitutionPropagation, WORLD_ENABLE_RESTITUTION_PROPAGATION, RET_NONE, ARG(world_id, World, world) ARG(bool, bool, flag)) \
+    OP(0x70, world_set_isotropic_inertia_tolerance, WorldSetIsotropicInertiaTolerance, WORLD_SET_ISOTROPIC_INERTIA_TOLERANCE, RET_NONE, ARG(world_id, World, world) ARG(f32, float, tolerance)) \
+    OP(0x10, create_body, CreateBody, CREATE_BODY, RET_BODYID, ARG(world_id, World, world) ARG(body_def, BodyDef, def)) \
+    OP(0x11, destroy_body, DestroyBody, DESTROY_BODY, RET_NONE, ARG(body_id, Body, body)) \
+    OP(0x20, body_set_transform, BodySetTransform, BODY_SET_TRANSFORM, RET_NONE, ARG(body_id, Body, body) ARG(position, vec.vec3, position) ARG(quat, vec.quat, rotation)) \
+    OP(0x21, body_set_linear_velocity, BodySetLinearVelocity, BODY_SET_LINEAR_VELOCITY, RET_NONE, ARG(body_id, Body, body) ARG(vec3, vec.vec3, v)) \
+    OP(0x22, body_set_type, BodySetType, BODY_SET_TYPE, RET_NONE, ARG(body_id, Body, body) ARG(i32, int32_t, type)) \
+    OP(0x23, body_set_name, BodySetName, BODY_SET_NAME, RET_NONE, ARG(body_id, Body, body) ARG(str, const char *, name)) \
+    OP(0x24, body_set_angular_velocity, BodySetAngularVelocity, BODY_SET_ANGULAR_VELOCITY, RET_NONE, ARG(body_id, Body, body) ARG(vec3, vec.vec3, w)) \
+    OP(0x25, body_set_target_transform, BodySetTargetTransform, BODY_SET_TARGET_TRANSFORM, RET_NONE, ARG(body_id, Body, body) ARG(world_xf, vec.transform, target) ARG(f32, float, time_step) ARG(bool, bool, wake)) \
+    OP(0x26, body_apply_force, BodyApplyForce, BODY_APPLY_FORCE, RET_NONE, ARG(body_id, Body, body) ARG(vec3, vec.vec3, force) ARG(position, vec.vec3, point) ARG(bool, bool, wake)) \
+    OP(0x27, body_apply_force_to_center, BodyApplyForceToCenter, BODY_APPLY_FORCE_TO_CENTER, RET_NONE, ARG(body_id, Body, body) ARG(vec3, vec.vec3, force) ARG(bool, bool, wake)) \
+    OP(0x28, body_apply_torque, BodyApplyTorque, BODY_APPLY_TORQUE, RET_NONE, ARG(body_id, Body, body) ARG(vec3, vec.vec3, torque) ARG(bool, bool, wake)) \
+    OP(0x29, body_apply_linear_impulse, BodyApplyLinearImpulse, BODY_APPLY_LINEAR_IMPULSE, RET_NONE, ARG(body_id, Body, body) ARG(vec3, vec.vec3, impulse) ARG(position, vec.vec3, point) ARG(bool, bool, wake)) \
+    OP(0x2A, body_apply_linear_impulse_to_center, BodyApplyLinearImpulseToCenter, BODY_APPLY_LINEAR_IMPULSE_TO_CENTER, RET_NONE, ARG(body_id, Body, body) ARG(vec3, vec.vec3, impulse) ARG(bool, bool, wake)) \
+    OP(0x2B, body_apply_angular_impulse, BodyApplyAngularImpulse, BODY_APPLY_ANGULAR_IMPULSE, RET_NONE, ARG(body_id, Body, body) ARG(vec3, vec.vec3, impulse) ARG(bool, bool, wake)) \
+    OP(0x2C, body_set_mass_data, BodySetMassData, BODY_SET_MASS_DATA, RET_NONE, ARG(body_id, Body, body) ARG(mass_data, collision.MassData, mass_data)) \
+    OP(0x2D, body_apply_mass_from_shapes, BodyApplyMassFromShapes, BODY_APPLY_MASS_FROM_SHAPES, RET_NONE, ARG(body_id, Body, body)) \
+    OP(0x2E, body_set_linear_damping, BodySetLinearDamping, BODY_SET_LINEAR_DAMPING, RET_NONE, ARG(body_id, Body, body) ARG(f32, float, damping)) \
+    OP(0x2F, body_set_angular_damping, BodySetAngularDamping, BODY_SET_ANGULAR_DAMPING, RET_NONE, ARG(body_id, Body, body) ARG(f32, float, damping)) \
+    OP(0x30, body_set_gravity_scale, BodySetGravityScale, BODY_SET_GRAVITY_SCALE, RET_NONE, ARG(body_id, Body, body) ARG(f32, float, scale)) \
+    OP(0x31, body_set_awake, BodySetAwake, BODY_SET_AWAKE, RET_NONE, ARG(body_id, Body, body) ARG(bool, bool, awake)) \
+    OP(0x32, body_enable_sleep, BodyEnableSleep, BODY_ENABLE_SLEEP, RET_NONE, ARG(body_id, Body, body) ARG(bool, bool, flag)) \
+    OP(0x33, body_set_sleep_threshold, BodySetSleepThreshold, BODY_SET_SLEEP_THRESHOLD, RET_NONE, ARG(body_id, Body, body) ARG(f32, float, threshold)) \
+    OP(0x34, body_disable, BodyDisable, BODY_DISABLE, RET_NONE, ARG(body_id, Body, body)) \
+    OP(0x35, body_enable, BodyEnable, BODY_ENABLE, RET_NONE, ARG(body_id, Body, body)) \
+    OP(0x36, body_set_fixed_rotation, BodySetFixedRotation, BODY_SET_FIXED_ROTATION, RET_NONE, ARG(body_id, Body, body) ARG(bool, bool, flag)) \
+    OP(0x37, body_set_bullet, BodySetBullet, BODY_SET_BULLET, RET_NONE, ARG(body_id, Body, body) ARG(bool, bool, flag)) \
+    OP(0x38, body_enable_contact_recycling, BodyEnableContactRecycling, BODY_ENABLE_CONTACT_RECYCLING, RET_NONE, ARG(body_id, Body, body) ARG(bool, bool, flag)) \
+    OP(0x39, body_enable_hit_events, BodyEnableHitEvents, BODY_ENABLE_HIT_EVENTS, RET_NONE, ARG(body_id, Body, body) ARG(bool, bool, flag)) \
+    OP(0x3A, body_allow_fast_rotation, BodyAllowFastRotation, BODY_ALLOW_FAST_ROTATION, RET_NONE, ARG(body_id, Body, body) ARG(bool, bool, flag)) \
+    OP(0x3B, body_set_safety_factor, BodySetSafetyFactor, BODY_SET_SAFETY_FACTOR, RET_NONE, ARG(body_id, Body, body) ARG(f32, float, value)) \
+    OP(0x40, create_sphere_shape, CreateSphereShape, CREATE_SPHERE_SHAPE, RET_SHAPEID, ARG(body_id, Body, body) ARG(shape_def, ShapeDef, def) ARG(sphere, collision.Sphere, sphere)) \
+    OP(0x41, create_capsule_shape, CreateCapsuleShape, CREATE_CAPSULE_SHAPE, RET_SHAPEID, ARG(body_id, Body, body) ARG(shape_def, ShapeDef, def) ARG(capsule, collision.Capsule, capsule)) \
+    OP(0x42, create_hull_shape, CreateHullShape, CREATE_HULL_SHAPE, RET_SHAPEID, ARG(body_id, Body, body) ARG(shape_def, ShapeDef, def) ARG(geom_id, uint32_t, geometry_id)) \
+    OP(0x43, create_mesh_shape, CreateMeshShape, CREATE_MESH_SHAPE, RET_SHAPEID, ARG(body_id, Body, body) ARG(shape_def, ShapeDef, def) ARG(geom_id, uint32_t, geometry_id) ARG(vec3, vec.vec3, scale)) \
+    OP(0x44, create_height_field_shape, CreateHeightFieldShape, CREATE_HEIGHT_FIELD_SHAPE, RET_SHAPEID, ARG(body_id, Body, body) ARG(shape_def, ShapeDef, def) ARG(geom_id, uint32_t, geometry_id)) \
+    OP(0x45, create_compound_shape, CreateCompoundShape, CREATE_COMPOUND_SHAPE, RET_SHAPEID, ARG(body_id, Body, body) ARG(shape_def, ShapeDef, def) ARG(geom_id, uint32_t, geometry_id)) \
+    OP(0x46, destroy_shape, DestroyShape, DESTROY_SHAPE, RET_NONE, ARG(shape_id, Shape, shape) ARG(bool, bool, update_body_mass)) \
+    OP(0x50, shape_set_density, ShapeSetDensity, SHAPE_SET_DENSITY, RET_NONE, ARG(shape_id, Shape, shape) ARG(f32, float, density) ARG(bool, bool, update_body_mass)) \
+    OP(0x51, shape_set_friction, ShapeSetFriction, SHAPE_SET_FRICTION, RET_NONE, ARG(shape_id, Shape, shape) ARG(f32, float, friction)) \
+    OP(0x52, shape_set_restitution, ShapeSetRestitution, SHAPE_SET_RESTITUTION, RET_NONE, ARG(shape_id, Shape, shape) ARG(f32, float, restitution)) \
+    OP(0x53, shape_set_surface_material, ShapeSetSurfaceMaterial, SHAPE_SET_SURFACE_MATERIAL, RET_NONE, ARG(shape_id, Shape, shape) ARG(material, collision.SurfaceMaterial, material)) \
+    OP(0x54, shape_set_filter, ShapeSetFilter, SHAPE_SET_FILTER, RET_NONE, ARG(shape_id, Shape, shape) ARG(filter, Filter, filter) ARG(bool, bool, invoke_contacts)) \
+    OP(0x55, shape_enable_sensor_events, ShapeEnableSensorEvents, SHAPE_ENABLE_SENSOR_EVENTS, RET_NONE, ARG(shape_id, Shape, shape) ARG(bool, bool, flag)) \
+    OP(0x56, shape_enable_contact_events, ShapeEnableContactEvents, SHAPE_ENABLE_CONTACT_EVENTS, RET_NONE, ARG(shape_id, Shape, shape) ARG(bool, bool, flag)) \
+    OP(0x57, shape_enable_pre_solve_events, ShapeEnablePreSolveEvents, SHAPE_ENABLE_PRE_SOLVE_EVENTS, RET_NONE, ARG(shape_id, Shape, shape) ARG(bool, bool, flag)) \
+    OP(0x58, shape_enable_hit_events, ShapeEnableHitEvents, SHAPE_ENABLE_HIT_EVENTS, RET_NONE, ARG(shape_id, Shape, shape) ARG(bool, bool, flag)) \
+    OP(0x59, shape_set_sphere, ShapeSetSphere, SHAPE_SET_SPHERE, RET_NONE, ARG(shape_id, Shape, shape) ARG(sphere, collision.Sphere, sphere)) \
+    OP(0x5A, shape_set_capsule, ShapeSetCapsule, SHAPE_SET_CAPSULE, RET_NONE, ARG(shape_id, Shape, shape) ARG(capsule, collision.Capsule, capsule)) \
+    OP(0x5B, shape_apply_wind, ShapeApplyWind, SHAPE_APPLY_WIND, RET_NONE, ARG(shape_id, Shape, shape) ARG(vec3, vec.vec3, wind) ARG(f32, float, drag) ARG(f32, float, lift) ARG(f32, float, max_speed) ARG(bool, bool, wake)) \
+    OP(0x5C, shape_set_name, ShapeSetName, SHAPE_SET_NAME, RET_NONE, ARG(shape_id, Shape, shape) ARG(str, const char *, name)) \
+    OP(0x5D, shape_set_mesh_material, ShapeSetMeshMaterial, SHAPE_SET_MESH_MATERIAL, RET_NONE, ARG(shape_id, Shape, shape) ARG(material, collision.SurfaceMaterial, material) ARG(i32, int32_t, index)) \
+    OP(0x5E, shape_set_hull, ShapeSetHull, SHAPE_SET_HULL, RET_NONE, ARG(shape_id, Shape, shape) ARG(geom_id, uint32_t, geometry_id)) \
+    OP(0x5F, shape_set_mesh, ShapeSetMesh, SHAPE_SET_MESH, RET_NONE, ARG(shape_id, Shape, shape) ARG(geom_id, uint32_t, geometry_id) ARG(vec3, vec.vec3, scale)) \
+    OP(0x90, create_parallel_joint, CreateParallelJoint, CREATE_PARALLEL_JOINT, RET_JOINTID, ARG(world_id, World, world) ARG(parallel_joint_def, ParallelJointDef, def)) \
+    OP(0x91, create_distance_joint, CreateDistanceJoint, CREATE_DISTANCE_JOINT, RET_JOINTID, ARG(world_id, World, world) ARG(distance_joint_def, DistanceJointDef, def)) \
+    OP(0x92, create_filter_joint, CreateFilterJoint, CREATE_FILTER_JOINT, RET_JOINTID, ARG(world_id, World, world) ARG(filter_joint_def, FilterJointDef, def)) \
+    OP(0x93, create_motor_joint, CreateMotorJoint, CREATE_MOTOR_JOINT, RET_JOINTID, ARG(world_id, World, world) ARG(motor_joint_def, MotorJointDef, def)) \
+    OP(0x94, create_prismatic_joint, CreatePrismaticJoint, CREATE_PRISMATIC_JOINT, RET_JOINTID, ARG(world_id, World, world) ARG(prismatic_joint_def, PrismaticJointDef, def)) \
+    OP(0x95, create_revolute_joint, CreateRevoluteJoint, CREATE_REVOLUTE_JOINT, RET_JOINTID, ARG(world_id, World, world) ARG(revolute_joint_def, RevoluteJointDef, def)) \
+    OP(0x96, create_spherical_joint, CreateSphericalJoint, CREATE_SPHERICAL_JOINT, RET_JOINTID, ARG(world_id, World, world) ARG(spherical_joint_def, SphericalJointDef, def)) \
+    OP(0x97, create_weld_joint, CreateWeldJoint, CREATE_WELD_JOINT, RET_JOINTID, ARG(world_id, World, world) ARG(weld_joint_def, WeldJointDef, def)) \
+    OP(0x98, create_wheel_joint, CreateWheelJoint, CREATE_WHEEL_JOINT, RET_JOINTID, ARG(world_id, World, world) ARG(wheel_joint_def, WheelJointDef, def)) \
+    OP(0x99, destroy_joint, DestroyJoint, DESTROY_JOINT, RET_NONE, ARG(joint_id, Joint, joint) ARG(bool, bool, wake_attached)) \
+    OP(0x9A, joint_set_local_frame_a, JointSetLocalFrameA, JOINT_SET_LOCAL_FRAME_A, RET_NONE, ARG(joint_id, Joint, joint) ARG(transform, vec.transform, local_frame)) \
+    OP(0x9B, joint_set_local_frame_b, JointSetLocalFrameB, JOINT_SET_LOCAL_FRAME_B, RET_NONE, ARG(joint_id, Joint, joint) ARG(transform, vec.transform, local_frame)) \
+    OP(0x9C, joint_set_collide_connected, JointSetCollideConnected, JOINT_SET_COLLIDE_CONNECTED, RET_NONE, ARG(joint_id, Joint, joint) ARG(bool, bool, should_collide)) \
+    OP(0x9D, joint_wake_bodies, JointWakeBodies, JOINT_WAKE_BODIES, RET_NONE, ARG(joint_id, Joint, joint)) \
+    OP(0x9E, joint_set_constraint_tuning, JointSetConstraintTuning, JOINT_SET_CONSTRAINT_TUNING, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, hertz) ARG(f32, float, damping_ratio)) \
+    OP(0x9F, joint_set_force_threshold, JointSetForceThreshold, JOINT_SET_FORCE_THRESHOLD, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, threshold)) \
+    OP(0xA0, joint_set_torque_threshold, JointSetTorqueThreshold, JOINT_SET_TORQUE_THRESHOLD, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, threshold)) \
+    OP(0xA1, parallel_joint_set_spring_hertz, ParallelJointSetSpringHertz, PARALLEL_JOINT_SET_SPRING_HERTZ, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, hertz)) \
+    OP(0xA2, parallel_joint_set_spring_damping_ratio, ParallelJointSetSpringDampingRatio, PARALLEL_JOINT_SET_SPRING_DAMPING_RATIO, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, damping_ratio)) \
+    OP(0xA3, parallel_joint_set_max_torque, ParallelJointSetMaxTorque, PARALLEL_JOINT_SET_MAX_TORQUE, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, max_torque)) \
+    OP(0xA4, distance_joint_set_length, DistanceJointSetLength, DISTANCE_JOINT_SET_LENGTH, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, length)) \
+    OP(0xA5, distance_joint_enable_spring, DistanceJointEnableSpring, DISTANCE_JOINT_ENABLE_SPRING, RET_NONE, ARG(joint_id, Joint, joint) ARG(bool, bool, enable_spring)) \
+    OP(0xA6, distance_joint_set_spring_force_range, DistanceJointSetSpringForceRange, DISTANCE_JOINT_SET_SPRING_FORCE_RANGE, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, lower_force) ARG(f32, float, upper_force)) \
+    OP(0xA7, distance_joint_set_spring_hertz, DistanceJointSetSpringHertz, DISTANCE_JOINT_SET_SPRING_HERTZ, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, hertz)) \
+    OP(0xA8, distance_joint_set_spring_damping_ratio, DistanceJointSetSpringDampingRatio, DISTANCE_JOINT_SET_SPRING_DAMPING_RATIO, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, damping_ratio)) \
+    OP(0xA9, distance_joint_enable_limit, DistanceJointEnableLimit, DISTANCE_JOINT_ENABLE_LIMIT, RET_NONE, ARG(joint_id, Joint, joint) ARG(bool, bool, enable_limit)) \
+    OP(0xAA, distance_joint_set_length_range, DistanceJointSetLengthRange, DISTANCE_JOINT_SET_LENGTH_RANGE, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, min_length) ARG(f32, float, max_length)) \
+    OP(0xAB, distance_joint_enable_motor, DistanceJointEnableMotor, DISTANCE_JOINT_ENABLE_MOTOR, RET_NONE, ARG(joint_id, Joint, joint) ARG(bool, bool, enable_motor)) \
+    OP(0xAC, distance_joint_set_motor_speed, DistanceJointSetMotorSpeed, DISTANCE_JOINT_SET_MOTOR_SPEED, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, motor_speed)) \
+    OP(0xAD, distance_joint_set_max_motor_force, DistanceJointSetMaxMotorForce, DISTANCE_JOINT_SET_MAX_MOTOR_FORCE, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, force)) \
+    OP(0xAE, motor_joint_set_linear_velocity, MotorJointSetLinearVelocity, MOTOR_JOINT_SET_LINEAR_VELOCITY, RET_NONE, ARG(joint_id, Joint, joint) ARG(vec3, vec.vec3, velocity)) \
+    OP(0xAF, motor_joint_set_angular_velocity, MotorJointSetAngularVelocity, MOTOR_JOINT_SET_ANGULAR_VELOCITY, RET_NONE, ARG(joint_id, Joint, joint) ARG(vec3, vec.vec3, velocity)) \
+    OP(0xB0, motor_joint_set_max_velocity_force, MotorJointSetMaxVelocityForce, MOTOR_JOINT_SET_MAX_VELOCITY_FORCE, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, max_force)) \
+    OP(0xB1, motor_joint_set_max_velocity_torque, MotorJointSetMaxVelocityTorque, MOTOR_JOINT_SET_MAX_VELOCITY_TORQUE, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, max_torque)) \
+    OP(0xB2, motor_joint_set_linear_hertz, MotorJointSetLinearHertz, MOTOR_JOINT_SET_LINEAR_HERTZ, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, hertz)) \
+    OP(0xB3, motor_joint_set_linear_damping_ratio, MotorJointSetLinearDampingRatio, MOTOR_JOINT_SET_LINEAR_DAMPING_RATIO, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, damping)) \
+    OP(0xB4, motor_joint_set_angular_hertz, MotorJointSetAngularHertz, MOTOR_JOINT_SET_ANGULAR_HERTZ, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, hertz)) \
+    OP(0xB5, motor_joint_set_angular_damping_ratio, MotorJointSetAngularDampingRatio, MOTOR_JOINT_SET_ANGULAR_DAMPING_RATIO, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, damping)) \
+    OP(0xB6, motor_joint_set_max_spring_force, MotorJointSetMaxSpringForce, MOTOR_JOINT_SET_MAX_SPRING_FORCE, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, max_force)) \
+    OP(0xB7, motor_joint_set_max_spring_torque, MotorJointSetMaxSpringTorque, MOTOR_JOINT_SET_MAX_SPRING_TORQUE, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, max_torque)) \
+    OP(0xB8, prismatic_joint_enable_spring, PrismaticJointEnableSpring, PRISMATIC_JOINT_ENABLE_SPRING, RET_NONE, ARG(joint_id, Joint, joint) ARG(bool, bool, enable_spring)) \
+    OP(0xB9, prismatic_joint_set_spring_hertz, PrismaticJointSetSpringHertz, PRISMATIC_JOINT_SET_SPRING_HERTZ, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, hertz)) \
+    OP(0xBA, prismatic_joint_set_spring_damping_ratio, PrismaticJointSetSpringDampingRatio, PRISMATIC_JOINT_SET_SPRING_DAMPING_RATIO, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, damping_ratio)) \
+    OP(0xBB, prismatic_joint_set_target_translation, PrismaticJointSetTargetTranslation, PRISMATIC_JOINT_SET_TARGET_TRANSLATION, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, translation)) \
+    OP(0xBC, prismatic_joint_enable_limit, PrismaticJointEnableLimit, PRISMATIC_JOINT_ENABLE_LIMIT, RET_NONE, ARG(joint_id, Joint, joint) ARG(bool, bool, enable_limit)) \
+    OP(0xBD, prismatic_joint_set_limits, PrismaticJointSetLimits, PRISMATIC_JOINT_SET_LIMITS, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, lower) ARG(f32, float, upper)) \
+    OP(0xBE, prismatic_joint_enable_motor, PrismaticJointEnableMotor, PRISMATIC_JOINT_ENABLE_MOTOR, RET_NONE, ARG(joint_id, Joint, joint) ARG(bool, bool, enable_motor)) \
+    OP(0xBF, prismatic_joint_set_motor_speed, PrismaticJointSetMotorSpeed, PRISMATIC_JOINT_SET_MOTOR_SPEED, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, motor_speed)) \
+    OP(0xC0, prismatic_joint_set_max_motor_force, PrismaticJointSetMaxMotorForce, PRISMATIC_JOINT_SET_MAX_MOTOR_FORCE, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, force)) \
+    OP(0xC1, revolute_joint_enable_spring, RevoluteJointEnableSpring, REVOLUTE_JOINT_ENABLE_SPRING, RET_NONE, ARG(joint_id, Joint, joint) ARG(bool, bool, enable_spring)) \
+    OP(0xC2, revolute_joint_set_spring_hertz, RevoluteJointSetSpringHertz, REVOLUTE_JOINT_SET_SPRING_HERTZ, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, hertz)) \
+    OP(0xC3, revolute_joint_set_spring_damping_ratio, RevoluteJointSetSpringDampingRatio, REVOLUTE_JOINT_SET_SPRING_DAMPING_RATIO, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, damping_ratio)) \
+    OP(0xC4, revolute_joint_set_target_angle, RevoluteJointSetTargetAngle, REVOLUTE_JOINT_SET_TARGET_ANGLE, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, angle)) \
+    OP(0xC5, revolute_joint_enable_limit, RevoluteJointEnableLimit, REVOLUTE_JOINT_ENABLE_LIMIT, RET_NONE, ARG(joint_id, Joint, joint) ARG(bool, bool, enable_limit)) \
+    OP(0xC6, revolute_joint_set_limits, RevoluteJointSetLimits, REVOLUTE_JOINT_SET_LIMITS, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, lower) ARG(f32, float, upper)) \
+    OP(0xC7, revolute_joint_enable_motor, RevoluteJointEnableMotor, REVOLUTE_JOINT_ENABLE_MOTOR, RET_NONE, ARG(joint_id, Joint, joint) ARG(bool, bool, enable_motor)) \
+    OP(0xC8, revolute_joint_set_motor_speed, RevoluteJointSetMotorSpeed, REVOLUTE_JOINT_SET_MOTOR_SPEED, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, motor_speed)) \
+    OP(0xC9, revolute_joint_set_max_motor_torque, RevoluteJointSetMaxMotorTorque, REVOLUTE_JOINT_SET_MAX_MOTOR_TORQUE, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, torque)) \
+    OP(0xCA, spherical_joint_enable_cone_limit, SphericalJointEnableConeLimit, SPHERICAL_JOINT_ENABLE_CONE_LIMIT, RET_NONE, ARG(joint_id, Joint, joint) ARG(bool, bool, enable_limit)) \
+    OP(0xCB, spherical_joint_set_cone_limit, SphericalJointSetConeLimit, SPHERICAL_JOINT_SET_CONE_LIMIT, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, angle_radians)) \
+    OP(0xCC, spherical_joint_enable_twist_limit, SphericalJointEnableTwistLimit, SPHERICAL_JOINT_ENABLE_TWIST_LIMIT, RET_NONE, ARG(joint_id, Joint, joint) ARG(bool, bool, enable_limit)) \
+    OP(0xCD, spherical_joint_set_twist_limits, SphericalJointSetTwistLimits, SPHERICAL_JOINT_SET_TWIST_LIMITS, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, lower) ARG(f32, float, upper)) \
+    OP(0xCE, spherical_joint_enable_spring, SphericalJointEnableSpring, SPHERICAL_JOINT_ENABLE_SPRING, RET_NONE, ARG(joint_id, Joint, joint) ARG(bool, bool, enable_spring)) \
+    OP(0xCF, spherical_joint_set_spring_hertz, SphericalJointSetSpringHertz, SPHERICAL_JOINT_SET_SPRING_HERTZ, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, hertz)) \
+    OP(0xD0, spherical_joint_set_spring_damping_ratio, SphericalJointSetSpringDampingRatio, SPHERICAL_JOINT_SET_SPRING_DAMPING_RATIO, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, damping_ratio)) \
+    OP(0xD1, spherical_joint_set_target_rotation, SphericalJointSetTargetRotation, SPHERICAL_JOINT_SET_TARGET_ROTATION, RET_NONE, ARG(joint_id, Joint, joint) ARG(quat, vec.quat, target_rotation)) \
+    OP(0xD2, spherical_joint_enable_motor, SphericalJointEnableMotor, SPHERICAL_JOINT_ENABLE_MOTOR, RET_NONE, ARG(joint_id, Joint, joint) ARG(bool, bool, enable_motor)) \
+    OP(0xD3, spherical_joint_set_motor_velocity, SphericalJointSetMotorVelocity, SPHERICAL_JOINT_SET_MOTOR_VELOCITY, RET_NONE, ARG(joint_id, Joint, joint) ARG(vec3, vec.vec3, motor_velocity)) \
+    OP(0xD4, spherical_joint_set_max_motor_torque, SphericalJointSetMaxMotorTorque, SPHERICAL_JOINT_SET_MAX_MOTOR_TORQUE, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, torque)) \
+    OP(0xD5, weld_joint_set_linear_hertz, WeldJointSetLinearHertz, WELD_JOINT_SET_LINEAR_HERTZ, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, hertz)) \
+    OP(0xD6, weld_joint_set_linear_damping_ratio, WeldJointSetLinearDampingRatio, WELD_JOINT_SET_LINEAR_DAMPING_RATIO, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, damping_ratio)) \
+    OP(0xD7, weld_joint_set_angular_hertz, WeldJointSetAngularHertz, WELD_JOINT_SET_ANGULAR_HERTZ, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, hertz)) \
+    OP(0xD8, weld_joint_set_angular_damping_ratio, WeldJointSetAngularDampingRatio, WELD_JOINT_SET_ANGULAR_DAMPING_RATIO, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, damping_ratio)) \
+    OP(0xD9, wheel_joint_enable_suspension, WheelJointEnableSuspension, WHEEL_JOINT_ENABLE_SUSPENSION, RET_NONE, ARG(joint_id, Joint, joint) ARG(bool, bool, flag)) \
+    OP(0xDA, wheel_joint_set_suspension_hertz, WheelJointSetSuspensionHertz, WHEEL_JOINT_SET_SUSPENSION_HERTZ, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, hertz)) \
+    OP(0xDB, wheel_joint_set_suspension_damping_ratio, WheelJointSetSuspensionDampingRatio, WHEEL_JOINT_SET_SUSPENSION_DAMPING_RATIO, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, damping_ratio)) \
+    OP(0xDC, wheel_joint_enable_suspension_limit, WheelJointEnableSuspensionLimit, WHEEL_JOINT_ENABLE_SUSPENSION_LIMIT, RET_NONE, ARG(joint_id, Joint, joint) ARG(bool, bool, flag)) \
+    OP(0xDD, wheel_joint_set_suspension_limits, WheelJointSetSuspensionLimits, WHEEL_JOINT_SET_SUSPENSION_LIMITS, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, lower) ARG(f32, float, upper)) \
+    OP(0xDE, wheel_joint_enable_spin_motor, WheelJointEnableSpinMotor, WHEEL_JOINT_ENABLE_SPIN_MOTOR, RET_NONE, ARG(joint_id, Joint, joint) ARG(bool, bool, flag)) \
+    OP(0xDF, wheel_joint_set_spin_motor_speed, WheelJointSetSpinMotorSpeed, WHEEL_JOINT_SET_SPIN_MOTOR_SPEED, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, speed)) \
+    OP(0xE0, wheel_joint_set_max_spin_torque, WheelJointSetMaxSpinTorque, WHEEL_JOINT_SET_MAX_SPIN_TORQUE, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, torque)) \
+    OP(0xE1, wheel_joint_enable_steering, WheelJointEnableSteering, WHEEL_JOINT_ENABLE_STEERING, RET_NONE, ARG(joint_id, Joint, joint) ARG(bool, bool, flag)) \
+    OP(0xE2, wheel_joint_set_steering_hertz, WheelJointSetSteeringHertz, WHEEL_JOINT_SET_STEERING_HERTZ, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, hertz)) \
+    OP(0xE3, wheel_joint_set_steering_damping_ratio, WheelJointSetSteeringDampingRatio, WHEEL_JOINT_SET_STEERING_DAMPING_RATIO, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, damping_ratio)) \
+    OP(0xE4, wheel_joint_set_max_steering_torque, WheelJointSetMaxSteeringTorque, WHEEL_JOINT_SET_MAX_STEERING_TORQUE, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, torque)) \
+    OP(0xE5, wheel_joint_enable_steering_limit, WheelJointEnableSteeringLimit, WHEEL_JOINT_ENABLE_STEERING_LIMIT, RET_NONE, ARG(joint_id, Joint, joint) ARG(bool, bool, flag)) \
+    OP(0xE6, wheel_joint_set_steering_limits, WheelJointSetSteeringLimits, WHEEL_JOINT_SET_STEERING_LIMITS, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, lower) ARG(f32, float, upper)) \
+    OP(0xE7, wheel_joint_set_target_steering_angle, WheelJointSetTargetSteeringAngle, WHEEL_JOINT_SET_TARGET_STEERING_ANGLE, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, radians)) \
+    OP(0x81, create_mover_joint, CreateMoverJoint, CREATE_MOVER_JOINT, RET_JOINTID, ARG(world_id, World, world) ARG(mover_joint_def, MoverJointDef, def)) \
+    OP(0x82, mover_joint_set_linear_velocity, MoverJointSetLinearVelocity, MOVER_JOINT_SET_LINEAR_VELOCITY, RET_NONE, ARG(joint_id, Joint, joint) ARG(vec3, vec.vec3, velocity)) \
+    OP(0x83, mover_joint_set_max_velocity_force, MoverJointSetMaxVelocityForce, MOVER_JOINT_SET_MAX_VELOCITY_FORCE, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, max_force)) \
+    OP(0x84, create_pogo_joint, CreatePogoJoint, CREATE_POGO_JOINT, RET_JOINTID, ARG(world_id, World, world) ARG(pogo_joint_def, PogoJointDef, def)) \
+    OP(0x85, pogo_joint_set_rest_length, PogoJointSetRestLength, POGO_JOINT_SET_REST_LENGTH, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, length)) \
+    OP(0x86, pogo_joint_set_spring_hertz, PogoJointSetSpringHertz, POGO_JOINT_SET_SPRING_HERTZ, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, hertz)) \
+    OP(0x87, pogo_joint_set_spring_damping_ratio, PogoJointSetSpringDampingRatio, POGO_JOINT_SET_SPRING_DAMPING_RATIO, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, damping_ratio)) \
+    OP(0x88, pogo_joint_set_max_tension_force, PogoJointSetMaxTensionForce, POGO_JOINT_SET_MAX_TENSION_FORCE, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, force)) \
+    OP(0x89, pogo_joint_set_max_compression_force, PogoJointSetMaxCompressionForce, POGO_JOINT_SET_MAX_COMPRESSION_FORCE, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, force)) \
+    OP(0x8A, pogo_joint_set_normal, PogoJointSetNormal, POGO_JOINT_SET_NORMAL, RET_NONE, ARG(joint_id, Joint, joint) ARG(vec3, vec.vec3, normal)) \
+    OP(0x8B, create_motion_lock_joint, CreateMotionLockJoint, CREATE_MOTION_LOCK_JOINT, RET_JOINTID, ARG(world_id, World, world) ARG(motion_lock_joint_def, MotionLockJointDef, def)) \
+    OP(0x8C, motion_lock_joint_enable_linear_lock, MotionLockJointEnableLinearLock, MOTION_LOCK_JOINT_ENABLE_LINEAR_LOCK, RET_NONE, ARG(joint_id, Joint, joint) ARG(i32, int32_t, axis) ARG(bool, bool, flag)) \
+    OP(0x8D, motion_lock_joint_enable_angular_lock, MotionLockJointEnableAngularLock, MOTION_LOCK_JOINT_ENABLE_ANGULAR_LOCK, RET_NONE, ARG(joint_id, Joint, joint) ARG(bool, bool, flag)) \
+    OP(0x8E, create_tire_joint, CreateTireJoint, CREATE_TIRE_JOINT, RET_JOINTID, ARG(world_id, World, world) ARG(tire_joint_def, TireJointDef, def)) \
+    OP(0x8F, tire_joint_set_contact, TireJointSetContact, TIRE_JOINT_SET_CONTACT, RET_NONE, ARG(joint_id, Joint, joint) ARG(vec3, vec.vec3, local_point) ARG(vec3, vec.vec3, normal)) \
+    OP(0x71, tire_joint_set_brake_force, TireJointSetBrakeForce, TIRE_JOINT_SET_BRAKE_FORCE, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, force)) \
+    OP(0x72, revolute_joint_set_max_spring_torque, RevoluteJointSetMaxSpringTorque, REVOLUTE_JOINT_SET_MAX_SPRING_TORQUE, RET_NONE, ARG(joint_id, Joint, joint) ARG(f32, float, torque)) \
+    OP(0xE8, query_overlap_box, QueryOverlapAABB, QUERY_OVERLAP_BOX, RET_NONE, ARG(world_id, World, world) ARG(box, space.Box, aabb) ARG(query_filter, QueryFilter, filter)) \
+    OP(0xE9, query_overlap_shape, QueryOverlapShape, QUERY_OVERLAP_SHAPE, RET_NONE, ARG(world_id, World, world) ARG(position, vec.vec3, origin) ARG(shape_proxy, collision.ShapeProxy, proxy) ARG(query_filter, QueryFilter, filter)) \
+    OP(0xEA, query_cast_ray, QueryCastRay, QUERY_CAST_RAY, RET_NONE, ARG(world_id, World, world) ARG(position, vec.vec3, origin) ARG(vec3, vec.vec3, translation) ARG(query_filter, QueryFilter, filter)) \
+    OP(0xEB, query_cast_shape, QueryCastShape, QUERY_CAST_SHAPE, RET_NONE, ARG(world_id, World, world) ARG(position, vec.vec3, origin) ARG(shape_proxy, collision.ShapeProxy, proxy) ARG(vec3, vec.vec3, translation) ARG(query_filter, QueryFilter, filter)) \
+    OP(0xEC, query_cast_ray_closest, QueryCastRayClosest, QUERY_CAST_RAY_CLOSEST, RET_NONE, ARG(world_id, World, world) ARG(position, vec.vec3, origin) ARG(vec3, vec.vec3, translation) ARG(query_filter, QueryFilter, filter)) \
+    OP(0xED, query_cast_mover, QueryCastMover, QUERY_CAST_MOVER, RET_NONE, ARG(world_id, World, world) ARG(position, vec.vec3, origin) ARG(capsule, collision.Capsule, mover) ARG(vec3, vec.vec3, translation) ARG(query_filter, QueryFilter, filter)) \
+    OP(0xEE, query_collide_mover, QueryCollideMover, QUERY_COLLIDE_MOVER, RET_NONE, ARG(world_id, World, world) ARG(position, vec.vec3, origin) ARG(capsule, collision.Capsule, mover) ARG(query_filter, QueryFilter, filter)) \
+    OP(0xEF, query_tag, QueryTag, QUERY_TAG, RET_NONE, ARG(u64, uint64_t, key)) \
+    OP(0xF1, state_hash, StateHash, STATE_HASH, RET_NONE, ARG(world_id, World, world) ARG(u64, uint64_t, hash)) \
+    OP(0xF2, recording_bounds, RecordingBounds, RECORDING_BOUNDS, RET_NONE, ARG(box, space.Box, bounds))
 
-// Each op's arguments as a struct (RecArgs_Name), for the REC call sites.
-#define REC_ARG_FIELD(TAG, field) RecCType_##TAG field;
-#define REC_OP_ARGS(op, Name, RET, ...) typedef struct { __VA_ARGS__ } RecArgs_##Name;
+// each op's arguments alone (REC_OPS_ONE_NAME(ARG)): the writers' parameters and body
+#define REC_OPS_ONE_DESTROY_WORLD(ARG) ARG(world_id, World, world)
+#define REC_OPS_ONE_STEP(ARG) ARG(world_id, World, world) ARG(f32, float, dt) ARG(i32, int32_t, sub_step_count)
+#define REC_OPS_ONE_WORLD_ENABLE_SLEEPING(ARG) ARG(world_id, World, world) ARG(bool, bool, flag)
+#define REC_OPS_ONE_WORLD_ENABLE_CONTINUOUS(ARG) ARG(world_id, World, world) ARG(bool, bool, flag)
+#define REC_OPS_ONE_WORLD_SET_RESTITUTION_THRESHOLD(ARG) ARG(world_id, World, world) ARG(f32, float, value)
+#define REC_OPS_ONE_WORLD_SET_HIT_EVENT_THRESHOLD(ARG) ARG(world_id, World, world) ARG(f32, float, value)
+#define REC_OPS_ONE_WORLD_SET_GRAVITY(ARG) ARG(world_id, World, world) ARG(vec3, vec.vec3, gravity)
+#define REC_OPS_ONE_WORLD_EXPLODE(ARG) ARG(world_id, World, world) ARG(explosion_def, ExplosionDef, def)
+#define REC_OPS_ONE_WORLD_SET_CONTACT_TUNING(ARG) ARG(world_id, World, world) ARG(f32, float, hertz) ARG(f32, float, damping_ratio) ARG(f32, float, contact_speed)
+#define REC_OPS_ONE_WORLD_SET_CONTACT_RECYCLE_DISTANCE(ARG) ARG(world_id, World, world) ARG(f32, float, recycle_distance)
+#define REC_OPS_ONE_WORLD_SET_MAXIMUM_LINEAR_SPEED(ARG) ARG(world_id, World, world) ARG(f32, float, maximum_linear_speed)
+#define REC_OPS_ONE_WORLD_ENABLE_WARM_STARTING(ARG) ARG(world_id, World, world) ARG(bool, bool, flag)
+#define REC_OPS_ONE_WORLD_REBUILD_STATIC_TREE(ARG) ARG(world_id, World, world)
+#define REC_OPS_ONE_WORLD_ENABLE_SPECULATIVE(ARG) ARG(world_id, World, world) ARG(bool, bool, flag)
+#define REC_OPS_ONE_WORLD_SET_RESTITUTION_ITERATIONS(ARG) ARG(world_id, World, world) ARG(i32, int32_t, iterations)
+#define REC_OPS_ONE_WORLD_ENABLE_RESTITUTION_PROPAGATION(ARG) ARG(world_id, World, world) ARG(bool, bool, flag)
+#define REC_OPS_ONE_WORLD_SET_ISOTROPIC_INERTIA_TOLERANCE(ARG) ARG(world_id, World, world) ARG(f32, float, tolerance)
+#define REC_OPS_ONE_CREATE_BODY(ARG) ARG(world_id, World, world) ARG(body_def, BodyDef, def)
+#define REC_OPS_ONE_DESTROY_BODY(ARG) ARG(body_id, Body, body)
+#define REC_OPS_ONE_BODY_SET_TRANSFORM(ARG) ARG(body_id, Body, body) ARG(position, vec.vec3, position) ARG(quat, vec.quat, rotation)
+#define REC_OPS_ONE_BODY_SET_LINEAR_VELOCITY(ARG) ARG(body_id, Body, body) ARG(vec3, vec.vec3, v)
+#define REC_OPS_ONE_BODY_SET_TYPE(ARG) ARG(body_id, Body, body) ARG(i32, int32_t, type)
+#define REC_OPS_ONE_BODY_SET_NAME(ARG) ARG(body_id, Body, body) ARG(str, const char *, name)
+#define REC_OPS_ONE_BODY_SET_ANGULAR_VELOCITY(ARG) ARG(body_id, Body, body) ARG(vec3, vec.vec3, w)
+#define REC_OPS_ONE_BODY_SET_TARGET_TRANSFORM(ARG) ARG(body_id, Body, body) ARG(world_xf, vec.transform, target) ARG(f32, float, time_step) ARG(bool, bool, wake)
+#define REC_OPS_ONE_BODY_APPLY_FORCE(ARG) ARG(body_id, Body, body) ARG(vec3, vec.vec3, force) ARG(position, vec.vec3, point) ARG(bool, bool, wake)
+#define REC_OPS_ONE_BODY_APPLY_FORCE_TO_CENTER(ARG) ARG(body_id, Body, body) ARG(vec3, vec.vec3, force) ARG(bool, bool, wake)
+#define REC_OPS_ONE_BODY_APPLY_TORQUE(ARG) ARG(body_id, Body, body) ARG(vec3, vec.vec3, torque) ARG(bool, bool, wake)
+#define REC_OPS_ONE_BODY_APPLY_LINEAR_IMPULSE(ARG) ARG(body_id, Body, body) ARG(vec3, vec.vec3, impulse) ARG(position, vec.vec3, point) ARG(bool, bool, wake)
+#define REC_OPS_ONE_BODY_APPLY_LINEAR_IMPULSE_TO_CENTER(ARG) ARG(body_id, Body, body) ARG(vec3, vec.vec3, impulse) ARG(bool, bool, wake)
+#define REC_OPS_ONE_BODY_APPLY_ANGULAR_IMPULSE(ARG) ARG(body_id, Body, body) ARG(vec3, vec.vec3, impulse) ARG(bool, bool, wake)
+#define REC_OPS_ONE_BODY_SET_MASS_DATA(ARG) ARG(body_id, Body, body) ARG(mass_data, collision.MassData, mass_data)
+#define REC_OPS_ONE_BODY_APPLY_MASS_FROM_SHAPES(ARG) ARG(body_id, Body, body)
+#define REC_OPS_ONE_BODY_SET_LINEAR_DAMPING(ARG) ARG(body_id, Body, body) ARG(f32, float, damping)
+#define REC_OPS_ONE_BODY_SET_ANGULAR_DAMPING(ARG) ARG(body_id, Body, body) ARG(f32, float, damping)
+#define REC_OPS_ONE_BODY_SET_GRAVITY_SCALE(ARG) ARG(body_id, Body, body) ARG(f32, float, scale)
+#define REC_OPS_ONE_BODY_SET_AWAKE(ARG) ARG(body_id, Body, body) ARG(bool, bool, awake)
+#define REC_OPS_ONE_BODY_ENABLE_SLEEP(ARG) ARG(body_id, Body, body) ARG(bool, bool, flag)
+#define REC_OPS_ONE_BODY_SET_SLEEP_THRESHOLD(ARG) ARG(body_id, Body, body) ARG(f32, float, threshold)
+#define REC_OPS_ONE_BODY_DISABLE(ARG) ARG(body_id, Body, body)
+#define REC_OPS_ONE_BODY_ENABLE(ARG) ARG(body_id, Body, body)
+#define REC_OPS_ONE_BODY_SET_FIXED_ROTATION(ARG) ARG(body_id, Body, body) ARG(bool, bool, flag)
+#define REC_OPS_ONE_BODY_SET_BULLET(ARG) ARG(body_id, Body, body) ARG(bool, bool, flag)
+#define REC_OPS_ONE_BODY_ENABLE_CONTACT_RECYCLING(ARG) ARG(body_id, Body, body) ARG(bool, bool, flag)
+#define REC_OPS_ONE_BODY_ENABLE_HIT_EVENTS(ARG) ARG(body_id, Body, body) ARG(bool, bool, flag)
+#define REC_OPS_ONE_BODY_ALLOW_FAST_ROTATION(ARG) ARG(body_id, Body, body) ARG(bool, bool, flag)
+#define REC_OPS_ONE_BODY_SET_SAFETY_FACTOR(ARG) ARG(body_id, Body, body) ARG(f32, float, value)
+#define REC_OPS_ONE_CREATE_SPHERE_SHAPE(ARG) ARG(body_id, Body, body) ARG(shape_def, ShapeDef, def) ARG(sphere, collision.Sphere, sphere)
+#define REC_OPS_ONE_CREATE_CAPSULE_SHAPE(ARG) ARG(body_id, Body, body) ARG(shape_def, ShapeDef, def) ARG(capsule, collision.Capsule, capsule)
+#define REC_OPS_ONE_CREATE_HULL_SHAPE(ARG) ARG(body_id, Body, body) ARG(shape_def, ShapeDef, def) ARG(geom_id, uint32_t, geometry_id)
+#define REC_OPS_ONE_CREATE_MESH_SHAPE(ARG) ARG(body_id, Body, body) ARG(shape_def, ShapeDef, def) ARG(geom_id, uint32_t, geometry_id) ARG(vec3, vec.vec3, scale)
+#define REC_OPS_ONE_CREATE_HEIGHT_FIELD_SHAPE(ARG) ARG(body_id, Body, body) ARG(shape_def, ShapeDef, def) ARG(geom_id, uint32_t, geometry_id)
+#define REC_OPS_ONE_CREATE_COMPOUND_SHAPE(ARG) ARG(body_id, Body, body) ARG(shape_def, ShapeDef, def) ARG(geom_id, uint32_t, geometry_id)
+#define REC_OPS_ONE_DESTROY_SHAPE(ARG) ARG(shape_id, Shape, shape) ARG(bool, bool, update_body_mass)
+#define REC_OPS_ONE_SHAPE_SET_DENSITY(ARG) ARG(shape_id, Shape, shape) ARG(f32, float, density) ARG(bool, bool, update_body_mass)
+#define REC_OPS_ONE_SHAPE_SET_FRICTION(ARG) ARG(shape_id, Shape, shape) ARG(f32, float, friction)
+#define REC_OPS_ONE_SHAPE_SET_RESTITUTION(ARG) ARG(shape_id, Shape, shape) ARG(f32, float, restitution)
+#define REC_OPS_ONE_SHAPE_SET_SURFACE_MATERIAL(ARG) ARG(shape_id, Shape, shape) ARG(material, collision.SurfaceMaterial, material)
+#define REC_OPS_ONE_SHAPE_SET_FILTER(ARG) ARG(shape_id, Shape, shape) ARG(filter, Filter, filter) ARG(bool, bool, invoke_contacts)
+#define REC_OPS_ONE_SHAPE_ENABLE_SENSOR_EVENTS(ARG) ARG(shape_id, Shape, shape) ARG(bool, bool, flag)
+#define REC_OPS_ONE_SHAPE_ENABLE_CONTACT_EVENTS(ARG) ARG(shape_id, Shape, shape) ARG(bool, bool, flag)
+#define REC_OPS_ONE_SHAPE_ENABLE_PRE_SOLVE_EVENTS(ARG) ARG(shape_id, Shape, shape) ARG(bool, bool, flag)
+#define REC_OPS_ONE_SHAPE_ENABLE_HIT_EVENTS(ARG) ARG(shape_id, Shape, shape) ARG(bool, bool, flag)
+#define REC_OPS_ONE_SHAPE_SET_SPHERE(ARG) ARG(shape_id, Shape, shape) ARG(sphere, collision.Sphere, sphere)
+#define REC_OPS_ONE_SHAPE_SET_CAPSULE(ARG) ARG(shape_id, Shape, shape) ARG(capsule, collision.Capsule, capsule)
+#define REC_OPS_ONE_SHAPE_APPLY_WIND(ARG) ARG(shape_id, Shape, shape) ARG(vec3, vec.vec3, wind) ARG(f32, float, drag) ARG(f32, float, lift) ARG(f32, float, max_speed) ARG(bool, bool, wake)
+#define REC_OPS_ONE_SHAPE_SET_NAME(ARG) ARG(shape_id, Shape, shape) ARG(str, const char *, name)
+#define REC_OPS_ONE_SHAPE_SET_MESH_MATERIAL(ARG) ARG(shape_id, Shape, shape) ARG(material, collision.SurfaceMaterial, material) ARG(i32, int32_t, index)
+#define REC_OPS_ONE_SHAPE_SET_HULL(ARG) ARG(shape_id, Shape, shape) ARG(geom_id, uint32_t, geometry_id)
+#define REC_OPS_ONE_SHAPE_SET_MESH(ARG) ARG(shape_id, Shape, shape) ARG(geom_id, uint32_t, geometry_id) ARG(vec3, vec.vec3, scale)
+#define REC_OPS_ONE_CREATE_PARALLEL_JOINT(ARG) ARG(world_id, World, world) ARG(parallel_joint_def, ParallelJointDef, def)
+#define REC_OPS_ONE_CREATE_DISTANCE_JOINT(ARG) ARG(world_id, World, world) ARG(distance_joint_def, DistanceJointDef, def)
+#define REC_OPS_ONE_CREATE_FILTER_JOINT(ARG) ARG(world_id, World, world) ARG(filter_joint_def, FilterJointDef, def)
+#define REC_OPS_ONE_CREATE_MOTOR_JOINT(ARG) ARG(world_id, World, world) ARG(motor_joint_def, MotorJointDef, def)
+#define REC_OPS_ONE_CREATE_PRISMATIC_JOINT(ARG) ARG(world_id, World, world) ARG(prismatic_joint_def, PrismaticJointDef, def)
+#define REC_OPS_ONE_CREATE_REVOLUTE_JOINT(ARG) ARG(world_id, World, world) ARG(revolute_joint_def, RevoluteJointDef, def)
+#define REC_OPS_ONE_CREATE_SPHERICAL_JOINT(ARG) ARG(world_id, World, world) ARG(spherical_joint_def, SphericalJointDef, def)
+#define REC_OPS_ONE_CREATE_WELD_JOINT(ARG) ARG(world_id, World, world) ARG(weld_joint_def, WeldJointDef, def)
+#define REC_OPS_ONE_CREATE_WHEEL_JOINT(ARG) ARG(world_id, World, world) ARG(wheel_joint_def, WheelJointDef, def)
+#define REC_OPS_ONE_DESTROY_JOINT(ARG) ARG(joint_id, Joint, joint) ARG(bool, bool, wake_attached)
+#define REC_OPS_ONE_JOINT_SET_LOCAL_FRAME_A(ARG) ARG(joint_id, Joint, joint) ARG(transform, vec.transform, local_frame)
+#define REC_OPS_ONE_JOINT_SET_LOCAL_FRAME_B(ARG) ARG(joint_id, Joint, joint) ARG(transform, vec.transform, local_frame)
+#define REC_OPS_ONE_JOINT_SET_COLLIDE_CONNECTED(ARG) ARG(joint_id, Joint, joint) ARG(bool, bool, should_collide)
+#define REC_OPS_ONE_JOINT_WAKE_BODIES(ARG) ARG(joint_id, Joint, joint)
+#define REC_OPS_ONE_JOINT_SET_CONSTRAINT_TUNING(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, hertz) ARG(f32, float, damping_ratio)
+#define REC_OPS_ONE_JOINT_SET_FORCE_THRESHOLD(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, threshold)
+#define REC_OPS_ONE_JOINT_SET_TORQUE_THRESHOLD(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, threshold)
+#define REC_OPS_ONE_PARALLEL_JOINT_SET_SPRING_HERTZ(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, hertz)
+#define REC_OPS_ONE_PARALLEL_JOINT_SET_SPRING_DAMPING_RATIO(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, damping_ratio)
+#define REC_OPS_ONE_PARALLEL_JOINT_SET_MAX_TORQUE(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, max_torque)
+#define REC_OPS_ONE_DISTANCE_JOINT_SET_LENGTH(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, length)
+#define REC_OPS_ONE_DISTANCE_JOINT_ENABLE_SPRING(ARG) ARG(joint_id, Joint, joint) ARG(bool, bool, enable_spring)
+#define REC_OPS_ONE_DISTANCE_JOINT_SET_SPRING_FORCE_RANGE(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, lower_force) ARG(f32, float, upper_force)
+#define REC_OPS_ONE_DISTANCE_JOINT_SET_SPRING_HERTZ(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, hertz)
+#define REC_OPS_ONE_DISTANCE_JOINT_SET_SPRING_DAMPING_RATIO(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, damping_ratio)
+#define REC_OPS_ONE_DISTANCE_JOINT_ENABLE_LIMIT(ARG) ARG(joint_id, Joint, joint) ARG(bool, bool, enable_limit)
+#define REC_OPS_ONE_DISTANCE_JOINT_SET_LENGTH_RANGE(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, min_length) ARG(f32, float, max_length)
+#define REC_OPS_ONE_DISTANCE_JOINT_ENABLE_MOTOR(ARG) ARG(joint_id, Joint, joint) ARG(bool, bool, enable_motor)
+#define REC_OPS_ONE_DISTANCE_JOINT_SET_MOTOR_SPEED(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, motor_speed)
+#define REC_OPS_ONE_DISTANCE_JOINT_SET_MAX_MOTOR_FORCE(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, force)
+#define REC_OPS_ONE_MOTOR_JOINT_SET_LINEAR_VELOCITY(ARG) ARG(joint_id, Joint, joint) ARG(vec3, vec.vec3, velocity)
+#define REC_OPS_ONE_MOTOR_JOINT_SET_ANGULAR_VELOCITY(ARG) ARG(joint_id, Joint, joint) ARG(vec3, vec.vec3, velocity)
+#define REC_OPS_ONE_MOTOR_JOINT_SET_MAX_VELOCITY_FORCE(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, max_force)
+#define REC_OPS_ONE_MOTOR_JOINT_SET_MAX_VELOCITY_TORQUE(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, max_torque)
+#define REC_OPS_ONE_MOTOR_JOINT_SET_LINEAR_HERTZ(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, hertz)
+#define REC_OPS_ONE_MOTOR_JOINT_SET_LINEAR_DAMPING_RATIO(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, damping)
+#define REC_OPS_ONE_MOTOR_JOINT_SET_ANGULAR_HERTZ(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, hertz)
+#define REC_OPS_ONE_MOTOR_JOINT_SET_ANGULAR_DAMPING_RATIO(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, damping)
+#define REC_OPS_ONE_MOTOR_JOINT_SET_MAX_SPRING_FORCE(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, max_force)
+#define REC_OPS_ONE_MOTOR_JOINT_SET_MAX_SPRING_TORQUE(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, max_torque)
+#define REC_OPS_ONE_PRISMATIC_JOINT_ENABLE_SPRING(ARG) ARG(joint_id, Joint, joint) ARG(bool, bool, enable_spring)
+#define REC_OPS_ONE_PRISMATIC_JOINT_SET_SPRING_HERTZ(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, hertz)
+#define REC_OPS_ONE_PRISMATIC_JOINT_SET_SPRING_DAMPING_RATIO(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, damping_ratio)
+#define REC_OPS_ONE_PRISMATIC_JOINT_SET_TARGET_TRANSLATION(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, translation)
+#define REC_OPS_ONE_PRISMATIC_JOINT_ENABLE_LIMIT(ARG) ARG(joint_id, Joint, joint) ARG(bool, bool, enable_limit)
+#define REC_OPS_ONE_PRISMATIC_JOINT_SET_LIMITS(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, lower) ARG(f32, float, upper)
+#define REC_OPS_ONE_PRISMATIC_JOINT_ENABLE_MOTOR(ARG) ARG(joint_id, Joint, joint) ARG(bool, bool, enable_motor)
+#define REC_OPS_ONE_PRISMATIC_JOINT_SET_MOTOR_SPEED(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, motor_speed)
+#define REC_OPS_ONE_PRISMATIC_JOINT_SET_MAX_MOTOR_FORCE(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, force)
+#define REC_OPS_ONE_REVOLUTE_JOINT_ENABLE_SPRING(ARG) ARG(joint_id, Joint, joint) ARG(bool, bool, enable_spring)
+#define REC_OPS_ONE_REVOLUTE_JOINT_SET_SPRING_HERTZ(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, hertz)
+#define REC_OPS_ONE_REVOLUTE_JOINT_SET_SPRING_DAMPING_RATIO(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, damping_ratio)
+#define REC_OPS_ONE_REVOLUTE_JOINT_SET_TARGET_ANGLE(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, angle)
+#define REC_OPS_ONE_REVOLUTE_JOINT_ENABLE_LIMIT(ARG) ARG(joint_id, Joint, joint) ARG(bool, bool, enable_limit)
+#define REC_OPS_ONE_REVOLUTE_JOINT_SET_LIMITS(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, lower) ARG(f32, float, upper)
+#define REC_OPS_ONE_REVOLUTE_JOINT_ENABLE_MOTOR(ARG) ARG(joint_id, Joint, joint) ARG(bool, bool, enable_motor)
+#define REC_OPS_ONE_REVOLUTE_JOINT_SET_MOTOR_SPEED(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, motor_speed)
+#define REC_OPS_ONE_REVOLUTE_JOINT_SET_MAX_MOTOR_TORQUE(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, torque)
+#define REC_OPS_ONE_SPHERICAL_JOINT_ENABLE_CONE_LIMIT(ARG) ARG(joint_id, Joint, joint) ARG(bool, bool, enable_limit)
+#define REC_OPS_ONE_SPHERICAL_JOINT_SET_CONE_LIMIT(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, angle_radians)
+#define REC_OPS_ONE_SPHERICAL_JOINT_ENABLE_TWIST_LIMIT(ARG) ARG(joint_id, Joint, joint) ARG(bool, bool, enable_limit)
+#define REC_OPS_ONE_SPHERICAL_JOINT_SET_TWIST_LIMITS(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, lower) ARG(f32, float, upper)
+#define REC_OPS_ONE_SPHERICAL_JOINT_ENABLE_SPRING(ARG) ARG(joint_id, Joint, joint) ARG(bool, bool, enable_spring)
+#define REC_OPS_ONE_SPHERICAL_JOINT_SET_SPRING_HERTZ(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, hertz)
+#define REC_OPS_ONE_SPHERICAL_JOINT_SET_SPRING_DAMPING_RATIO(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, damping_ratio)
+#define REC_OPS_ONE_SPHERICAL_JOINT_SET_TARGET_ROTATION(ARG) ARG(joint_id, Joint, joint) ARG(quat, vec.quat, target_rotation)
+#define REC_OPS_ONE_SPHERICAL_JOINT_ENABLE_MOTOR(ARG) ARG(joint_id, Joint, joint) ARG(bool, bool, enable_motor)
+#define REC_OPS_ONE_SPHERICAL_JOINT_SET_MOTOR_VELOCITY(ARG) ARG(joint_id, Joint, joint) ARG(vec3, vec.vec3, motor_velocity)
+#define REC_OPS_ONE_SPHERICAL_JOINT_SET_MAX_MOTOR_TORQUE(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, torque)
+#define REC_OPS_ONE_WELD_JOINT_SET_LINEAR_HERTZ(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, hertz)
+#define REC_OPS_ONE_WELD_JOINT_SET_LINEAR_DAMPING_RATIO(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, damping_ratio)
+#define REC_OPS_ONE_WELD_JOINT_SET_ANGULAR_HERTZ(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, hertz)
+#define REC_OPS_ONE_WELD_JOINT_SET_ANGULAR_DAMPING_RATIO(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, damping_ratio)
+#define REC_OPS_ONE_WHEEL_JOINT_ENABLE_SUSPENSION(ARG) ARG(joint_id, Joint, joint) ARG(bool, bool, flag)
+#define REC_OPS_ONE_WHEEL_JOINT_SET_SUSPENSION_HERTZ(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, hertz)
+#define REC_OPS_ONE_WHEEL_JOINT_SET_SUSPENSION_DAMPING_RATIO(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, damping_ratio)
+#define REC_OPS_ONE_WHEEL_JOINT_ENABLE_SUSPENSION_LIMIT(ARG) ARG(joint_id, Joint, joint) ARG(bool, bool, flag)
+#define REC_OPS_ONE_WHEEL_JOINT_SET_SUSPENSION_LIMITS(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, lower) ARG(f32, float, upper)
+#define REC_OPS_ONE_WHEEL_JOINT_ENABLE_SPIN_MOTOR(ARG) ARG(joint_id, Joint, joint) ARG(bool, bool, flag)
+#define REC_OPS_ONE_WHEEL_JOINT_SET_SPIN_MOTOR_SPEED(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, speed)
+#define REC_OPS_ONE_WHEEL_JOINT_SET_MAX_SPIN_TORQUE(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, torque)
+#define REC_OPS_ONE_WHEEL_JOINT_ENABLE_STEERING(ARG) ARG(joint_id, Joint, joint) ARG(bool, bool, flag)
+#define REC_OPS_ONE_WHEEL_JOINT_SET_STEERING_HERTZ(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, hertz)
+#define REC_OPS_ONE_WHEEL_JOINT_SET_STEERING_DAMPING_RATIO(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, damping_ratio)
+#define REC_OPS_ONE_WHEEL_JOINT_SET_MAX_STEERING_TORQUE(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, torque)
+#define REC_OPS_ONE_WHEEL_JOINT_ENABLE_STEERING_LIMIT(ARG) ARG(joint_id, Joint, joint) ARG(bool, bool, flag)
+#define REC_OPS_ONE_WHEEL_JOINT_SET_STEERING_LIMITS(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, lower) ARG(f32, float, upper)
+#define REC_OPS_ONE_WHEEL_JOINT_SET_TARGET_STEERING_ANGLE(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, radians)
+#define REC_OPS_ONE_CREATE_MOVER_JOINT(ARG) ARG(world_id, World, world) ARG(mover_joint_def, MoverJointDef, def)
+#define REC_OPS_ONE_MOVER_JOINT_SET_LINEAR_VELOCITY(ARG) ARG(joint_id, Joint, joint) ARG(vec3, vec.vec3, velocity)
+#define REC_OPS_ONE_MOVER_JOINT_SET_MAX_VELOCITY_FORCE(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, max_force)
+#define REC_OPS_ONE_CREATE_POGO_JOINT(ARG) ARG(world_id, World, world) ARG(pogo_joint_def, PogoJointDef, def)
+#define REC_OPS_ONE_POGO_JOINT_SET_REST_LENGTH(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, length)
+#define REC_OPS_ONE_POGO_JOINT_SET_SPRING_HERTZ(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, hertz)
+#define REC_OPS_ONE_POGO_JOINT_SET_SPRING_DAMPING_RATIO(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, damping_ratio)
+#define REC_OPS_ONE_POGO_JOINT_SET_MAX_TENSION_FORCE(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, force)
+#define REC_OPS_ONE_POGO_JOINT_SET_MAX_COMPRESSION_FORCE(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, force)
+#define REC_OPS_ONE_POGO_JOINT_SET_NORMAL(ARG) ARG(joint_id, Joint, joint) ARG(vec3, vec.vec3, normal)
+#define REC_OPS_ONE_CREATE_MOTION_LOCK_JOINT(ARG) ARG(world_id, World, world) ARG(motion_lock_joint_def, MotionLockJointDef, def)
+#define REC_OPS_ONE_MOTION_LOCK_JOINT_ENABLE_LINEAR_LOCK(ARG) ARG(joint_id, Joint, joint) ARG(i32, int32_t, axis) ARG(bool, bool, flag)
+#define REC_OPS_ONE_MOTION_LOCK_JOINT_ENABLE_ANGULAR_LOCK(ARG) ARG(joint_id, Joint, joint) ARG(bool, bool, flag)
+#define REC_OPS_ONE_CREATE_TIRE_JOINT(ARG) ARG(world_id, World, world) ARG(tire_joint_def, TireJointDef, def)
+#define REC_OPS_ONE_TIRE_JOINT_SET_CONTACT(ARG) ARG(joint_id, Joint, joint) ARG(vec3, vec.vec3, local_point) ARG(vec3, vec.vec3, normal)
+#define REC_OPS_ONE_TIRE_JOINT_SET_BRAKE_FORCE(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, force)
+#define REC_OPS_ONE_REVOLUTE_JOINT_SET_MAX_SPRING_TORQUE(ARG) ARG(joint_id, Joint, joint) ARG(f32, float, torque)
+#define REC_OPS_ONE_QUERY_OVERLAP_BOX(ARG) ARG(world_id, World, world) ARG(box, space.Box, aabb) ARG(query_filter, QueryFilter, filter)
+#define REC_OPS_ONE_QUERY_OVERLAP_SHAPE(ARG) ARG(world_id, World, world) ARG(position, vec.vec3, origin) ARG(shape_proxy, collision.ShapeProxy, proxy) ARG(query_filter, QueryFilter, filter)
+#define REC_OPS_ONE_QUERY_CAST_RAY(ARG) ARG(world_id, World, world) ARG(position, vec.vec3, origin) ARG(vec3, vec.vec3, translation) ARG(query_filter, QueryFilter, filter)
+#define REC_OPS_ONE_QUERY_CAST_SHAPE(ARG) ARG(world_id, World, world) ARG(position, vec.vec3, origin) ARG(shape_proxy, collision.ShapeProxy, proxy) ARG(vec3, vec.vec3, translation) ARG(query_filter, QueryFilter, filter)
+#define REC_OPS_ONE_QUERY_CAST_RAY_CLOSEST(ARG) ARG(world_id, World, world) ARG(position, vec.vec3, origin) ARG(vec3, vec.vec3, translation) ARG(query_filter, QueryFilter, filter)
+#define REC_OPS_ONE_QUERY_CAST_MOVER(ARG) ARG(world_id, World, world) ARG(position, vec.vec3, origin) ARG(capsule, collision.Capsule, mover) ARG(vec3, vec.vec3, translation) ARG(query_filter, QueryFilter, filter)
+#define REC_OPS_ONE_QUERY_COLLIDE_MOVER(ARG) ARG(world_id, World, world) ARG(position, vec.vec3, origin) ARG(capsule, collision.Capsule, mover) ARG(query_filter, QueryFilter, filter)
+#define REC_OPS_ONE_QUERY_TAG(ARG) ARG(u64, uint64_t, key)
+#define REC_OPS_ONE_STATE_HASH(ARG) ARG(world_id, World, world) ARG(u64, uint64_t, hash)
+#define REC_OPS_ONE_RECORDING_BOUNDS(ARG) ARG(box, space.Box, bounds)
+
+// Each op's arguments as a struct (RecArgsName), for replay's dispatchers.
+#define REC_ARG_FIELD(tag, T, field) T field;
+#define REC_OP_ARGS(op, name, Name, NAME, RET, ...) typedef struct { __VA_ARGS__ } RecArgs##Name;
 REC_OPS(REC_OP_ARGS, REC_ARG_FIELD)
 
 // Opcode constants generated from the manifest, so call sites name an op instead of a raw byte and
 // can't drift from the manifest if an op is renumbered.
-#define REC_ARG_NONE(TAG, field)
-#define REC_OP_CODE(op, Name, RET, ...) REC_OP_##Name = (op),
+#define REC_ARG_NONE(tag, T, field)
+#define REC_OP_CODE(op, name, Name, NAME, RET, ...) REC_OP_##NAME = (op),
 enum {
     REC_OPS(REC_OP_CODE, REC_ARG_NONE)
 };
@@ -414,53 +556,53 @@ void rec_buf_append(RecBuffer *buf, const void *data, int size);
 void rec_buf_free(RecBuffer *buf);
 
 // Write primitives
-void rec_w_U8(RecBuffer *buf, uint8_t v);
-void rec_w_U16(RecBuffer *buf, uint16_t v);
-void rec_w_U32(RecBuffer *buf, uint32_t v);
-void rec_w_U64(RecBuffer *buf, uint64_t v);
-void rec_w_I32(RecBuffer *buf, int32_t v);
-void rec_w_F32(RecBuffer *buf, float v);
-void rec_w_F64(RecBuffer *buf, double v);
-void rec_w_BOOL(RecBuffer *buf, bool v);
-void rec_w_VEC3(RecBuffer *buf, vec.vec3 v);
-void rec_w_QUAT(RecBuffer *buf, vec.quat v);
-void rec_w_TRANSFORM(RecBuffer *buf, vec.transform v);
+void rec_w_u8(RecBuffer *buf, uint8_t v);
+void rec_w_u16(RecBuffer *buf, uint16_t v);
+void rec_w_u32(RecBuffer *buf, uint32_t v);
+void rec_w_u64(RecBuffer *buf, uint64_t v);
+void rec_w_i32(RecBuffer *buf, int32_t v);
+void rec_w_f32(RecBuffer *buf, float v);
+void rec_w_f64(RecBuffer *buf, double v);
+void rec_w_bool(RecBuffer *buf, bool v);
+void rec_w_vec3(RecBuffer *buf, vec.vec3 v);
+void rec_w_quat(RecBuffer *buf, vec.quat v);
+void rec_w_transform(RecBuffer *buf, vec.transform v);
 // World position: doubles in large-world mode, floats otherwise (wire-identical to VEC3 in float build)
-void rec_w_POSITION(RecBuffer *buf, vec.vec3 v);
-void rec_w_WORLDXF(RecBuffer *buf, vec.transform v);
-void rec_w_MATRIX3(RecBuffer *buf, vec.mat3 v);
-void rec_w_AABB(RecBuffer *buf, space.Box v);
-void rec_w_QUERYFILTER(RecBuffer *buf, QueryFilter v);
-void rec_w_SHAPEPROXY(RecBuffer *buf, collision.ShapeProxy v);
-void rec_w_TREESTATS(RecBuffer *buf, bvh.Stats v);
-void rec_w_RAYRESULT(RecBuffer *buf, RayResult v);
-void rec_w_PLANERESULT(RecBuffer *buf, collision.PlaneResult v);
-void rec_w_WORLDID(RecBuffer *buf, World v);
-void rec_w_BODYID(RecBuffer *buf, Body v);
-void rec_w_SHAPEID(RecBuffer *buf, Shape v);
-void rec_w_JOINTID(RecBuffer *buf, Joint v);
-void rec_w_SPHERE(RecBuffer *buf, collision.Sphere v);
-void rec_w_CAPSULE(RecBuffer *buf, collision.Capsule v);
-void rec_w_GEOMID(RecBuffer *buf, uint32_t v);
-void rec_w_FILTER(RecBuffer *buf, Filter v);
-void rec_w_MATERIAL(RecBuffer *buf, collision.SurfaceMaterial v);
-void rec_w_MASSDATA(RecBuffer *buf, collision.MassData v);
-void rec_w_EXPLOSIONDEF(RecBuffer *buf, ExplosionDef v);
-void rec_w_BODYDEF(RecBuffer *buf, BodyDef v);
-void rec_w_SHAPEDEF(RecBuffer *buf, ShapeDef v);
-void rec_w_PARALLELJOINTDEF(RecBuffer *buf, ParallelJointDef v);
-void rec_w_MOTIONLOCKJOINTDEF(RecBuffer *buf, MotionLockJointDef v);
-void rec_w_DISTANCEJOINTDEF(RecBuffer *buf, DistanceJointDef v);
-void rec_w_FILTERJOINTDEF(RecBuffer *buf, FilterJointDef v);
-void rec_w_MOTORJOINTDEF(RecBuffer *buf, MotorJointDef v);
-void rec_w_PRISMATICJOINTDEF(RecBuffer *buf, PrismaticJointDef v);
-void rec_w_REVOLUTEJOINTDEF(RecBuffer *buf, RevoluteJointDef v);
-void rec_w_SPHERICALJOINTDEF(RecBuffer *buf, SphericalJointDef v);
-void rec_w_WELDJOINTDEF(RecBuffer *buf, WeldJointDef v);
-void rec_w_WHEELJOINTDEF(RecBuffer *buf, WheelJointDef v);
-void rec_w_MOVERJOINTDEF(RecBuffer *buf, MoverJointDef v);
-void rec_w_POGOJOINTDEF(RecBuffer *buf, PogoJointDef v);
-void rec_w_TIREJOINTDEF(RecBuffer *buf, TireJointDef v);
+void rec_w_position(RecBuffer *buf, vec.vec3 v);
+void rec_w_world_xf(RecBuffer *buf, vec.transform v);
+void rec_w_matrix3(RecBuffer *buf, vec.mat3 v);
+void rec_w_box(RecBuffer *buf, space.Box v);
+void rec_w_query_filter(RecBuffer *buf, QueryFilter v);
+void rec_w_shape_proxy(RecBuffer *buf, collision.ShapeProxy v);
+void rec_w_tree_stats(RecBuffer *buf, bvh.Stats v);
+void rec_w_ray_result(RecBuffer *buf, RayResult v);
+void rec_w_plane_result(RecBuffer *buf, collision.PlaneResult v);
+void rec_w_world_id(RecBuffer *buf, World v);
+void rec_w_body_id(RecBuffer *buf, Body v);
+void rec_w_shape_id(RecBuffer *buf, Shape v);
+void rec_w_joint_id(RecBuffer *buf, Joint v);
+void rec_w_sphere(RecBuffer *buf, collision.Sphere v);
+void rec_w_capsule(RecBuffer *buf, collision.Capsule v);
+void rec_w_geom_id(RecBuffer *buf, uint32_t v);
+void rec_w_filter(RecBuffer *buf, Filter v);
+void rec_w_material(RecBuffer *buf, collision.SurfaceMaterial v);
+void rec_w_mass_data(RecBuffer *buf, collision.MassData v);
+void rec_w_explosion_def(RecBuffer *buf, ExplosionDef v);
+void rec_w_body_def(RecBuffer *buf, BodyDef v);
+void rec_w_shape_def(RecBuffer *buf, ShapeDef v);
+void rec_w_parallel_joint_def(RecBuffer *buf, ParallelJointDef v);
+void rec_w_motion_lock_joint_def(RecBuffer *buf, MotionLockJointDef v);
+void rec_w_distance_joint_def(RecBuffer *buf, DistanceJointDef v);
+void rec_w_filter_joint_def(RecBuffer *buf, FilterJointDef v);
+void rec_w_motor_joint_def(RecBuffer *buf, MotorJointDef v);
+void rec_w_prismatic_joint_def(RecBuffer *buf, PrismaticJointDef v);
+void rec_w_revolute_joint_def(RecBuffer *buf, RevoluteJointDef v);
+void rec_w_spherical_joint_def(RecBuffer *buf, SphericalJointDef v);
+void rec_w_weld_joint_def(RecBuffer *buf, WeldJointDef v);
+void rec_w_wheel_joint_def(RecBuffer *buf, WheelJointDef v);
+void rec_w_mover_joint_def(RecBuffer *buf, MoverJointDef v);
+void rec_w_pogo_joint_def(RecBuffer *buf, PogoJointDef v);
+void rec_w_tire_joint_def(RecBuffer *buf, TireJointDef v);
 
 // Record framing
 void rec_begin_record(Recording *rec, uint8_t opcode);
@@ -468,26 +610,25 @@ void rec_end_record(Recording *rec);
 
 // (each op's writers: made from REC_OPS below the record framing)
 
-// Record a void op. The branch is free when recording is off.
-#define REC( world, Name, ... )                                                                                               \
+// Record a void op (its arguments in the list's order). The branch is free
+// when recording is off.
+#define REC( world, name, ... )                                                                                               \
     do                                                                                                                           \
     {                                                                                                                            \
         if ( ( world )->recording != NULL )                                                                                      \
         {                                                                                                                        \
-            RecArgs_##Name rec_args = { __VA_ARGS__ };                                                                          \
-            rec_write_##Name( ( world )->recording, &rec_args );                                                                 \
+            rec_record_##name( ( world )->recording, __VA_ARGS__ );                                                                \
         }                                                                                                                        \
     }                                                                                                                            \
     while ( 0 )
 
 // Record a create op and its returned id in one framed record. Place after the real create call.
-#define REC_CREATE( world, Name, id, ... )                                                                                    \
+#define REC_CREATE( world, name, id, ... )                                                                                    \
     do                                                                                                                           \
     {                                                                                                                            \
         if ( ( world )->recording != NULL )                                                                                      \
         {                                                                                                                        \
-            RecArgs_##Name rec_create_args = { __VA_ARGS__ };                                                                    \
-            rec_write_ret_##Name( ( world )->recording, &rec_create_args, id );                                                    \
+            rec_record_ret_##name( ( world )->recording, id, __VA_ARGS__ );                                                        \
         }                                                                                                                        \
     }                                                                                                                            \
     while ( 0 )
@@ -600,193 +741,193 @@ void rec_buf_free(RecBuffer *buf) {
 
 // Write primitives
 
-void rec_w_U8(RecBuffer *buf, uint8_t v) {
+void rec_w_u8(RecBuffer *buf, uint8_t v) {
     rec_buf_append(buf, &v, 1);
 }
 
-void rec_w_U16(RecBuffer *buf, uint16_t v) {
+void rec_w_u16(RecBuffer *buf, uint16_t v) {
     uint8_t b[2] = { (uint8_t)v, (uint8_t)(v >> 8) };
     rec_buf_append(buf, b, 2);
 }
 
-void rec_w_U32(RecBuffer *buf, uint32_t v) {
+void rec_w_u32(RecBuffer *buf, uint32_t v) {
     uint8_t b[4] = { (uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16), (uint8_t)(v >> 24) };
     rec_buf_append(buf, b, 4);
 }
 
-void rec_w_U64(RecBuffer *buf, uint64_t v) {
+void rec_w_u64(RecBuffer *buf, uint64_t v) {
     uint8_t b[8] = { (uint8_t)v,           (uint8_t)(v >> 8),  (uint8_t)(v >> 16), (uint8_t)(v >> 24),
                      (uint8_t)(v >> 32), (uint8_t)(v >> 40), (uint8_t)(v >> 48), (uint8_t)(v >> 56) };
     rec_buf_append(buf, b, 8);
 }
 
-void rec_w_I32(RecBuffer *buf, int32_t v) {
-    rec_w_U32(buf, (uint32_t)v);
+void rec_w_i32(RecBuffer *buf, int32_t v) {
+    rec_w_u32(buf, (uint32_t)v);
 }
 
-void rec_w_F32(RecBuffer *buf, float v) {
+void rec_w_f32(RecBuffer *buf, float v) {
     uint32_t bits;
     memcpy(&bits, &v, 4);
-    rec_w_U32(buf, bits);
+    rec_w_u32(buf, bits);
 }
 
-void rec_w_F64(RecBuffer *buf, double v) {
+void rec_w_f64(RecBuffer *buf, double v) {
     uint64_t bits;
     memcpy(&bits, &v, 8);
-    rec_w_U64(buf, bits);
+    rec_w_u64(buf, bits);
 }
 
-void rec_w_BOOL(RecBuffer *buf, bool v) {
-    rec_w_U8(buf, v ? 1u : 0u);
+void rec_w_bool(RecBuffer *buf, bool v) {
+    rec_w_u8(buf, v ? 1u : 0u);
 }
 
-void rec_w_VEC3(RecBuffer *buf, vec.vec3 v) {
-    rec_w_F32(buf, v.x);
-    rec_w_F32(buf, v.y);
-    rec_w_F32(buf, v.z);
+void rec_w_vec3(RecBuffer *buf, vec.vec3 v) {
+    rec_w_f32(buf, v.x);
+    rec_w_f32(buf, v.y);
+    rec_w_f32(buf, v.z);
 }
 
-void rec_w_QUAT(RecBuffer *buf, vec.quat v) {
-    rec_w_F32(buf, v.x);
-    rec_w_F32(buf, v.y);
-    rec_w_F32(buf, v.z);
-    rec_w_F32(buf, v.w);
+void rec_w_quat(RecBuffer *buf, vec.quat v) {
+    rec_w_f32(buf, v.x);
+    rec_w_f32(buf, v.y);
+    rec_w_f32(buf, v.z);
+    rec_w_f32(buf, v.w);
 }
 
-void rec_w_TRANSFORM(RecBuffer *buf, vec.transform v) {
-    rec_w_VEC3(buf, v.p);
-    rec_w_QUAT(buf, v.q);
+void rec_w_transform(RecBuffer *buf, vec.transform v) {
+    rec_w_vec3(buf, v.p);
+    rec_w_quat(buf, v.q);
 }
 
 // World position at full precision so recordings reproduce the simulation far from the origin.
 // In the float build this is three floats, wire-identical to VEC3.
-void rec_w_POSITION(RecBuffer *buf, vec.vec3 v) {
-    rec_w_F32(buf, v.x);
-    rec_w_F32(buf, v.y);
-    rec_w_F32(buf, v.z);
+void rec_w_position(RecBuffer *buf, vec.vec3 v) {
+    rec_w_f32(buf, v.x);
+    rec_w_f32(buf, v.y);
+    rec_w_f32(buf, v.z);
 }
 
-void rec_w_WORLDXF(RecBuffer *buf, vec.transform v) {
-    rec_w_POSITION(buf, v.p);
-    rec_w_QUAT(buf, v.q);
+void rec_w_world_xf(RecBuffer *buf, vec.transform v) {
+    rec_w_position(buf, v.p);
+    rec_w_quat(buf, v.q);
 }
 
-void rec_w_MATRIX3(RecBuffer *buf, vec.mat3 v) {
-    rec_w_VEC3(buf, v[0]);
-    rec_w_VEC3(buf, v[1]);
-    rec_w_VEC3(buf, v[2]);
+void rec_w_matrix3(RecBuffer *buf, vec.mat3 v) {
+    rec_w_vec3(buf, v[0]);
+    rec_w_vec3(buf, v[1]);
+    rec_w_vec3(buf, v[2]);
 }
 
-void rec_w_AABB(RecBuffer *buf, space.Box v) {
-    rec_w_VEC3(buf, v.lo);
-    rec_w_VEC3(buf, v.hi);
+void rec_w_box(RecBuffer *buf, space.Box v) {
+    rec_w_vec3(buf, v.lo);
+    rec_w_vec3(buf, v.hi);
 }
 
-void rec_w_QUERYFILTER(RecBuffer *buf, QueryFilter v) {
-    rec_w_U64(buf, v.category_bits);
-    rec_w_U64(buf, v.mask_bits);
+void rec_w_query_filter(RecBuffer *buf, QueryFilter v) {
+    rec_w_u64(buf, v.category_bits);
+    rec_w_u64(buf, v.mask_bits);
 }
 
 // Variable length: count, then count points, then radius. The point cloud lives behind a pointer so
 // it cannot ride along as POD.
-void rec_w_SHAPEPROXY(RecBuffer *buf, collision.ShapeProxy v) {
+void rec_w_shape_proxy(RecBuffer *buf, collision.ShapeProxy v) {
     int count = v.count;
     if (count < 0)
         count = 0;
     if (count > collision.MAX_SHAPE_CAST_POINTS)
         count = collision.MAX_SHAPE_CAST_POINTS;
-    rec_w_I32(buf, count);
+    rec_w_i32(buf, count);
     for (int i = 0; i < count; ++i) {
-        rec_w_VEC3(buf, v.points[i]);
+        rec_w_vec3(buf, v.points[i]);
     }
-    rec_w_F32(buf, v.radius);
+    rec_w_f32(buf, v.radius);
 }
 
-void rec_w_TREESTATS(RecBuffer *buf, bvh.Stats v) {
-    rec_w_I32(buf, v.node_visits);
-    rec_w_I32(buf, v.leaf_visits);
+void rec_w_tree_stats(RecBuffer *buf, bvh.Stats v) {
+    rec_w_i32(buf, v.node_visits);
+    rec_w_i32(buf, v.leaf_visits);
 }
 
-void rec_w_RAYRESULT(RecBuffer *buf, RayResult v) {
-    rec_w_SHAPEID(buf, v.shape_id);
-    rec_w_POSITION(buf, v.point);
-    rec_w_VEC3(buf, v.normal);
-    rec_w_U64(buf, v.user_material_id);
-    rec_w_F32(buf, v.fraction);
-    rec_w_I32(buf, v.triangle_index);
-    rec_w_I32(buf, v.child_index);
-    rec_w_BOOL(buf, v.hit);
+void rec_w_ray_result(RecBuffer *buf, RayResult v) {
+    rec_w_shape_id(buf, v.shape_id);
+    rec_w_position(buf, v.point);
+    rec_w_vec3(buf, v.normal);
+    rec_w_u64(buf, v.user_material_id);
+    rec_w_f32(buf, v.fraction);
+    rec_w_i32(buf, v.triangle_index);
+    rec_w_i32(buf, v.child_index);
+    rec_w_bool(buf, v.hit);
 }
 
-void rec_w_PLANERESULT(RecBuffer *buf, collision.PlaneResult v) {
-    rec_w_VEC3(buf, v.plane.normal);
-    rec_w_F32(buf, v.plane.offset);
-    rec_w_VEC3(buf, v.point);
-    rec_w_I32(buf, v.triangle_index);
-    rec_w_I32(buf, v.child_index);
-    rec_w_I32(buf, v.material_index);
+void rec_w_plane_result(RecBuffer *buf, collision.PlaneResult v) {
+    rec_w_vec3(buf, v.plane.normal);
+    rec_w_f32(buf, v.plane.offset);
+    rec_w_vec3(buf, v.point);
+    rec_w_i32(buf, v.triangle_index);
+    rec_w_i32(buf, v.child_index);
+    rec_w_i32(buf, v.material_index);
 }
 
-void rec_w_WORLDID(RecBuffer *buf, World v) {
-    rec_w_U32(buf, store_world_id(v));
+void rec_w_world_id(RecBuffer *buf, World v) {
+    rec_w_u32(buf, store_world_id(v));
 }
 
-void rec_w_BODYID(RecBuffer *buf, Body v) {
-    rec_w_U64(buf, store_body_id(v));
+void rec_w_body_id(RecBuffer *buf, Body v) {
+    rec_w_u64(buf, store_body_id(v));
 }
 
-void rec_w_SHAPEID(RecBuffer *buf, Shape v) {
-    rec_w_U64(buf, store_shape_id(v));
+void rec_w_shape_id(RecBuffer *buf, Shape v) {
+    rec_w_u64(buf, store_shape_id(v));
 }
 
-void rec_w_JOINTID(RecBuffer *buf, Joint v) {
-    rec_w_U64(buf, store_joint_id(v));
+void rec_w_joint_id(RecBuffer *buf, Joint v) {
+    rec_w_u64(buf, store_joint_id(v));
 }
 
 // Pointer-free POD; pointer_width in the header gates the layout on replay
-void rec_w_SPHERE(RecBuffer *buf, collision.Sphere v) {
+void rec_w_sphere(RecBuffer *buf, collision.Sphere v) {
     rec_buf_append(buf, &v, (int)sizeof(collision.Sphere));
 }
 
-void rec_w_CAPSULE(RecBuffer *buf, collision.Capsule v) {
+void rec_w_capsule(RecBuffer *buf, collision.Capsule v) {
     rec_buf_append(buf, &v, (int)sizeof(collision.Capsule));
 }
 
-void rec_w_GEOMID(RecBuffer *buf, uint32_t v) {
-    rec_w_U32(buf, v);
+void rec_w_geom_id(RecBuffer *buf, uint32_t v) {
+    rec_w_u32(buf, v);
 }
 
-void rec_w_FILTER(RecBuffer *buf, Filter v) {
-    rec_w_U64(buf, v.category_bits);
-    rec_w_U64(buf, v.mask_bits);
-    rec_w_I32(buf, v.group_index);
+void rec_w_filter(RecBuffer *buf, Filter v) {
+    rec_w_u64(buf, v.category_bits);
+    rec_w_u64(buf, v.mask_bits);
+    rec_w_i32(buf, v.group_index);
 }
 
-void rec_w_MATERIAL(RecBuffer *buf, collision.SurfaceMaterial v) {
-    rec_w_F32(buf, v.friction);
-    rec_w_F32(buf, v.restitution);
-    rec_w_F32(buf, v.rolling_resistance);
-    rec_w_VEC3(buf, v.tangent_velocity);
-    rec_w_U64(buf, v.user_material_id);
-    rec_w_U32(buf, v.custom_color);
+void rec_w_material(RecBuffer *buf, collision.SurfaceMaterial v) {
+    rec_w_f32(buf, v.friction);
+    rec_w_f32(buf, v.restitution);
+    rec_w_f32(buf, v.rolling_resistance);
+    rec_w_vec3(buf, v.tangent_velocity);
+    rec_w_u64(buf, v.user_material_id);
+    rec_w_u32(buf, v.custom_color);
 }
 
-void rec_w_MASSDATA(RecBuffer *buf, collision.MassData v) {
-    rec_w_F32(buf, v.mass);
-    rec_w_VEC3(buf, v.center);
-    rec_w_MATRIX3(buf, v.inertia);
+void rec_w_mass_data(RecBuffer *buf, collision.MassData v) {
+    rec_w_f32(buf, v.mass);
+    rec_w_vec3(buf, v.center);
+    rec_w_matrix3(buf, v.inertia);
 }
 
-void rec_w_STR(RecBuffer *buf, const char *s) {
+void rec_w_str(RecBuffer *buf, const char *s) {
     if (s == NULL) {
-        rec_w_U16(buf, 0xFFFFu);
+        rec_w_u16(buf, 0xFFFFu);
         return;
     }
     int len = 0;
     while (s[len] != '\0' && len < 65534) {
         len++;
     }
-    rec_w_U16(buf, (uint16_t)len);
+    rec_w_u16(buf, (uint16_t)len);
     if (len > 0) {
         rec_buf_append(buf, s, len);
     }
@@ -800,278 +941,278 @@ void rec_w_STR(RecBuffer *buf, const char *s) {
 // so the writer and reader both get updated. Only enforced on the 64-bit target; each def lists the
 // single-precision and double-precision sizes (equal for most), so either build configuration passes.
 _Static_assert(sizeof(void *) != 8 || sizeof(ExplosionDef) == 32 || sizeof(ExplosionDef) == 48,
-                "ExplosionDef changed: update rec_w_EXPLOSIONDEF and rec_r_EXPLOSIONDEF together");
+                "ExplosionDef changed: update rec_w_explosion_def and rec_r_explosion_def together");
 _Static_assert(sizeof(void *) != 8 || sizeof(BodyDef) == 112 || sizeof(BodyDef) == 128,
-                "BodyDef changed: update rec_w_BODYDEF and rec_r_BODYDEF together");
+                "BodyDef changed: update rec_w_body_def and rec_r_body_def together");
 _Static_assert(sizeof(void *) != 8 || sizeof(ShapeDef) == 120,
-                "ShapeDef changed: update rec_w_SHAPEDEF and rec_r_SHAPEDEF together");
+                "ShapeDef changed: update rec_w_shape_def and rec_r_shape_def together");
 _Static_assert(sizeof(void *) != 8 || sizeof(ParallelJointDef) == 128,
-                "ParallelJointDef changed: update rec_w_PARALLELJOINTDEF and its reader together");
+                "ParallelJointDef changed: update rec_w_parallel_joint_def and its reader together");
 _Static_assert(sizeof(void *) != 8 || sizeof(MotionLockJointDef) == 120,
-                "MotionLockJointDef changed: update rec_w_MOTIONLOCKJOINTDEF and its reader together");
+                "MotionLockJointDef changed: update rec_w_motion_lock_joint_def and its reader together");
 _Static_assert(sizeof(void *) != 8 || sizeof(DistanceJointDef) == 160,
-                "DistanceJointDef changed: update rec_w_DISTANCEJOINTDEF and its reader together");
+                "DistanceJointDef changed: update rec_w_distance_joint_def and its reader together");
 _Static_assert(sizeof(void *) != 8 || sizeof(FilterJointDef) == 112,
-                "FilterJointDef changed: update rec_w_FILTERJOINTDEF and its reader together");
+                "FilterJointDef changed: update rec_w_filter_joint_def and its reader together");
 _Static_assert(sizeof(void *) != 8 || sizeof(MotorJointDef) == 168,
-                "MotorJointDef changed: update rec_w_MOTORJOINTDEF and its reader together");
+                "MotorJointDef changed: update rec_w_motor_joint_def and its reader together");
 _Static_assert(sizeof(void *) != 8 || sizeof(PrismaticJointDef) == 152,
-                "PrismaticJointDef changed: update rec_w_PRISMATICJOINTDEF and its reader together");
+                "PrismaticJointDef changed: update rec_w_prismatic_joint_def and its reader together");
 _Static_assert(sizeof(void *) != 8 || sizeof(RevoluteJointDef) == 160,
-                "RevoluteJointDef changed: update rec_w_REVOLUTEJOINTDEF and its reader together");
+                "RevoluteJointDef changed: update rec_w_revolute_joint_def and its reader together");
 _Static_assert(sizeof(void *) != 8 || sizeof(SphericalJointDef) == 184,
-                "SphericalJointDef changed: update rec_w_SPHERICALJOINTDEF and its reader together");
+                "SphericalJointDef changed: update rec_w_spherical_joint_def and its reader together");
 _Static_assert(sizeof(void *) != 8 || sizeof(WeldJointDef) == 128,
-                "WeldJointDef changed: update rec_w_WELDJOINTDEF and its reader together");
+                "WeldJointDef changed: update rec_w_weld_joint_def and its reader together");
 _Static_assert(sizeof(void *) != 8 || sizeof(WheelJointDef) == 184,
-                "WheelJointDef changed: update rec_w_WHEELJOINTDEF and its reader together");
+                "WheelJointDef changed: update rec_w_wheel_joint_def and its reader together");
 _Static_assert(sizeof(void *) != 8 || sizeof(MoverJointDef) == 128,
-                "MoverJointDef changed: update rec_w_MOVERJOINTDEF and its reader together");
+                "MoverJointDef changed: update rec_w_mover_joint_def and its reader together");
 _Static_assert(sizeof(void *) != 8 || sizeof(PogoJointDef) == 152,
-                "PogoJointDef changed: update rec_w_POGOJOINTDEF and its reader together");
+                "PogoJointDef changed: update rec_w_pogo_joint_def and its reader together");
 _Static_assert(sizeof(void *) != 8 || sizeof(TireJointDef) == 200,
-                "TireJointDef changed: update rec_w_TIREJOINTDEF and its reader together");
+                "TireJointDef changed: update rec_w_tire_joint_def and its reader together");
 
-void rec_w_EXPLOSIONDEF(RecBuffer *buf, ExplosionDef v) {
-    rec_w_U64(buf, v.mask_bits);
-    rec_w_POSITION(buf, v.position);
-    rec_w_F32(buf, v.radius);
-    rec_w_F32(buf, v.falloff);
-    rec_w_F32(buf, v.impulse_per_area);
+void rec_w_explosion_def(RecBuffer *buf, ExplosionDef v) {
+    rec_w_u64(buf, v.mask_bits);
+    rec_w_position(buf, v.position);
+    rec_w_f32(buf, v.radius);
+    rec_w_f32(buf, v.falloff);
+    rec_w_f32(buf, v.impulse_per_area);
 }
 
-void rec_w_BODYDEF(RecBuffer *buf, BodyDef v) {
-    rec_w_I32(buf, (int32_t)v.type);
-    rec_w_POSITION(buf, v.position);
-    rec_w_QUAT(buf, v.rotation);
-    rec_w_VEC3(buf, v.linear_velocity);
-    rec_w_VEC3(buf, v.angular_velocity);
-    rec_w_F32(buf, v.linear_damping);
-    rec_w_F32(buf, v.angular_damping);
-    rec_w_F32(buf, v.gravity_scale);
-    rec_w_F32(buf, v.sleep_threshold);
-    rec_w_F32(buf, v.safety_factor);
-    rec_w_STR(buf, v.name);
+void rec_w_body_def(RecBuffer *buf, BodyDef v) {
+    rec_w_i32(buf, (int32_t)v.type);
+    rec_w_position(buf, v.position);
+    rec_w_quat(buf, v.rotation);
+    rec_w_vec3(buf, v.linear_velocity);
+    rec_w_vec3(buf, v.angular_velocity);
+    rec_w_f32(buf, v.linear_damping);
+    rec_w_f32(buf, v.angular_damping);
+    rec_w_f32(buf, v.gravity_scale);
+    rec_w_f32(buf, v.sleep_threshold);
+    rec_w_f32(buf, v.safety_factor);
+    rec_w_str(buf, v.name);
     // user_data: not preserved
-    rec_w_U64(buf, 0u);
-    rec_w_BOOL(buf, v.fixed_rotation);
-    rec_w_BOOL(buf, v.enable_sleep);
-    rec_w_BOOL(buf, v.is_awake);
-    rec_w_BOOL(buf, v.is_bullet);
-    rec_w_BOOL(buf, v.is_enabled);
-    rec_w_BOOL(buf, v.allow_fast_rotation);
-    rec_w_BOOL(buf, v.enable_contact_recycling);
+    rec_w_u64(buf, 0u);
+    rec_w_bool(buf, v.fixed_rotation);
+    rec_w_bool(buf, v.enable_sleep);
+    rec_w_bool(buf, v.is_awake);
+    rec_w_bool(buf, v.is_bullet);
+    rec_w_bool(buf, v.is_enabled);
+    rec_w_bool(buf, v.allow_fast_rotation);
+    rec_w_bool(buf, v.enable_contact_recycling);
     // internal_value omitted
 }
 
-void rec_w_SHAPEDEF(RecBuffer *buf, ShapeDef v) {
-    rec_w_STR(buf, v.name);
+void rec_w_shape_def(RecBuffer *buf, ShapeDef v) {
+    rec_w_str(buf, v.name);
 
     // user_data: not preserved
-    rec_w_U64(buf, 0u);
+    rec_w_u64(buf, 0u);
     // Per-triangle materials: length-prefixed so the reader can rebuild the array.
     // Guard NULL so a default def (material_count=0, materials=NULL) round-trips cleanly.
     int mat_count = (v.materials != NULL) ? v.material_count : 0;
-    rec_w_I32(buf, mat_count);
+    rec_w_i32(buf, mat_count);
     for (int i = 0; i < mat_count; ++i) {
-        rec_w_MATERIAL(buf, v.materials[i]);
+        rec_w_material(buf, v.materials[i]);
     }
-    rec_w_MATERIAL(buf, v.base_material);
-    rec_w_F32(buf, v.density);
-    rec_w_F32(buf, v.explosion_scale);
-    rec_w_FILTER(buf, v.filter);
-    rec_w_BOOL(buf, v.enable_custom_filtering);
-    rec_w_BOOL(buf, v.is_sensor);
-    rec_w_BOOL(buf, v.enable_sensor_events);
-    rec_w_BOOL(buf, v.enable_contact_events);
-    rec_w_BOOL(buf, v.enable_hit_events);
-    rec_w_BOOL(buf, v.enable_pre_solve_events);
-    rec_w_BOOL(buf, v.invoke_contact_creation);
-    rec_w_BOOL(buf, v.update_body_mass);
-    rec_w_BOOL(buf, v.enable_speculative_contact);
+    rec_w_material(buf, v.base_material);
+    rec_w_f32(buf, v.density);
+    rec_w_f32(buf, v.explosion_scale);
+    rec_w_filter(buf, v.filter);
+    rec_w_bool(buf, v.enable_custom_filtering);
+    rec_w_bool(buf, v.is_sensor);
+    rec_w_bool(buf, v.enable_sensor_events);
+    rec_w_bool(buf, v.enable_contact_events);
+    rec_w_bool(buf, v.enable_hit_events);
+    rec_w_bool(buf, v.enable_pre_solve_events);
+    rec_w_bool(buf, v.invoke_contact_creation);
+    rec_w_bool(buf, v.update_body_mass);
+    rec_w_bool(buf, v.enable_speculative_contact);
     // internal_value omitted
 }
 
 // Joint defs share a base. Body ids are written as packed ids for replay remapping.
 static void rec_w_joint_base(RecBuffer *buf, const JointDef *base) {
     // user_data: not preserved
-    rec_w_U64(buf, 0u);
-    rec_w_BODYID(buf, base.body_id_a);
-    rec_w_BODYID(buf, base.body_id_b);
-    rec_w_TRANSFORM(buf, base.local_frame_a);
-    rec_w_TRANSFORM(buf, base.local_frame_b);
-    rec_w_F32(buf, base.force_threshold);
-    rec_w_F32(buf, base.torque_threshold);
-    rec_w_F32(buf, base.constraint_hertz);
-    rec_w_F32(buf, base.constraint_damping_ratio);
-    rec_w_F32(buf, base.draw_scale);
-    rec_w_BOOL(buf, base.collide_connected);
+    rec_w_u64(buf, 0u);
+    rec_w_body_id(buf, base.body_id_a);
+    rec_w_body_id(buf, base.body_id_b);
+    rec_w_transform(buf, base.local_frame_a);
+    rec_w_transform(buf, base.local_frame_b);
+    rec_w_f32(buf, base.force_threshold);
+    rec_w_f32(buf, base.torque_threshold);
+    rec_w_f32(buf, base.constraint_hertz);
+    rec_w_f32(buf, base.constraint_damping_ratio);
+    rec_w_f32(buf, base.draw_scale);
+    rec_w_bool(buf, base.collide_connected);
     // internal_value omitted
 }
 
-void rec_w_PARALLELJOINTDEF(RecBuffer *buf, ParallelJointDef v) {
+void rec_w_parallel_joint_def(RecBuffer *buf, ParallelJointDef v) {
     rec_w_joint_base(buf, &v.base);
-    rec_w_F32(buf, v.hertz);
-    rec_w_F32(buf, v.damping_ratio);
-    rec_w_F32(buf, v.max_torque);
+    rec_w_f32(buf, v.hertz);
+    rec_w_f32(buf, v.damping_ratio);
+    rec_w_f32(buf, v.max_torque);
 }
 
-void rec_w_MOTIONLOCKJOINTDEF(RecBuffer *buf, MotionLockJointDef v) {
+void rec_w_motion_lock_joint_def(RecBuffer *buf, MotionLockJointDef v) {
     rec_w_joint_base(buf, &v.base);
-    rec_w_BOOL(buf, v.lock_linear_x);
-    rec_w_BOOL(buf, v.lock_linear_y);
-    rec_w_BOOL(buf, v.lock_linear_z);
-    rec_w_BOOL(buf, v.lock_angular_xy);
+    rec_w_bool(buf, v.lock_linear_x);
+    rec_w_bool(buf, v.lock_linear_y);
+    rec_w_bool(buf, v.lock_linear_z);
+    rec_w_bool(buf, v.lock_angular_xy);
 }
 
-void rec_w_DISTANCEJOINTDEF(RecBuffer *buf, DistanceJointDef v) {
+void rec_w_distance_joint_def(RecBuffer *buf, DistanceJointDef v) {
     rec_w_joint_base(buf, &v.base);
-    rec_w_F32(buf, v.length);
-    rec_w_BOOL(buf, v.enable_spring);
-    rec_w_F32(buf, v.lower_spring_force);
-    rec_w_F32(buf, v.upper_spring_force);
-    rec_w_F32(buf, v.hertz);
-    rec_w_F32(buf, v.damping_ratio);
-    rec_w_BOOL(buf, v.enable_limit);
-    rec_w_F32(buf, v.min_length);
-    rec_w_F32(buf, v.max_length);
-    rec_w_BOOL(buf, v.enable_motor);
-    rec_w_F32(buf, v.max_motor_force);
-    rec_w_F32(buf, v.motor_speed);
+    rec_w_f32(buf, v.length);
+    rec_w_bool(buf, v.enable_spring);
+    rec_w_f32(buf, v.lower_spring_force);
+    rec_w_f32(buf, v.upper_spring_force);
+    rec_w_f32(buf, v.hertz);
+    rec_w_f32(buf, v.damping_ratio);
+    rec_w_bool(buf, v.enable_limit);
+    rec_w_f32(buf, v.min_length);
+    rec_w_f32(buf, v.max_length);
+    rec_w_bool(buf, v.enable_motor);
+    rec_w_f32(buf, v.max_motor_force);
+    rec_w_f32(buf, v.motor_speed);
 }
 
-void rec_w_FILTERJOINTDEF(RecBuffer *buf, FilterJointDef v) {
+void rec_w_filter_joint_def(RecBuffer *buf, FilterJointDef v) {
     rec_w_joint_base(buf, &v.base);
 }
 
-void rec_w_MOTORJOINTDEF(RecBuffer *buf, MotorJointDef v) {
+void rec_w_motor_joint_def(RecBuffer *buf, MotorJointDef v) {
     rec_w_joint_base(buf, &v.base);
-    rec_w_VEC3(buf, v.linear_velocity);
-    rec_w_F32(buf, v.max_velocity_force);
-    rec_w_VEC3(buf, v.angular_velocity);
-    rec_w_F32(buf, v.max_velocity_torque);
-    rec_w_F32(buf, v.linear_hertz);
-    rec_w_F32(buf, v.linear_damping_ratio);
-    rec_w_F32(buf, v.max_spring_force);
-    rec_w_F32(buf, v.angular_hertz);
-    rec_w_F32(buf, v.angular_damping_ratio);
-    rec_w_F32(buf, v.max_spring_torque);
+    rec_w_vec3(buf, v.linear_velocity);
+    rec_w_f32(buf, v.max_velocity_force);
+    rec_w_vec3(buf, v.angular_velocity);
+    rec_w_f32(buf, v.max_velocity_torque);
+    rec_w_f32(buf, v.linear_hertz);
+    rec_w_f32(buf, v.linear_damping_ratio);
+    rec_w_f32(buf, v.max_spring_force);
+    rec_w_f32(buf, v.angular_hertz);
+    rec_w_f32(buf, v.angular_damping_ratio);
+    rec_w_f32(buf, v.max_spring_torque);
 }
 
-void rec_w_PRISMATICJOINTDEF(RecBuffer *buf, PrismaticJointDef v) {
+void rec_w_prismatic_joint_def(RecBuffer *buf, PrismaticJointDef v) {
     rec_w_joint_base(buf, &v.base);
-    rec_w_BOOL(buf, v.enable_spring);
-    rec_w_F32(buf, v.hertz);
-    rec_w_F32(buf, v.damping_ratio);
-    rec_w_F32(buf, v.target_translation);
-    rec_w_BOOL(buf, v.enable_limit);
-    rec_w_F32(buf, v.lower_translation);
-    rec_w_F32(buf, v.upper_translation);
-    rec_w_BOOL(buf, v.enable_motor);
-    rec_w_F32(buf, v.max_motor_force);
-    rec_w_F32(buf, v.motor_speed);
+    rec_w_bool(buf, v.enable_spring);
+    rec_w_f32(buf, v.hertz);
+    rec_w_f32(buf, v.damping_ratio);
+    rec_w_f32(buf, v.target_translation);
+    rec_w_bool(buf, v.enable_limit);
+    rec_w_f32(buf, v.lower_translation);
+    rec_w_f32(buf, v.upper_translation);
+    rec_w_bool(buf, v.enable_motor);
+    rec_w_f32(buf, v.max_motor_force);
+    rec_w_f32(buf, v.motor_speed);
 }
 
-void rec_w_REVOLUTEJOINTDEF(RecBuffer *buf, RevoluteJointDef v) {
+void rec_w_revolute_joint_def(RecBuffer *buf, RevoluteJointDef v) {
     rec_w_joint_base(buf, &v.base);
-    rec_w_F32(buf, v.target_angle);
-    rec_w_BOOL(buf, v.enable_spring);
-    rec_w_F32(buf, v.hertz);
-    rec_w_F32(buf, v.damping_ratio);
-    rec_w_F32(buf, v.max_spring_torque);
-    rec_w_BOOL(buf, v.enable_limit);
-    rec_w_F32(buf, v.lower_angle);
-    rec_w_F32(buf, v.upper_angle);
-    rec_w_BOOL(buf, v.enable_motor);
-    rec_w_F32(buf, v.max_motor_torque);
-    rec_w_F32(buf, v.motor_speed);
+    rec_w_f32(buf, v.target_angle);
+    rec_w_bool(buf, v.enable_spring);
+    rec_w_f32(buf, v.hertz);
+    rec_w_f32(buf, v.damping_ratio);
+    rec_w_f32(buf, v.max_spring_torque);
+    rec_w_bool(buf, v.enable_limit);
+    rec_w_f32(buf, v.lower_angle);
+    rec_w_f32(buf, v.upper_angle);
+    rec_w_bool(buf, v.enable_motor);
+    rec_w_f32(buf, v.max_motor_torque);
+    rec_w_f32(buf, v.motor_speed);
 }
 
-void rec_w_SPHERICALJOINTDEF(RecBuffer *buf, SphericalJointDef v) {
+void rec_w_spherical_joint_def(RecBuffer *buf, SphericalJointDef v) {
     rec_w_joint_base(buf, &v.base);
-    rec_w_BOOL(buf, v.enable_spring);
-    rec_w_F32(buf, v.hertz);
-    rec_w_F32(buf, v.damping_ratio);
-    rec_w_QUAT(buf, v.target_rotation);
-    rec_w_BOOL(buf, v.enable_cone_limit);
-    rec_w_F32(buf, v.cone_angle);
-    rec_w_BOOL(buf, v.enable_twist_limit);
-    rec_w_F32(buf, v.lower_twist_angle);
-    rec_w_F32(buf, v.upper_twist_angle);
-    rec_w_BOOL(buf, v.enable_motor);
-    rec_w_F32(buf, v.max_motor_torque);
-    rec_w_VEC3(buf, v.motor_velocity);
+    rec_w_bool(buf, v.enable_spring);
+    rec_w_f32(buf, v.hertz);
+    rec_w_f32(buf, v.damping_ratio);
+    rec_w_quat(buf, v.target_rotation);
+    rec_w_bool(buf, v.enable_cone_limit);
+    rec_w_f32(buf, v.cone_angle);
+    rec_w_bool(buf, v.enable_twist_limit);
+    rec_w_f32(buf, v.lower_twist_angle);
+    rec_w_f32(buf, v.upper_twist_angle);
+    rec_w_bool(buf, v.enable_motor);
+    rec_w_f32(buf, v.max_motor_torque);
+    rec_w_vec3(buf, v.motor_velocity);
 }
 
-void rec_w_WELDJOINTDEF(RecBuffer *buf, WeldJointDef v) {
+void rec_w_weld_joint_def(RecBuffer *buf, WeldJointDef v) {
     rec_w_joint_base(buf, &v.base);
-    rec_w_F32(buf, v.linear_hertz);
-    rec_w_F32(buf, v.angular_hertz);
-    rec_w_F32(buf, v.linear_damping_ratio);
-    rec_w_F32(buf, v.angular_damping_ratio);
+    rec_w_f32(buf, v.linear_hertz);
+    rec_w_f32(buf, v.angular_hertz);
+    rec_w_f32(buf, v.linear_damping_ratio);
+    rec_w_f32(buf, v.angular_damping_ratio);
 }
 
-void rec_w_WHEELJOINTDEF(RecBuffer *buf, WheelJointDef v) {
+void rec_w_wheel_joint_def(RecBuffer *buf, WheelJointDef v) {
     rec_w_joint_base(buf, &v.base);
-    rec_w_BOOL(buf, v.enable_suspension_spring);
-    rec_w_F32(buf, v.suspension_hertz);
-    rec_w_F32(buf, v.suspension_damping_ratio);
-    rec_w_BOOL(buf, v.enable_suspension_limit);
-    rec_w_F32(buf, v.lower_suspension_limit);
-    rec_w_F32(buf, v.upper_suspension_limit);
-    rec_w_BOOL(buf, v.enable_spin_motor);
-    rec_w_F32(buf, v.max_spin_torque);
-    rec_w_F32(buf, v.spin_speed);
-    rec_w_BOOL(buf, v.enable_steering);
-    rec_w_F32(buf, v.steering_hertz);
-    rec_w_F32(buf, v.steering_damping_ratio);
-    rec_w_F32(buf, v.target_steering_angle);
-    rec_w_F32(buf, v.max_steering_torque);
-    rec_w_BOOL(buf, v.enable_steering_limit);
-    rec_w_F32(buf, v.lower_steering_limit);
-    rec_w_F32(buf, v.upper_steering_limit);
+    rec_w_bool(buf, v.enable_suspension_spring);
+    rec_w_f32(buf, v.suspension_hertz);
+    rec_w_f32(buf, v.suspension_damping_ratio);
+    rec_w_bool(buf, v.enable_suspension_limit);
+    rec_w_f32(buf, v.lower_suspension_limit);
+    rec_w_f32(buf, v.upper_suspension_limit);
+    rec_w_bool(buf, v.enable_spin_motor);
+    rec_w_f32(buf, v.max_spin_torque);
+    rec_w_f32(buf, v.spin_speed);
+    rec_w_bool(buf, v.enable_steering);
+    rec_w_f32(buf, v.steering_hertz);
+    rec_w_f32(buf, v.steering_damping_ratio);
+    rec_w_f32(buf, v.target_steering_angle);
+    rec_w_f32(buf, v.max_steering_torque);
+    rec_w_bool(buf, v.enable_steering_limit);
+    rec_w_f32(buf, v.lower_steering_limit);
+    rec_w_f32(buf, v.upper_steering_limit);
 }
 
-void rec_w_MOVERJOINTDEF(RecBuffer *buf, MoverJointDef v) {
+void rec_w_mover_joint_def(RecBuffer *buf, MoverJointDef v) {
     rec_w_joint_base(buf, &v.base);
-    rec_w_VEC3(buf, v.linear_velocity);
-    rec_w_F32(buf, v.max_force);
+    rec_w_vec3(buf, v.linear_velocity);
+    rec_w_f32(buf, v.max_force);
 }
 
-void rec_w_POGOJOINTDEF(RecBuffer *buf, PogoJointDef v) {
+void rec_w_pogo_joint_def(RecBuffer *buf, PogoJointDef v) {
     rec_w_joint_base(buf, &v.base);
-    rec_w_VEC3(buf, v.normal);
-    rec_w_F32(buf, v.hertz);
-    rec_w_F32(buf, v.damping_ratio);
-    rec_w_F32(buf, v.rest_length);
-    rec_w_F32(buf, v.max_tension_force);
-    rec_w_F32(buf, v.max_compression_force);
-    rec_w_F32(buf, v.impulse);
-    rec_w_F32(buf, v.velocity);
+    rec_w_vec3(buf, v.normal);
+    rec_w_f32(buf, v.hertz);
+    rec_w_f32(buf, v.damping_ratio);
+    rec_w_f32(buf, v.rest_length);
+    rec_w_f32(buf, v.max_tension_force);
+    rec_w_f32(buf, v.max_compression_force);
+    rec_w_f32(buf, v.impulse);
+    rec_w_f32(buf, v.velocity);
 }
 
-void rec_w_TIREJOINTDEF(RecBuffer *buf, TireJointDef v) {
+void rec_w_tire_joint_def(RecBuffer *buf, TireJointDef v) {
     rec_w_joint_base(buf, &v.base);
-    rec_w_VEC3(buf, v.normal);
-    rec_w_F32(buf, v.radius);
-    rec_w_F32(buf, v.half_width);
-    rec_w_F32(buf, v.max_suspension_length);
-    rec_w_F32(buf, v.rest_length);
-    rec_w_F32(buf, v.suspension_hertz);
-    rec_w_F32(buf, v.suspension_damping_ratio);
-    rec_w_F32(buf, v.bump_damping_ratio);
-    rec_w_F32(buf, v.max_suspension_force);
-    rec_w_F32(buf, v.bump_stop_hertz);
-    rec_w_F32(buf, v.bump_stop_damping_ratio);
-    rec_w_F32(buf, v.lateral_friction);
-    rec_w_F32(buf, v.rolling_friction);
-    rec_w_F32(buf, v.rolling_resistance);
-    rec_w_F32(buf, v.brake_force);
-    rec_w_F32(buf, v.tire_force_height);
-    rec_w_F32(buf, v.suspension_impulse);
-    rec_w_F32(buf, v.stop_impulse);
-    rec_w_F32(buf, v.lateral_impulse);
-    rec_w_F32(buf, v.rolling_impulse);
+    rec_w_vec3(buf, v.normal);
+    rec_w_f32(buf, v.radius);
+    rec_w_f32(buf, v.half_width);
+    rec_w_f32(buf, v.max_suspension_length);
+    rec_w_f32(buf, v.rest_length);
+    rec_w_f32(buf, v.suspension_hertz);
+    rec_w_f32(buf, v.suspension_damping_ratio);
+    rec_w_f32(buf, v.bump_damping_ratio);
+    rec_w_f32(buf, v.max_suspension_force);
+    rec_w_f32(buf, v.bump_stop_hertz);
+    rec_w_f32(buf, v.bump_stop_damping_ratio);
+    rec_w_f32(buf, v.lateral_friction);
+    rec_w_f32(buf, v.rolling_friction);
+    rec_w_f32(buf, v.rolling_resistance);
+    rec_w_f32(buf, v.brake_force);
+    rec_w_f32(buf, v.tire_force_height);
+    rec_w_f32(buf, v.suspension_impulse);
+    rec_w_f32(buf, v.stop_impulse);
+    rec_w_f32(buf, v.lateral_impulse);
+    rec_w_f32(buf, v.rolling_impulse);
 }
 
 // Query recording. A query collects a variable number of hits through a user callback, so the count
@@ -1098,7 +1239,7 @@ void rec_patch_u32(RecBuffer *buf, int offset, uint32_t v) {
 // Frame and append one record into the buffer. Caller holds rec->lock.
 static void rec_commit_record_locked(Recording *rec, uint8_t opcode, const uint8_t *payload, int payload_size) {
     ASSERT(payload_size >= 0 && payload_size < (1 << 24));
-    rec_w_U8(&rec.buffer, opcode);
+    rec_w_u8(&rec.buffer, opcode);
     uint8_t sz[3] = { (uint8_t)payload_size, (uint8_t)(payload_size >> 8), (uint8_t)(payload_size >> 16) };
     rec_buf_append(&rec.buffer, sz, 3);
     rec_buf_append(&rec.buffer, payload, payload_size);
@@ -1130,8 +1271,8 @@ void rec_query_commit(Recording *rec, uint8_t opcode, RecQueryWriter *w) {
         uint64_t key = hash_query_tag(w.tag_id, w.tag_name);
         rec_intern_tag(rec, key, w.tag_id, w.tag_name);
         RecBuffer tag_buf = {0};
-        rec_w_U64(&tag_buf, key);
-        rec_commit_record_locked(rec, REC_OP_QueryTag, tag_buf.data, tag_buf.size);
+        rec_w_u64(&tag_buf, key);
+        rec_commit_record_locked(rec, REC_OP_QUERY_TAG, tag_buf.data, tag_buf.size);
         rec_buf_free(&tag_buf);
     }
     rec_commit_record_locked(rec, opcode, w.buf.data, w.buf.size);
@@ -1144,8 +1285,8 @@ bool rec_overlap_trampoline(Shape id, void *ctx) {
     // The user fcn is NULL for an unfiltered mover cast: accept all, still record the decision so
     // replay reproduces the same per-shape accept stream.
     bool ret = w.user_fcn.overlap_fcn != NULL ? w.user_fcn.overlap_fcn(id, w.user_context) : true;
-    rec_w_SHAPEID(&w.buf, id);
-    rec_w_BOOL(&w.buf, ret);
+    rec_w_shape_id(&w.buf, id);
+    rec_w_bool(&w.buf, ret);
     w.hit_count++;
     return ret;
 }
@@ -1154,14 +1295,14 @@ float rec_cast_trampoline(Shape id, vec.vec3 point, vec.vec3 normal, float fract
                            int child_index, void *ctx) {
     RecQueryWriter *w = (RecQueryWriter *)ctx;
     float ret = w.user_fcn.cast_fcn(id, point, normal, fraction, user_material_id, triangle_index, child_index, w.user_context);
-    rec_w_SHAPEID(&w.buf, id);
-    rec_w_POSITION(&w.buf, point);
-    rec_w_VEC3(&w.buf, normal);
-    rec_w_F32(&w.buf, fraction);
-    rec_w_U64(&w.buf, user_material_id);
-    rec_w_I32(&w.buf, triangle_index);
-    rec_w_I32(&w.buf, child_index);
-    rec_w_F32(&w.buf, ret);
+    rec_w_shape_id(&w.buf, id);
+    rec_w_position(&w.buf, point);
+    rec_w_vec3(&w.buf, normal);
+    rec_w_f32(&w.buf, fraction);
+    rec_w_u64(&w.buf, user_material_id);
+    rec_w_i32(&w.buf, triangle_index);
+    rec_w_i32(&w.buf, child_index);
+    rec_w_f32(&w.buf, ret);
     w.hit_count++;
     return ret;
 }
@@ -1171,12 +1312,12 @@ float rec_cast_trampoline(Shape id, vec.vec3 point, vec.vec3 normal, float fract
 bool rec_plane_trampoline(Shape id, const collision.PlaneResult *planes, int plane_count, void *ctx) {
     RecQueryWriter *w = (RecQueryWriter *)ctx;
     bool ret = w.user_fcn.plane_fcn(id, planes, plane_count, w.user_context);
-    rec_w_SHAPEID(&w.buf, id);
-    rec_w_I32(&w.buf, plane_count);
+    rec_w_shape_id(&w.buf, id);
+    rec_w_i32(&w.buf, plane_count);
     for (int i = 0; i < plane_count; ++i) {
-        rec_w_PLANERESULT(&w.buf, planes[i]);
+        rec_w_plane_result(&w.buf, planes[i]);
     }
-    rec_w_BOOL(&w.buf, ret);
+    rec_w_bool(&w.buf, ret);
     w.hit_count++;
     return ret;
 }
@@ -1184,7 +1325,7 @@ bool rec_plane_trampoline(Shape id, const collision.PlaneResult *planes, int pla
 // Record framing
 
 void rec_begin_record(Recording *rec, uint8_t opcode) {
-    rec_w_U8(&rec.buffer, opcode);
+    rec_w_u8(&rec.buffer, opcode);
     rec.record_start = rec.buffer.size;
     // Reserve 3 bytes for the u24 payload size, backpatched in rec_end_record.
     uint8_t zero[3] = { 0, 0, 0 };
@@ -1206,39 +1347,35 @@ void rec_end_record(Recording *rec) {
 // lock across the whole record: without it a concurrent writer splices its
 // bytes between our begin and end and the record desyncs replay (the same
 // lock the query commit path takes).
-#define REC_ARG_WRITE(TAG, field) rec_w_##TAG(&rec->buffer, a->field);
-#define REC_OP_WRITE_ARGS(op, Name, RET, ...) \
-    void rec_write_args_##Name(Recording *rec, const RecArgs_##Name *a) { \
-        (void)rec; (void)a; \
-        __VA_ARGS__ \
-    }
-REC_OPS(REC_OP_WRITE_ARGS, REC_ARG_WRITE)
-
-#define REC_OP_WRITE(op, Name, RET, ...) \
-    void rec_write_##Name(Recording *rec, const RecArgs_##Name *a) { \
+// each op's writer: rec_record_name(rec, its arguments), and for a create
+// op rec_record_ret_name(rec, the id it gave, its arguments)
+#define REC_ARG_PARAM(tag, T, field) , T field
+#define REC_ARG_WRITE(tag, T, field) rec_w_##tag(&rec->buffer, field);
+#define REC_OP_RECORD(op, name, Name, NAME, RET, ...) \
+    void rec_record_##name(Recording *rec REC_OPS_ONE_##NAME(REC_ARG_PARAM)) { \
         lock_mutex(rec->lock); \
         rec_begin_record(rec, (uint8_t)(op)); \
-        rec_write_args_##Name(rec, a); \
+        REC_OPS_ONE_##NAME(REC_ARG_WRITE) \
         rec_end_record(rec); \
         unlock_mutex(rec->lock); \
     }
-REC_OPS(REC_OP_WRITE, REC_ARG_NONE)
+REC_OPS(REC_OP_RECORD, REC_ARG_NONE)
 
-#define REC_RETWRITE(op, Name, id_type, id_w) \
-    void rec_write_ret_##Name(Recording *rec, const RecArgs_##Name *a, id_type id) { \
+#define REC_RECORD_RET(op, name, NAME, id_type, id_w) \
+    void rec_record_ret_##name(Recording *rec, id_type id REC_OPS_ONE_##NAME(REC_ARG_PARAM)) { \
         lock_mutex(rec->lock); \
         rec_begin_record(rec, (uint8_t)(op)); \
-        rec_write_args_##Name(rec, a); \
+        REC_OPS_ONE_##NAME(REC_ARG_WRITE) \
         id_w(&rec->buffer, id); \
         rec_end_record(rec); \
         unlock_mutex(rec->lock); \
     }
-#define REC_RETWRITE_RET_NONE(op, Name)
-#define REC_RETWRITE_RET_BODYID(op, Name) REC_RETWRITE(op, Name, Body, rec_w_BODYID)
-#define REC_RETWRITE_RET_SHAPEID(op, Name) REC_RETWRITE(op, Name, Shape, rec_w_SHAPEID)
-#define REC_RETWRITE_RET_JOINTID(op, Name) REC_RETWRITE(op, Name, Joint, rec_w_JOINTID)
-#define REC_OP_WRITE_RET(op, Name, RET, ...) REC_RETWRITE_##RET(op, Name)
-REC_OPS(REC_OP_WRITE_RET, REC_ARG_NONE)
+#define REC_RECORD_RET_RET_NONE(op, name, NAME)
+#define REC_RECORD_RET_RET_BODYID(op, name, NAME) REC_RECORD_RET(op, name, NAME, Body, rec_w_body_id)
+#define REC_RECORD_RET_RET_SHAPEID(op, name, NAME) REC_RECORD_RET(op, name, NAME, Shape, rec_w_shape_id)
+#define REC_RECORD_RET_RET_JOINTID(op, name, NAME) REC_RECORD_RET(op, name, NAME, Joint, rec_w_joint_id)
+#define REC_OP_RECORD_RET(op, name, Name, NAME, RET, ...) REC_RECORD_RET_##RET(op, name, NAME)
+REC_OPS(REC_OP_RECORD_RET, REC_ARG_NONE)
 
 // Geometry registry
 
@@ -1348,19 +1485,19 @@ void rec_intern_tag(Recording *rec, uint64_t key, uint64_t id, const char *name)
 // followed by the query-tag table { u32 tag_count, per-tag uu64 id, STR name }. A reader built before
 // the tag table stops after the geometry entries and ignores the trailing tag bytes.
 void rec_write_registry(Recording *rec) {
-    rec_w_U32(&rec.buffer, (uint32_t)rec.registry.entries.count);
+    rec_w_u32(&rec.buffer, (uint32_t)rec.registry.entries.count);
     for (int i = 0; i < rec.registry.entries.count; ++i) {
         GeometryEntry *e = rec.registry.entries.data + i;
-        rec_w_U8(&rec.buffer, (uint8_t)e.kind);
-        rec_w_U32(&rec.buffer, (uint32_t)e.byte_count);
+        rec_w_u8(&rec.buffer, (uint8_t)e.kind);
+        rec_w_u32(&rec.buffer, (uint32_t)e.byte_count);
         rec_buf_append(&rec.buffer, e.bytes, e.byte_count);
     }
 
-    rec_w_U32(&rec.buffer, (uint32_t)rec.tag_count);
+    rec_w_u32(&rec.buffer, (uint32_t)rec.tag_count);
     for (int i = 0; i < rec.tag_count; ++i) {
-        rec_w_U64(&rec.buffer, rec.tags[i].key);
-        rec_w_U64(&rec.buffer, rec.tags[i].id);
-        rec_w_STR(&rec.buffer, rec.tags[i].query_name);
+        rec_w_u64(&rec.buffer, rec.tags[i].key);
+        rec_w_u64(&rec.buffer, rec.tags[i].id);
+        rec_w_str(&rec.buffer, rec.tags[i].query_name);
     }
 }
 
@@ -1448,8 +1585,7 @@ void start_recording_into_buffer(WorldData *world, Recording *recording) {
     // Anchor the recording with the current world state hash so replay can assert
     // determinism from the very first step.
     World world_id = { (uint16_t)(world.world_id + 1), world.generation };
-    RecArgs_StateHash state_hash = { world_id, hash_world_state(world) };
-    rec_write_StateHash(recording, &state_hash);
+    rec_record_state_hash(recording, world_id, hash_world_state(world));
 }
 
 void stop_recording_internal(WorldData *world) {
@@ -1461,16 +1597,11 @@ void stop_recording_internal(WorldData *world) {
     world.recording = NULL;
 
     // Write accumulated bounds so a viewer can frame the whole recorded motion
-    RecArgs_RecordingBounds rb = {0};
-    if (rec.have_bounds) {
-        rb.bounds = rec.accumulated_bounds;
-    }
-    rec_write_RecordingBounds(rec, &rb);
+    rec_record_recording_bounds(rec, rec.have_bounds ? rec.accumulated_bounds : (space.Box){0});
 
     // End-of-stream marker; the buffer is now self-contained
     World wid = { (uint16_t)(world.world_id + 1), world.generation };
-    RecArgs_DestroyWorld a = { wid };
-    rec_write_DestroyWorld(rec, &a);
+    rec_record_destroy_world(rec, wid);
 
     // Write the trailing registry block
     int registry_offset = rec.buffer.size;

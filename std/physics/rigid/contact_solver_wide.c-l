@@ -21,29 +21,29 @@
 #include <string.h>
 
 // Wide vec2
-typedef struct Vec2W4 {
+struct Vec2W {
     simd.f32x4 x, y;
-} Vec2W;
+};
 
 // Wide quaternion
-typedef struct QuatW4 {
+struct QuatW {
     simd.vec3x4 V;
     simd.f32x4 S;
-} QuatW;
+};
 
 // Wide symmetric matrix2
-typedef struct SymMatrix2W4 {
+struct SymMatrix2W {
     simd.f32x4 cxx, cxy, cyy;
-} SymMatrix2W;
+};
 
 // Wide symmetric matrix3
-typedef struct SymMatrix3W4 {
+struct SymMatrix3W {
     simd.f32x4 cxx, cxy, cxz, cyy, cyz, czz;
-} SymMatrix3W;
+};
 
-typedef struct Matrix3W4 {
+struct Matrix3W {
     simd.vec3x4 cx, cy, cz;
-} Matrix3W;
+};
 
 // a + b
 static inline Vec2W add_v2_w(Vec2W a, Vec2W b) {
@@ -122,7 +122,7 @@ static inline simd.vec3x4 inv_rotate_vector_w(QuatW q, simd.vec3x4 a) {
 // http://mmacklin.com/smallsteps.pdf
 // https://box2d.org/files/ErinCatto_SoftConstraints_GDC2011.pdf
 
-typedef struct ContactConstraintPointW4 {
+struct ContactConstraintPointWide {
     simd.vec3x4 anchor_as, anchor_bs;
     simd.f32x4 base_separations;
     simd.f32x4 normal_impulses;
@@ -131,9 +131,9 @@ typedef struct ContactConstraintPointW4 {
     simd.f32x4 lever_arms;
     simd.f32x4 relative_velocities;
     simd.f32x4 restitution_impulses;
-} ContactConstraintPointWide;
+};
 
-typedef struct ContactManifoldW4 {
+struct ContactManifoldWide {
     _Alignas(WIDE_ALIGNMENT) simd.vec3x4 normal;
 
     simd.vec3x4 tangent1;
@@ -153,10 +153,10 @@ typedef struct ContactManifoldW4 {
     int point_count;
 
     ContactConstraintPointWide points[collision.MAX_MANIFOLD_POINTS];
-} ContactManifoldWide;
+};
 
 // Solves one contact per lane
-typedef struct ContactConstraintW4 {
+struct ContactConstraintWide {
     // These are base 1
     _Alignas(WIDE_ALIGNMENT) int index_a[SIMD_WIDTH];
     int index_b[SIMD_WIDTH];
@@ -171,12 +171,12 @@ typedef struct ContactConstraintW4 {
     simd.f32x4 restitution;
 
     int manifold_count;
-} ContactConstraintWide;
+};
 
-typedef struct ConvexConstraintW4 {
+struct ConvexConstraintWide {
     ContactConstraintWide base;
     ContactManifoldWide manifold;
-} ConvexConstraintWide;
+};
 
 _Static_assert(offsetof(ConvexConstraintWide, manifold) == sizeof(ContactConstraintWide), "wide constraint layout");
 _Static_assert(sizeof(ContactConstraintWide) % WIDE_ALIGNMENT == 0, "wide constraint layout");
@@ -195,12 +195,12 @@ int get_wide_mesh_manifold_byte_count_w4(void) {
 }
 
 // wide version of BodyState
-typedef struct BodyStateW4 {
+struct BodyStateW {
     simd.vec3x4 v;
     simd.vec3x4 w;
     simd.vec3x4 dp;
     QuatW dq;
-} BodyStateW;
+};
 
 #if defined(simd.SCALAR)
 

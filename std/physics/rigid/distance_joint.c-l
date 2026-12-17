@@ -21,7 +21,7 @@ void set_length(DistanceJoint joint_id, float length) {
     CHECK_INPUT(collision.is_valid_float(length));
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, DistanceJointSetLength, joint_id, length);
+    REC(world, distance_joint_set_length, joint_id, length);
     JointSim *base = get_joint_sim_check_type(joint_id, DISTANCE_JOINT);
     DistanceJointData *joint = &base.distance_joint;
 
@@ -39,7 +39,7 @@ float length(DistanceJoint joint_id) {
 
 void enable_limit(DistanceJoint joint_id, bool enable_limit) {
     WorldData *world = get_world(joint_id.world0);
-    REC(world, DistanceJointEnableLimit, joint_id, enable_limit);
+    REC(world, distance_joint_enable_limit, joint_id, enable_limit);
     JointSim *base = get_joint_sim_check_type(joint_id, DISTANCE_JOINT);
     DistanceJointData *joint = &base.distance_joint;
     joint.enable_limit = enable_limit;
@@ -55,7 +55,7 @@ void set_length_range(DistanceJoint joint_id, float min_length, float max_length
     CHECK_INPUT(collision.is_valid_float(max_length));
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, DistanceJointSetLengthRange, joint_id, min_length, max_length);
+    REC(world, distance_joint_set_length_range, joint_id, min_length, max_length);
     JointSim *base = get_joint_sim_check_type(joint_id, DISTANCE_JOINT);
     DistanceJointData *joint = &base.distance_joint;
 
@@ -100,7 +100,7 @@ float current_length(DistanceJoint joint_id) {
 
 void enable_spring(DistanceJoint joint_id, bool enable_spring) {
     WorldData *world = get_world(joint_id.world0);
-    REC(world, DistanceJointEnableSpring, joint_id, enable_spring);
+    REC(world, distance_joint_enable_spring, joint_id, enable_spring);
     JointSim *base = get_joint_sim_check_type(joint_id, DISTANCE_JOINT);
     base.distance_joint.enable_spring = enable_spring;
 }
@@ -116,7 +116,7 @@ void set_spring_force_range(DistanceJoint joint_id, float lower_force, float upp
     CHECK_INPUT(lower_force <= upper_force);
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, DistanceJointSetSpringForceRange, joint_id, lower_force, upper_force);
+    REC(world, distance_joint_set_spring_force_range, joint_id, lower_force, upper_force);
     JointSim *base = get_joint_sim_check_type(joint_id, DISTANCE_JOINT);
     base.distance_joint.lower_spring_force = lower_force;
     base.distance_joint.upper_spring_force = upper_force;
@@ -132,7 +132,7 @@ void set_spring_hertz(DistanceJoint joint_id, float hertz) {
     CHECK_INPUT(collision.is_valid_float(hertz));
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, DistanceJointSetSpringHertz, joint_id, hertz);
+    REC(world, distance_joint_set_spring_hertz, joint_id, hertz);
     JointSim *base = get_joint_sim_check_type(joint_id, DISTANCE_JOINT);
     base.distance_joint.hertz = hertz;
 }
@@ -141,7 +141,7 @@ void set_spring_damping_ratio(DistanceJoint joint_id, float damping_ratio) {
     CHECK_INPUT(collision.is_valid_float(damping_ratio));
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, DistanceJointSetSpringDampingRatio, joint_id, damping_ratio);
+    REC(world, distance_joint_set_spring_damping_ratio, joint_id, damping_ratio);
     JointSim *base = get_joint_sim_check_type(joint_id, DISTANCE_JOINT);
     base.distance_joint.damping_ratio = damping_ratio;
 }
@@ -160,7 +160,7 @@ float spring_damping_ratio(DistanceJoint joint_id) {
 
 void enable_motor(DistanceJoint joint_id, bool enable_motor) {
     WorldData *world = get_world(joint_id.world0);
-    REC(world, DistanceJointEnableMotor, joint_id, enable_motor);
+    REC(world, distance_joint_enable_motor, joint_id, enable_motor);
     JointSim *joint = get_joint_sim_check_type(joint_id, DISTANCE_JOINT);
     if (enable_motor != joint.distance_joint.enable_motor) {
         joint.distance_joint.enable_motor = enable_motor;
@@ -177,7 +177,7 @@ void set_motor_speed(DistanceJoint joint_id, float motor_speed) {
     CHECK_INPUT(collision.is_valid_float(motor_speed));
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, DistanceJointSetMotorSpeed, joint_id, motor_speed);
+    REC(world, distance_joint_set_motor_speed, joint_id, motor_speed);
     JointSim *joint = get_joint_sim_check_type(joint_id, DISTANCE_JOINT);
     joint.distance_joint.motor_speed = motor_speed;
 }
@@ -197,7 +197,7 @@ void set_max_motor_force(DistanceJoint joint_id, float force) {
     CHECK_INPUT(collision.is_valid_float(force));
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, DistanceJointSetMaxMotorForce, joint_id, force);
+    REC(world, distance_joint_set_max_motor_force, joint_id, force);
     JointSim *joint = get_joint_sim_check_type(joint_id, DISTANCE_JOINT);
     joint.distance_joint.max_motor_force = force;
 }

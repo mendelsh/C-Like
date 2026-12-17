@@ -1438,17 +1438,17 @@ static int partition_mid(int *indices, vec.vec3 *centers, int count) {
 
 // (BIN_COUNT: mesh.c-l's, the same 8)
 
-typedef struct Bin {
+struct Bin {
     space.Box box;
     int count;
-} Bin;
+};
 
-typedef struct SplitPlane {
+struct SplitPlane {
     space.Box left_box;
     space.Box right_box;
     int left_count;
     int right_count;
-} SplitPlane;
+};
 
 // "On Fast Construction of SAH-based Bounding Volume Hierarchies" by Ingo Wald
 // Returns the left child count
@@ -1584,7 +1584,7 @@ static int partition_sah(int *indices, int *bin_indices, space.Box *boxes, int c
 #endif
 
 // Temporary data used to track the rebuild of a tree node.
-typedef struct RebuildItem {
+struct RebuildItem {
     // Where this node is written and the pair its children go in.
     int node_index;
     int pair;
@@ -1594,12 +1594,12 @@ typedef struct RebuildItem {
     int start_index;
     int split_index;
     int end_index;
-} RebuildItem;
+};
 
-typedef struct CopyItem {
+struct CopyItem {
     int old_pair;
     int new_index;
-} CopyItem;
+};
 
 // Bump allocate a pair of sibling nodes. Returns index to the first one.
 static inline int bump_pair(Tree *tree, int parent) {

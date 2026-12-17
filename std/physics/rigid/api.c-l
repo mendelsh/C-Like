@@ -1,4 +1,4 @@
-// std/physics/rigid: Box3D's box3d (from its box3d/box3d.h, Erin Catto, MIT: LICENSE), in
+// std/physics/rigid: the API (from Box3D's box3d/box3d.h, Erin Catto, MIT: LICENSE), in
 // c-like. One module: the folder std/physics/rigid; see rigid.c-l.
 #module rigid
 

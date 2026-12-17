@@ -51,7 +51,7 @@
   - `mesh_contact.c` → `mesh_contact.c-l` (step 249)
   - `dynamic_tree.c` → `dynamic_tree.c-l` (step 250)
   - `broad_phase.c` → `broad_phase.c-l` (step 250)
-  - `physics_world.c` → `physics_world.c-l` (step 250)
+  - `physics_world.c` → `world.c-l` (step 250)
   - `sensor.c` → `sensor.c-l` (step 250)
   - `mover.c` → `mover.c-l` (step 250)
   - `world_snapshot.c` → `world_snapshot.c-l` (step 250)
@@ -71,7 +71,7 @@
   - `recording.c` → `recording.c-l` (step 253)
   - `replay.c` → `replay.c-l` (step 253)
 - The headers as c-like (step 254): each `src/X.h` and `box3d/X.h` with math types (or including
-  one) is in `X.c-l` (after its includes; a new `X.c-l` for a header with no `.c`: `box3d.c-l`,
+  one) is in `X.c-l` (after its includes; a new `X.c-l` for a header with no `.c`: `api.c-l` (Box3D's box3d.h),
   `collision.c-l`, `math_internal.c-l`, `simd_sse2.c-l`, `simd_neon.c-l`, `simd_scalar.c-l`,
   `simd_avx2.c-l`, `simd_wide.c-l`, `container.c-l`), and the `c.` names are gone but
   four (step 256): `b3Alloc`, `b3Free`, `b3GrowAlloc` (b3heap's, which rigid imports, calls

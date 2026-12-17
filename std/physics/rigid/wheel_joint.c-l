@@ -19,7 +19,7 @@
 
 void enable_suspension(WheelJoint joint_id, bool enable_spring) {
     WorldData *world = get_world(joint_id.world0);
-    REC(world, WheelJointEnableSuspension, joint_id, enable_spring);
+    REC(world, wheel_joint_enable_suspension, joint_id, enable_spring);
     JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
 
     if (enable_spring != joint.wheel_joint.enable_suspension_spring) {
@@ -37,7 +37,7 @@ void set_suspension_hertz(WheelJoint joint_id, float hertz) {
     CHECK_INPUT(collision.is_valid_float(hertz));
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, WheelJointSetSuspensionHertz, joint_id, hertz);
+    REC(world, wheel_joint_set_suspension_hertz, joint_id, hertz);
     JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
     joint.wheel_joint.suspension_hertz = hertz;
 }
@@ -51,7 +51,7 @@ void set_suspension_damping_ratio(WheelJoint joint_id, float damping_ratio) {
     CHECK_INPUT(collision.is_valid_float(damping_ratio));
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, WheelJointSetSuspensionDampingRatio, joint_id, damping_ratio);
+    REC(world, wheel_joint_set_suspension_damping_ratio, joint_id, damping_ratio);
     JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
     joint.wheel_joint.suspension_damping_ratio = damping_ratio;
 }
@@ -63,7 +63,7 @@ float suspension_damping_ratio(WheelJoint joint_id) {
 
 void enable_suspension_limit(WheelJoint joint_id, bool enable_limit) {
     WorldData *world = get_world(joint_id.world0);
-    REC(world, WheelJointEnableSuspensionLimit, joint_id, enable_limit);
+    REC(world, wheel_joint_enable_suspension_limit, joint_id, enable_limit);
     JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
     if (joint.wheel_joint.enable_suspension_limit != enable_limit) {
         joint.wheel_joint.lower_suspension_impulse = 0.0f;
@@ -93,7 +93,7 @@ void set_suspension_limits(WheelJoint joint_id, float lower, float upper) {
     CHECK_INPUT(lower <= upper);
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, WheelJointSetSuspensionLimits, joint_id, lower, upper);
+    REC(world, wheel_joint_set_suspension_limits, joint_id, lower, upper);
     JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
     if (lower != joint.wheel_joint.lower_suspension_limit || upper != joint.wheel_joint.upper_suspension_limit) {
         joint.wheel_joint.lower_suspension_limit = lower;
@@ -105,7 +105,7 @@ void set_suspension_limits(WheelJoint joint_id, float lower, float upper) {
 
 void enable_spin_motor(WheelJoint joint_id, bool enable_motor) {
     WorldData *world = get_world(joint_id.world0);
-    REC(world, WheelJointEnableSpinMotor, joint_id, enable_motor);
+    REC(world, wheel_joint_enable_spin_motor, joint_id, enable_motor);
     JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
     if (joint.wheel_joint.enable_spin_motor != enable_motor) {
         joint.wheel_joint.spin_impulse = 0.0f;
@@ -122,7 +122,7 @@ void set_spin_motor_speed(WheelJoint joint_id, float motor_speed) {
     CHECK_INPUT(collision.is_valid_float(motor_speed));
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, WheelJointSetSpinMotorSpeed, joint_id, motor_speed);
+    REC(world, wheel_joint_set_spin_motor_speed, joint_id, motor_speed);
     JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
     joint.wheel_joint.spin_speed = motor_speed;
 }
@@ -136,7 +136,7 @@ void set_max_spin_torque(WheelJoint joint_id, float torque) {
     CHECK_INPUT(collision.is_valid_float(torque));
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, WheelJointSetMaxSpinTorque, joint_id, torque);
+    REC(world, wheel_joint_set_max_spin_torque, joint_id, torque);
     JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
     joint.wheel_joint.max_spin_torque = torque;
 }
@@ -148,7 +148,7 @@ float max_spin_torque(WheelJoint joint_id) {
 
 void enable_steering(WheelJoint joint_id, bool flag) {
     WorldData *world = get_world(joint_id.world0);
-    REC(world, WheelJointEnableSteering, joint_id, flag);
+    REC(world, wheel_joint_enable_steering, joint_id, flag);
     JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
     if (joint.wheel_joint.enable_steering != flag) {
         joint.wheel_joint.angular_impulse = (collision.Vec2){ 0.0f, 0.0f };
@@ -168,7 +168,7 @@ void set_steering_hertz(WheelJoint joint_id, float hertz) {
     CHECK_INPUT(collision.is_valid_float(hertz));
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, WheelJointSetSteeringHertz, joint_id, hertz);
+    REC(world, wheel_joint_set_steering_hertz, joint_id, hertz);
     JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
     joint.wheel_joint.steering_hertz = hertz;
 }
@@ -182,7 +182,7 @@ void set_steering_damping_ratio(WheelJoint joint_id, float damping_ratio) {
     CHECK_INPUT(collision.is_valid_float(damping_ratio));
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, WheelJointSetSteeringDampingRatio, joint_id, damping_ratio);
+    REC(world, wheel_joint_set_steering_damping_ratio, joint_id, damping_ratio);
     JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
     joint.wheel_joint.steering_damping_ratio = damping_ratio;
 }
@@ -196,7 +196,7 @@ void set_max_steering_torque(WheelJoint joint_id, float max_torque) {
     CHECK_INPUT(collision.is_valid_float(max_torque));
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, WheelJointSetMaxSteeringTorque, joint_id, max_torque);
+    REC(world, wheel_joint_set_max_steering_torque, joint_id, max_torque);
     JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
     joint.wheel_joint.max_steering_torque = max_torque;
 }
@@ -208,7 +208,7 @@ float max_steering_torque(WheelJoint joint_id) {
 
 void enable_steering_limit(WheelJoint joint_id, bool flag) {
     WorldData *world = get_world(joint_id.world0);
-    REC(world, WheelJointEnableSteeringLimit, joint_id, flag);
+    REC(world, wheel_joint_enable_steering_limit, joint_id, flag);
     JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
     if (joint.wheel_joint.enable_steering_limit != flag) {
         joint.wheel_joint.lower_steering_impulse = 0.0f;
@@ -238,7 +238,7 @@ void set_steering_limits(WheelJoint joint_id, float lower_radians, float upper_r
     CHECK_INPUT(lower_radians <= upper_radians);
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, WheelJointSetSteeringLimits, joint_id, lower_radians, upper_radians);
+    REC(world, wheel_joint_set_steering_limits, joint_id, lower_radians, upper_radians);
     JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
     joint.wheel_joint.lower_steering_limit = lower_radians;
     joint.wheel_joint.upper_steering_limit = upper_radians;
@@ -248,7 +248,7 @@ void set_target_steering_angle(WheelJoint joint_id, float radians) {
     CHECK_INPUT(collision.is_valid_float(radians));
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, WheelJointSetTargetSteeringAngle, joint_id, radians);
+    REC(world, wheel_joint_set_target_steering_angle, joint_id, radians);
     JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
     joint.wheel_joint.target_steering_angle = radians;
 }

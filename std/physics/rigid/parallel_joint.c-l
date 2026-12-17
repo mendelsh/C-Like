@@ -20,7 +20,7 @@ void set_spring_hertz(ParallelJoint joint_id, float hertz) {
     CHECK_INPUT(collision.is_valid_float(hertz) && hertz >= 0.0f);
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, ParallelJointSetSpringHertz, joint_id, hertz);
+    REC(world, parallel_joint_set_spring_hertz, joint_id, hertz);
     JointSim *base = get_joint_sim_check_type(joint_id, PARALLEL_JOINT);
     base.parallel_joint.hertz = hertz;
 }
@@ -34,7 +34,7 @@ void set_spring_damping_ratio(ParallelJoint joint_id, float damping_ratio) {
     CHECK_INPUT(collision.is_valid_float(damping_ratio) && damping_ratio >= 0.0f);
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, ParallelJointSetSpringDampingRatio, joint_id, damping_ratio);
+    REC(world, parallel_joint_set_spring_damping_ratio, joint_id, damping_ratio);
     JointSim *base = get_joint_sim_check_type(joint_id, PARALLEL_JOINT);
     base.parallel_joint.damping_ratio = damping_ratio;
 }
@@ -48,7 +48,7 @@ void set_max_torque(ParallelJoint joint_id, float max_force) {
     CHECK_INPUT(collision.is_valid_float(max_force) && max_force >= 0.0f);
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, ParallelJointSetMaxTorque, joint_id, max_force);
+    REC(world, parallel_joint_set_max_torque, joint_id, max_force);
     JointSim *base = get_joint_sim_check_type(joint_id, PARALLEL_JOINT);
     base.parallel_joint.max_torque = max_force;
 }

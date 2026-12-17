@@ -20,7 +20,7 @@ void set_linear_hertz(WeldJoint joint_id, float hertz) {
     CHECK_INPUT(collision.is_valid_float(hertz) && hertz >= 0.0f);
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, WeldJointSetLinearHertz, joint_id, hertz);
+    REC(world, weld_joint_set_linear_hertz, joint_id, hertz);
     JointSim *base = get_joint_sim_check_type(joint_id, WELD_JOINT);
     base.weld_joint.linear_hertz = hertz;
 }
@@ -34,7 +34,7 @@ void set_linear_damping_ratio(WeldJoint joint_id, float damping_ratio) {
     CHECK_INPUT(collision.is_valid_float(damping_ratio) && damping_ratio >= 0.0f);
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, WeldJointSetLinearDampingRatio, joint_id, damping_ratio);
+    REC(world, weld_joint_set_linear_damping_ratio, joint_id, damping_ratio);
     JointSim *base = get_joint_sim_check_type(joint_id, WELD_JOINT);
     base.weld_joint.linear_damping_ratio = damping_ratio;
 }
@@ -48,7 +48,7 @@ void set_angular_hertz(WeldJoint joint_id, float hertz) {
     CHECK_INPUT(collision.is_valid_float(hertz) && hertz >= 0.0f);
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, WeldJointSetAngularHertz, joint_id, hertz);
+    REC(world, weld_joint_set_angular_hertz, joint_id, hertz);
     JointSim *base = get_joint_sim_check_type(joint_id, WELD_JOINT);
     base.weld_joint.angular_hertz = hertz;
 }
@@ -62,7 +62,7 @@ void set_angular_damping_ratio(WeldJoint joint_id, float damping_ratio) {
     CHECK_INPUT(collision.is_valid_float(damping_ratio) && damping_ratio >= 0.0f);
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, WeldJointSetAngularDampingRatio, joint_id, damping_ratio);
+    REC(world, weld_joint_set_angular_damping_ratio, joint_id, damping_ratio);
     JointSim *base = get_joint_sim_check_type(joint_id, WELD_JOINT);
     base.weld_joint.angular_damping_ratio = damping_ratio;
 }

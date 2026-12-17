@@ -19,7 +19,7 @@
 
 void enable_cone_limit(SphericalJoint joint_id, bool enable_limit) {
     WorldData *world = get_world(joint_id.world0);
-    REC(world, SphericalJointEnableConeLimit, joint_id, enable_limit);
+    REC(world, spherical_joint_enable_cone_limit, joint_id, enable_limit);
     JointSim *base = get_joint_sim_check_type(joint_id, SPHERICAL_JOINT);
     if (enable_limit != base.spherical_joint.enable_cone_limit) {
         base.spherical_joint.swing_impulse = 0.0f;
@@ -41,7 +41,7 @@ void set_cone_limit(SphericalJoint joint_id, float angle_radians) {
     CHECK_INPUT(collision.is_valid_float(angle_radians) && 0 <= angle_radians && angle_radians <= 0.5f * collision.PI);
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, SphericalJointSetConeLimit, joint_id, angle_radians);
+    REC(world, spherical_joint_set_cone_limit, joint_id, angle_radians);
     JointSim *base = get_joint_sim_check_type(joint_id, SPHERICAL_JOINT);
     base.spherical_joint.cone_angle = angle_radians;
 }
@@ -67,7 +67,7 @@ float cone_angle(SphericalJoint joint_id) {
 
 void enable_twist_limit(SphericalJoint joint_id, bool enable_limit) {
     WorldData *world = get_world(joint_id.world0);
-    REC(world, SphericalJointEnableTwistLimit, joint_id, enable_limit);
+    REC(world, spherical_joint_enable_twist_limit, joint_id, enable_limit);
     JointSim *base = get_joint_sim_check_type(joint_id, SPHERICAL_JOINT);
     if (enable_limit != base.spherical_joint.enable_twist_limit) {
         base.spherical_joint.lower_twist_impulse = 0.0f;
@@ -96,7 +96,7 @@ void set_twist_limits(SphericalJoint joint_id, float lower_limit_radians, float 
     CHECK_INPUT(collision.is_valid_float(upper_limit_radians));
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, SphericalJointSetTwistLimits, joint_id, lower_limit_radians, upper_limit_radians);
+    REC(world, spherical_joint_set_twist_limits, joint_id, lower_limit_radians, upper_limit_radians);
 
     float lower_angle = math.min(lower_limit_radians, upper_limit_radians);
     float upper_angle = math.max(lower_limit_radians, upper_limit_radians);
@@ -127,7 +127,7 @@ float twist_angle(SphericalJoint joint_id) {
 
 void enable_spring(SphericalJoint joint_id, bool enable_spring) {
     WorldData *world = get_world(joint_id.world0);
-    REC(world, SphericalJointEnableSpring, joint_id, enable_spring);
+    REC(world, spherical_joint_enable_spring, joint_id, enable_spring);
     JointSim *base = get_joint_sim_check_type(joint_id, SPHERICAL_JOINT);
     if (enable_spring != base.spherical_joint.enable_spring) {
         base.spherical_joint.spring_impulse = (vec.vec3){0, 0, 0};
@@ -144,7 +144,7 @@ void set_target_rotation(SphericalJoint joint_id, vec.quat target_rotation) {
     CHECK_INPUT(collision.is_valid_quat(target_rotation));
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, SphericalJointSetTargetRotation, joint_id, target_rotation);
+    REC(world, spherical_joint_set_target_rotation, joint_id, target_rotation);
     JointSim *base = get_joint_sim_check_type(joint_id, SPHERICAL_JOINT);
     base.spherical_joint.target_rotation = target_rotation;
 }
@@ -158,7 +158,7 @@ void set_spring_hertz(SphericalJoint joint_id, float hertz) {
     CHECK_INPUT(collision.is_valid_float(hertz) && hertz >= 0.0f);
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, SphericalJointSetSpringHertz, joint_id, hertz);
+    REC(world, spherical_joint_set_spring_hertz, joint_id, hertz);
     JointSim *base = get_joint_sim_check_type(joint_id, SPHERICAL_JOINT);
     base.spherical_joint.hertz = hertz;
 }
@@ -172,7 +172,7 @@ void set_spring_damping_ratio(SphericalJoint joint_id, float damping_ratio) {
     CHECK_INPUT(collision.is_valid_float(damping_ratio) && damping_ratio >= 0.0f);
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, SphericalJointSetSpringDampingRatio, joint_id, damping_ratio);
+    REC(world, spherical_joint_set_spring_damping_ratio, joint_id, damping_ratio);
     JointSim *base = get_joint_sim_check_type(joint_id, SPHERICAL_JOINT);
     base.spherical_joint.damping_ratio = damping_ratio;
 }
@@ -184,7 +184,7 @@ float spring_damping_ratio(SphericalJoint joint_id) {
 
 void enable_motor(SphericalJoint joint_id, bool enable_motor) {
     WorldData *world = get_world(joint_id.world0);
-    REC(world, SphericalJointEnableMotor, joint_id, enable_motor);
+    REC(world, spherical_joint_enable_motor, joint_id, enable_motor);
     JointSim *base = get_joint_sim_check_type(joint_id, SPHERICAL_JOINT);
     if (enable_motor != base.spherical_joint.enable_motor) {
         base.spherical_joint.motor_impulse = (vec.vec3){0, 0, 0};
@@ -201,7 +201,7 @@ void set_motor_velocity(SphericalJoint joint_id, vec.vec3 motor_velocity) {
     CHECK_INPUT(collision.is_valid_vec3(motor_velocity));
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, SphericalJointSetMotorVelocity, joint_id, motor_velocity);
+    REC(world, spherical_joint_set_motor_velocity, joint_id, motor_velocity);
     JointSim *base = get_joint_sim_check_type(joint_id, SPHERICAL_JOINT);
     base.spherical_joint.motor_velocity = motor_velocity;
 }
@@ -215,7 +215,7 @@ void set_max_motor_torque(SphericalJoint joint_id, float max_force) {
     CHECK_INPUT(collision.is_valid_float(max_force) && max_force >= 0.0f);
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, SphericalJointSetMaxMotorTorque, joint_id, max_force);
+    REC(world, spherical_joint_set_max_motor_torque, joint_id, max_force);
     JointSim *base = get_joint_sim_check_type(joint_id, SPHERICAL_JOINT);
     base.spherical_joint.max_motor_torque = max_force;
 }

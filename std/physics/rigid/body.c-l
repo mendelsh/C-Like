@@ -579,7 +579,7 @@ Body create_body(World world_id, const BodyDef *def) {
     Body id = { body_id + 1, world.world_id, body.generation };
 
 
-    REC_CREATE(world, CreateBody, id, world_id, *def);
+    REC_CREATE(world, create_body, id, world_id, *def);
 
     return id;
 }
@@ -613,7 +613,7 @@ void destroy(Body body_id) {
         return;
     }
 
-    REC(world, DestroyBody, body_id);
+    REC(world, destroy_body, body_id);
 
     world.locked = true;
     defer world.locked = false;
@@ -1250,7 +1250,7 @@ void set_transform(Body body_id, vec.vec3 position, vec.quat rotation) {
     WorldData *world = get_world(body_id.world0);
     ASSERT(world.locked == false);
 
-    REC(world, BodySetTransform, body_id, position, rotation);
+    REC(world, body_set_transform, body_id, position, rotation);
 
     BodyData *body = get_body_full_id(world, body_id);
     BodySim *body_sim = get_body_sim(world, body);
@@ -1313,7 +1313,7 @@ void set_linear_velocity(Body body_id, vec.vec3 linear_velocity) {
 
     WorldData *world = get_world(body_id.world0);
 
-    REC(world, BodySetLinearVelocity, body_id, linear_velocity);
+    REC(world, body_set_linear_velocity, body_id, linear_velocity);
 
     BodyData *body = get_body_full_id(world, body_id);
 
@@ -1338,7 +1338,7 @@ void set_angular_velocity(Body body_id, vec.vec3 angular_velocity) {
 
     WorldData *world = get_world(body_id.world0);
 
-    REC(world, BodySetAngularVelocity, body_id, angular_velocity);
+    REC(world, body_set_angular_velocity, body_id, angular_velocity);
 
     BodyData *body = get_body_full_id(world, body_id);
 
@@ -1366,7 +1366,7 @@ void set_target_transform(Body body_id, vec.transform target, float time_step, b
 
     WorldData *world = get_world(body_id.world0);
 
-    REC(world, BodySetTargetTransform, body_id, target, time_step, wake);
+    REC(world, body_set_target_transform, body_id, target, time_step, wake);
 
     BodyData *body = get_body_full_id(world, body_id);
 
@@ -1468,7 +1468,7 @@ void apply_force(Body body_id, vec.vec3 force, vec.vec3 point, bool wake) {
 
     WorldData *world = get_world(body_id.world0);
 
-    REC(world, BodyApplyForce,body_id, force, point, wake);
+    REC(world, body_apply_force,body_id, force, point, wake);
 
     BodyData *body = get_body_full_id(world, body_id);
 
@@ -1488,7 +1488,7 @@ void apply_force_to_center(Body body_id, vec.vec3 force, bool wake) {
 
     WorldData *world = get_world(body_id.world0);
 
-    REC(world, BodyApplyForceToCenter, body_id, force, wake);
+    REC(world, body_apply_force_to_center, body_id, force, wake);
 
     BodyData *body = get_body_full_id(world, body_id);
 
@@ -1507,7 +1507,7 @@ void apply_torque(Body body_id, vec.vec3 torque, bool wake) {
 
     WorldData *world = get_world(body_id.world0);
 
-    REC(world, BodyApplyTorque, body_id, torque, wake);
+    REC(world, body_apply_torque, body_id, torque, wake);
 
     BodyData *body = get_body_full_id(world, body_id);
 
@@ -1527,7 +1527,7 @@ void apply_linear_impulse(Body body_id, vec.vec3 impulse, vec.vec3 point, bool w
 
     WorldData *world = get_world(body_id.world0);
 
-    REC(world, BodyApplyLinearImpulse, body_id, impulse, point, wake);
+    REC(world, body_apply_linear_impulse, body_id, impulse, point, wake);
 
     BodyData *body = get_body_full_id(world, body_id);
 
@@ -1558,7 +1558,7 @@ void apply_linear_impulse_to_center(Body body_id, vec.vec3 impulse, bool wake) {
 
     WorldData *world = get_world(body_id.world0);
 
-    REC(world, BodyApplyLinearImpulseToCenter, body_id, impulse, wake);
+    REC(world, body_apply_linear_impulse_to_center, body_id, impulse, wake);
 
     BodyData *body = get_body_full_id(world, body_id);
 
@@ -1586,7 +1586,7 @@ void apply_angular_impulse(Body body_id, vec.vec3 impulse, bool wake) {
 
     WorldData *world = get_world(body_id.world0);
 
-    REC(world, BodyApplyAngularImpulse, body_id, impulse, wake);
+    REC(world, body_apply_angular_impulse, body_id, impulse, wake);
 
     int id = body_id.index1 - 1;
     BodyData *body = array_get(world.bodies, id);
@@ -1649,7 +1649,7 @@ void set_type(Body body_id, BodyType type) {
         return;
     }
 
-    REC(world, BodySetType, body_id, (int32_t)type);
+    REC(world, body_set_type, body_id, (int32_t)type);
 
     world.locked = true;
     defer world.locked = false;    // (each return: Box3D's left it locked on a compound or height shape)
@@ -1807,7 +1807,7 @@ void set_type(Body body_id, BodyType type) {
 void set_name(Body body_id, const char *name) {
     WorldData *world = get_world(body_id.world0);
 
-    REC(world, BodySetName, body_id, name);
+    REC(world, body_set_name, body_id, name);
 
     BodyData *body = get_body_full_id(world, body_id);
     body.name_id = add_name(&world.names, name);
@@ -1882,7 +1882,7 @@ void set_mass_data(Body body_id, collision.MassData mass_data) {
         return;
     }
 
-    REC(world, BodySetMassData, body_id, mass_data);
+    REC(world, body_set_mass_data, body_id, mass_data);
 
     BodyData *body = get_body_full_id(world, body_id);
     BodySim *body_sim = get_body_sim(world, body);
@@ -1938,7 +1938,7 @@ void apply_mass_from_shapes(Body body_id) {
         return;
     }
 
-    REC(world, BodyApplyMassFromShapes, body_id);
+    REC(world, body_apply_mass_from_shapes, body_id);
 
     BodyData *body = get_body_full_id(world, body_id);
     update_body_mass_data(world, body);
@@ -1952,7 +1952,7 @@ void set_linear_damping(Body body_id, float linear_damping) {
         return;
     }
 
-    REC(world, BodySetLinearDamping, body_id, linear_damping);
+    REC(world, body_set_linear_damping, body_id, linear_damping);
 
     BodyData *body = get_body_full_id(world, body_id);
     BodySim *body_sim = get_body_sim(world, body);
@@ -1974,7 +1974,7 @@ void set_angular_damping(Body body_id, float angular_damping) {
         return;
     }
 
-    REC(world, BodySetAngularDamping, body_id, angular_damping);
+    REC(world, body_set_angular_damping, body_id, angular_damping);
 
     BodyData *body = get_body_full_id(world, body_id);
     BodySim *body_sim = get_body_sim(world, body);
@@ -1997,7 +1997,7 @@ void set_gravity_scale(Body body_id, float gravity_scale) {
         return;
     }
 
-    REC(world, BodySetGravityScale, body_id, gravity_scale);
+    REC(world, body_set_gravity_scale, body_id, gravity_scale);
 
     BodyData *body = get_body_full_id(world, body_id);
     BodySim *body_sim = get_body_sim(world, body);
@@ -2024,7 +2024,7 @@ void set_awake(Body body_id, bool awake) {
         return;
     }
 
-    REC(world, BodySetAwake, body_id, awake);
+    REC(world, body_set_awake, body_id, awake);
 
     world.locked = true;
     defer world.locked = false;
@@ -2062,7 +2062,7 @@ void set_sleep_threshold(Body body_id, float sleep_threshold) {
 
     WorldData *world = get_world(body_id.world0);
 
-    REC(world, BodySetSleepThreshold, body_id, sleep_threshold);
+    REC(world, body_set_sleep_threshold, body_id, sleep_threshold);
 
     BodyData *body = get_body_full_id(world, body_id);
     body.sleep_threshold = sleep_threshold;
@@ -2082,7 +2082,7 @@ void set_safety_factor(Body body_id, float safety_factor) {
         return;
     }
 
-    REC(world, BodySetSafetyFactor, body_id, safety_factor);
+    REC(world, body_set_safety_factor, body_id, safety_factor);
 
     BodyData *body = get_body_full_id(world, body_id);
     body.safety_factor = safety_factor;
@@ -2100,7 +2100,7 @@ void enable_sleep(Body body_id, bool enable_sleep) {
         return;
     }
 
-    REC(world, BodyEnableSleep, body_id, enable_sleep);
+    REC(world, body_enable_sleep, body_id, enable_sleep);
 
     BodyData *body = get_body_full_id(world, body_id);
 
@@ -2129,7 +2129,7 @@ void disable(Body body_id) {
         return;
     }
 
-    REC(world, BodyDisable, body_id);
+    REC(world, body_disable, body_id);
 
     world.locked = true;
     defer world.locked = false;
@@ -2188,7 +2188,7 @@ void enable(Body body_id) {
         return;
     }
 
-    REC(world, BodyEnable, body_id);
+    REC(world, body_enable, body_id);
 
     BodyData *body = get_body_full_id(world, body_id);
     if (body.set_index != DISABLED_SET) {
@@ -2254,7 +2254,7 @@ void set_fixed_rotation(Body body_id, bool flag) {
         return;
     }
 
-    REC(world, BodySetFixedRotation, body_id, flag);
+    REC(world, body_set_fixed_rotation, body_id, flag);
 
     BodyData *body = get_body_full_id(world, body_id);
     bool fixed_rotation = (body.flags & FIXED_ROTATION) != 0;
@@ -2292,7 +2292,7 @@ void set_bullet(Body body_id, bool flag) {
         return;
     }
 
-    REC(world, BodySetBullet, body_id, flag);
+    REC(world, body_set_bullet, body_id, flag);
 
     uint32_t new_flag = flag ? IS_BULLET : 0;
 
@@ -2319,7 +2319,7 @@ void allow_fast_rotation(Body body_id, bool flag) {
         return;
     }
 
-    REC(world, BodyAllowFastRotation, body_id, flag);
+    REC(world, body_allow_fast_rotation, body_id, flag);
 
     uint32_t new_flag = flag ? ALLOW_FAST_ROTATION : 0;
 
@@ -2346,7 +2346,7 @@ void enable_contact_recycling(Body body_id, bool flag) {
         return;
     }
 
-    REC(world, BodyEnableContactRecycling, body_id, flag);
+    REC(world, body_enable_contact_recycling, body_id, flag);
 
     uint32_t new_flag = flag ? ENABLE_CONTACT_RECYCLING : 0;
 
@@ -2370,7 +2370,7 @@ bool is_contact_recycling_enabled(Body body_id) {
 void enable_hit_events(Body body_id, bool flag) {
     WorldData *world = get_world(body_id.world0);
 
-    REC(world, BodyEnableHitEvents, body_id, flag);
+    REC(world, body_enable_hit_events, body_id, flag);
 
     BodyData *body = get_body_full_id(world, body_id);
     EACH_SHAPE(world, body, shape, {

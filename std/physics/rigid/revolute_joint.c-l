@@ -47,7 +47,7 @@
 
 void enable_limit(RevoluteJoint joint_id, bool enable_limit) {
     WorldData *world = get_world(joint_id.world0);
-    REC(world, RevoluteJointEnableLimit, joint_id, enable_limit);
+    REC(world, revolute_joint_enable_limit, joint_id, enable_limit);
     JointSim *base = get_joint_sim_check_type(joint_id, REVOLUTE_JOINT);
     if (enable_limit != base.revolute_joint.enable_limit) {
         base.revolute_joint.lower_impulse = 0.0f;
@@ -76,7 +76,7 @@ void set_limits(RevoluteJoint joint_id, float lower_limit_radians, float upper_l
     CHECK_INPUT(collision.is_valid_float(upper_limit_radians));
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, RevoluteJointSetLimits, joint_id, lower_limit_radians, upper_limit_radians);
+    REC(world, revolute_joint_set_limits, joint_id, lower_limit_radians, upper_limit_radians);
 
     float lower_angle = math.min(lower_limit_radians, upper_limit_radians);
     float upper_angle = math.max(lower_limit_radians, upper_limit_radians);
@@ -107,7 +107,7 @@ float angle(RevoluteJoint joint_id) {
 
 void enable_spring(RevoluteJoint joint_id, bool enable_spring) {
     WorldData *world = get_world(joint_id.world0);
-    REC(world, RevoluteJointEnableSpring, joint_id, enable_spring);
+    REC(world, revolute_joint_enable_spring, joint_id, enable_spring);
     JointSim *base = get_joint_sim_check_type(joint_id, REVOLUTE_JOINT);
     if (enable_spring != base.revolute_joint.enable_spring) {
         base.revolute_joint.spring_impulse = 0.0f;
@@ -124,7 +124,7 @@ void set_target_angle(RevoluteJoint joint_id, float target_radians) {
     CHECK_INPUT(collision.is_valid_float(target_radians) && -collision.PI <= target_radians && target_radians <= collision.PI);
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, RevoluteJointSetTargetAngle, joint_id, target_radians);
+    REC(world, revolute_joint_set_target_angle, joint_id, target_radians);
     JointSim *base = get_joint_sim_check_type(joint_id, REVOLUTE_JOINT);
     base.revolute_joint.target_angle = target_radians;
 }
@@ -138,7 +138,7 @@ void set_spring_hertz(RevoluteJoint joint_id, float hertz) {
     CHECK_INPUT(collision.is_valid_float(hertz) && hertz >= 0.0f);
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, RevoluteJointSetSpringHertz, joint_id, hertz);
+    REC(world, revolute_joint_set_spring_hertz, joint_id, hertz);
     JointSim *base = get_joint_sim_check_type(joint_id, REVOLUTE_JOINT);
     base.revolute_joint.hertz = hertz;
 }
@@ -152,7 +152,7 @@ void set_spring_damping_ratio(RevoluteJoint joint_id, float damping_ratio) {
     CHECK_INPUT(collision.is_valid_float(damping_ratio) && damping_ratio >= 0.0f);
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, RevoluteJointSetSpringDampingRatio, joint_id, damping_ratio);
+    REC(world, revolute_joint_set_spring_damping_ratio, joint_id, damping_ratio);
     JointSim *base = get_joint_sim_check_type(joint_id, REVOLUTE_JOINT);
     base.revolute_joint.damping_ratio = damping_ratio;
 }
@@ -166,7 +166,7 @@ void set_max_spring_torque(RevoluteJoint joint_id, float torque) {
     CHECK_INPUT(collision.is_valid_float(torque) && torque >= 0.0f);
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, RevoluteJointSetMaxSpringTorque, joint_id, torque);
+    REC(world, revolute_joint_set_max_spring_torque, joint_id, torque);
     JointSim *base = get_joint_sim_check_type(joint_id, REVOLUTE_JOINT);
     base.revolute_joint.max_spring_torque = torque;
 }
@@ -178,7 +178,7 @@ float max_spring_torque(RevoluteJoint joint_id) {
 
 void enable_motor(RevoluteJoint joint_id, bool enable_motor) {
     WorldData *world = get_world(joint_id.world0);
-    REC(world, RevoluteJointEnableMotor, joint_id, enable_motor);
+    REC(world, revolute_joint_enable_motor, joint_id, enable_motor);
     JointSim *base = get_joint_sim_check_type(joint_id, REVOLUTE_JOINT);
     if (enable_motor != base.revolute_joint.enable_motor) {
         base.revolute_joint.motor_impulse = 0.0f;
@@ -195,7 +195,7 @@ void set_motor_speed(RevoluteJoint joint_id, float motor_speed) {
     CHECK_INPUT(collision.is_valid_float(motor_speed));
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, RevoluteJointSetMotorSpeed, joint_id, motor_speed);
+    REC(world, revolute_joint_set_motor_speed, joint_id, motor_speed);
     JointSim *base = get_joint_sim_check_type(joint_id, REVOLUTE_JOINT);
     base.revolute_joint.motor_speed = motor_speed;
 }
@@ -209,7 +209,7 @@ void set_max_motor_torque(RevoluteJoint joint_id, float max_force) {
     CHECK_INPUT(collision.is_valid_float(max_force) && max_force >= 0.0f);
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, RevoluteJointSetMaxMotorTorque, joint_id, max_force);
+    REC(world, revolute_joint_set_max_motor_torque, joint_id, max_force);
     JointSim *base = get_joint_sim_check_type(joint_id, REVOLUTE_JOINT);
     base.revolute_joint.max_motor_torque = max_force;
 }

@@ -41,7 +41,7 @@ void set_contact(TireJoint joint_id, vec.vec3 local_point_a, vec.vec3 normal) {
         return;
     }
 
-    REC(world, TireJointSetContact, joint_id, local_point_a, normal);
+    REC(world, tire_joint_set_contact, joint_id, local_point_a, normal);
     base.local_frame_a.p = local_point_a;
     joint.local_normal = local_normal;
 }
@@ -62,7 +62,7 @@ void set_brake_force(TireJoint joint_id, float force) {
     }
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, TireJointSetBrakeForce, joint_id, force);
+    REC(world, tire_joint_set_brake_force, joint_id, force);
     base.tire_joint.brake_force = force;
 }
 

@@ -25,41 +25,41 @@
 #include <string.h>
 
 // Wide vec2
-typedef struct Vec2W8 {
+struct Vec2W8 {
     simd8.f32x8 x, y;
-} Vec2W_8;
+};
 
 // Wide quaternion
-typedef struct QuatW8 {
+struct QuatW8 {
     simd8.vec3x8 V;
     simd8.f32x8 S;
-} QuatW_8;
+};
 
 // Wide symmetric matrix2
-typedef struct SymMatrix2W8 {
+struct SymMatrix2W8 {
     simd8.f32x8 cxx, cxy, cyy;
-} SymMatrix2W_8;
+};
 
 // Wide symmetric matrix3
-typedef struct SymMatrix3W8 {
+struct SymMatrix3W8 {
     simd8.f32x8 cxx, cxy, cxz, cyy, cyz, czz;
-} SymMatrix3W_8;
+};
 
-typedef struct Matrix3W8 {
+struct Matrix3W8 {
     simd8.vec3x8 cx, cy, cz;
-} Matrix3W_8;
+};
 
 // a + b
-static inline __attribute__((target("avx2"), unused)) Vec2W_8 add_v2_w_8(Vec2W_8 a, Vec2W_8 b) {
-    return (Vec2W_8){
+static inline __attribute__((target("avx2"), unused)) Vec2W8 add_v2_w_8(Vec2W8 a, Vec2W8 b) {
+    return (Vec2W8){
         simd8.add(a.x, b.x),
         simd8.add(a.y, b.y),
     };
 }
 
 // m * a
-static inline __attribute__((target("avx2"), unused)) Vec2W_8 mul_mv2_w_8(SymMatrix2W_8 m, Vec2W_8 a) {
-    Vec2W_8 b = {
+static inline __attribute__((target("avx2"), unused)) Vec2W8 mul_mv2_w_8(SymMatrix2W8 m, Vec2W8 a) {
+    Vec2W8 b = {
         simd8.add(simd8.mul(m.cxx, a.x), simd8.mul(m.cxy, a.y)),
         simd8.add(simd8.mul(m.cxy, a.x), simd8.mul(m.cyy, a.y)),
     };
@@ -68,7 +68,7 @@ static inline __attribute__((target("avx2"), unused)) Vec2W_8 mul_mv2_w_8(SymMat
 }
 
 // m * a
-static inline __attribute__((target("avx2"), unused)) simd8.vec3x8 mul_mvw_8(SymMatrix3W_8 m, simd8.vec3x8 a) {
+static inline __attribute__((target("avx2"), unused)) simd8.vec3x8 mul_mvw_8(SymMatrix3W8 m, simd8.vec3x8 a) {
     simd8.vec3x8 b = {
         simd8.add(simd8.mul(m.cxx, a.x), simd8.add(simd8.mul(m.cxy, a.y), simd8.mul(m.cxz, a.z))),
         simd8.add(simd8.mul(m.cxy, a.x), simd8.add(simd8.mul(m.cyy, a.y), simd8.mul(m.cyz, a.z))),
@@ -79,7 +79,7 @@ static inline __attribute__((target("avx2"), unused)) simd8.vec3x8 mul_mvw_8(Sym
 }
 
 // a - m * b
-static inline __attribute__((target("avx2"), unused)) simd8.vec3x8 mul_sub_mvw_8(simd8.vec3x8 a, SymMatrix3W_8 m, simd8.vec3x8 b) {
+static inline __attribute__((target("avx2"), unused)) simd8.vec3x8 mul_sub_mvw_8(simd8.vec3x8 a, SymMatrix3W8 m, simd8.vec3x8 b) {
     simd8.vec3x8 cv = {
         simd8.add(simd8.mul(m.cxx, b.x), simd8.add(simd8.mul(m.cxy, b.y), simd8.mul(m.cxz, b.z))),
         simd8.add(simd8.mul(m.cxy, b.x), simd8.add(simd8.mul(m.cyy, b.y), simd8.mul(m.cyz, b.z))),
@@ -90,7 +90,7 @@ static inline __attribute__((target("avx2"), unused)) simd8.vec3x8 mul_sub_mvw_8
 }
 
 // a + m * b
-static inline __attribute__((target("avx2"), unused)) simd8.vec3x8 mul_add_mvw_8(simd8.vec3x8 a, SymMatrix3W_8 m, simd8.vec3x8 b) {
+static inline __attribute__((target("avx2"), unused)) simd8.vec3x8 mul_add_mvw_8(simd8.vec3x8 a, SymMatrix3W8 m, simd8.vec3x8 b) {
     simd8.vec3x8 cv = {
         simd8.add(simd8.mul(m.cxx, b.x), simd8.add(simd8.mul(m.cxy, b.y), simd8.mul(m.cxz, b.z))),
         simd8.add(simd8.mul(m.cxy, b.x), simd8.add(simd8.mul(m.cyy, b.y), simd8.mul(m.cyz, b.z))),
@@ -100,7 +100,7 @@ static inline __attribute__((target("avx2"), unused)) simd8.vec3x8 mul_add_mvw_8
     return (simd8.vec3x8){ simd8.add(a.x, cv.x), simd8.add(a.y, cv.y), simd8.add(a.z, cv.z) };
 }
 
-static inline __attribute__((target("avx2"), unused)) simd8.vec3x8 mul_m3_vw_8(Matrix3W_8 m, simd8.vec3x8 a) {
+static inline __attribute__((target("avx2"), unused)) simd8.vec3x8 mul_m3_vw_8(Matrix3W8 m, simd8.vec3x8 a) {
     simd8.vec3x8 b = {
         simd8.add(simd8.mul(m.cx.x, a.x), simd8.add(simd8.mul(m.cy.x, a.y), simd8.mul(m.cz.x, a.z))),
         simd8.add(simd8.mul(m.cx.y, a.x), simd8.add(simd8.mul(m.cy.y, a.y), simd8.mul(m.cz.y, a.z))),
@@ -110,7 +110,7 @@ static inline __attribute__((target("avx2"), unused)) simd8.vec3x8 mul_m3_vw_8(M
     return b;
 }
 
-static inline __attribute__((target("avx2"), unused)) simd8.vec3x8 inv_rotate_vector_w_8(QuatW_8 q, simd8.vec3x8 a) {
+static inline __attribute__((target("avx2"), unused)) simd8.vec3x8 inv_rotate_vector_w_8(QuatW8 q, simd8.vec3x8 a) {
     simd8.vec3x8 t = simd8.cross(q.V, a);
     t = (simd8.vec3x8){ simd8.add(t.x, t.x), simd8.add(t.y, t.y), simd8.add(t.z, t.z) };
     simd8.vec3x8 u = simd8.cross(q.V, t);
@@ -126,7 +126,7 @@ static inline __attribute__((target("avx2"), unused)) simd8.vec3x8 inv_rotate_ve
 // http://mmacklin.com/smallsteps.pdf
 // https://box2d.org/files/ErinCatto_SoftConstraints_GDC2011.pdf
 
-typedef struct ContactConstraintPointW8 {
+struct ContactConstraintPointWide8 {
     simd8.vec3x8 anchor_as, anchor_bs;
     simd8.f32x8 base_separations;
     simd8.f32x8 normal_impulses;
@@ -135,9 +135,9 @@ typedef struct ContactConstraintPointW8 {
     simd8.f32x8 lever_arms;
     simd8.f32x8 relative_velocities;
     simd8.f32x8 restitution_impulses;
-} ContactConstraintPointWide_8;
+};
 
-typedef struct ContactManifoldW8 {
+struct ContactManifoldWide8 {
     _Alignas(32) simd8.vec3x8 normal;
 
     simd8.vec3x8 tangent1;
@@ -147,8 +147,8 @@ typedef struct ContactManifoldW8 {
     simd8.vec3x8 center_a, center_b;
     simd8.f32x8 twist_mass;
     simd8.f32x8 twist_impulse;
-    SymMatrix2W_8 tangent_mass;
-    Vec2W_8 friction_impulse;
+    SymMatrix2W8 tangent_mass;
+    Vec2W8 friction_impulse;
     simd8.vec3x8 rolling_impulse;
     simd8.f32x8 rolling_mask;
     simd8.f32x8 tangent_velocity1;
@@ -156,11 +156,11 @@ typedef struct ContactManifoldW8 {
 
     int point_count;
 
-    ContactConstraintPointWide_8 points[collision.MAX_MANIFOLD_POINTS];
-} ContactManifoldWide_8;
+    ContactConstraintPointWide8 points[collision.MAX_MANIFOLD_POINTS];
+};
 
 // Solves one contact per lane
-typedef struct ContactConstraintW8 {
+struct ContactConstraintWide8 {
     // These are base 1
     _Alignas(32) int index_a[8];
     int index_b[8];
@@ -168,47 +168,47 @@ typedef struct ContactConstraintW8 {
     ContactData *contacts[8];
 
     simd8.f32x8 inv_mass_a, inv_mass_b;
-    SymMatrix3W_8 inv_ia, inv_ib;
-    SymMatrix3W_8 rolling_mass;
+    SymMatrix3W8 inv_ia, inv_ib;
+    SymMatrix3W8 rolling_mass;
     simd8.f32x8 friction;
     simd8.f32x8 rolling_resistance;
     simd8.f32x8 restitution;
 
     int manifold_count;
-} ContactConstraintWide_8;
+};
 
-typedef struct ConvexConstraintW8 {
-    ContactConstraintWide_8 base;
-    ContactManifoldWide_8 manifold;
-} ConvexConstraintWide_8;
+struct ConvexConstraintWide8 {
+    ContactConstraintWide8 base;
+    ContactManifoldWide8 manifold;
+};
 
-_Static_assert(offsetof(ConvexConstraintWide_8, manifold) == sizeof(ContactConstraintWide_8), "wide constraint layout");
-_Static_assert(sizeof(ContactConstraintWide_8) % 32 == 0, "wide constraint layout");
-_Static_assert(sizeof(ContactManifoldWide_8) % 32 == 0, "wide constraint layout");
+_Static_assert(offsetof(ConvexConstraintWide8, manifold) == sizeof(ContactConstraintWide8), "wide constraint layout");
+_Static_assert(sizeof(ContactConstraintWide8) % 32 == 0, "wide constraint layout");
+_Static_assert(sizeof(ContactManifoldWide8) % 32 == 0, "wide constraint layout");
 
 __attribute__((target("avx2"), unused)) int get_wide_contact_constraint_byte_count_w8(void) {
-    return sizeof(ConvexConstraintWide_8);
+    return sizeof(ConvexConstraintWide8);
 }
 
 __attribute__((target("avx2"), unused)) int get_wide_mesh_constraint_byte_count_w8(void) {
-    return sizeof(ContactConstraintWide_8);
+    return sizeof(ContactConstraintWide8);
 }
 
 __attribute__((target("avx2"), unused)) int get_wide_mesh_manifold_byte_count_w8(void) {
-    return sizeof(ContactManifoldWide_8);
+    return sizeof(ContactManifoldWide8);
 }
 
 // wide version of BodyState
-typedef struct BodyStateW8 {
+struct BodyStateW8 {
     simd8.vec3x8 v;
     simd8.vec3x8 w;
     simd8.vec3x8 dp;
-    QuatW_8 dq;
-} BodyStateW_8;
+    QuatW8 dq;
+};
 
 #if defined(simd8.SCALAR)
 
-static inline __attribute__((target("avx2"), unused)) BodyStateW_8 gather_bodies_8(const BodyState *restrict states, const int *restrict indices) {
+static inline __attribute__((target("avx2"), unused)) BodyStateW8 gather_bodies_8(const BodyState *restrict states, const int *restrict indices) {
     BodyState identity = IDENTITY_BODY_STATE;
 
     BodyState s1 = indices[0] == 0 ? identity : states[indices[0] - 1];
@@ -216,7 +216,7 @@ static inline __attribute__((target("avx2"), unused)) BodyStateW_8 gather_bodies
     BodyState s3 = indices[2] == 0 ? identity : states[indices[2] - 1];
     BodyState s4 = indices[3] == 0 ? identity : states[indices[3] - 1];
 
-    BodyStateW_8 simd_body;
+    BodyStateW8 simd_body;
     simd_body.v.x = (simd8.f32x8){ s1.linear_velocity.x, s2.linear_velocity.x, s3.linear_velocity.x, s4.linear_velocity.x };
     simd_body.v.y = (simd8.f32x8){ s1.linear_velocity.y, s2.linear_velocity.y, s3.linear_velocity.y, s4.linear_velocity.y };
     simd_body.v.z = (simd8.f32x8){ s1.linear_velocity.z, s2.linear_velocity.z, s3.linear_velocity.z, s4.linear_velocity.z };
@@ -236,7 +236,7 @@ static inline __attribute__((target("avx2"), unused)) BodyStateW_8 gather_bodies
 
 // This writes only the velocities back to the solver bodies
 static inline __attribute__((target("avx2"), unused)) void scatter_bodies_8(BodyState *restrict states, const int *restrict indices,
-                                      const BodyStateW_8 *restrict simd_body) {
+                                      const BodyStateW8 *restrict simd_body) {
     int index1 = indices[0] - 1;
     if (index1 != -1 && (states[index1].flags & DYNAMIC_FLAG) != 0) {
         BodyState *state = states + index1;
@@ -291,7 +291,7 @@ _Static_assert(offsetof(BodyState, linear_velocity) == 0 && offsetof(BodyState, 
 
 #if 8 == 8
 
-static inline __attribute__((target("avx2"), unused)) BodyStateW_8 gather_bodies_8(const BodyState *restrict states, const int *restrict indices) {
+static inline __attribute__((target("avx2"), unused)) BodyStateW8 gather_bodies_8(const BodyState *restrict states, const int *restrict indices) {
     const float *identity = (const float *)&IDENTITY_BODY_STATE;
 
     // Indices are 0 for null
@@ -304,7 +304,7 @@ static inline __attribute__((target("avx2"), unused)) BodyStateW_8 gather_bodies
     const float *p7 = indices[6] == 0 ? identity : (const float *)(states + indices[6] - 1);
     const float *p8 = indices[7] == 0 ? identity : (const float *)(states + indices[7] - 1);
 
-    BodyStateW_8 s;
+    BodyStateW8 s;
     simd8.f32x8 pad;
 
     simd8.transpose(simd8.load(p1), simd8.load(p2), simd8.load(p3), simd8.load(p4), simd8.load(p5), simd8.load(p6), simd8.load(p7),
@@ -333,7 +333,7 @@ static inline __attribute__((target("avx2"), unused)) void store_body_velocity_8
 
 // This writes only the velocities back to the solver bodies
 static inline __attribute__((target("avx2"), unused)) void scatter_bodies_8(BodyState *restrict states, const int *restrict indices,
-                                      const BodyStateW_8 *restrict simd_body) {
+                                      const BodyStateW8 *restrict simd_body) {
     // I don't use any dummy body in the body array because this will lead to multithreaded sharing and the
     // associated cache flushing.
     simd8.f32x8 zero = simd8.zero();
@@ -353,7 +353,7 @@ static inline __attribute__((target("avx2"), unused)) void scatter_bodies_8(Body
 
 #else
 
-static inline __attribute__((target("avx2"), unused)) BodyStateW_8 gather_bodies_8(const BodyState *restrict states, const int *restrict indices) {
+static inline __attribute__((target("avx2"), unused)) BodyStateW8 gather_bodies_8(const BodyState *restrict states, const int *restrict indices) {
     const float *identity = (const float *)&IDENTITY_BODY_STATE;
 
     // Indices are 0 for null
@@ -362,7 +362,7 @@ static inline __attribute__((target("avx2"), unused)) BodyStateW_8 gather_bodies
     const float *p3 = indices[2] == 0 ? identity : (const float *)(states + indices[2] - 1);
     const float *p4 = indices[3] == 0 ? identity : (const float *)(states + indices[3] - 1);
 
-    BodyStateW_8 s;
+    BodyStateW8 s;
     simd8.f32x8 pad;
     simd8.transpose(simd8.load(p1), simd8.load(p2), simd8.load(p3), simd8.load(p4), &s.v.x, &s.v.y, &s.v.z, &pad);
     simd8.transpose(simd8.load(p1 + 4), simd8.load(p2 + 4), simd8.load(p3 + 4), simd8.load(p4 + 4), &s.w.x, &s.w.y, &s.w.z, &pad);
@@ -390,7 +390,7 @@ static inline __attribute__((target("avx2"), unused)) void store_body_velocity_8
 
 // This writes only the velocities back to the solver bodies
 static inline __attribute__((target("avx2"), unused)) void scatter_bodies_8(BodyState *restrict states, const int *restrict indices,
-                                      const BodyStateW_8 *restrict simd_body) {
+                                      const BodyStateW8 *restrict simd_body) {
     // I don't use any dummy body in the body array because this will lead to multithreaded sharing and the
     // associated cache flushing.
     simd8.f32x8 zero = simd8.zero();
@@ -432,7 +432,7 @@ static const BodySim zero_body_sim_8 = {0};
 #define GATHER_LANES_8( wide, lanes, field ) wide = simd8.set( lanes[0]->field, lanes[1]->field, lanes[2]->field, lanes[3]->field )
 #endif
 
-static inline __attribute__((target("avx2"), unused)) SymMatrix3W_8 gather_inv_inertia_w_8(const BodySim *sim_lanes[8]) {
+static inline __attribute__((target("avx2"), unused)) SymMatrix3W8 gather_inv_inertia_w_8(const BodySim *sim_lanes[8]) {
     const float *i0 = &sim_lanes[0].inv_inertia_world[0].x;
     const float *i1 = &sim_lanes[1].inv_inertia_world[0].x;
     const float *i2 = &sim_lanes[2].inv_inertia_world[0].x;
@@ -444,7 +444,7 @@ static inline __attribute__((target("avx2"), unused)) SymMatrix3W_8 gather_inv_i
     const float *i7 = &sim_lanes[7].inv_inertia_world[0].x;
 #endif
 
-    SymMatrix3W_8 m;
+    SymMatrix3W8 m;
     simd8.f32x8 unused;
 #if 8 == 8
     simd8.transpose(simd8.load(i0), simd8.load(i1), simd8.load(i2), simd8.load(i3), simd8.load(i4), simd8.load(i5), simd8.load(i6),
@@ -458,14 +458,14 @@ static inline __attribute__((target("avx2"), unused)) SymMatrix3W_8 gather_inv_i
     return m;
 }
 
-static inline __attribute__((target("avx2"), unused)) SymMatrix3W_8 add_sym_w_8(SymMatrix3W_8 a, SymMatrix3W_8 b) {
-    return (SymMatrix3W_8){
+static inline __attribute__((target("avx2"), unused)) SymMatrix3W8 add_sym_w_8(SymMatrix3W8 a, SymMatrix3W8 b) {
+    return (SymMatrix3W8){
         simd8.add(a.cxx, b.cxx), simd8.add(a.cxy, b.cxy), simd8.add(a.cxz, b.cxz),
         simd8.add(a.cyy, b.cyy), simd8.add(a.cyz, b.cyz), simd8.add(a.czz, b.czz),
     };
 }
 
-static inline __attribute__((target("avx2"), unused)) SymMatrix3W_8 invert_sym_w_8(SymMatrix3W_8 m) {
+static inline __attribute__((target("avx2"), unused)) SymMatrix3W8 invert_sym_w_8(SymMatrix3W8 m) {
     simd8.f32x8 cxx = simd8.sub(simd8.mul(m.cyy, m.czz), simd8.mul(m.cyz, m.cyz));
     simd8.f32x8 cxy = simd8.sub(simd8.mul(m.cxz, m.cyz), simd8.mul(m.cxy, m.czz));
     simd8.f32x8 cxz = simd8.sub(simd8.mul(m.cxy, m.cyz), simd8.mul(m.cxz, m.cyy));
@@ -477,7 +477,7 @@ static inline __attribute__((target("avx2"), unused)) SymMatrix3W_8 invert_sym_w
     simd8.f32x8 valid = simd8.gt(simd8.abs(det), simd8.splat(1000.0f * FLT_MIN));
     simd8.f32x8 inv_det = simd8.blend(simd8.zero(), simd8.div(simd8.splat(1.0f), det), valid);
 
-    return (SymMatrix3W_8){
+    return (SymMatrix3W8){
         simd8.mul(inv_det, cxx), simd8.mul(inv_det, cxy), simd8.mul(inv_det, cxz),
         simd8.mul(inv_det, cyy), simd8.mul(inv_det, cyz), simd8.mul(inv_det, czz),
     };
@@ -507,39 +507,39 @@ static inline __attribute__((target("avx2"), unused)) simd8.f32x8 ints_to_float_
 }
 
 // Get the contiguous manifold array that trails the constraint.
-static inline __attribute__((target("avx2"), unused)) ContactManifoldWide_8 *get_manifolds_w_8(ContactConstraintWide_8 *cv) {
-    return (ContactManifoldWide_8 *)(cv + 1);
+static inline __attribute__((target("avx2"), unused)) ContactManifoldWide8 *get_manifolds_w_8(ContactConstraintWide8 *cv) {
+    return (ContactManifoldWide8 *)(cv + 1);
 }
 
 // fixed_manifold_count is 1 to indicate a convex contact with one manifold.
-static inline __attribute__((target("avx2"), unused)) ContactConstraintWide_8 *get_constraint_w_8(void *base, const int *manifold_starts, int index,
+static inline __attribute__((target("avx2"), unused)) ContactConstraintWide8 *get_constraint_w_8(void *base, const int *manifold_starts, int index,
                                                            int fixed_manifold_count) {
     if (fixed_manifold_count > 0) {
-        size_t stride = sizeof(ContactConstraintWide_8) + fixed_manifold_count * sizeof(ContactManifoldWide_8);
-        return (ContactConstraintWide_8 *)((uint8_t *)base + index * stride);
+        size_t stride = sizeof(ContactConstraintWide8) + fixed_manifold_count * sizeof(ContactManifoldWide8);
+        return (ContactConstraintWide8 *)((uint8_t *)base + index * stride);
     }
 
-    size_t offset = index * sizeof(ContactConstraintWide_8) +
-                    (manifold_starts[index] - manifold_starts[0]) * sizeof(ContactManifoldWide_8);
-    return (ContactConstraintWide_8 *)((uint8_t *)base + offset);
+    size_t offset = index * sizeof(ContactConstraintWide8) +
+                    (manifold_starts[index] - manifold_starts[0]) * sizeof(ContactManifoldWide8);
+    return (ContactConstraintWide8 *)((uint8_t *)base + offset);
 }
 
-static inline __attribute__((target("avx2"), unused)) ContactConstraintWide_8 *next_constraint_w_8(ContactConstraintWide_8 *cv, int manifold_count) {
-    return (ContactConstraintWide_8 *)((uint8_t *)cv + sizeof(ContactConstraintWide_8) +
-                                       manifold_count * sizeof(ContactManifoldWide_8));
+static inline __attribute__((target("avx2"), unused)) ContactConstraintWide8 *next_constraint_w_8(ContactConstraintWide8 *cv, int manifold_count) {
+    return (ContactConstraintWide8 *)((uint8_t *)cv + sizeof(ContactConstraintWide8) +
+                                       manifold_count * sizeof(ContactManifoldWide8));
 }
 
 // Per lane data for recycled contacts. The narrow phase deferred the separation update to here.
 // See update_recycled_manifolds. The math must match exactly for determinism.
-struct RecycleLane_8 {
+struct RecycleLane8 {
     vec.mat3 matrix_a;
     vec.mat3 matrix_b;
     vec.vec3 dc;
 };
 
-static inline __attribute__((target("avx2"), unused)) simd8.f32x8 gather_recycle_w_8(const RecycleLane_8 *lanes, const float *first) {
+static inline __attribute__((target("avx2"), unused)) simd8.f32x8 gather_recycle_w_8(const RecycleLane8 *lanes, const float *first) {
     const float *p = first;
-    const size_t stride = sizeof(RecycleLane_8) / sizeof(float);
+    const size_t stride = sizeof(RecycleLane8) / sizeof(float);
     (void)lanes;
 #if 8 == 8
     return simd8.set(p[0], p[stride], p[2 * stride], p[3 * stride], p[4 * stride], p[5 * stride], p[6 * stride], p[7 * stride]);
@@ -549,7 +549,7 @@ static inline __attribute__((target("avx2"), unused)) simd8.f32x8 gather_recycle
 }
 
 // m * a with the same operation order as mul_mv
-static inline __attribute__((target("avx2"), unused)) simd8.vec3x8 mul_full_mvw_8(Matrix3W_8 m, simd8.vec3x8 a) {
+static inline __attribute__((target("avx2"), unused)) simd8.vec3x8 mul_full_mvw_8(Matrix3W8 m, simd8.vec3x8 a) {
     simd8.vec3x8 b = {
         simd8.add(simd8.add(simd8.mul(m.cx.x, a.x), simd8.mul(m.cy.x, a.y)), simd8.mul(m.cz.x, a.z)),
         simd8.add(simd8.add(simd8.mul(m.cx.y, a.x), simd8.mul(m.cy.y, a.y)), simd8.mul(m.cz.y, a.z)),
@@ -560,7 +560,7 @@ static inline __attribute__((target("avx2"), unused)) simd8.vec3x8 mul_full_mvw_
 
 // Contact constraint data is stored in a heterogious stream. Constraints followed by an array of constraint manifolds.
 // [c1 m11 m12 c2 m21 c3 m31 m32 m33 ... ]
-static inline __attribute__((target("avx2"), unused)) bool prepare_constraint_w_8(ContactConstraintWide_8 *cv, ContactData *const *contacts, int manifold_count,
+static inline __attribute__((target("avx2"), unused)) bool prepare_constraint_w_8(ContactConstraintWide8 *cv, ContactData *const *contacts, int manifold_count,
                                            StepContext *context, simd8.f32x8 warm_start_scale) {
     BodySim *sims = context.sims;
     const BodySim *static_sims = context.static_sims;
@@ -585,7 +585,7 @@ static inline __attribute__((target("avx2"), unused)) bool prepare_constraint_w_
     float separation_floors[8];
     int max_manifold_count = 0;
 
-    RecycleLane_8 recycle_lanes[8];
+    RecycleLane8 recycle_lanes[8];
     int recycled_lanes[8];
     int any_recycled = 0;
 
@@ -629,7 +629,7 @@ static inline __attribute__((target("avx2"), unused)) bool prepare_constraint_w_
                 any_recycled = 1;
                 contact.flags &= ~SIM_RECYCLED;
             } else {
-                recycle_lanes[lane] = (RecycleLane_8){0};
+                recycle_lanes[lane] = (RecycleLane8){0};
                 recycled_lanes[lane] = 0;
             }
 
@@ -651,16 +651,16 @@ static inline __attribute__((target("avx2"), unused)) bool prepare_constraint_w_
             sim_lanes_a[lane] = &zero_body_sim_8;
             sim_lanes_b[lane] = &zero_body_sim_8;
             separation_floors[lane] = -FLT_MAX;
-            recycle_lanes[lane] = (RecycleLane_8){0};
+            recycle_lanes[lane] = (RecycleLane8){0};
             recycled_lanes[lane] = 0;
         }
     }
 
-    Matrix3W_8 recycle_matrix_a, recycle_matrix_b;
+    Matrix3W8 recycle_matrix_a, recycle_matrix_b;
     simd8.vec3x8 recycle_dc;
     simd8.f32x8 recycled_mask;
     if (any_recycled) {
-        const RecycleLane_8 *r = recycle_lanes;
+        const RecycleLane8 *r = recycle_lanes;
         recycle_matrix_a.cx = (simd8.vec3x8){ gather_recycle_w_8(r, &r.matrix_a[0].x), gather_recycle_w_8(r, &r.matrix_a[0].y),
                                          gather_recycle_w_8(r, &r.matrix_a[0].z) };
         recycle_matrix_a.cy = (simd8.vec3x8){ gather_recycle_w_8(r, &r.matrix_a[1].x), gather_recycle_w_8(r, &r.matrix_a[1].y),
@@ -676,8 +676,8 @@ static inline __attribute__((target("avx2"), unused)) bool prepare_constraint_w_
         recycle_dc = (simd8.vec3x8){ gather_recycle_w_8(r, &r.dc.x), gather_recycle_w_8(r, &r.dc.y), gather_recycle_w_8(r, &r.dc.z) };
         recycled_mask = simd8.gt(ints_to_float_w_8(recycled_lanes), simd8.zero());
     } else {
-        recycle_matrix_a = (Matrix3W_8){0};
-        recycle_matrix_b = (Matrix3W_8){0};
+        recycle_matrix_a = (Matrix3W8){0};
+        recycle_matrix_b = (Matrix3W8){0};
         recycle_dc = (simd8.vec3x8){0};
         recycled_mask = simd8.zero();
     }
@@ -696,8 +696,8 @@ static inline __attribute__((target("avx2"), unused)) bool prepare_constraint_w_
     simd8.f32x8 m_a, m_b;
     GATHER_LANES_8(m_a, sim_lanes_a, inv_mass);
     GATHER_LANES_8(m_b, sim_lanes_b, inv_mass);
-    SymMatrix3W_8 i_a = gather_inv_inertia_w_8(sim_lanes_a);
-    SymMatrix3W_8 i_b = gather_inv_inertia_w_8(sim_lanes_b);
+    SymMatrix3W8 i_a = gather_inv_inertia_w_8(sim_lanes_a);
+    SymMatrix3W8 i_b = gather_inv_inertia_w_8(sim_lanes_b);
     cv.inv_mass_a = m_a;
     cv.inv_mass_b = m_b;
     cv.inv_ia = i_a;
@@ -711,18 +711,18 @@ static inline __attribute__((target("avx2"), unused)) bool prepare_constraint_w_
     GATHER_LANES_8(tangent_velocity.y, contact_lanes, tangent_velocity.y);
     GATHER_LANES_8(tangent_velocity.z, contact_lanes, tangent_velocity.z);
 
-    SymMatrix3W_8 inv_iab = add_sym_w_8(i_a, i_b);
+    SymMatrix3W8 inv_iab = add_sym_w_8(i_a, i_b);
     if (simd8.all_zero(cv.rolling_resistance) == false) {
         cv.rolling_mass = invert_sym_w_8(inv_iab);
     } else {
-        cv.rolling_mass = (SymMatrix3W_8){ zero_w, zero_w, zero_w, zero_w, zero_w, zero_w };
+        cv.rolling_mass = (SymMatrix3W8){ zero_w, zero_w, zero_w, zero_w, zero_w, zero_w };
     }
 
     simd8.f32x8 rolling_resistance_mask = simd8.gt(cv.rolling_resistance, zero_w);
 
-    ContactManifoldWide_8 *manifolds = get_manifolds_w_8(cv);
+    ContactManifoldWide8 *manifolds = get_manifolds_w_8(cv);
     for (int manifold_index = 0; manifold_index < manifold_count; ++manifold_index) {
-        ContactManifoldWide_8 *cm = manifolds + manifold_index;
+        ContactManifoldWide8 *cm = manifolds + manifold_index;
 
         const collision.Manifold *manifold_lanes[8];
         int active_lanes[8];
@@ -796,7 +796,7 @@ static inline __attribute__((target("avx2"), unused)) bool prepare_constraint_w_
         simd8.f32x8 total_friction_weight = zero_w;
 
         for (int point_index = 0; point_index < point_count; ++point_index) {
-            ContactConstraintPointWide_8 *cp = cm.points + point_index;
+            ContactConstraintPointWide8 *cp = cm.points + point_index;
             simd8.f32x8 point_mask = simd8.gt(point_count_w, simd8.splat((float)point_index));
 
             const float *p0 = (const float *)(manifold_lanes[0].points + point_index);
@@ -899,7 +899,7 @@ static inline __attribute__((target("avx2"), unused)) bool prepare_constraint_w_
         cm.center_b = center_b;
 
         for (int point_index = 0; point_index < point_count; ++point_index) {
-            ContactConstraintPointWide_8 *cp = cm.points + point_index;
+            ContactConstraintPointWide8 *cp = cm.points + point_index;
             simd8.f32x8 point_mask = simd8.gt(point_count_w, simd8.splat((float)point_index));
             simd8.vec3x8 d = simd8.sub_vec(cp.anchor_as, center_a);
             cp.lever_arms = simd8.blend(zero_w, simd8.sqrt(simd8.dot(d, d)), point_mask);
@@ -936,14 +936,14 @@ static inline __attribute__((target("avx2"), unused)) bool prepare_constraint_w_
     // Only sample contact point normal velocity if needed.
     bool have_restitution = simd8.any_true(simd8.gt(cv.restitution, zero_w));
     if (hit_event_lanes != 0 || have_restitution) {
-        BodyStateW_8 b_a = gather_bodies_8(states, cv.index_a);
-        BodyStateW_8 b_b = gather_bodies_8(states, cv.index_b);
+        BodyStateW8 b_a = gather_bodies_8(states, cv.index_a);
+        BodyStateW8 b_b = gather_bodies_8(states, cv.index_b);
 
         for (int manifold_index = 0; manifold_index < manifold_count; ++manifold_index) {
-            ContactManifoldWide_8 *cm = manifolds + manifold_index;
+            ContactManifoldWide8 *cm = manifolds + manifold_index;
 
             for (int point_index = 0; point_index < cm.point_count; ++point_index) {
-                ContactConstraintPointWide_8 *cp = cm.points + point_index;
+                ContactConstraintPointWide8 *cp = cm.points + point_index;
 
                 simd8.vec3x8 vr_a = simd8.add_vec(b_a.v, simd8.cross(b_a.w, cp.anchor_as));
                 simd8.vec3x8 vr_b = simd8.add_vec(b_b.v, simd8.cross(b_b.w, cp.anchor_bs));
@@ -998,7 +998,7 @@ __attribute__((target("avx2"), unused)) void prepare_contacts_convex_w8(SolverBl
 
         // Loop over color
         for (; wide_index < color_wide_end_index; ++wide_index) {
-            ContactConstraintWide_8 *cv = get_constraint_w_8(wide_base, NULL, wide_index, 1);
+            ContactConstraintWide8 *cv = get_constraint_w_8(wide_base, NULL, wide_index, 1);
             int local_wide_index = wide_index - color_wide_start;
 
             ContactData *contacts[8];
@@ -1053,7 +1053,7 @@ __attribute__((target("avx2"), unused)) void prepare_contacts_mesh_wide_w8(Solve
         const int *order = spans[color_index].order;
 
         for (; wide_index < color_wide_end_index; ++wide_index) {
-            ContactConstraintWide_8 *cv = get_constraint_w_8(wide_base, manifold_starts, wide_index, 0);
+            ContactConstraintWide8 *cv = get_constraint_w_8(wide_base, manifold_starts, wide_index, 0);
             int local_wide_index = wide_index - color_wide_start;
 
             ContactData *contacts[8];
@@ -1089,7 +1089,7 @@ static inline __attribute__((target("avx2"), unused)) void warm_start_contacts_w
     BodyState *states = context.states;
     simd8.f32x8 zero_w = simd8.zero();
 
-    ContactConstraintWide_8 *cv = get_constraint_w_8(base, manifold_starts, block.start_index, fixed_manifold_count);
+    ContactConstraintWide8 *cv = get_constraint_w_8(base, manifold_starts, block.start_index, fixed_manifold_count);
     for (int i = 0; i < block.count; ++i) {
         int manifold_count = fixed_manifold_count > 0 ? fixed_manifold_count : cv.manifold_count;
         bool any_rolling = simd8.all_zero(cv.rolling_resistance) == false;
@@ -1098,16 +1098,16 @@ static inline __attribute__((target("avx2"), unused)) void warm_start_contacts_w
         simd8.vec3x8 angular_impulse_a = { zero_w, zero_w, zero_w };
         simd8.vec3x8 angular_impulse_b = { zero_w, zero_w, zero_w };
 
-        const ContactManifoldWide_8 *manifolds = get_manifolds_w_8(cv);
+        const ContactManifoldWide8 *manifolds = get_manifolds_w_8(cv);
         for (int manifold_index = 0; manifold_index < manifold_count; ++manifold_index) {
-            const ContactManifoldWide_8 *cm = manifolds + manifold_index;
+            const ContactManifoldWide8 *cm = manifolds + manifold_index;
 
             simd8.f32x8 total_normal_impulse = zero_w;
             simd8.vec3x8 moment_a = { zero_w, zero_w, zero_w };
             simd8.vec3x8 moment_b = { zero_w, zero_w, zero_w };
 
             for (int point_index = 0; point_index < cm.point_count; ++point_index) {
-                const ContactConstraintPointWide_8 *cp = cm.points + point_index;
+                const ContactConstraintPointWide8 *cp = cm.points + point_index;
                 simd8.f32x8 normal_impulse = cp.normal_impulses;
                 total_normal_impulse = simd8.add(total_normal_impulse, normal_impulse);
                 moment_a = simd8.add_scaled(moment_a, normal_impulse, cp.anchor_as);
@@ -1136,8 +1136,8 @@ static inline __attribute__((target("avx2"), unused)) void warm_start_contacts_w
             angular_impulse_b = simd8.add_vec(angular_impulse_b, angular_b);
         }
 
-        BodyStateW_8 b_a = gather_bodies_8(states, cv.index_a);
-        BodyStateW_8 b_b = gather_bodies_8(states, cv.index_b);
+        BodyStateW8 b_a = gather_bodies_8(states, cv.index_a);
+        BodyStateW8 b_b = gather_bodies_8(states, cv.index_b);
 
         b_a.w = mul_sub_mvw_8(b_a.w, cv.inv_ia, angular_impulse_a);
         b_a.v = simd8.sub_scaled(b_a.v, cv.inv_mass_a, linear_impulse);
@@ -1169,11 +1169,11 @@ static inline __attribute__((target("avx2"), unused)) void push_contacts_w_8(Sol
     simd8.f32x8 static_mass_scale = simd8.splat(context.static_softness.mass_scale);
     simd8.f32x8 static_impulse_scale = simd8.splat(context.static_softness.impulse_scale);
 
-    ContactConstraintWide_8 *cv = get_constraint_w_8(base, manifold_starts, block.start_index, fixed_manifold_count);
+    ContactConstraintWide8 *cv = get_constraint_w_8(base, manifold_starts, block.start_index, fixed_manifold_count);
     for (int i = 0; i < block.count; ++i) {
         int manifold_count = fixed_manifold_count > 0 ? fixed_manifold_count : cv.manifold_count;
-        BodyStateW_8 b_a = gather_bodies_8(states, cv.index_a);
-        BodyStateW_8 b_b = gather_bodies_8(states, cv.index_b);
+        BodyStateW8 b_a = gather_bodies_8(states, cv.index_a);
+        BodyStateW8 b_b = gather_bodies_8(states, cv.index_b);
 
         simd8.f32x8 soft_mask = simd8.either_zero(cv.index_a, cv.index_b);
         simd8.f32x8 bias_rate = simd8.blend(dynamic_bias_rate, static_bias_rate, soft_mask);
@@ -1183,9 +1183,9 @@ static inline __attribute__((target("avx2"), unused)) void push_contacts_w_8(Sol
         simd8.vec3x8 dp = simd8.sub_vec(b_b.dp, b_a.dp);
         simd8.f32x8 inv_mass = simd8.add(cv.inv_mass_a, cv.inv_mass_b);
 
-        ContactManifoldWide_8 *manifolds = get_manifolds_w_8(cv);
+        ContactManifoldWide8 *manifolds = get_manifolds_w_8(cv);
         for (int manifold_index = 0; manifold_index < manifold_count; ++manifold_index) {
-            ContactManifoldWide_8 *cm = manifolds + manifold_index;
+            ContactManifoldWide8 *cm = manifolds + manifold_index;
 
             // Convert to normals to local space to reduce transform math.
             // Read the normal rather than put on stack to avoid register spills.
@@ -1197,7 +1197,7 @@ static inline __attribute__((target("avx2"), unused)) void push_contacts_w_8(Sol
             simd8.f32x8 manifold_impulse = zero_w;
 
             for (int point_index = 0; point_index < cm.point_count; ++point_index) {
-                ContactConstraintPointWide_8 *cp = cm.points + point_index;
+                ContactConstraintPointWide8 *cp = cm.points + point_index;
 
                 // Fixed anchor points for applying impulses
                 simd8.vec3x8 r_a = cp.anchor_as;
@@ -1258,19 +1258,19 @@ static inline __attribute__((target("avx2"), unused)) void solve_contacts_w_8(So
     simd8.f32x8 zero_w = simd8.zero();
     simd8.f32x8 epsilon_w = simd8.splat(FLT_EPSILON);
 
-    ContactConstraintWide_8 *cv = get_constraint_w_8(base, manifold_starts, block.start_index, fixed_manifold_count);
+    ContactConstraintWide8 *cv = get_constraint_w_8(base, manifold_starts, block.start_index, fixed_manifold_count);
     for (int i = 0; i < block.count; ++i) {
         int manifold_count = fixed_manifold_count > 0 ? fixed_manifold_count : cv.manifold_count;
-        BodyStateW_8 b_a = gather_bodies_8(states, cv.index_a);
-        BodyStateW_8 b_b = gather_bodies_8(states, cv.index_b);
+        BodyStateW8 b_a = gather_bodies_8(states, cv.index_a);
+        BodyStateW8 b_b = gather_bodies_8(states, cv.index_b);
 
         bool any_rolling = simd8.all_zero(cv.rolling_resistance) == false;
         simd8.vec3x8 dp = simd8.sub_vec(b_b.dp, b_a.dp);
         simd8.f32x8 inv_mass = simd8.add(cv.inv_mass_a, cv.inv_mass_b);
 
-        ContactManifoldWide_8 *manifolds = get_manifolds_w_8(cv);
+        ContactManifoldWide8 *manifolds = get_manifolds_w_8(cv);
         for (int manifold_index = 0; manifold_index < manifold_count; ++manifold_index) {
-            ContactManifoldWide_8 *cm = manifolds + manifold_index;
+            ContactManifoldWide8 *cm = manifolds + manifold_index;
 
             // Read the normal rather than put on stack to avoid register spills.
             simd8.f32x8 normal_separation = simd8.dot(cm.normal, dp);
@@ -1288,7 +1288,7 @@ static inline __attribute__((target("avx2"), unused)) void solve_contacts_w_8(So
 
             // Normal contraints
             for (int point_index = 0; point_index < cm.point_count; ++point_index) {
-                ContactConstraintPointWide_8 *cp = cm.points + point_index;
+                ContactConstraintPointWide8 *cp = cm.points + point_index;
 
                 // Fixed anchor points for applying impulses
                 simd8.vec3x8 r_a = cp.anchor_as;
@@ -1379,15 +1379,15 @@ static inline __attribute__((target("avx2"), unused)) void solve_contacts_w_8(So
                 simd8.vec3x8 angular_relative_velocity = simd8.sub_vec(simd8.cross(b_b.w, r_b), simd8.cross(b_a.w, r_a));
 
                 // Relative tangent velocity at contact
-                Vec2W_8 vt = {
+                Vec2W8 vt = {
                     simd8.add(linear_tangent_velocity1, simd8.dot(angular_relative_velocity, tangent1)),
                     simd8.add(linear_tangent_velocity2, simd8.dot(angular_relative_velocity, tangent2)),
                 };
 
                 // Incremental tangent impulse
-                Vec2W_8 delta_impulse = mul_mv2_w_8(cm.tangent_mass, vt);
-                delta_impulse = (Vec2W_8){ simd8.neg(delta_impulse.x), simd8.neg(delta_impulse.y) };
-                Vec2W_8 new_impulse = add_v2_w_8(cm.friction_impulse, delta_impulse);
+                Vec2W8 delta_impulse = mul_mv2_w_8(cm.tangent_mass, vt);
+                delta_impulse = (Vec2W8){ simd8.neg(delta_impulse.x), simd8.neg(delta_impulse.y) };
+                Vec2W8 new_impulse = add_v2_w_8(cm.friction_impulse, delta_impulse);
 
                 simd8.f32x8 max_impulse = simd8.mul(cv.friction, total_normal_impulse);
 
@@ -1401,12 +1401,12 @@ static inline __attribute__((target("avx2"), unused)) void solve_contacts_w_8(So
                 // zero.
                 simd8.f32x8 normalize = simd8.div(max_impulse, simd8.add(simd8.sqrt(length_squared), epsilon_w));
                 simd8.f32x8 scale = simd8.blend(one_w, normalize, mask);
-                new_impulse = (Vec2W_8){
+                new_impulse = (Vec2W8){
                     simd8.mul(scale, new_impulse.x),
                     simd8.mul(scale, new_impulse.y),
                 };
 
-                delta_impulse = (Vec2W_8){
+                delta_impulse = (Vec2W8){
                     simd8.sub(new_impulse.x, cm.friction_impulse.x),
                     simd8.sub(new_impulse.y, cm.friction_impulse.y),
                 };
@@ -1439,9 +1439,9 @@ static inline __attribute__((target("avx2"), unused)) void apply_restitution_w_8
     simd8.f32x8 zero_w = simd8.zero();
     bool propagate = context.world.enable_restitution_propagation;
 
-    ContactConstraintWide_8 *next = get_constraint_w_8(base, manifold_starts, block.start_index, fixed_manifold_count);
+    ContactConstraintWide8 *next = get_constraint_w_8(base, manifold_starts, block.start_index, fixed_manifold_count);
     for (int i = 0; i < block.count; ++i) {
-        ContactConstraintWide_8 *cv = next;
+        ContactConstraintWide8 *cv = next;
         int manifold_count = fixed_manifold_count > 0 ? fixed_manifold_count : cv.manifold_count;
         next = next_constraint_w_8(cv, manifold_count);
 
@@ -1449,15 +1449,15 @@ static inline __attribute__((target("avx2"), unused)) void apply_restitution_w_8
             continue;
         }
 
-        BodyStateW_8 b_a = gather_bodies_8(states, cv.index_a);
-        BodyStateW_8 b_b = gather_bodies_8(states, cv.index_b);
+        BodyStateW8 b_a = gather_bodies_8(states, cv.index_a);
+        BodyStateW8 b_b = gather_bodies_8(states, cv.index_b);
 
         simd8.f32x8 restitution_mask = simd8.gt(cv.restitution, zero_w);
         simd8.vec3x8 dp = simd8.sub_vec(b_b.dp, b_a.dp);
 
-        ContactManifoldWide_8 *manifolds = get_manifolds_w_8(cv);
+        ContactManifoldWide8 *manifolds = get_manifolds_w_8(cv);
         for (int manifold_index = 0; manifold_index < manifold_count; ++manifold_index) {
-            ContactManifoldWide_8 *cm = manifolds + manifold_index;
+            ContactManifoldWide8 *cm = manifolds + manifold_index;
 
             simd8.f32x8 normal_separation = simd8.dot(cm.normal, dp);
             simd8.vec3x8 normal_a = inv_rotate_vector_w_8(b_a.dq, cm.normal);
@@ -1465,7 +1465,7 @@ static inline __attribute__((target("avx2"), unused)) void apply_restitution_w_8
 
             // Read the point count rather than put on stack to avoid register spills.
             for (int point_index = 0; point_index < cm.point_count; ++point_index) {
-                ContactConstraintPointWide_8 *cp = cm.points + point_index;
+                ContactConstraintPointWide8 *cp = cm.points + point_index;
 
                 simd8.vec3x8 r_a = cp.anchor_as;
                 simd8.vec3x8 r_b = cp.anchor_bs;
@@ -1525,15 +1525,15 @@ static inline __attribute__((target("avx2"), unused)) void store_impulses_w_8(So
     bool has_hit_events = task_context.has_hit_events;
     float neg_hit_threshold = -world.hit_event_threshold;
 
-    ContactConstraintWide_8 *cv = get_constraint_w_8(base, manifold_starts, block.start_index, fixed_manifold_count);
+    ContactConstraintWide8 *cv = get_constraint_w_8(base, manifold_starts, block.start_index, fixed_manifold_count);
     for (int i = 0; i < block.count; ++i) {
         int manifold_count = fixed_manifold_count > 0 ? fixed_manifold_count : cv.manifold_count;
-        const ContactManifoldWide_8 *manifolds = get_manifolds_w_8(cv);
+        const ContactManifoldWide8 *manifolds = get_manifolds_w_8(cv);
 
         // Prefetch the next wide constraint's convex manifolds and the contacts two ahead.
         // The manifold address comes from the contact, which was prefetched in the previous iteration.
         if (fixed_manifold_count == 1 && i + 1 < block.count) {
-            const ContactConstraintWide_8 *next =
+            const ContactConstraintWide8 *next =
                 get_constraint_w_8(base, manifold_starts, block.start_index + i + 1, fixed_manifold_count);
             for (int lane = 0; lane < 8; ++lane) {
                 const ContactData *next_contact = next.contacts[lane];
@@ -1544,7 +1544,7 @@ static inline __attribute__((target("avx2"), unused)) void store_impulses_w_8(So
         }
 
         if (i + 2 < block.count) {
-            const ContactConstraintWide_8 *next2 =
+            const ContactConstraintWide8 *next2 =
                 get_constraint_w_8(base, manifold_starts, block.start_index + i + 2, fixed_manifold_count);
             for (int lane = 0; lane < 8; ++lane) {
                 // Fields used here: contact_id, flags, manifolds, manifold_count
@@ -1571,7 +1571,7 @@ static inline __attribute__((target("avx2"), unused)) void store_impulses_w_8(So
             ASSERT(lane_manifold_count == contact.manifold_count && lane_manifold_count <= manifold_count);
 
             for (int manifold_index = 0; manifold_index < lane_manifold_count; ++manifold_index) {
-                const ContactManifoldWide_8 *cm = manifolds + manifold_index;
+                const ContactManifoldWide8 *cm = manifolds + manifold_index;
                 collision.Manifold *m = lane_manifolds[lane] + manifold_index;
 
                 const float *friction_impulse1 = (const float *)&cm.friction_impulse.x;
@@ -1604,7 +1604,7 @@ static inline __attribute__((target("avx2"), unused)) void store_impulses_w_8(So
                 int point_count = m.point_count;
                 ASSERT(point_count <= cm.point_count);
                 for (int point_index = 0; point_index < point_count; ++point_index) {
-                    const ContactConstraintPointWide_8 *cp = cm.points + point_index;
+                    const ContactConstraintPointWide8 *cp = cm.points + point_index;
                     const float *normal_impulse = (const float *)&cp.normal_impulses;
                     const float *total_normal_impulse = (const float *)&cp.total_normal_impulses;
 
@@ -1698,7 +1698,7 @@ static inline __attribute__((target("avx2"), unused)) void put_lane3_8(float *ou
     out[2] = LANE_OF_8(v.z, lane);
 }
 
-static inline __attribute__((target("avx2"), unused)) void put_sym_lane_8(float *out, SymMatrix3W_8 m, int lane) {
+static inline __attribute__((target("avx2"), unused)) void put_sym_lane_8(float *out, SymMatrix3W8 m, int lane) {
     out[0] = LANE_OF_8(m.cxx, lane);
     out[1] = LANE_OF_8(m.cxy, lane);
     out[2] = LANE_OF_8(m.cxz, lane);
@@ -1712,9 +1712,9 @@ static inline __attribute__((target("avx2"), unused)) void put_sym_lane_8(float 
 __attribute__((target("avx2"), unused)) int gpu_pack_convex_w8(const void *base, int n, float *cf, int *ci) {
     int count = 0;
     for (int i = 0; i < n; ++i) {
-        const ConvexConstraintWide_8 *cw = (const ConvexConstraintWide_8 *)base + i;
-        const ContactConstraintWide_8 *cv = &cw.base;
-        const ContactManifoldWide_8 *cm = &cw.manifold;
+        const ConvexConstraintWide8 *cw = (const ConvexConstraintWide8 *)base + i;
+        const ContactConstraintWide8 *cv = &cw.base;
+        const ContactManifoldWide8 *cm = &cw.manifold;
         for (int lane = 0; lane < 8; ++lane) {
             if (cv.contacts[lane] == NULL) continue;
             float *f = cf + count * GPU_CF;
@@ -1750,7 +1750,7 @@ __attribute__((target("avx2"), unused)) int gpu_pack_convex_w8(const void *base,
             f[CF_TV1] = LANE_OF_8(cm.tangent_velocity1, lane);
             f[CF_TV2] = LANE_OF_8(cm.tangent_velocity2, lane);
             for (int p = 0; p < collision.MAX_MANIFOLD_POINTS; ++p) {
-                const ContactConstraintPointWide_8 *cp = cm.points + p;
+                const ContactConstraintPointWide8 *cp = cm.points + p;
                 float *q = f + CF_P + p * CF_POINT;
                 put_lane3_8(q + P_AA, cp.anchor_as, lane);
                 put_lane3_8(q + P_AB, cp.anchor_bs, lane);
@@ -1773,8 +1773,8 @@ __attribute__((target("avx2"), unused)) int gpu_pack_convex_w8(const void *base,
 __attribute__((target("avx2"), unused)) void gpu_unpack_convex_w8(void *base, int n, const float *cf) {
     int count = 0;
     for (int i = 0; i < n; ++i) {
-        ConvexConstraintWide_8 *cw = (ConvexConstraintWide_8 *)base + i;
-        ContactManifoldWide_8 *cm = &cw.manifold;
+        ConvexConstraintWide8 *cw = (ConvexConstraintWide8 *)base + i;
+        ContactManifoldWide8 *cm = &cw.manifold;
         for (int lane = 0; lane < 8; ++lane) {
             if (cw.base.contacts[lane] == NULL) continue;
             const float *f = cf + count * GPU_CF;
@@ -1785,7 +1785,7 @@ __attribute__((target("avx2"), unused)) void gpu_unpack_convex_w8(void *base, in
             ((float *)&cm.rolling_impulse.y)[lane] = f[CF_RI + 1];
             ((float *)&cm.rolling_impulse.z)[lane] = f[CF_RI + 2];
             for (int p = 0; p < collision.MAX_MANIFOLD_POINTS; ++p) {
-                ContactConstraintPointWide_8 *cp = cm.points + p;
+                ContactConstraintPointWide8 *cp = cm.points + p;
                 const float *q = f + CF_P + p * CF_POINT;
                 ((float *)&cp.normal_impulses)[lane] = q[P_NI];
                 ((float *)&cp.total_normal_impulses)[lane] = q[P_TNI];

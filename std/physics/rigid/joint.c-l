@@ -931,7 +931,7 @@ void set_constraint_tuning(Joint joint_id, float hertz, float damping_ratio) {
     CHECK_INPUT(collision.is_valid_float(damping_ratio) && damping_ratio >= 0.0f);
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, JointSetConstraintTuning, joint_id, hertz, damping_ratio);
+    REC(world, joint_set_constraint_tuning, joint_id, hertz, damping_ratio);
     JointData *joint = get_joint_full_id(world, joint_id);
     JointSim *base = get_joint_sim(world, joint);
     base.constraint_hertz = hertz;
@@ -950,7 +950,7 @@ void set_force_threshold(Joint joint_id, float threshold) {
     CHECK_INPUT(collision.is_valid_float(threshold) && threshold >= 0.0f);
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, JointSetForceThreshold, joint_id, threshold);
+    REC(world, joint_set_force_threshold, joint_id, threshold);
     JointData *joint = get_joint_full_id(world, joint_id);
     JointSim *base = get_joint_sim(world, joint);
     base.force_threshold = threshold;
@@ -967,7 +967,7 @@ void set_torque_threshold(Joint joint_id, float threshold) {
     CHECK_INPUT(collision.is_valid_float(threshold) && threshold >= 0.0f);
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, JointSetTorqueThreshold, joint_id, threshold);
+    REC(world, joint_set_torque_threshold, joint_id, threshold);
     JointData *joint = get_joint_full_id(world, joint_id);
     JointSim *base = get_joint_sim(world, joint);
     base.torque_threshold = threshold;
@@ -1022,7 +1022,7 @@ DistanceJoint create_distance_joint(World world_id, const DistanceJointDef *def)
     joint.distance_joint.motor_impulse = 0.0f;
 
     Joint joint_id = { joint.joint_id + 1, world.world_id, pair.joint.generation };
-    REC_CREATE(world, CreateDistanceJoint, joint_id, world_id, *def);
+    REC_CREATE(world, create_distance_joint, joint_id, world_id, *def);
     return joint_id;
 }
 
@@ -1061,7 +1061,7 @@ MotorJoint create_motor_joint(World world_id, const MotorJointDef *def) {
     joint.motor_joint.max_spring_torque = def.max_spring_torque;
 
     Joint joint_id = { joint.joint_id + 1, world.world_id, pair.joint.generation };
-    REC_CREATE(world, CreateMotorJoint, joint_id, world_id, *def);
+    REC_CREATE(world, create_motor_joint, joint_id, world_id, *def);
     return joint_id;
 }
 
@@ -1084,7 +1084,7 @@ MoverJoint create_mover_joint(World world_id, const MoverJointDef *def) {
     joint.mover_joint.max_force = def.max_force;
 
     Joint joint_id = { joint.joint_id + 1, world.world_id, pair.joint.generation };
-    REC_CREATE(world, CreateMoverJoint, joint_id, world_id, *def);
+    REC_CREATE(world, create_mover_joint, joint_id, world_id, *def);
     return joint_id;
 }
 
@@ -1120,7 +1120,7 @@ PogoJoint create_pogo_joint(World world_id, const PogoJointDef *def) {
     joint.pogo_joint.velocity = def.velocity;
 
     Joint joint_id = { joint.joint_id + 1, world.world_id, pair.joint.generation };
-    REC_CREATE(world, CreatePogoJoint, joint_id, world_id, *def);
+    REC_CREATE(world, create_pogo_joint, joint_id, world_id, *def);
     return joint_id;
 }
 
@@ -1189,7 +1189,7 @@ TireJoint create_tire_joint(World world_id, const TireJointDef *def) {
     joint.tire_joint.index_b = NULL_INDEX;
 
     Joint joint_id = { joint.joint_id + 1, world.world_id, pair.joint.generation };
-    REC_CREATE(world, CreateTireJoint, joint_id, world_id, *def);
+    REC_CREATE(world, create_tire_joint, joint_id, world_id, *def);
     return joint_id;
 }
 
@@ -1207,7 +1207,7 @@ Joint create_filter_joint(World world_id, const FilterJointDef *def) {
     JointSim *joint = pair.joint_sim;
 
     Joint joint_id = { joint.joint_id + 1, world.world_id, pair.joint.generation };
-    REC_CREATE(world, CreateFilterJoint, joint_id, world_id, *def);
+    REC_CREATE(world, create_filter_joint, joint_id, world_id, *def);
     return joint_id;
 }
 
@@ -1231,7 +1231,7 @@ MotionLockJoint create_motion_lock_joint(World world_id, const MotionLockJointDe
     joint.motion_lock_joint.lock_rotation_xy = def.lock_angular_xy;
 
     Joint joint_id = { joint.joint_id + 1, world.world_id, pair.joint.generation };
-    REC_CREATE(world, CreateMotionLockJoint, joint_id, world_id, *def);
+    REC_CREATE(world, create_motion_lock_joint, joint_id, world_id, *def);
     return joint_id;
 }
 
@@ -1257,7 +1257,7 @@ ParallelJoint create_parallel_joint(World world_id, const ParallelJointDef *def)
     joint.parallel_joint.max_torque = def.max_torque;
 
     Joint joint_id = { joint.joint_id + 1, world.world_id, pair.joint.generation };
-    REC_CREATE(world, CreateParallelJoint, joint_id, world_id, *def);
+    REC_CREATE(world, create_parallel_joint, joint_id, world_id, *def);
     return joint_id;
 }
 
@@ -1295,7 +1295,7 @@ PrismaticJoint create_prismatic_joint(World world_id, const PrismaticJointDef *d
     joint.prismatic_joint.enable_motor = def.enable_motor;
 
     Joint joint_id = { joint.joint_id + 1, world.world_id, pair.joint.generation };
-    REC_CREATE(world, CreatePrismaticJoint, joint_id, world_id, *def);
+    REC_CREATE(world, create_prismatic_joint, joint_id, world_id, *def);
     return joint_id;
 }
 
@@ -1338,7 +1338,7 @@ RevoluteJoint create_revolute_joint(World world_id, const RevoluteJointDef *def)
     joint.revolute_joint.enable_motor = def.enable_motor;
 
     Joint joint_id = { joint.joint_id + 1, world.world_id, pair.joint.generation };
-    REC_CREATE(world, CreateRevoluteJoint, joint_id, world_id, *def);
+    REC_CREATE(world, create_revolute_joint, joint_id, world_id, *def);
     return joint_id;
 }
 
@@ -1384,7 +1384,7 @@ SphericalJoint create_spherical_joint(World world_id, const SphericalJointDef *d
     joint.spherical_joint.enable_motor = def.enable_motor;
 
     Joint joint_id = { joint.joint_id + 1, world.world_id, pair.joint.generation };
-    REC_CREATE(world, CreateSphericalJoint, joint_id, world_id, *def);
+    REC_CREATE(world, create_spherical_joint, joint_id, world_id, *def);
     return joint_id;
 }
 
@@ -1414,7 +1414,7 @@ WeldJoint create_weld_joint(World world_id, const WeldJointDef *def) {
     joint.weld_joint.angular_damping_ratio = def.angular_damping_ratio;
 
     Joint joint_id = { joint.joint_id + 1, world.world_id, pair.joint.generation };
-    REC_CREATE(world, CreateWeldJoint, joint_id, world_id, *def);
+    REC_CREATE(world, create_weld_joint, joint_id, world_id, *def);
     return joint_id;
 }
 
@@ -1465,7 +1465,7 @@ WheelJoint create_wheel_joint(World world_id, const WheelJointDef *def) {
     joint.wheel_joint.upper_steering_limit = def.upper_steering_limit;
 
     Joint joint_id = { joint.joint_id + 1, world.world_id, pair.joint.generation };
-    REC_CREATE(world, CreateWheelJoint, joint_id, world_id, *def);
+    REC_CREATE(world, create_wheel_joint, joint_id, world_id, *def);
     return joint_id;
 }
 
@@ -1528,7 +1528,7 @@ void destroy(Joint joint_id, bool wake_attached) {
         return;
     }
 
-    REC(world, DestroyJoint, joint_id, wake_attached);
+    REC(world, destroy_joint, joint_id, wake_attached);
 
     JointData *joint = get_joint_full_id(world, joint_id);
 
@@ -1562,7 +1562,7 @@ void set_local_frame_a(Joint joint_id, vec.transform local_frame) {
     CHECK_INPUT(collision.is_valid_transform(local_frame));
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, JointSetLocalFrameA, joint_id, local_frame);
+    REC(world, joint_set_local_frame_a, joint_id, local_frame);
     JointData *joint = get_joint_full_id(world, joint_id);
     JointSim *joint_sim = get_joint_sim(world, joint);
     joint_sim.local_frame_a = local_frame;
@@ -1579,7 +1579,7 @@ void set_local_frame_b(Joint joint_id, vec.transform local_frame) {
     CHECK_INPUT(collision.is_valid_transform(local_frame));
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, JointSetLocalFrameB, joint_id, local_frame);
+    REC(world, joint_set_local_frame_b, joint_id, local_frame);
     JointData *joint = get_joint_full_id(world, joint_id);
     JointSim *joint_sim = get_joint_sim(world, joint);
     joint_sim.local_frame_b = local_frame;
@@ -1598,7 +1598,7 @@ void set_collide_connected(Joint joint_id, bool should_collide) {
         return;
     }
 
-    REC(world, JointSetCollideConnected, joint_id, should_collide);
+    REC(world, joint_set_collide_connected, joint_id, should_collide);
 
     JointData *joint = get_joint_full_id(world, joint_id);
     if (joint.collide_connected == should_collide) {
@@ -1651,7 +1651,7 @@ void wake_bodies(Joint joint_id) {
         return;
     }
 
-    REC(world, JointWakeBodies, joint_id);
+    REC(world, joint_wake_bodies, joint_id);
 
     world.locked = true;
     defer world.locked = false;

@@ -484,7 +484,7 @@ Shape create_sphere_shape(Body body_id, const ShapeDef *def, const collision.Sph
     if (shape_id.index1 != 0) {
         WorldData *world = get_unlocked_world(body_id.world0);
         if (world != NULL) {
-            REC_CREATE(world, CreateSphereShape, shape_id, body_id, *def, *sphere);
+            REC_CREATE(world, create_sphere_shape, shape_id, body_id, *def, *sphere);
         }
     }
     return shape_id;
@@ -504,7 +504,7 @@ Shape create_capsule_shape(Body body_id, const ShapeDef *def, const collision.Ca
     if (shape_id.index1 != 0) {
         WorldData *world = get_unlocked_world(body_id.world0);
         if (world != NULL) {
-            REC_CREATE(world, CreateCapsuleShape, shape_id, body_id, *def, *capsule);
+            REC_CREATE(world, create_capsule_shape, shape_id, body_id, *def, *capsule);
         }
     }
     return shape_id;
@@ -521,8 +521,7 @@ Shape create_hull_shape(Body body_id, const ShapeDef *def, const collision.HullD
         WorldData *world = get_unlocked_world(body_id.world0);
         if (world != NULL && world.recording != NULL) {
             uint32_t geometry_id = rec_intern_hull(world.recording, hull);
-            RecArgs_CreateHullShape create_args = { body_id, *def, geometry_id };
-            rec_write_ret_CreateHullShape(world.recording, &create_args, shape_id);
+            rec_record_ret_create_hull_shape(world.recording, shape_id, body_id, *def, geometry_id);
         }
     }
     return shape_id;
@@ -546,8 +545,7 @@ Shape create_transformed_hull_shape(Body body_id, const ShapeDef *def, const col
             // registry, which interns the live baked hull, stays seeded.
             ShapeData *shape = array_get(world.shapes, shape_id.index1 - 1);
             uint32_t geometry_id = rec_intern_hull(world.recording, shape.hull);
-            RecArgs_CreateHullShape create_args = { body_id, *def, geometry_id };
-            rec_write_ret_CreateHullShape(world.recording, &create_args, shape_id);
+            rec_record_ret_create_hull_shape(world.recording, shape_id, body_id, *def, geometry_id);
         }
     }
     return shape_id;
@@ -565,8 +563,7 @@ Shape create_mesh_shape(Body body_id, const ShapeDef *def, const collision.MeshD
         WorldData *world = get_unlocked_world(body_id.world0);
         if (world != NULL && world.recording != NULL) {
             uint32_t geometry_id = rec_intern_mesh(world.recording, mesh);
-            RecArgs_CreateMeshShape create_args = { body_id, *def, geometry_id, scale };
-            rec_write_ret_CreateMeshShape(world.recording, &create_args, shape_id);
+            rec_record_ret_create_mesh_shape(world.recording, shape_id, body_id, *def, geometry_id, scale);
         }
     }
     return shape_id;
@@ -582,8 +579,7 @@ Shape create_height_field_shape(Body body_id, const ShapeDef *def, const collisi
         WorldData *world = get_unlocked_world(body_id.world0);
         if (world != NULL && world.recording != NULL) {
             uint32_t geometry_id = rec_intern_height_field(world.recording, height_field);
-            RecArgs_CreateHeightFieldShape create_args = { body_id, *def, geometry_id };
-            rec_write_ret_CreateHeightFieldShape(world.recording, &create_args, shape_id);
+            rec_record_ret_create_height_field_shape(world.recording, shape_id, body_id, *def, geometry_id);
         }
     }
     return shape_id;
@@ -598,8 +594,7 @@ Shape create_baked_compound_shape(Body body_id, ShapeDef *def, const collision.C
         WorldData *world = get_unlocked_world(body_id.world0);
         if (world != NULL && world.recording != NULL) {
             uint32_t geometry_id = rec_intern_compound(world.recording, compound);
-            RecArgs_CreateCompoundShape create_args = { body_id, *def, geometry_id };
-            rec_write_ret_CreateCompoundShape(world.recording, &create_args, shape_id);
+            rec_record_ret_create_compound_shape(world.recording, shape_id, body_id, *def, geometry_id);
         }
     }
     return shape_id;
@@ -686,7 +681,7 @@ void destroy(Shape shape_id, bool update_body_mass) {
         return;
     }
 
-    REC(world, DestroyShape, shape_id, update_body_mass);
+    REC(world, destroy_shape, shape_id, update_body_mass);
 
     world.locked = true;
     defer world.locked = false;
@@ -1173,7 +1168,7 @@ void *user_data(Shape shape_id) {
 void set_name(Shape shape_id, const char *name) {
     WorldData *world = get_world(shape_id.world0);
 
-    REC(world, ShapeSetName, shape_id, name);
+    REC(world, shape_set_name, shape_id, name);
 
     ShapeData *shape = get_shape(world, shape_id);
     shape.name_id = add_name(&world.names, name);
@@ -1228,7 +1223,7 @@ void set_density(Shape shape_id, float density, bool update_body_mass) {
         return;
     }
 
-    REC(world, ShapeSetDensity, shape_id, density, update_body_mass);
+    REC(world, shape_set_density, shape_id, density, update_body_mass);
 
     ShapeData *shape = get_shape(world, shape_id);
     if (density == shape.density) {
@@ -1262,7 +1257,7 @@ static void invalidate_contact_recycling(WorldData *world, ShapeData *shape) {
 void set_friction(Shape shape_id, float friction) {
     CHECK_INPUT(collision.is_valid_float(friction) && friction >= 0.0f);
     WorldData *world = get_world(shape_id.world0);
-    REC(world, ShapeSetFriction, shape_id, friction);
+    REC(world, shape_set_friction, shape_id, friction);
     ShapeData *shape = get_shape(world, shape_id);
     ASSERT(shape.type != collision.COMPOUND_SHAPE);
     get_shape_materials(shape)[0].friction = friction;
@@ -1278,7 +1273,7 @@ float friction(Shape shape_id) {
 void set_restitution(Shape shape_id, float restitution) {
     CHECK_INPUT(collision.is_valid_float(restitution) && restitution >= 0.0f);
     WorldData *world = get_world(shape_id.world0);
-    REC(world, ShapeSetRestitution, shape_id, restitution);
+    REC(world, shape_set_restitution, shape_id, restitution);
     ShapeData *shape = get_shape(world, shape_id);
     ASSERT(shape.type != collision.COMPOUND_SHAPE);
     get_shape_materials(shape)[0].restitution = restitution;
@@ -1295,7 +1290,7 @@ void set_surface_material(Shape shape_id, collision.SurfaceMaterial surface_mate
     CHECK_INPUT(is_valid_material(&surface_material));
 
     WorldData *world = get_world(shape_id.world0);
-    REC(world, ShapeSetSurfaceMaterial, shape_id, surface_material);
+    REC(world, shape_set_surface_material, shape_id, surface_material);
     ShapeData *shape = get_shape(world, shape_id);
     ASSERT(shape.type != collision.COMPOUND_SHAPE);
     get_shape_materials(shape)[0] = surface_material;
@@ -1323,7 +1318,7 @@ void set_mesh_material(Shape shape_id, collision.SurfaceMaterial surface_materia
     ASSERT(0 <= index && index < shape.material_count);
     ASSERT(shape.type != collision.COMPOUND_SHAPE);
 
-    REC(world, ShapeSetMeshMaterial, shape_id, surface_material, index);
+    REC(world, shape_set_mesh_material, shape_id, surface_material, index);
     get_shape_materials(shape)[index] = surface_material;
     invalidate_contact_recycling(world, shape);
 }
@@ -1377,7 +1372,7 @@ void set_filter(Shape shape_id, Filter filter, bool invoke_contacts) {
         return;
     }
 
-    REC(world, ShapeSetFilter, shape_id, filter, invoke_contacts);
+    REC(world, shape_set_filter, shape_id, filter, invoke_contacts);
 
     ShapeData *shape = get_shape(world, shape_id);
     if (filter.mask_bits == shape.filter.mask_bits && filter.category_bits == shape.filter.category_bits &&
@@ -1409,7 +1404,7 @@ void enable_sensor_events(Shape shape_id, bool flag) {
         return;
     }
 
-    REC(world, ShapeEnableSensorEvents, shape_id, flag);
+    REC(world, shape_enable_sensor_events, shape_id, flag);
 
     ShapeData *shape = get_shape(world, shape_id);
     shape.flags = flag ? shape.flags | ENABLE_SENSOR_EVENTS : shape.flags & ~ENABLE_SENSOR_EVENTS;
@@ -1427,7 +1422,7 @@ void enable_contact_events(Shape shape_id, bool flag) {
         return;
     }
 
-    REC(world, ShapeEnableContactEvents, shape_id, flag);
+    REC(world, shape_enable_contact_events, shape_id, flag);
 
     ShapeData *shape = get_shape(world, shape_id);
     shape.flags = flag ? shape.flags | ENABLE_CONTACT_EVENTS : shape.flags & ~ENABLE_CONTACT_EVENTS;
@@ -1445,7 +1440,7 @@ void enable_pre_solve_events(Shape shape_id, bool flag) {
         return;
     }
 
-    REC(world, ShapeEnablePreSolveEvents, shape_id, flag);
+    REC(world, shape_enable_pre_solve_events, shape_id, flag);
 
     ShapeData *shape = get_shape(world, shape_id);
     shape.flags = flag ? shape.flags | ENABLE_PRE_SOLVE_EVENTS : shape.flags & ~ENABLE_PRE_SOLVE_EVENTS;
@@ -1463,7 +1458,7 @@ void enable_hit_events(Shape shape_id, bool flag) {
         return;
     }
 
-    REC(world, ShapeEnableHitEvents, shape_id, flag);
+    REC(world, shape_enable_hit_events, shape_id, flag);
 
     ShapeData *shape = get_shape(world, shape_id);
     shape.flags = flag ? shape.flags | ENABLE_HIT_EVENTS : shape.flags & ~ENABLE_HIT_EVENTS;
@@ -1532,7 +1527,7 @@ void set_sphere(Shape shape_id, const collision.Sphere *sphere) {
         return;
     }
 
-    REC(world, ShapeSetSphere, shape_id, *sphere);
+    REC(world, shape_set_sphere, shape_id, *sphere);
 
     world.locked = true;
     defer world.locked = false;
@@ -1561,7 +1556,7 @@ void set_capsule(Shape shape_id, const collision.Capsule *capsule) {
         return;
     }
 
-    REC(world, ShapeSetCapsule, shape_id, *capsule);
+    REC(world, shape_set_capsule, shape_id, *capsule);
 
     world.locked = true;
     defer world.locked = false;
@@ -1610,8 +1605,7 @@ void set_hull(Shape shape_id, const collision.HullData *hull) {
     if (world.recording != NULL) {
         // Intern the shared hull.
         uint32_t geometry_id = rec_intern_hull(world.recording, data);
-        RecArgs_ShapeSetHull set_args = { shape_id, geometry_id };
-        rec_write_ShapeSetHull(world.recording, &set_args);
+        rec_record_shape_set_hull(world.recording, shape_id, geometry_id);
     }
 
     destroy_shape_allocation_for_shape_change(world, shape);
@@ -1642,8 +1636,7 @@ void set_mesh(Shape shape_id, const collision.MeshData *mesh_data, vec.vec3 scal
 
     if (world.recording != NULL) {
         uint32_t geometry_id = rec_intern_mesh(world.recording, mesh_data);
-        RecArgs_ShapeSetMesh set_args = { shape_id, geometry_id, scale };
-        rec_write_ShapeSetMesh(world.recording, &set_args);
+        rec_record_shape_set_mesh(world.recording, shape_id, geometry_id, scale);
     }
 
     ShapeData *shape = get_shape(world, shape_id);
@@ -1820,7 +1813,7 @@ void apply_wind(Shape shape_id, vec.vec3 wind, float drag, float lift, float max
         return;
     }
 
-    REC(world, ShapeApplyWind, shape_id, wind, drag, lift, max_speed, wake);
+    REC(world, shape_apply_wind, shape_id, wind, drag, lift, max_speed, wake);
 
     ShapeData *shape = get_shape(world, shape_id);
 

@@ -27,7 +27,7 @@ void set_rest_length(PogoJoint joint_id, float length) {
     }
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, PogoJointSetRestLength, joint_id, length);
+    REC(world, pogo_joint_set_rest_length, joint_id, length);
     joint.pogo_joint.rest_length = length;
 }
 
@@ -45,7 +45,7 @@ void set_spring_hertz(PogoJoint joint_id, float hertz) {
     }
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, PogoJointSetSpringHertz, joint_id, hertz);
+    REC(world, pogo_joint_set_spring_hertz, joint_id, hertz);
     joint.pogo_joint.hertz = hertz;
 }
 
@@ -63,7 +63,7 @@ void set_spring_damping_ratio(PogoJoint joint_id, float damping_ratio) {
     }
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, PogoJointSetSpringDampingRatio, joint_id, damping_ratio);
+    REC(world, pogo_joint_set_spring_damping_ratio, joint_id, damping_ratio);
     joint.pogo_joint.damping_ratio = damping_ratio;
 }
 
@@ -81,7 +81,7 @@ void set_max_tension_force(PogoJoint joint_id, float force) {
     }
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, PogoJointSetMaxTensionForce, joint_id, force);
+    REC(world, pogo_joint_set_max_tension_force, joint_id, force);
     joint.pogo_joint.max_tension_force = force;
 }
 
@@ -99,7 +99,7 @@ void set_max_compression_force(PogoJoint joint_id, float force) {
     }
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, PogoJointSetMaxCompressionForce, joint_id, force);
+    REC(world, pogo_joint_set_max_compression_force, joint_id, force);
     joint.pogo_joint.max_compression_force = force;
 }
 
@@ -118,7 +118,7 @@ void set_normal(PogoJoint joint_id, vec.vec3 normal) {
     }
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, PogoJointSetNormal, joint_id, normal);
+    REC(world, pogo_joint_set_normal, joint_id, normal);
     joint.pogo_joint.normal = normal;
 }
 

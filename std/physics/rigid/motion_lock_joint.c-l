@@ -20,7 +20,7 @@
 void enable_linear_lock(MotionLockJoint joint_id, int axis, bool flag) {
     CHECK_INPUT(0 <= axis && axis < 3);
     WorldData *world = get_world(joint_id.world0);
-    REC(world, MotionLockJointEnableLinearLock, joint_id, axis, flag);
+    REC(world, motion_lock_joint_enable_linear_lock, joint_id, axis, flag);
     JointSim *base = get_joint_sim_check_type(joint_id, MOTION_LOCK_JOINT);
     MotionLockJointData *joint = &base.motion_lock_joint;
     if (flag != joint.lock_linear[axis]) {
@@ -43,7 +43,7 @@ bool is_linear_lock_enabled(MotionLockJoint joint_id, int axis) {
 
 void enable_angular_lock(MotionLockJoint joint_id, bool flag) {
     WorldData *world = get_world(joint_id.world0);
-    REC(world, MotionLockJointEnableAngularLock, joint_id, flag);
+    REC(world, motion_lock_joint_enable_angular_lock, joint_id, flag);
     JointSim *base = get_joint_sim_check_type(joint_id, MOTION_LOCK_JOINT);
     MotionLockJointData *joint = &base.motion_lock_joint;
     if (flag != joint.lock_rotation_xy) {

@@ -57,7 +57,7 @@
 
 void enable_limit(PrismaticJoint joint_id, bool enable_limit) {
     WorldData *world = get_world(joint_id.world0);
-    REC(world, PrismaticJointEnableLimit, joint_id, enable_limit);
+    REC(world, prismatic_joint_enable_limit, joint_id, enable_limit);
     JointSim *base = get_joint_sim_check_type(joint_id, PRISMATIC_JOINT);
     if (enable_limit != base.prismatic_joint.enable_limit) {
         base.prismatic_joint.lower_impulse = 0.0f;
@@ -86,7 +86,7 @@ void set_limits(PrismaticJoint joint_id, float lower, float upper) {
     CHECK_INPUT(collision.is_valid_float(upper));
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, PrismaticJointSetLimits, joint_id, lower, upper);
+    REC(world, prismatic_joint_set_limits, joint_id, lower, upper);
     float lower_angle = math.min(lower, upper);
     float upper_angle = math.max(lower, upper);
 
@@ -113,7 +113,7 @@ float translation(PrismaticJoint joint_id) {
 
 void enable_spring(PrismaticJoint joint_id, bool enable_spring) {
     WorldData *world = get_world(joint_id.world0);
-    REC(world, PrismaticJointEnableSpring, joint_id, enable_spring);
+    REC(world, prismatic_joint_enable_spring, joint_id, enable_spring);
     JointSim *base = get_joint_sim_check_type(joint_id, PRISMATIC_JOINT);
     if (enable_spring != base.prismatic_joint.enable_spring) {
         base.prismatic_joint.spring_impulse = 0.0f;
@@ -130,7 +130,7 @@ void set_target_translation(PrismaticJoint joint_id, float target_translation) {
     CHECK_INPUT(collision.is_valid_float(target_translation));
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, PrismaticJointSetTargetTranslation, joint_id, target_translation);
+    REC(world, prismatic_joint_set_target_translation, joint_id, target_translation);
     JointSim *base = get_joint_sim_check_type(joint_id, PRISMATIC_JOINT);
     base.prismatic_joint.target_translation = target_translation;
 }
@@ -144,7 +144,7 @@ void set_spring_hertz(PrismaticJoint joint_id, float hertz) {
     CHECK_INPUT(collision.is_valid_float(hertz) && hertz >= 0.0f);
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, PrismaticJointSetSpringHertz, joint_id, hertz);
+    REC(world, prismatic_joint_set_spring_hertz, joint_id, hertz);
     JointSim *base = get_joint_sim_check_type(joint_id, PRISMATIC_JOINT);
     base.prismatic_joint.hertz = hertz;
 }
@@ -158,7 +158,7 @@ void set_spring_damping_ratio(PrismaticJoint joint_id, float damping_ratio) {
     CHECK_INPUT(collision.is_valid_float(damping_ratio) && damping_ratio >= 0.0f);
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, PrismaticJointSetSpringDampingRatio, joint_id, damping_ratio);
+    REC(world, prismatic_joint_set_spring_damping_ratio, joint_id, damping_ratio);
     JointSim *base = get_joint_sim_check_type(joint_id, PRISMATIC_JOINT);
     base.prismatic_joint.damping_ratio = damping_ratio;
 }
@@ -170,7 +170,7 @@ float spring_damping_ratio(PrismaticJoint joint_id) {
 
 void enable_motor(PrismaticJoint joint_id, bool enable_motor) {
     WorldData *world = get_world(joint_id.world0);
-    REC(world, PrismaticJointEnableMotor, joint_id, enable_motor);
+    REC(world, prismatic_joint_enable_motor, joint_id, enable_motor);
     JointSim *base = get_joint_sim_check_type(joint_id, PRISMATIC_JOINT);
     if (enable_motor != base.prismatic_joint.enable_motor) {
         base.prismatic_joint.motor_impulse = 0.0f;
@@ -187,7 +187,7 @@ void set_motor_speed(PrismaticJoint joint_id, float motor_speed) {
     CHECK_INPUT(collision.is_valid_float(motor_speed));
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, PrismaticJointSetMotorSpeed, joint_id, motor_speed);
+    REC(world, prismatic_joint_set_motor_speed, joint_id, motor_speed);
     JointSim *base = get_joint_sim_check_type(joint_id, PRISMATIC_JOINT);
     base.prismatic_joint.motor_speed = motor_speed;
 }
@@ -201,7 +201,7 @@ void set_max_motor_force(PrismaticJoint joint_id, float max_force) {
     CHECK_INPUT(collision.is_valid_float(max_force) && max_force >= 0.0f);
 
     WorldData *world = get_world(joint_id.world0);
-    REC(world, PrismaticJointSetMaxMotorForce, joint_id, max_force);
+    REC(world, prismatic_joint_set_max_motor_force, joint_id, max_force);
     JointSim *base = get_joint_sim_check_type(joint_id, PRISMATIC_JOINT);
     base.prismatic_joint.max_motor_force = max_force;
 }
