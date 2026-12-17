@@ -1,0 +1,132 @@
+// strict
+// std/physics/articulated's closed loops (t.join) against answers known
+// exactly: a parallelogram four-bar (two cranks of 1 m, a coupler between
+// their ends) keeps its coupler level and swings exactly as a simple
+// pendulum of 1 m with the same mass does; a crank-rocker four-bar keeps
+// its energy and stays closed; a loop with a limit on it; a loop under
+// fixed rk4 steps.
+#include <stdio.h>
+#import std/physics/articulated
+#import std/list
+#import std/math
+#import std/vec
+
+const double G = 9.81;
+
+const char *yes(bool b) {
+    return b ? "yes" : "NO";
+}
+
+// cranks of length l, a coupler of length d between their ends (its mass
+// m at its middle, crank 1's at its end, crank 2's at its ground pivot);
+// swung out to a
+articulated.Tree parallelogram(double l, double d, double m, double a, [double]list.List *y) {
+    articulated.Tree t = articulated.tree({{0, -G, 0}});
+    int c1 = t.add(-1, articulated.REVOLUTE, {{0, 0, 1}}, articulated.at({{0, 0, 0}}),
+                   articulated.point_mass(1, {{0, -l, 0}}));
+    int cp = t.add(c1, articulated.REVOLUTE, {{0, 0, 1}}, articulated.at({{0, -l, 0}}),
+                   articulated.point_mass(m, {{d / 2, 0, 0}}));
+    int c2 = t.add(cp, articulated.REVOLUTE, {{0, 0, 1}}, articulated.at({{d, 0, 0}}),
+                   articulated.point_mass(1, {{0, l, 0}}));
+    t.join(c2, {{0, l, 0}}, -1, {{d, 0, 0}});            // crank 2's top: the ground pivot
+    *y = t.state();
+    (*y)[t.q_of(c1)] = a;
+    (*y)[t.q_of(cp)] = -a;
+    (*y)[t.q_of(c2)] = a;
+    return t;
+}
+
+int main(void) {
+    // the parallelogram against a pendulum of 1 m (crank 1's mass and the coupler's)
+    {
+        [double]list.List y = {};
+        articulated.Tree t = parallelogram(1, 0.8, 3, 1.0, &y);
+        defer t.free();
+        defer y.free();
+        articulated.Tree p = articulated.tree({{0, -G, 0}});
+        defer p.free();
+        p.add(-1, articulated.REVOLUTE, {{0, 0, 1}}, articulated.at({{0, 0, 0}}),
+              articulated.point_mass(4, {{0, -1, 0}}));
+        [double]list.List yp = p.state();
+        defer yp.free();
+        yp[0] = 1.0;
+        double e0 = t.energy(y), worst = 0, level = 0, apart = 0;
+        for (int i = 0; i < 500; i++) {
+            t.advance(y, i * 0.01, (i + 1) * 0.01, 1e-12);
+            p.advance(yp, i * 0.01, (i + 1) * 0.01, 1e-12);
+            worst = math.max(worst, math.abs(y[0] - yp[0]));
+            level = math.max(level, math.abs(y[0] + y[1]));
+            [double]vec.vec3 end = t.place(y, 2).p + vec.quat_rotate(t.place(y, 2).q, (([double]vec.vec3){{0, 1, 0}}));
+            apart = math.max(apart, vec.length(end - (([double]vec.vec3){{0.8, 0, 0}})));
+        }
+        printf("parallelogram four-bar, 5 s: swings as the 1 m pendulum (1e-8): %s; coupler level (1e-9): %s; "
+               "closed (1e-10): %s; energy kept (1e-9): %s\n",
+               yes(worst < 1e-8), yes(level < 1e-9), yes(apart < 1e-10), yes(math.abs(t.energy(y) - e0) < 1e-9 * math.abs(e0)));
+    }
+
+    // a crank-rocker: ground 1, crank 0.3, coupler 1.1, rocker 0.8 (masses at their middles)
+    {
+        articulated.Tree t = articulated.tree({{0, -G, 0}});
+        defer t.free();
+        // closed at q = 0 with the crank along +y from (0,0), the coupler
+        // from (0, 0.3) to the rocker's top, the rocker down to (1, 0)
+        double cx = 1, cy = 0, ax = 0, ay = 0.3;
+        // the rocker's top: 1.1 from (0, 0.3) and 0.8 from (1, 0)
+        double dx = cx - ax, dy = cy - ay, dd = math.sqrt(dx * dx + dy * dy);
+        double along = (1.1 * 1.1 - 0.8 * 0.8 + dd * dd) / (2 * dd), up = math.sqrt(1.1 * 1.1 - along * along);
+        double bx = ax + along * dx / dd - up * dy / dd, by = ay + along * dy / dd + up * dx / dd;
+        int crank = t.add(-1, articulated.REVOLUTE, {{0, 0, 1}}, articulated.at({{0, 0, 0}}),
+                          articulated.point_mass(1, {{0, 0.15, 0}}));
+        int coupler = t.add(crank, articulated.REVOLUTE, {{0, 0, 1}}, articulated.at({{0, 0.3, 0}}),
+                            articulated.point_mass(1, {{(bx - ax) / 2, (by - ay) / 2, 0}}));
+        int rocker = t.add(coupler, articulated.REVOLUTE, {{0, 0, 1}}, articulated.at({{bx - ax, by - ay, 0}}),
+                           articulated.point_mass(1, {{(cx - bx) / 2, (cy - by) / 2, 0}}));
+        t.join(rocker, {{cx - bx, cy - by, 0}}, -1, {{cx, cy, 0}});
+        [double]list.List y = t.state();
+        defer y.free();
+        // a push to get it going: the crank's speed (the others' made to
+        // match it by the first step: speeds put back on the loop)
+        y[t.v_of(crank)] = 6;
+        t.advance(y, 0, 0, 1e-12);
+        double e0 = t.energy(y), apart = 0, turned = 0;
+        for (int i = 0; i < 300; i++) {
+            t.advance(y, i * 0.01, (i + 1) * 0.01, 1e-12);
+            turned = math.max(turned, math.abs(y[t.q_of(crank)]));
+            articulated.Frame f = t.place(y, rocker);
+            [double]vec.vec3 end = f.p + vec.quat_rotate(f.q, (([double]vec.vec3){{cx - bx, cy - by, 0}}));
+            apart = math.max(apart, vec.length(end - (([double]vec.vec3){{cx, cy, 0}})));
+        }
+        printf("crank-rocker, 3 s: the crank goes round (%.0f rad): %s; closed (1e-10): %s; energy kept (1e-8): %s\n",
+               turned, yes(turned > 6.3), yes(apart < 1e-10), yes(math.abs(t.energy(y) - e0) < 1e-8 * math.abs(e0)));
+    }
+
+    // the parallelogram with a limit on crank 1 (restitution 1): energy kept
+    {
+        [double]list.List y = {};
+        articulated.Tree t = parallelogram(1, 0.8, 3, 1.0, &y);
+        defer t.free();
+        defer y.free();
+        t.limit(0, -0.4, 2, 1);
+        double e0 = t.energy(y), low = 0;
+        for (int i = 0; i < 300; i++) {
+            t.advance(y, i * 0.01, (i + 1) * 0.01, 1e-12);
+            low = math.min(low, y[0]);
+        }
+        printf("parallelogram on a limit (restitution 1), 3 s: energy kept (1e-8): %s; never past it: %s; "
+               "coupler level (1e-9): %s\n",
+               yes(math.abs(t.energy(y) - e0) < 1e-8 * math.abs(e0)), yes(low >= -0.4), yes(math.abs(y[0] + y[1]) < 1e-9));
+    }
+
+    // rk4 steps (1 ms)
+    {
+        [double]list.List y = {};
+        articulated.Tree t = parallelogram(1, 0.8, 3, 1.0, &y);
+        defer t.free();
+        defer y.free();
+        double e0 = t.energy(y);
+        for (int i = 0; i < 3000; i++) t.step(y, 0.001);
+        printf("rk4 steps of 1 ms, 3 s: energy kept (1e-6): %s; coupler level (1e-9): %s\n",
+               yes(math.abs(t.energy(y) - e0) < 1e-6 * math.abs(e0)), yes(math.abs(y[0] + y[1]) < 1e-9));
+    }
+    return 0;
+}

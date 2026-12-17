@@ -31,7 +31,7 @@ All examples build and run (`docs/check.sh`).
 | [`simd`](#simd), `simd8` | four floats at once (SSE2, NEON, plain C: the same numbers), 3D vectors in registers and four at a time; eight at once (AVX2) |
 | [`ode`](#ode) | stepping a system through time: motion (Euler, Verlet, Yoshida 4) and any `y' = f(t, y)` (RK4, RK45 with error control) |
 | [`physics/collision`](#physicscollision) | shapes and how they meet (Box3D's, for any solver): sphere, capsule, convex hull, mesh, height field, compound; mass, bounds, ray and shape casts, GJK distance, time of impact, contact points |
-| [`physics/articulated`](#physicsarticulated) | bodies joined in a tree, in reduced coordinates (no drift): pendulums, chains, robots, a top, a free body; springs, motors, hard limits; balls and points against walls, with friction, each met at its time; Featherstone's ABA, RNEA, CRBA; double (or float), stepped by std/ode |
+| [`physics/articulated`](#physicsarticulated) | bodies joined in a tree, in reduced coordinates (no drift): pendulums, chains, robots, a top, a free body; springs, motors, hard limits; balls and points against walls, with friction, each met at its time; closed loops; Featherstone's ABA, RNEA, CRBA; double (or float), stepped by std/ode |
 | [`physics/exact`](#physicsexact) | balls and walls where each contact matters (billiards, Newton's cradle, bounces, rolling): double, hard contacts, each impact at its time, Newton's law, the exact friction cone, solved to a tolerance |
 | [`physics/particles`](#physicsparticles) | forces on point masses for your force function: N-body gravity (exact, threads), uniform gravity, drag, springs; energy and momentum |
 | [`physics/rigid`](#physicsrigid) | rigid bodies in 3D on Box3D: a `World` you step, bodies and shapes that stack, rest, roll, slide and bounce, joints, queries, events; Box3D's API in c-like names |
@@ -760,7 +760,7 @@ balls and points on the links that walls stop, with friction. Limits
 and contacts are met at their times (found to `t.tolerance`), bounce by
 Newton's law through the whole tree, push as much as is needed while
 resting, and stick or slide in the friction cone (a slide's stop is
-found at its time too).
+found at its time too). Loops closed by `t.join`.
 
 | | |
 |---|---|
@@ -775,6 +775,7 @@ found at its time too).
 | `t.limit(i, lo, hi, restitution)` | `lo <= q <= hi`, hard; restitution 0 (stays) .. 1 (all back); `t.limit_push(i)`: its force (torque) now; closing slower than `t.rest_speed`: it rests |
 | `t.wall(point, normal, friction, restitution)` | the world on `normal`'s side of a plane (friction 0.5, restitution 0 if left out); a contact takes `sqrt` of the two frictions' product and the larger restitution |
 | `int s = t.ball(i, center, radius, friction, restitution)` | a ball on link `i` (its frame; radius 0: a point) the walls stop; `t.box(i, half, ...)`: a box's 8 corners; `t.contact_push(s)`, `t.touching(s)` |
+| `t.join(a, pa, b, pb)` | closes a loop: point `pa` on link `a` held at `pb` on link `b` (each its link's frame; `b` -1: the world), as a ball joint would (four-bar linkages, parallel robots); the state starts on it, and stays (positions and speeds put back on it each step) |
 | `t.accelerations(q, qd, qdd)`, `t.inverse(q, qd, qdd, tau)`, `t.mass_matrix(q, h)` | ABA, RNEA, CRBA |
 | `t.energy(y)`, `t.momentum(y, &lin, &ang)`, `t.place(y, i)` | kept quantities; a link's frame in the world |
 

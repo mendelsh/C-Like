@@ -7,7 +7,8 @@
 // accelerations) and the composite-rigid-body one (CRBA: the mass
 // matrix). Stepped by std/ode (rk4; rk45 to a tolerance you give).
 // Springs, drives (motors) and hard limits on the joints; balls and
-// points on links that walls stop, with friction. T: double, or float
+// points on links that walls stop, with friction; closed loops. T:
+// double, or float
 // ([float]articulated.Tree).
 //
 //     #import std/physics/articulated
@@ -79,6 +80,11 @@
 // push against the slip, its stop found at its time (then it sticks or
 // rolls). A contact through the wall (a hair, from the steps) is pushed
 // back out along the mass matrix.
+//
+// Loops: t.join(a, pa, b, pb) holds point pa on link a at pb on link b
+// (b -1: the world), as a ball joint (three rows, either sign, solved
+// with the accelerations; after each step positions and speeds put back
+// on it along the mass matrix): four-bar linkages, parallel robots.
 // advance looks for limits and contacts met every t.max_step (0.01 s):
 // one met and left again in less is missed.
 #module articulated
@@ -170,7 +176,14 @@ struct Touch {
 
 // a row of a solve: a limit's side, a touch's push, or its friction
 // along a tangent (two, right after its push's row)
-enum { S_LIMIT = 0, S_PUSH = 1, S_RUB = 2 };
+enum { S_LIMIT = 0, S_PUSH = 1, S_RUB = 2, S_LOOP = 3 };
+
+// A loop closed: point pa on link a held at point pb on link b (each in
+// its link's frame; b -1: the world), as a ball joint would.
+struct Join {
+    int a, b;
+    [T]vec.vec3 pa, pb;
+};
 
 struct Srow {
     int kind, src;
@@ -222,6 +235,7 @@ struct Tree {
     [Wall]list.List walls;
     [Spot]list.List spots;
     [Touch]list.List touches;    // spot s, wall w: s * walls + w
+    [Join]list.List joins;       // loops (t.join)
     // scratch for them
     [Srow]list.List srows;
     [T]list.List h, js, xs, mm, rb, rc, lam, y0, ylo, jc, dv;
@@ -569,6 +583,7 @@ void free(Tree *t) {
     t.walls.free();
     t.spots.free();
     t.touches.free();
+    t.joins.free();
     t.srows.free();
     t.h.free();
     t.js.free();
@@ -909,6 +924,18 @@ int box(Tree *t, int i, [T]vec.vec3 half, T friction = (T)0.5, T restitution = 0
     return first;
 }
 
+// Closes a loop: point pa on link a (its frame) held at point pb on
+// link b (its frame; b -1: the world), as a ball joint between them
+// would hold it (a four-bar linkage, a parallel robot, a chain's ends
+// joined). Solved with the accelerations each step; positions and speeds
+// put back on it exactly after each step. The state must start on it.
+// Its index.
+int join(Tree *t, int a, [T]vec.vec3 pa, int b, [T]vec.vec3 pb) {
+    assert(a >= 0 && a < (int)t.links.len && b < (int)t.links.len);
+    t.joins.push((Join){a, b, pa, pb});
+    return (int)t.joins.len - 1;
+}
+
 // The push on spot s from the walls now (its force: 0 when not
 // touching).
 T contact_push(const Tree *t, int s) {
@@ -1025,25 +1052,59 @@ static {
         return math.max(t.spots[c.spot].restitution, t.walls[c.wall].restitution);
     }
 
-    // its contact point's velocity as rows on the speeds: t.jc, 3 x v
-    // (x, y, z), the ball's point on the wall (frames made)
-    void contact_jac(Tree *t, const Touch *c) {
+    void jc_zero(Tree *t) {
         int nv = t.nv;
         t.jc.resize((size_t)3 * nv);
         for (int k = 0; k < 3 * nv; k++) t.jc[k] = 0;
-        const Spot *s = &t.spots[c.spot];
-        [T]vec.vec3 p = center_of(t, c), o = t.walls[c.wall].n * -s.radius;
-        for (int j = s.link; j >= 0; j = t.links[j].parent) {
+    }
+
+    // t.jc += sign x the velocity of link i's point at p (world) as rows
+    // on the speeds, 3 x v (x, y, z) (frames made)
+    void point_jac(Tree *t, int i, [T]vec.vec3 p, T sign) {
+        int nv = t.nv;
+        for (int j = i; j >= 0; j = t.links[j].parent) {
             const Link *l = &t.links[j];
             for (int k = 0; k < v_size(l.type); k++) {
                 Sv col = s_col(l, k);
                 [T]vec.vec3 w = vec.quat_rotate(t.wq[j], col.a);
-                [T]vec.vec3 v = vec.quat_rotate(t.wq[j], col.l) + vec.cross(w, p - t.wp[j]) + vec.cross(w, o);
-                t.jc[l.v + k] = v.x;
-                t.jc[nv + l.v + k] = v.y;
-                t.jc[2 * nv + l.v + k] = v.z;
+                [T]vec.vec3 v = (vec.quat_rotate(t.wq[j], col.l) + vec.cross(w, p - t.wp[j])) * sign;
+                t.jc[l.v + k] += v.x;
+                t.jc[nv + l.v + k] += v.y;
+                t.jc[2 * nv + l.v + k] += v.z;
             }
         }
+    }
+
+    // its contact point's velocity as rows on the speeds (t.jc): the
+    // ball's point on the wall
+    void contact_jac(Tree *t, const Touch *c) {
+        jc_zero(t);
+        const Spot *s = &t.spots[c.spot];
+        point_jac(t, s.link, center_of(t, c) - t.walls[c.wall].n * s.radius, 1);
+    }
+
+    // a join's points in the world, and how far apart (a's less b's)
+    [T]vec.vec3 join_point(const Tree *t, int i, [T]vec.vec3 p) {
+        return i < 0 ? p : t.wp[i] + vec.quat_rotate(t.wq[i], p);
+    }
+
+    [T]vec.vec3 join_gap(const Tree *t, const Join *j) {
+        return join_point(t, j.a, j.pa) - join_point(t, j.b, j.pb);
+    }
+
+    // a's point's velocity less b's as rows on the speeds (t.jc)
+    void join_jac(Tree *t, const Join *j) {
+        jc_zero(t);
+        point_jac(t, j.a, join_point(t, j.a, j.pa), 1);
+        if (j.b >= 0) point_jac(t, j.b, join_point(t, j.b, j.pb), -1);
+    }
+
+    // a link's point's acceleration at qdd 0, no gravity (world; t.ab
+    // made)
+    [T]vec.vec3 point_bias(const Tree *t, int i, [T]vec.vec3 r) {
+        if (i < 0) return v3(0, 0, 0);
+        Sv v = t.vel[i], a = t.ab[i];
+        return vec.quat_rotate(t.wq[i], a.l + vec.cross(a.a, r) + vec.cross(v.a, v.l + vec.cross(v.a, r)));
     }
 
     // t.jc times x (v numbers): a velocity (world)
@@ -1093,6 +1154,11 @@ static {
         for (size_t r = 0; r < t.rows.len; r++) {
             const Row *w = &t.rows[r];
             if (impact ? w.touching : w.active) t.srows.push((Srow){.kind = S_LIMIT, .src = (int)r});
+        }
+        for (size_t k = 0; k < t.joins.len; k++) {
+            t.srows.push((Srow){.kind = S_LOOP, .src = (int)k, .dir = v3(1, 0, 0)});
+            t.srows.push((Srow){.kind = S_LOOP, .src = (int)k, .dir = v3(0, 1, 0)});
+            t.srows.push((Srow){.kind = S_LOOP, .src = (int)k, .dir = v3(0, 0, 1)});
         }
         for (size_t k = 0; k < t.touches.len; k++) {
             const Touch *c = &t.touches[k];
@@ -1147,6 +1213,12 @@ static {
                 for (int k = 0; k < nv; k++) x[k] = j[k];
                 continue;
             }
+            if (w.kind == S_LOOP) {
+                if (w.dir.x == 1) join_jac(t, &t.joins[w.src]);   // (y and z after it use it)
+                jc_along(t, w.dir, j);
+                for (int k = 0; k < nv; k++) x[k] = j[k];
+                continue;
+            }
             const Touch *c = &t.touches[w.src];
             if (w.kind == S_PUSH) contact_jac(t, c);     // (the rubs after it use it too)
             jc_along(t, w.dir, j);
@@ -1194,7 +1266,7 @@ static {
                 T w = t.rb[a];
                 for (int b = 0; b < m; b++) w += t.mm[a * m + b] * t.lam[b];
                 T nl = t.lam[a] + (t.rc[a] - w) / d;
-                if (r.kind != S_RUB) {
+                if (r.kind == S_LIMIT || r.kind == S_PUSH) {
                     nl = math.max(nl, (T)0);
                     if (r.kind == S_PUSH) push = a;
                 }
@@ -1240,6 +1312,7 @@ static {
             t.touches[k].rub = v3(0, 0, 0);
             any = any || t.touches[k].active;
         }
+        any = any || t.joins.len;
         if (!any) return;
         frames(t, q.ptr);
         for (size_t i = 0; i < t.links.len; i++) {      // J' qd's accelerations (t.xup, t.cor: ABA's)
@@ -1251,7 +1324,11 @@ static {
         for (int a = 0; a < m; a++) {
             const Srow *r = &t.srows[a];
             T bias = 0;
-            if (r.kind != S_LIMIT) bias = contact_bias(t, &t.touches[r.src]) @ r.dir;
+            if (r.kind == S_PUSH || r.kind == S_RUB) bias = contact_bias(t, &t.touches[r.src]) @ r.dir;
+            if (r.kind == S_LOOP) {
+                const Join *j = &t.joins[r.src];
+                bias = (point_bias(t, j.a, j.pa) - point_bias(t, j.b, j.pb)) @ r.dir;
+            }
             t.rb[a] = jrow_dot(t, a, qdd.ptr) + bias;
             t.rc[a] = 0;
         }
@@ -1263,6 +1340,7 @@ static {
                 t.rows[r.src].push = t.lam[a];
                 continue;
             }
+            if (r.kind == S_LOOP) continue;
             Touch *c = &t.touches[r.src];
             if (r.kind == S_PUSH) {
                 c.push = t.lam[a];
@@ -1319,6 +1397,28 @@ static {
             w.active = false;
         }
         frames(t, q);
+        // loops: positions back on them (Gauss-Newton along the mass
+        // matrix)
+        for (int pass = 0; pass < 20 && t.joins.len; pass++) {
+            T far = 0;
+            for (size_t k = 0; k < t.joins.len; k++) far = math.max(far, vec.length(join_gap(t, &t.joins[k])));
+            if (far <= t.tolerance / 100) break;
+            for (size_t r = 0; r < t.rows.len; r++) t.rows[r].touching = false;
+            for (size_t k = 0; k < t.touches.len; k++) t.touches[k].touching = false;
+            gather(t, qs, qd, true);
+            int m = (int)t.srows.len;
+            for (int a = 0; a < m; a++) {
+                t.rb[a] = join_gap(t, &t.joins[t.srows[a].src]) @ t.srows[a].dir;
+                t.rc[a] = 0;
+            }
+            pgs(t);
+            t.dv.resize((size_t)nv);
+            for (int k = 0; k < nv; k++) t.dv[k] = 0;
+            apply(t, t.dv.ptr);
+            nudge(t, q, t.dv.ptr);
+            frames(t, q);
+        }
+        for (size_t r = 0; r < t.rows.len; r++) t.rows[r].touching = row_g(t, &t.rows[r], q) <= t.tolerance;
         for (int pass = 0; pass < 4; pass++) {           // contacts through: out
             bool through = false;
             for (size_t k = 0; k < t.touches.len; k++) {
@@ -1333,9 +1433,11 @@ static {
             gather(t, qs, qd, true);
             int m = (int)t.srows.len;
             for (int a = 0; a < m; a++) {
-                t.rb[a] = t.srows[a].kind == S_PUSH ? gap(t, &t.touches[t.srows[a].src]) : 0;
+                const Srow *r = &t.srows[a];
+                t.rb[a] = r.kind == S_PUSH ? gap(t, &t.touches[r.src]) : 0;
+                if (r.kind == S_LOOP) t.rb[a] = join_gap(t, &t.joins[r.src]) @ r.dir;
                 t.rc[a] = 0;
-                if (t.srows[a].kind == S_RUB) t.srows[a].mu = 0;
+                if (r.kind == S_RUB) t.srows[a].mu = 0;
             }
             pgs(t);
             t.dv.resize((size_t)nv);
@@ -1354,10 +1456,10 @@ static {
             if (r.kind == S_LIMIT) e = t.limits[t.rows[r.src].limit].restitution;
             if (r.kind == S_PUSH) e = e_of(t, &t.touches[r.src]);
             t.rb[a] = gd;
-            t.rc[a] = r.kind != S_RUB && gd < -t.rest_speed ? -e * gd : 0;
-            if (r.kind != S_RUB && gd < 0) closing = true;
+            t.rc[a] = (r.kind == S_LIMIT || r.kind == S_PUSH) && gd < -t.rest_speed ? -e * gd : 0;
+            if ((r.kind == S_LIMIT || r.kind == S_PUSH) && gd < 0) closing = true;
         }
-        if (closing) {
+        if (closing || t.joins.len) {                    // (loops: their speeds put back on too)
             pgs(t);
             apply(t, qd);
         }
@@ -1436,7 +1538,7 @@ static {
     // moment found (bisection, to the tolerance), its impact, on from
     // there
     bool evolve(Tree *t, T y[..], T time, T dt, bool adaptive, T rtol) {
-        if (t.rows.len == 0 && t.touches.len == 0) return integrate(t, y, time, dt, adaptive, rtol);
+        if (t.rows.len == 0 && t.touches.len == 0 && t.joins.len == 0) return integrate(t, y, time, dt, adaptive, rtol);
         size_t n = y.len;
         t.y0.resize(n);
         t.ylo.resize(n);
@@ -1520,7 +1622,7 @@ void rates(Tree *t, T time, const T y[..], T dy[..]) {
         }
     }
     accelerations(t, q, qd, qdd);
-    if (t.rows.len || t.touches.len) constrain(t, q, qd, qdd);
+    if (t.rows.len || t.touches.len || t.joins.len) constrain(t, q, qd, qdd);
 }
 
 // The quaternions in y made unit again (after a step).

@@ -1,0 +1,4 @@
+parallelogram four-bar, 5 s: swings as the 1 m pendulum (1e-8): yes; coupler level (1e-9): yes; closed (1e-10): yes; energy kept (1e-9): yes
+crank-rocker, 3 s: the crank goes round (45 rad): yes; closed (1e-10): yes; energy kept (1e-8): yes
+parallelogram on a limit (restitution 1), 3 s: energy kept (1e-8): yes; never past it: yes; coupler level (1e-9): yes
+rk4 steps of 1 ms, 3 s: energy kept (1e-6): yes; coupler level (1e-9): yes
