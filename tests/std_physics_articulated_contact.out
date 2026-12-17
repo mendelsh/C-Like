@@ -1,0 +1,7 @@
+ball dropped (restitution 1/2): bounces to 0.25 m (1e-9): yes; rests at 1.3546 s (t1 (1 + e) / (1 - e) = 1.3546, 1e-4): yes; then held: m g (1e-9): yes, on the floor (1e-9): yes
+rolling down 0.3 rad: 1/2 (5/7 g sin a) t^2 after 1 s (1e-8): yes; on the slope (1e-9): yes
+sliding down 0.6 rad (mu 0.1): 1/2 g (sin a - mu cos a) t^2 (1e-8): yes; spinning up at mu g cos a 5 / 2r (1e-8): yes
+thrown sliding (mu 0.2): rolls at 5/7 v0 (1e-9): yes; where it gets to after 2 s (1e-8): yes
+pendulum's tip on the floor (restitution 1), 5 s: energy kept (1e-9): yes; never through (1e-9): yes
+box dropped flat: rests on its four corners: yes; they push m g (1e-9): yes; no creep in 2 s (1e-12): yes
+rk4 steps of 1 ms: the ball lands and stays (1e-9): yes
