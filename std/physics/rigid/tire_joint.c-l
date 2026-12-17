@@ -31,7 +31,7 @@ void set_contact(TireJoint joint_id, vec.vec3 local_point_a, vec.vec3 normal) {
     JointSim *base = get_joint_sim_check_type(joint_id, TIRE_JOINT);
     TireJointData *joint = &base.tire_joint;
 
-    vec.quat rotation_a = get_body_transform(world, base.body_id_a).q;
+    vec.quat rotation_a = world.get_body_transform(base.body_id_a).q;
     vec.vec3 local_normal = vec.quat_inv_rotate(rotation_a, normal);
 
     vec.vec3 p = base.local_frame_a.p;
@@ -49,7 +49,7 @@ void set_contact(TireJoint joint_id, vec.vec3 local_point_a, vec.vec3 normal) {
 vec.vec3 normal(TireJoint joint_id) {
     WorldData *world = get_world(joint_id.world0);
     JointSim *base = get_joint_sim_check_type(joint_id, TIRE_JOINT);
-    vec.quat rotation_a = get_body_transform(world, base.body_id_a).q;
+    vec.quat rotation_a = world.get_body_transform(base.body_id_a).q;
     return vec.quat_rotate(rotation_a, base.tire_joint.local_normal);
 }
 
@@ -89,16 +89,16 @@ static float compute_suspension_length(const JointSim *base, vec.transform trans
     vec.vec3 axis = vec.quat_rotate(frame_qb, (vec.vec3){1, 0, 0});
     vec.vec3 axle = vec.quat_rotate(frame_qb, (vec.vec3){0, 0, 1});
     float cosine = math.max(axis @ normal, TIRE_MIN_COSINE);
-    float clearance = sub_pos(mount, p_a) @ normal - get_tire_contact_radius(joint, normal, axle);
+    float clearance = sub_pos(mount, p_a) @ normal - joint.get_tire_contact_radius(normal, axle);
     return clearance / cosine;
 }
 
 float suspension_length(TireJoint joint_id) {
     WorldData *world = get_world(joint_id.world0);
     JointSim *base = get_joint_sim_check_type(joint_id, TIRE_JOINT);
-    vec.transform transform_a = get_body_transform(world, base.body_id_a);
-    vec.transform transform_b = get_body_transform(world, base.body_id_b);
-    return compute_suspension_length(base, transform_a, transform_b);
+    vec.transform transform_a = world.get_body_transform(base.body_id_a);
+    vec.transform transform_b = world.get_body_transform(base.body_id_b);
+    return base.compute_suspension_length(transform_a, transform_b);
 }
 
 float normal_force(TireJoint joint_id) {
@@ -169,8 +169,8 @@ void prepare_tire_joint(JointSim *base, StepContext *context) {
 
     ASSERT(body_a.set_index == AWAKE_SET || body_b.set_index == AWAKE_SET);
 
-    SolverSet *set_a = get_fixed_solver_set(world, body_a.set_index);
-    SolverSet *set_b = get_fixed_solver_set(world, body_b.set_index);
+    SolverSet *set_a = world.get_fixed_solver_set(body_a.set_index);
+    SolverSet *set_b = world.get_fixed_solver_set(body_b.set_index);
 
     int local_index_a = body_a.local_index;
     int local_index_b = body_b.local_index;
@@ -206,7 +206,7 @@ void prepare_tire_joint(JointSim *base, StepContext *context) {
     joint.cosine = math.max(joint.axis @ normal, TIRE_MIN_COSINE);
 
     vec.vec3 axle = vec.quat_rotate(frame_qb, (vec.vec3){0, 0, 1});
-    joint.contact_radius = get_tire_contact_radius(joint, normal, axle);
+    joint.contact_radius = joint.get_tire_contact_radius(normal, axle);
 
     vec.vec3 separation = joint.delta_center + joint.mount_b - joint.origin_a;
     float clearance = separation @ normal - joint.contact_radius;
@@ -482,7 +482,7 @@ void draw_tire_joint(DebugDraw *draw, WorldData *world, JointSim *base, vec.tran
     vec.vec3 p_a = transform_world_point(transform_a, base.local_frame_a.p);
     vec.vec3 mount = transform_world_point(transform_b, base.local_frame_b.p);
 
-    float length = compute_suspension_length(base, transform_a, transform_b);
+    float length = base.compute_suspension_length(transform_a, transform_b);
     float draw_length = collision.clamp_float(length, 0.0f, joint.max_length);
     vec.vec3 hub = offset_pos(mount, -draw_length * axis);
 

@@ -52,7 +52,7 @@ void load_name(NameCache *cache, uint32_t id, char *name, int length);
 uint32_t hash32(const void *data, size_t length);
 
 inline const char *find_name_with_default(const NameCache *cache, uint32_t id, const char *def) {
-    const char *name = find_name(cache, id);
+    const char *name = cache.find_name(id);
     return name == NULL ? def : name;
 }
 

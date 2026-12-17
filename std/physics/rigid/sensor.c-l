@@ -69,7 +69,7 @@ static bool overlap_sensor(ShapeData *sensor_shape, vec.transform sensor_transfo
                              vec.transform visitor_transform) {
     collision.ShapeType type = sensor_shape.type;
 
-    collision.ShapeProxy proxy = make_shape_proxy(visitor_shape);
+    collision.ShapeProxy proxy = visitor_shape.make_shape_proxy();
 
     // Get the visitor shape in the frame of the sensor
     vec.transform relative_transform = vec.transform_inv_mul(sensor_transform, visitor_transform);
@@ -158,7 +158,7 @@ static bool sensor_query_callback(int proxy_id, uint64_t user_data, void *contex
     }
 
     // Check filter
-    if (should_shapes_collide(sensor_shape.filter, other_shape.filter) == false) {
+    if (sensor_shape.filter.should_shapes_collide(other_shape.filter) == false) {
         return true;
     }
 
@@ -175,9 +175,9 @@ static bool sensor_query_callback(int proxy_id, uint64_t user_data, void *contex
         }
     }
 
-    vec.transform other_transform = to_relative_transform(get_body_transform(world, other_shape.body_id), pos_zero);
+    vec.transform other_transform = to_relative_transform(world.get_body_transform(other_shape.body_id), pos_zero);
 
-    bool overlap = overlap_sensor(sensor_shape, query_context.transform, other_shape, other_transform);
+    bool overlap = sensor_shape.overlap_sensor(query_context.transform, other_shape, other_transform);
     if (overlap == false) {
         return true;
     }
@@ -232,7 +232,7 @@ static void sensor_task(int start_index, int end_index, int worker_index, void *
             continue;
         }
 
-        vec.transform transform = to_relative_transform(get_body_transform_quick(world, body), pos_zero);
+        vec.transform transform = to_relative_transform(world.get_body_transform_quick(body), pos_zero);
 
         SensorQueryContext query_context = {
             .world = world,
@@ -303,7 +303,7 @@ void begin_sensors(WorldData *world) {
 
     // Parallel-for sensors overlaps
     int min_range = 16;
-    stage_parallel_for(world, TASK_SENSORS, sensor_task, sensor_count, min_range, world);
+    world.stage_parallel_for(TASK_SENSORS, sensor_task, sensor_count, min_range, world);
 }
 
 void end_sensors(WorldData *world) {

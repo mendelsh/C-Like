@@ -135,7 +135,7 @@ static int32_t find_slot(const HashSet *set, uint64_t key, uint32_t hash) {
 }
 
 static void add_key_have_capacity(HashSet *set, uint64_t key, uint32_t hash) {
-    int32_t index = find_slot(set, key, hash);
+    int32_t index = set.find_slot(key, hash);
     SetItem *items = set.items;
     ASSERT(items[index].hash == 0);
 
@@ -165,7 +165,7 @@ static void grow_table(HashSet *set) {
             continue;
         }
 
-        add_key_have_capacity(set, item.key, item.hash);
+        set.add_key_have_capacity(item.key, item.hash);
     }
 
     ASSERT(set.count == old_count);
@@ -177,7 +177,7 @@ bool contains_key(const HashSet *set, uint64_t key) {
     // key of zero is a sentinel
     ASSERT(key != 0);
     uint32_t hash = key_hash(key);
-    int32_t index = find_slot(set, key, hash);
+    int32_t index = set.find_slot(key, hash);
     return set.items[index].key == key;
 }
 
@@ -185,7 +185,7 @@ bool contains_key(const HashSet *set, uint64_t key) {
 bool contains_hashed_key(const HashSet *set, uint64_t key, uint32_t hash) {
     ASSERT(key != 0);
     ASSERT(hash == key_hash(key));
-    int32_t index = find_slot(set, key, hash);
+    int32_t index = set.find_slot(key, hash);
     return set.items[index].key == key;
 }
 
@@ -200,7 +200,7 @@ bool add_key(HashSet *set, uint64_t key) {
     uint32_t hash = key_hash(key);
     ASSERT(hash != 0);
 
-    int32_t index = find_slot(set, key, hash);
+    int32_t index = set.find_slot(key, hash);
     if (set.items[index].hash != 0) {
         // Already in set
         ASSERT(set.items[index].hash == hash && set.items[index].key == key);
@@ -208,17 +208,17 @@ bool add_key(HashSet *set, uint64_t key) {
     }
 
     if (2 * set.count >= set.capacity) {
-        grow_table(set);
+        set.grow_table();
     }
 
-    add_key_have_capacity(set, key, hash);
+    set.add_key_have_capacity(key, hash);
     return false;
 }
 
 // See https://en.wikipedia.org/wiki/Open_addressing
 bool remove_key(HashSet *set, uint64_t key) {
     uint32_t hash = key_hash(key);
-    int32_t i = find_slot(set, key, hash);
+    int32_t i = set.find_slot(key, hash);
     SetItem *items = set.items;
     if (items[i].hash == 0) {
         // Not in set

@@ -65,8 +65,8 @@ void prepare_mover_joint(JointSim *base, StepContext *context) {
 
     ASSERT(body_a.set_index == AWAKE_SET || body_b.set_index == AWAKE_SET);
 
-    SolverSet *set_a = get_fixed_solver_set(world, body_a.set_index);
-    SolverSet *set_b = get_fixed_solver_set(world, body_b.set_index);
+    SolverSet *set_a = world.get_fixed_solver_set(body_a.set_index);
+    SolverSet *set_b = world.get_fixed_solver_set(body_b.set_index);
 
     int local_index_a = body_a.local_index;
     int local_index_b = body_b.local_index;
@@ -224,8 +224,8 @@ void draw_mover_joint(DebugDraw *draw, WorldData *world, JointSim *base,
 
     BodyData *body_a = &world.bodies[base.body_id_a];
     BodyData *body_b = &world.bodies[base.body_id_b];
-    BodyState *state_a = get_body_state(world, body_a);
-    BodyState *state_b = get_body_state(world, body_b);
+    BodyState *state_a = world.get_body_state(body_a);
+    BodyState *state_b = world.get_body_state(body_b);
     vec.vec3 v_a = state_a != NULL ? state_a.linear_velocity : (vec.vec3){0, 0, 0};
     vec.vec3 v_b = state_b != NULL ? state_b.linear_velocity : (vec.vec3){0, 0, 0};
 
@@ -265,6 +265,6 @@ void draw_mover_joint(DebugDraw *draw, WorldData *world, JointSim *base,
         vec.vec3 origin = offset_pos(frame_b.p, -radius * dir);
         float scale = world.inv_h / joint.max_force;
         vec.vec3 tip = offset_pos(origin, scale * force);
-        draw_arrow(draw, origin, tip, matrix_b[1], 0.1f * draw.joint_scale, COLOR_WHITE);
+        draw.draw_arrow(origin, tip, matrix_b[1], 0.1f * draw.joint_scale, COLOR_WHITE);
     }
 }

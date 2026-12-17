@@ -89,8 +89,8 @@ void set_limits(RevoluteJoint joint_id, float lower_limit_radians, float upper_l
 float angle(RevoluteJoint joint_id) {
     WorldData *world = get_world(joint_id.world0);
     JointSim *base = get_joint_sim_check_type(joint_id, REVOLUTE_JOINT);
-    vec.transform transform_a = get_body_transform(world, base.body_id_a);
-    vec.transform transform_b = get_body_transform(world, base.body_id_b);
+    vec.transform transform_a = world.get_body_transform(base.body_id_a);
+    vec.transform transform_b = world.get_body_transform(base.body_id_b);
 
     vec.quat quat_a = vec.quat_mul(transform_a.q, base.local_frame_a.q);
     vec.quat quat_b = vec.quat_mul(transform_b.q, base.local_frame_b.q);
@@ -250,8 +250,8 @@ void prepare_revolute_joint(JointSim *base, StepContext *context) {
     BodyData *body_b = &world.bodies[base.body_id_b];
 
     ASSERT(body_a.set_index == AWAKE_SET || body_b.set_index == AWAKE_SET);
-    SolverSet *set_a = get_fixed_solver_set(world, body_a.set_index);
-    SolverSet *set_b = get_fixed_solver_set(world, body_b.set_index);
+    SolverSet *set_a = world.get_fixed_solver_set(body_a.set_index);
+    SolverSet *set_b = world.get_fixed_solver_set(body_b.set_index);
 
     int local_index_a = body_a.local_index;
     int local_index_b = body_b.local_index;

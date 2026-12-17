@@ -130,7 +130,7 @@ World new_world(vec.vec3 gravity, int threads = 0) {
     def.gravity = gravity;
     int k = threads > 0 ? threads : math.min(thread.cpus(), 8);
     def.worker_count = (uint32_t)(k > 0 ? k : 1);
-    return create_world(&def);
+    return def.create_world();
 }
 
 // Adds s: its body (and one shape: its geometry, its mass from its
@@ -207,21 +207,21 @@ static {
 // j.enable_motor(true), ...).
 RevoluteJoint hinge(World w, Body a, Body b, vec.vec3 anchor, vec.vec3 axis) {
     RevoluteJointDef def = default_revolute_joint_def();
-    frames(&def.base, a, b, anchor, axis);
+    def.base.frames(a, b, anchor, axis);
     return w.create_revolute_joint(&def);
 }
 
 // A ball and socket: b turns any way about anchor (world) on a.
 SphericalJoint ball_joint(World w, Body a, Body b, vec.vec3 anchor) {
     SphericalJointDef def = default_spherical_joint_def();
-    frames(&def.base, a, b, anchor, (vec.vec3){{0, 0, 1}});
+    def.base.frames(a, b, anchor, (vec.vec3){{0, 0, 1}});
     return w.create_spherical_joint(&def);
 }
 
 // a and b held as they are now, at anchor (world).
 WeldJoint weld(World w, Body a, Body b, vec.vec3 anchor) {
     WeldJointDef def = default_weld_joint_def();
-    frames(&def.base, a, b, anchor, (vec.vec3){{0, 0, 1}});
+    def.base.frames(a, b, anchor, (vec.vec3){{0, 0, 1}});
     return w.create_weld_joint(&def);
 }
 

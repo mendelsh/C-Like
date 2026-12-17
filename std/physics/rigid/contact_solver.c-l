@@ -167,12 +167,12 @@ void prepare_contacts_overflow(StepContext *context) {
         ASSERT(contact.contact_id == contact_id);
         int index_a = decode_awake_index(contact.encoded_body_sim_a);
         int index_b = decode_awake_index(contact.encoded_body_sim_b);
-        prepare_recycled_contact(contact, body_sims, context.static_sims);
+        contact.prepare_recycled_contact(body_sims, context.static_sims);
 #if ENABLE_VALIDATION
         BodyData *check_a = &world.bodies[contact.edges[0].body_id];
         BodyData *check_b = &world.bodies[contact.edges[1].body_id];
-        ASSERT(contact.encoded_body_sim_a == encode_body_sim_index(check_a));
-        ASSERT(contact.encoded_body_sim_b == encode_body_sim_index(check_b));
+        ASSERT(contact.encoded_body_sim_a == check_a.encode_body_sim_index());
+        ASSERT(contact.encoded_body_sim_b == check_b.encode_body_sim_index());
 #endif
         uint32_t sim_flags = 0;
         float m_a, m_b;
@@ -314,7 +314,7 @@ void prepare_contacts_overflow(StepContext *context) {
 void warm_start_contacts_overflow(StepContext *context) {
     WorldData *world = context.world;
     GraphColor *color = &world.constraint_graph.colors[OVERFLOW_INDEX];
-    SolverSet *awake_set = get_solver_set(world, AWAKE_SET);
+    SolverSet *awake_set = world.get_solver_set(AWAKE_SET);
     BodyState *states = awake_set.body_states.ptr;
     ContactConstraint *constraints = color.contact_constraints;
     BodyState dummy_state = IDENTITY_BODY_STATE;    // (a static body has no solver body)

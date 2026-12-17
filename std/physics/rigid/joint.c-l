@@ -731,16 +731,16 @@ JointSim *get_joint_sim(WorldData *world, JointData *joint) {
         return &color.joint_sims[joint.local_index];
     }
 
-    SolverSet *set = get_solver_set(world, joint.set_index);
+    SolverSet *set = world.get_solver_set(joint.set_index);
     return &set.joint_sims[joint.local_index];
 }
 
 JointSim *get_joint_sim_check_type(Joint joint_id, JointType type) {
     (void)type;
     WorldData *world = get_world(joint_id.world0);
-    JointData *joint = get_joint_full_id(world, joint_id);
+    JointData *joint = world.get_joint_full_id(joint_id);
     ASSERT(joint.type == type);
-    JointSim *joint_sim = get_joint_sim(world, joint);
+    JointSim *joint_sim = world.get_joint_sim(joint);
     ASSERT(joint_sim.type == type);
     return joint_sim;
 }
@@ -756,11 +756,11 @@ static void destroy_contacts_between_bodies(WorldData *world, BodyData *body_a, 
     // destroy the contacts (the walk reads the next first: this unlinks)
     EACH_CONTACT_EDGE(world, fewer, contact, edge_index, {
         if (contact.edges[edge_index ^ 1].body_id == other_body_id) {
-            destroy_contact(world, contact, wake_bodies);
+            world.destroy_contact(contact, wake_bodies);
         }
     })
 
-    validate_solver_sets(world);
+    world.validate_solver_sets();
 }
 
 static bool is_valid_joint_def(const JointDef *def) {
@@ -784,13 +784,13 @@ static JointPair create_joint(WorldData *world, const JointDef *def, JointType t
     ASSERT(world.world_id == def.body_id_b.world0);
     ASSERT(ID_EQUALS(def.body_id_a, def.body_id_b) == false);
 
-    BodyData *body_a = get_body_full_id(world, def.body_id_a);
-    BodyData *body_b = get_body_full_id(world, def.body_id_b);
+    BodyData *body_a = world.get_body_full_id(def.body_id_a);
+    BodyData *body_b = world.get_body_full_id(def.body_id_b);
 
     // If the joint prevents collisions, then destroy all contacts between attached bodies.
     // Do this first so world arrays are not disturbed in the following code.
     if (def.collide_connected == false) {
-        destroy_contacts_between_bodies(world, body_a, body_b);
+        world.destroy_contacts_between_bodies(body_a, body_b);
     }
 
     int body_id_a = body_a.id;
@@ -824,7 +824,7 @@ static JointPair create_joint(WorldData *world, const JointDef *def, JointType t
 
     if (body_a.set_index == DISABLED_SET || body_b.set_index == DISABLED_SET) {
         // if either body is disabled, create in disabled set
-        SolverSet *set = get_solver_set(world, DISABLED_SET);
+        SolverSet *set = world.get_solver_set(DISABLED_SET);
         joint.set_index = DISABLED_SET;
         joint.local_index = (int)set.joint_sims.len;
 
@@ -836,7 +836,7 @@ static JointPair create_joint(WorldData *world, const JointDef *def, JointType t
         joint_sim.body_id_b = body_id_b;
     } else if (body_a.type != DYNAMIC_BODY && body_b.type != DYNAMIC_BODY) {
         // joint is not attached to a dynamic body
-        SolverSet *set = get_solver_set(world, STATIC_SET);
+        SolverSet *set = world.get_solver_set(STATIC_SET);
         joint.set_index = STATIC_SET;
         joint.local_index = (int)set.joint_sims.len;
 
@@ -849,12 +849,12 @@ static JointPair create_joint(WorldData *world, const JointDef *def, JointType t
     } else if (body_a.set_index == AWAKE_SET || body_b.set_index == AWAKE_SET) {
         // if either body is sleeping, wake it
         if (max_set_index >= FIRST_SLEEPING_SET) {
-            wake_solver_set(world, max_set_index);
+            world.wake_solver_set(max_set_index);
         }
 
         joint.set_index = AWAKE_SET;
 
-        joint_sim = create_joint_in_graph(world, joint);
+        joint_sim = world.create_joint_in_graph(joint);
         joint_sim.joint_id = joint_id;
         joint_sim.body_id_a = body_id_a;
         joint_sim.body_id_b = body_id_b;
@@ -866,7 +866,7 @@ static JointPair create_joint(WorldData *world, const JointDef *def, JointType t
         // joint should go into the sleeping set (not static set)
         int set_index = max_set_index;
 
-        SolverSet *set = get_solver_set(world, set_index);
+        SolverSet *set = world.get_solver_set(set_index);
         joint.set_index = set_index;
         joint.local_index = (int)set.joint_sims.len;
 
@@ -880,13 +880,13 @@ static JointPair create_joint(WorldData *world, const JointDef *def, JointType t
         if (body_a.set_index != body_b.set_index && body_a.set_index >= FIRST_SLEEPING_SET &&
              body_b.set_index >= FIRST_SLEEPING_SET) {
             // merge sleeping sets
-            merge_solver_sets(world, body_a.set_index, body_b.set_index);
+            world.merge_solver_sets(body_a.set_index, body_b.set_index);
             ASSERT(body_a.set_index == body_b.set_index);
 
             // fix potentially invalid set index
             set_index = body_a.set_index;
 
-            SolverSet *merged_set = get_solver_set(world, set_index);
+            SolverSet *merged_set = world.get_solver_set(set_index);
 
             // Careful! The joint sim pointer was orphaned by the set merge.
             joint_sim = &merged_set.joint_sims[joint.local_index];
@@ -918,10 +918,10 @@ static JointPair create_joint(WorldData *world, const JointDef *def, JointType t
 
     if (joint.set_index > DISABLED_SET) {
         // Add edge to island graph
-        link_joint(world, joint);
+        world.link_joint(joint);
     }
 
-    validate_solver_sets(world);
+    world.validate_solver_sets();
 
     return (JointPair){ joint, joint_sim };
 }
@@ -932,16 +932,16 @@ void set_constraint_tuning(Joint joint_id, float hertz, float damping_ratio) {
 
     WorldData *world = get_world(joint_id.world0);
     REC(world, joint_set_constraint_tuning, joint_id, hertz, damping_ratio);
-    JointData *joint = get_joint_full_id(world, joint_id);
-    JointSim *base = get_joint_sim(world, joint);
+    JointData *joint = world.get_joint_full_id(joint_id);
+    JointSim *base = world.get_joint_sim(joint);
     base.constraint_hertz = hertz;
     base.constraint_damping_ratio = damping_ratio;
 }
 
 void constraint_tuning(Joint joint_id, float *hertz, float *damping_ratio) {
     WorldData *world = get_world(joint_id.world0);
-    JointData *joint = get_joint_full_id(world, joint_id);
-    JointSim *base = get_joint_sim(world, joint);
+    JointData *joint = world.get_joint_full_id(joint_id);
+    JointSim *base = world.get_joint_sim(joint);
     *hertz = base.constraint_hertz;
     *damping_ratio = base.constraint_damping_ratio;
 }
@@ -951,15 +951,15 @@ void set_force_threshold(Joint joint_id, float threshold) {
 
     WorldData *world = get_world(joint_id.world0);
     REC(world, joint_set_force_threshold, joint_id, threshold);
-    JointData *joint = get_joint_full_id(world, joint_id);
-    JointSim *base = get_joint_sim(world, joint);
+    JointData *joint = world.get_joint_full_id(joint_id);
+    JointSim *base = world.get_joint_sim(joint);
     base.force_threshold = threshold;
 }
 
 float force_threshold(Joint joint_id) {
     WorldData *world = get_world(joint_id.world0);
-    JointData *joint = get_joint_full_id(world, joint_id);
-    JointSim *base = get_joint_sim(world, joint);
+    JointData *joint = world.get_joint_full_id(joint_id);
+    JointSim *base = world.get_joint_sim(joint);
     return base.force_threshold;
 }
 
@@ -968,21 +968,21 @@ void set_torque_threshold(Joint joint_id, float threshold) {
 
     WorldData *world = get_world(joint_id.world0);
     REC(world, joint_set_torque_threshold, joint_id, threshold);
-    JointData *joint = get_joint_full_id(world, joint_id);
-    JointSim *base = get_joint_sim(world, joint);
+    JointData *joint = world.get_joint_full_id(joint_id);
+    JointSim *base = world.get_joint_sim(joint);
     base.torque_threshold = threshold;
 }
 
 float torque_threshold(Joint joint_id) {
     WorldData *world = get_world(joint_id.world0);
-    JointData *joint = get_joint_full_id(world, joint_id);
-    JointSim *base = get_joint_sim(world, joint);
+    JointData *joint = world.get_joint_full_id(joint_id);
+    JointSim *base = world.get_joint_sim(joint);
     return base.torque_threshold;
 }
 
 DistanceJoint create_distance_joint(World world_id, const DistanceJointDef *def) {
     CHECK_JOINT_DEF(def);
-    CHECK_INPUT_RETURN(is_valid_joint_def(&def.base), (Joint){0});
+    CHECK_INPUT_RETURN(def.base.is_valid_joint_def(), (Joint){0});
     CHECK_INPUT_RETURN(collision.is_valid_float(def.length) && def.length > 0.0f, (Joint){0});
     CHECK_INPUT_RETURN(collision.is_valid_float(def.hertz), (Joint){0});
     CHECK_INPUT_RETURN(collision.is_valid_float(def.damping_ratio), (Joint){0});
@@ -999,7 +999,7 @@ DistanceJoint create_distance_joint(World world_id, const DistanceJointDef *def)
         return (Joint){0};
     }
 
-    JointPair pair = create_joint(world, &def.base, DISTANCE_JOINT);
+    JointPair pair = world.create_joint(&def.base, DISTANCE_JOINT);
 
     JointSim *joint = pair.joint_sim;
 
@@ -1028,7 +1028,7 @@ DistanceJoint create_distance_joint(World world_id, const DistanceJointDef *def)
 
 MotorJoint create_motor_joint(World world_id, const MotorJointDef *def) {
     CHECK_JOINT_DEF(def);
-    CHECK_INPUT_RETURN(is_valid_joint_def(&def.base), (Joint){0});
+    CHECK_INPUT_RETURN(def.base.is_valid_joint_def(), (Joint){0});
     CHECK_INPUT_RETURN(collision.is_valid_vec3(def.linear_velocity), (Joint){0});
     CHECK_INPUT_RETURN(collision.is_valid_float(def.max_velocity_force), (Joint){0});
     CHECK_INPUT_RETURN(collision.is_valid_vec3(def.angular_velocity), (Joint){0});
@@ -1045,7 +1045,7 @@ MotorJoint create_motor_joint(World world_id, const MotorJointDef *def) {
         return (Joint){0};
     }
 
-    JointPair pair = create_joint(world, &def.base, MOTOR_JOINT);
+    JointPair pair = world.create_joint(&def.base, MOTOR_JOINT);
     JointSim *joint = pair.joint_sim;
 
     joint.motor_joint = (MotorJointData){0};
@@ -1067,7 +1067,7 @@ MotorJoint create_motor_joint(World world_id, const MotorJointDef *def) {
 
 MoverJoint create_mover_joint(World world_id, const MoverJointDef *def) {
     CHECK_JOINT_DEF(def);
-    CHECK_INPUT_RETURN(is_valid_joint_def(&def.base), (Joint){0});
+    CHECK_INPUT_RETURN(def.base.is_valid_joint_def(), (Joint){0});
     CHECK_INPUT_RETURN(collision.is_valid_vec3(def.linear_velocity), (Joint){0});
     CHECK_INPUT_RETURN(collision.is_valid_float(def.max_force) && def.max_force >= 0.0f, (Joint){0});
 
@@ -1076,7 +1076,7 @@ MoverJoint create_mover_joint(World world_id, const MoverJointDef *def) {
         return (Joint){0};
     }
 
-    JointPair pair = create_joint(world, &def.base, MOVER_JOINT);
+    JointPair pair = world.create_joint(&def.base, MOVER_JOINT);
     JointSim *joint = pair.joint_sim;
 
     joint.mover_joint = (MoverJointData){0};
@@ -1090,7 +1090,7 @@ MoverJoint create_mover_joint(World world_id, const MoverJointDef *def) {
 
 PogoJoint create_pogo_joint(World world_id, const PogoJointDef *def) {
     CHECK_JOINT_DEF(def);
-    CHECK_INPUT_RETURN(is_valid_joint_def(&def.base), (Joint){0});
+    CHECK_INPUT_RETURN(def.base.is_valid_joint_def(), (Joint){0});
     CHECK_INPUT_RETURN(collision.is_valid_vec3(def.normal) && collision.is_normalized(def.normal), (Joint){0});
     CHECK_INPUT_RETURN(collision.is_valid_float(def.rest_length) && def.rest_length >= 0.0f, (Joint){0});
     CHECK_INPUT_RETURN(collision.is_valid_float(def.hertz) && def.hertz >= 0.0f, (Joint){0});
@@ -1106,7 +1106,7 @@ PogoJoint create_pogo_joint(World world_id, const PogoJointDef *def) {
         return (Joint){0};
     }
 
-    JointPair pair = create_joint(world, &def.base, POGO_JOINT);
+    JointPair pair = world.create_joint(&def.base, POGO_JOINT);
     JointSim *joint = pair.joint_sim;
 
     joint.pogo_joint = (PogoJointData){0};
@@ -1126,7 +1126,7 @@ PogoJoint create_pogo_joint(World world_id, const PogoJointDef *def) {
 
 TireJoint create_tire_joint(World world_id, const TireJointDef *def) {
     CHECK_JOINT_DEF(def);
-    CHECK_INPUT_RETURN(is_valid_joint_def(&def.base), (Joint){0});
+    CHECK_INPUT_RETURN(def.base.is_valid_joint_def(), (Joint){0});
     CHECK_INPUT_RETURN(collision.is_valid_vec3(def.normal) && collision.is_normalized(def.normal), (Joint){0});
     CHECK_INPUT_RETURN(collision.is_valid_float(def.radius) && def.radius >= 0.0f, (Joint){0});
     CHECK_INPUT_RETURN(collision.is_valid_float(def.half_width) && 0.0f <= def.half_width && def.half_width <= def.radius,
@@ -1159,10 +1159,10 @@ TireJoint create_tire_joint(World world_id, const TireJointDef *def) {
         return (Joint){0};
     }
 
-    JointPair pair = create_joint(world, &def.base, TIRE_JOINT);
+    JointPair pair = world.create_joint(&def.base, TIRE_JOINT);
     JointSim *joint = pair.joint_sim;
 
-    vec.quat rotation_a = get_body_transform(world, joint.body_id_a).q;
+    vec.quat rotation_a = world.get_body_transform(joint.body_id_a).q;
 
     joint.tire_joint = (TireJointData){0};
     joint.tire_joint.local_normal = vec.quat_inv_rotate(rotation_a, def.normal);
@@ -1195,14 +1195,14 @@ TireJoint create_tire_joint(World world_id, const TireJointDef *def) {
 
 Joint create_filter_joint(World world_id, const FilterJointDef *def) {
     CHECK_JOINT_DEF(def);
-    CHECK_INPUT_RETURN(is_valid_joint_def(&def.base), (Joint){0});
+    CHECK_INPUT_RETURN(def.base.is_valid_joint_def(), (Joint){0});
 
     WorldData *world = get_unlocked_world_from_id(world_id);
     if (world == NULL) {
         return (Joint){0};
     }
 
-    JointPair pair = create_joint(world, &def.base, FILTER_JOINT);
+    JointPair pair = world.create_joint(&def.base, FILTER_JOINT);
 
     JointSim *joint = pair.joint_sim;
 
@@ -1213,14 +1213,14 @@ Joint create_filter_joint(World world_id, const FilterJointDef *def) {
 
 MotionLockJoint create_motion_lock_joint(World world_id, const MotionLockJointDef *def) {
     CHECK_JOINT_DEF(def);
-    CHECK_INPUT_RETURN(is_valid_joint_def(&def.base), (Joint){0});
+    CHECK_INPUT_RETURN(def.base.is_valid_joint_def(), (Joint){0});
 
     WorldData *world = get_unlocked_world_from_id(world_id);
     if (world == NULL) {
         return (Joint){0};
     }
 
-    JointPair pair = create_joint(world, &def.base, MOTION_LOCK_JOINT);
+    JointPair pair = world.create_joint(&def.base, MOTION_LOCK_JOINT);
 
     JointSim *joint = pair.joint_sim;
 
@@ -1237,7 +1237,7 @@ MotionLockJoint create_motion_lock_joint(World world_id, const MotionLockJointDe
 
 ParallelJoint create_parallel_joint(World world_id, const ParallelJointDef *def) {
     CHECK_JOINT_DEF(def);
-    CHECK_INPUT_RETURN(is_valid_joint_def(&def.base), (Joint){0});
+    CHECK_INPUT_RETURN(def.base.is_valid_joint_def(), (Joint){0});
     CHECK_INPUT_RETURN(collision.is_valid_float(def.hertz) && def.hertz >= 0.0f, (Joint){0});
     CHECK_INPUT_RETURN(collision.is_valid_float(def.damping_ratio) && def.damping_ratio >= 0.0f, (Joint){0});
     CHECK_INPUT_RETURN(collision.is_valid_float(def.max_torque) && def.max_torque >= 0.0f, (Joint){0});
@@ -1247,7 +1247,7 @@ ParallelJoint create_parallel_joint(World world_id, const ParallelJointDef *def)
         return (Joint){0};
     }
 
-    JointPair pair = create_joint(world, &def.base, PARALLEL_JOINT);
+    JointPair pair = world.create_joint(&def.base, PARALLEL_JOINT);
 
     JointSim *joint = pair.joint_sim;
 
@@ -1263,7 +1263,7 @@ ParallelJoint create_parallel_joint(World world_id, const ParallelJointDef *def)
 
 PrismaticJoint create_prismatic_joint(World world_id, const PrismaticJointDef *def) {
     CHECK_JOINT_DEF(def);
-    CHECK_INPUT_RETURN(is_valid_joint_def(&def.base), (Joint){0});
+    CHECK_INPUT_RETURN(def.base.is_valid_joint_def(), (Joint){0});
     CHECK_INPUT_RETURN(collision.is_valid_float(def.hertz), (Joint){0});
     CHECK_INPUT_RETURN(collision.is_valid_float(def.damping_ratio), (Joint){0});
     CHECK_INPUT_RETURN(collision.is_valid_float(def.target_translation), (Joint){0});
@@ -1278,7 +1278,7 @@ PrismaticJoint create_prismatic_joint(World world_id, const PrismaticJointDef *d
         return (Joint){0};
     }
 
-    JointPair pair = create_joint(world, &def.base, PRISMATIC_JOINT);
+    JointPair pair = world.create_joint(&def.base, PRISMATIC_JOINT);
 
     JointSim *joint = pair.joint_sim;
 
@@ -1301,7 +1301,7 @@ PrismaticJoint create_prismatic_joint(World world_id, const PrismaticJointDef *d
 
 RevoluteJoint create_revolute_joint(World world_id, const RevoluteJointDef *def) {
     CHECK_JOINT_DEF(def);
-    CHECK_INPUT_RETURN(is_valid_joint_def(&def.base), (Joint){0});
+    CHECK_INPUT_RETURN(def.base.is_valid_joint_def(), (Joint){0});
     CHECK_INPUT_RETURN(collision.is_valid_float(def.target_angle), (Joint){0});
     CHECK_INPUT_RETURN(collision.is_valid_float(def.hertz), (Joint){0});
     CHECK_INPUT_RETURN(collision.is_valid_float(def.damping_ratio), (Joint){0});
@@ -1316,7 +1316,7 @@ RevoluteJoint create_revolute_joint(World world_id, const RevoluteJointDef *def)
         return (Joint){0};
     }
 
-    JointPair pair = create_joint(world, &def.base, REVOLUTE_JOINT);
+    JointPair pair = world.create_joint(&def.base, REVOLUTE_JOINT);
 
     JointSim *joint = pair.joint_sim;
 
@@ -1344,7 +1344,7 @@ RevoluteJoint create_revolute_joint(World world_id, const RevoluteJointDef *def)
 
 SphericalJoint create_spherical_joint(World world_id, const SphericalJointDef *def) {
     CHECK_JOINT_DEF(def);
-    CHECK_INPUT_RETURN(is_valid_joint_def(&def.base), (Joint){0});
+    CHECK_INPUT_RETURN(def.base.is_valid_joint_def(), (Joint){0});
     CHECK_INPUT_RETURN(collision.is_valid_float(def.hertz), (Joint){0});
     CHECK_INPUT_RETURN(collision.is_valid_float(def.damping_ratio), (Joint){0});
     CHECK_INPUT_RETURN(collision.is_valid_quat(def.target_rotation), (Joint){0});
@@ -1361,7 +1361,7 @@ SphericalJoint create_spherical_joint(World world_id, const SphericalJointDef *d
         return (Joint){0};
     }
 
-    JointPair pair = create_joint(world, &def.base, SPHERICAL_JOINT);
+    JointPair pair = world.create_joint(&def.base, SPHERICAL_JOINT);
 
     JointSim *joint = pair.joint_sim;
 
@@ -1390,7 +1390,7 @@ SphericalJoint create_spherical_joint(World world_id, const SphericalJointDef *d
 
 WeldJoint create_weld_joint(World world_id, const WeldJointDef *def) {
     CHECK_JOINT_DEF(def);
-    CHECK_INPUT_RETURN(is_valid_joint_def(&def.base), (Joint){0});
+    CHECK_INPUT_RETURN(def.base.is_valid_joint_def(), (Joint){0});
     CHECK_INPUT_RETURN(collision.is_valid_float(def.angular_hertz) && def.angular_hertz >= 0.0f, (Joint){0});
     CHECK_INPUT_RETURN(collision.is_valid_float(def.angular_damping_ratio) && def.angular_damping_ratio >= 0.0f,
                            (Joint){0});
@@ -1403,7 +1403,7 @@ WeldJoint create_weld_joint(World world_id, const WeldJointDef *def) {
         return (Joint){0};
     }
 
-    JointPair pair = create_joint(world, &def.base, WELD_JOINT);
+    JointPair pair = world.create_joint(&def.base, WELD_JOINT);
 
     JointSim *joint = pair.joint_sim;
 
@@ -1420,7 +1420,7 @@ WeldJoint create_weld_joint(World world_id, const WeldJointDef *def) {
 
 WheelJoint create_wheel_joint(World world_id, const WheelJointDef *def) {
     CHECK_JOINT_DEF(def);
-    CHECK_INPUT_RETURN(is_valid_joint_def(&def.base), (Joint){0});
+    CHECK_INPUT_RETURN(def.base.is_valid_joint_def(), (Joint){0});
     CHECK_INPUT_RETURN(collision.is_valid_float(def.suspension_hertz), (Joint){0});
     CHECK_INPUT_RETURN(collision.is_valid_float(def.suspension_damping_ratio), (Joint){0});
     CHECK_INPUT_RETURN(collision.is_valid_float(def.lower_suspension_limit), (Joint){0});
@@ -1440,7 +1440,7 @@ WheelJoint create_wheel_joint(World world_id, const WheelJointDef *def) {
         return (Joint){0};
     }
 
-    JointPair pair = create_joint(world, &def.base, WHEEL_JOINT);
+    JointPair pair = world.create_joint(&def.base, WHEEL_JOINT);
 
     JointSim *joint = pair.joint_sim;
 
@@ -1483,7 +1483,7 @@ void destroy_joint_internal(WorldData *world, JointData *joint, bool wake_bodies
 
     if (joint.island_id != NULL_INDEX) {
         ASSERT(joint.set_index > DISABLED_SET);
-        unlink_joint(world, joint);
+        world.unlink_joint(joint);
     } else {
         ASSERT(joint.set_index <= DISABLED_SET);
     }
@@ -1493,9 +1493,9 @@ void destroy_joint_internal(WorldData *world, JointData *joint, bool wake_bodies
     int local_index = joint.local_index;
 
     if (set_index == AWAKE_SET) {
-        remove_joint_from_graph(world, joint.edges[0].body_id, joint.edges[1].body_id, joint.color_index, local_index);
+        world.remove_joint_from_graph(joint.edges[0].body_id, joint.edges[1].body_id, joint.color_index, local_index);
     } else {
-        SolverSet *set = get_solver_set(world, set_index);
+        SolverSet *set = world.get_solver_set(set_index);
         int moved_index = counted.remove_swap(&set.joint_sims, local_index);
         if (moved_index != NULL_INDEX) {
             // Fix moved joint
@@ -1515,11 +1515,11 @@ void destroy_joint_internal(WorldData *world, JointData *joint, bool wake_bodies
     world.joint_id_pool.put(joint_id);
 
     if (wake_bodies) {
-        wake_body(world, body_a);
-        wake_body(world, body_b);
+        world.wake_body(body_a);
+        world.wake_body(body_b);
     }
 
-    validate_solver_sets(world);
+    world.validate_solver_sets();
 }
 
 void destroy(Joint joint_id, bool wake_attached) {
@@ -1530,27 +1530,27 @@ void destroy(Joint joint_id, bool wake_attached) {
 
     REC(world, destroy_joint, joint_id, wake_attached);
 
-    JointData *joint = get_joint_full_id(world, joint_id);
+    JointData *joint = world.get_joint_full_id(joint_id);
 
-    destroy_joint_internal(world, joint, wake_attached);
+    world.destroy_joint_internal(joint, wake_attached);
 }
 
 JointType type(Joint joint_id) {
     WorldData *world = get_world(joint_id.world0);
-    JointData *joint = get_joint_full_id(world, joint_id);
+    JointData *joint = world.get_joint_full_id(joint_id);
     return joint.type;
 }
 
 Body body_a(Joint joint_id) {
     WorldData *world = get_world(joint_id.world0);
-    JointData *joint = get_joint_full_id(world, joint_id);
-    return make_body_id(world, joint.edges[0].body_id);
+    JointData *joint = world.get_joint_full_id(joint_id);
+    return world.make_body_id(joint.edges[0].body_id);
 }
 
 Body body_b(Joint joint_id) {
     WorldData *world = get_world(joint_id.world0);
-    JointData *joint = get_joint_full_id(world, joint_id);
-    return make_body_id(world, joint.edges[1].body_id);
+    JointData *joint = world.get_joint_full_id(joint_id);
+    return world.make_body_id(joint.edges[1].body_id);
 }
 
 World world(Joint joint_id) {
@@ -1563,15 +1563,15 @@ void set_local_frame_a(Joint joint_id, vec.transform local_frame) {
 
     WorldData *world = get_world(joint_id.world0);
     REC(world, joint_set_local_frame_a, joint_id, local_frame);
-    JointData *joint = get_joint_full_id(world, joint_id);
-    JointSim *joint_sim = get_joint_sim(world, joint);
+    JointData *joint = world.get_joint_full_id(joint_id);
+    JointSim *joint_sim = world.get_joint_sim(joint);
     joint_sim.local_frame_a = local_frame;
 }
 
 vec.transform local_frame_a(Joint joint_id) {
     WorldData *world = get_world(joint_id.world0);
-    JointData *joint = get_joint_full_id(world, joint_id);
-    JointSim *joint_sim = get_joint_sim(world, joint);
+    JointData *joint = world.get_joint_full_id(joint_id);
+    JointSim *joint_sim = world.get_joint_sim(joint);
     return joint_sim.local_frame_a;
 }
 
@@ -1580,15 +1580,15 @@ void set_local_frame_b(Joint joint_id, vec.transform local_frame) {
 
     WorldData *world = get_world(joint_id.world0);
     REC(world, joint_set_local_frame_b, joint_id, local_frame);
-    JointData *joint = get_joint_full_id(world, joint_id);
-    JointSim *joint_sim = get_joint_sim(world, joint);
+    JointData *joint = world.get_joint_full_id(joint_id);
+    JointSim *joint_sim = world.get_joint_sim(joint);
     joint_sim.local_frame_b = local_frame;
 }
 
 vec.transform local_frame_b(Joint joint_id) {
     WorldData *world = get_world(joint_id.world0);
-    JointData *joint = get_joint_full_id(world, joint_id);
-    JointSim *joint_sim = get_joint_sim(world, joint);
+    JointData *joint = world.get_joint_full_id(joint_id);
+    JointSim *joint_sim = world.get_joint_sim(joint);
     return joint_sim.local_frame_b;
 }
 
@@ -1600,7 +1600,7 @@ void set_collide_connected(Joint joint_id, bool should_collide) {
 
     REC(world, joint_set_collide_connected, joint_id, should_collide);
 
-    JointData *joint = get_joint_full_id(world, joint_id);
+    JointData *joint = world.get_joint_full_id(joint_id);
     if (joint.collide_connected == should_collide) {
         return;
     }
@@ -1619,29 +1619,29 @@ void set_collide_connected(Joint joint_id, bool should_collide) {
         BodyData *fewer = shape_count_a < shape_count_b ? body_a : body_b;
         EACH_SHAPE(world, fewer, shape, {
             if (shape.proxy_key != NULL_INDEX) {
-                broad_phase_mark_proxy_moved_serial(&world.broad_phase, shape.proxy_key);
+                world.broad_phase.broad_phase_mark_proxy_moved_serial(shape.proxy_key);
             }
         })
     } else {
-        destroy_contacts_between_bodies(world, body_a, body_b);
+        world.destroy_contacts_between_bodies(body_a, body_b);
     }
 }
 
 bool collide_connected(Joint joint_id) {
     WorldData *world = get_world(joint_id.world0);
-    JointData *joint = get_joint_full_id(world, joint_id);
+    JointData *joint = world.get_joint_full_id(joint_id);
     return joint.collide_connected;
 }
 
 void set_user_data(Joint joint_id, void *user_data) {
     WorldData *world = get_world(joint_id.world0);
-    JointData *joint = get_joint_full_id(world, joint_id);
+    JointData *joint = world.get_joint_full_id(joint_id);
     joint.user_data = user_data;
 }
 
 void *user_data(Joint joint_id) {
     WorldData *world = get_world(joint_id.world0);
-    JointData *joint = get_joint_full_id(world, joint_id);
+    JointData *joint = world.get_joint_full_id(joint_id);
     return joint.user_data;
 }
 
@@ -1656,18 +1656,18 @@ void wake_bodies(Joint joint_id) {
     world.locked = true;
     defer world.locked = false;
 
-    JointData *joint = get_joint_full_id(world, joint_id);
+    JointData *joint = world.get_joint_full_id(joint_id);
     BodyData *body_a = &world.bodies[joint.edges[0].body_id];
     BodyData *body_b = &world.bodies[joint.edges[1].body_id];
 
-    wake_body(world, body_a);
-    wake_body(world, body_b);
+    world.wake_body(body_a);
+    world.wake_body(body_b);
 
 }
 
 bool is_awake(Joint joint_id) {
     WorldData *world = get_world(joint_id.world0);
-    JointData *joint = get_joint_full_id(world, joint_id);
+    JointData *joint = world.get_joint_full_id(joint_id);
 
     // Cheaper than checking if the bodies are awake.
     return joint.set_index == AWAKE_SET;
@@ -1676,7 +1676,7 @@ bool is_awake(Joint joint_id) {
 static vec.vec3 get_joint_sim_torque(WorldData *world, JointSim *base) {
     switch (base.type) {
         case PARALLEL_JOINT:
-            return get_parallel_joint_torque(world, base);
+            return world.get_parallel_joint_torque(base);
 
         case DISTANCE_JOINT:
             return (vec.vec3){0, 0, 0};
@@ -1685,22 +1685,22 @@ static vec.vec3 get_joint_sim_torque(WorldData *world, JointSim *base) {
             return (vec.vec3){0, 0, 0};
 
         case MOTOR_JOINT:
-            return get_motor_joint_torque(world, base);
+            return world.get_motor_joint_torque(base);
 
         case PRISMATIC_JOINT:
-            return get_prismatic_joint_torque(world, base);
+            return world.get_prismatic_joint_torque(base);
 
         case REVOLUTE_JOINT:
-            return get_revolute_joint_torque(world, base);
+            return world.get_revolute_joint_torque(base);
 
         case SPHERICAL_JOINT:
-            return get_spherical_joint_torque(world, base);
+            return world.get_spherical_joint_torque(base);
 
         case WELD_JOINT:
-            return get_weld_joint_torque(world, base);
+            return world.get_weld_joint_torque(base);
 
         case WHEEL_JOINT:
-            return get_wheel_joint_torque(world, base);
+            return world.get_wheel_joint_torque(base);
 
         case MOVER_JOINT:
         case POGO_JOINT:
@@ -1708,7 +1708,7 @@ static vec.vec3 get_joint_sim_torque(WorldData *world, JointSim *base) {
             return (vec.vec3){0, 0, 0};
 
         case MOTION_LOCK_JOINT:
-            return get_motion_lock_joint_torque(world, base);
+            return world.get_motion_lock_joint_torque(base);
 
         default:
             ASSERT(false);
@@ -1795,52 +1795,52 @@ void get_joint_reaction(WorldData *world, JointSim *sim, float inv_time_step, fl
 
     *force = linear_impulse * inv_time_step;
 
-    vec.vec3 torque_vector = get_joint_sim_torque(world, sim);
+    vec.vec3 torque_vector = world.get_joint_sim_torque(sim);
     *torque = vec.length(torque_vector);
 }
 
 static vec.vec3 get_joint_constraint_force(WorldData *world, JointData *joint) {
-    JointSim *base = get_joint_sim(world, joint);
+    JointSim *base = world.get_joint_sim(joint);
 
     switch (joint.type) {
         case PARALLEL_JOINT:
             return (vec.vec3){0, 0, 0};
 
         case DISTANCE_JOINT:
-            return get_distance_joint_force(world, base);
+            return world.get_distance_joint_force(base);
 
         case FILTER_JOINT:
             return (vec.vec3){0, 0, 0};
 
         case MOTOR_JOINT:
-            return get_motor_joint_force(world, base);
+            return world.get_motor_joint_force(base);
 
         case PRISMATIC_JOINT:
-            return get_prismatic_joint_force(world, base);
+            return world.get_prismatic_joint_force(base);
 
         case REVOLUTE_JOINT:
-            return get_revolute_joint_force(world, base);
+            return world.get_revolute_joint_force(base);
 
         case SPHERICAL_JOINT:
-            return get_spherical_joint_force(world, base);
+            return world.get_spherical_joint_force(base);
 
         case WELD_JOINT:
-            return get_weld_joint_force(world, base);
+            return world.get_weld_joint_force(base);
 
         case WHEEL_JOINT:
-            return get_wheel_joint_force(world, base);
+            return world.get_wheel_joint_force(base);
 
         case MOVER_JOINT:
-            return get_mover_joint_force(world, base);
+            return world.get_mover_joint_force(base);
 
         case POGO_JOINT:
-            return get_pogo_joint_force(world, base);
+            return world.get_pogo_joint_force(base);
 
         case TIRE_JOINT:
-            return get_tire_joint_force(world, base);
+            return world.get_tire_joint_force(base);
 
         case MOTION_LOCK_JOINT:
-            return get_motion_lock_joint_force(world, base);
+            return world.get_motion_lock_joint_force(base);
 
         default:
             ASSERT(false);
@@ -1849,28 +1849,28 @@ static vec.vec3 get_joint_constraint_force(WorldData *world, JointData *joint) {
 }
 
 static vec.vec3 get_joint_constraint_torque(WorldData *world, JointData *joint) {
-    return get_joint_sim_torque(world, get_joint_sim(world, joint));
+    return world.get_joint_sim_torque(world.get_joint_sim(joint));
 }
 
 vec.vec3 constraint_force(Joint joint_id) {
     WorldData *world = get_world(joint_id.world0);
-    JointData *joint = get_joint_full_id(world, joint_id);
-    return get_joint_constraint_force(world, joint);
+    JointData *joint = world.get_joint_full_id(joint_id);
+    return world.get_joint_constraint_force(joint);
 }
 
 vec.vec3 constraint_torque(Joint joint_id) {
     WorldData *world = get_world(joint_id.world0);
-    JointData *joint = get_joint_full_id(world, joint_id);
-    return get_joint_constraint_torque(world, joint);
+    JointData *joint = world.get_joint_full_id(joint_id);
+    return world.get_joint_constraint_torque(joint);
 }
 
 float linear_separation(Joint joint_id) {
     WorldData *world = get_world(joint_id.world0);
-    JointData *joint = get_joint_full_id(world, joint_id);
-    JointSim *base = get_joint_sim(world, joint);
+    JointData *joint = world.get_joint_full_id(joint_id);
+    JointSim *base = world.get_joint_sim(joint);
 
-    vec.transform xf_a = get_body_transform(world, joint.edges[0].body_id);
-    vec.transform xf_b = get_body_transform(world, joint.edges[1].body_id);
+    vec.transform xf_a = world.get_body_transform(joint.edges[0].body_id);
+    vec.transform xf_b = world.get_body_transform(joint.edges[1].body_id);
 
     vec.vec3 p_a = transform_world_point(xf_a, base.local_frame_a.p);
     vec.vec3 p_b = transform_world_point(xf_b, base.local_frame_b.p);
@@ -1991,11 +1991,11 @@ float linear_separation(Joint joint_id) {
 
 float angular_separation(Joint joint_id) {
     WorldData *world = get_world(joint_id.world0);
-    JointData *joint = get_joint_full_id(world, joint_id);
-    JointSim *base = get_joint_sim(world, joint);
+    JointData *joint = world.get_joint_full_id(joint_id);
+    JointSim *base = world.get_joint_sim(joint);
 
-    vec.transform xf_a = get_body_transform(world, joint.edges[0].body_id);
-    vec.transform xf_b = get_body_transform(world, joint.edges[1].body_id);
+    vec.transform xf_a = world.get_body_transform(joint.edges[0].body_id);
+    vec.transform xf_b = world.get_body_transform(joint.edges[1].body_id);
 
     vec.quat rel_q = vec.quat_inv_mul(xf_a.q, xf_b.q);
 
@@ -2098,8 +2098,8 @@ void set_spring_rotation_target(Joint joint_id, vec.quat relative_body_rotation,
     CHECK_INPUT(collision.is_valid_float(hertz) && hertz > 0.0f);
 
     WorldData *world = get_world(joint_id.world0);
-    JointData *joint = get_joint_full_id(world, joint_id);
-    JointSim *base = get_joint_sim(world, joint);
+    JointData *joint = world.get_joint_full_id(joint_id);
+    JointSim *base = world.get_joint_sim(joint);
 
     vec.quat q_a = base.local_frame_a.q;
     vec.quat q_b = vec.quat_mul(relative_body_rotation, base.local_frame_b.q);
@@ -2135,54 +2135,54 @@ void prepare_joint(JointSim *joint, StepContext *context) {
 
     switch (joint.type) {
         case PARALLEL_JOINT:
-            prepare_parallel_joint(joint, context);
+            joint.prepare_parallel_joint(context);
             break;
 
         case DISTANCE_JOINT:
-            prepare_distance_joint(joint, context);
+            joint.prepare_distance_joint(context);
             break;
 
         case FILTER_JOINT:
             break;
 
         case MOTOR_JOINT:
-            prepare_motor_joint(joint, context);
+            joint.prepare_motor_joint(context);
             break;
 
         case PRISMATIC_JOINT:
-            prepare_prismatic_joint(joint, context);
+            joint.prepare_prismatic_joint(context);
             break;
 
         case REVOLUTE_JOINT:
-            prepare_revolute_joint(joint, context);
+            joint.prepare_revolute_joint(context);
             break;
 
         case SPHERICAL_JOINT:
-            prepare_spherical_joint(joint, context);
+            joint.prepare_spherical_joint(context);
             break;
 
         case WELD_JOINT:
-            prepare_weld_joint(joint, context);
+            joint.prepare_weld_joint(context);
             break;
 
         case WHEEL_JOINT:
-            prepare_wheel_joint(joint, context);
+            joint.prepare_wheel_joint(context);
             break;
 
         case MOVER_JOINT:
-            prepare_mover_joint(joint, context);
+            joint.prepare_mover_joint(context);
             break;
 
         case POGO_JOINT:
-            prepare_pogo_joint(joint, context);
+            joint.prepare_pogo_joint(context);
             break;
 
         case TIRE_JOINT:
-            prepare_tire_joint(joint, context);
+            joint.prepare_tire_joint(context);
             break;
 
         case MOTION_LOCK_JOINT:
-            prepare_motion_lock_joint(joint, context);
+            joint.prepare_motion_lock_joint(context);
             break;
 
         default:
@@ -2193,54 +2193,54 @@ void prepare_joint(JointSim *joint, StepContext *context) {
 void warm_start_joint(JointSim *joint, StepContext *context) {
     switch (joint.type) {
         case PARALLEL_JOINT:
-            warm_start_parallel_joint(joint, context);
+            joint.warm_start_parallel_joint(context);
             break;
 
         case DISTANCE_JOINT:
-            warm_start_distance_joint(joint, context);
+            joint.warm_start_distance_joint(context);
             break;
 
         case FILTER_JOINT:
             break;
 
         case MOTOR_JOINT:
-            warm_start_motor_joint(joint, context);
+            joint.warm_start_motor_joint(context);
             break;
 
         case PRISMATIC_JOINT:
-            warm_start_prismatic_joint(joint, context);
+            joint.warm_start_prismatic_joint(context);
             break;
 
         case REVOLUTE_JOINT:
-            warm_start_revolute_joint(joint, context);
+            joint.warm_start_revolute_joint(context);
             break;
 
         case SPHERICAL_JOINT:
-            warm_start_spherical_joint(joint, context);
+            joint.warm_start_spherical_joint(context);
             break;
 
         case WELD_JOINT:
-            warm_start_weld_joint(joint, context);
+            joint.warm_start_weld_joint(context);
             break;
 
         case WHEEL_JOINT:
-            warm_start_wheel_joint(joint, context);
+            joint.warm_start_wheel_joint(context);
             break;
 
         case MOVER_JOINT:
-            warm_start_mover_joint(joint, context);
+            joint.warm_start_mover_joint(context);
             break;
 
         case POGO_JOINT:
-            warm_start_pogo_joint(joint, context);
+            joint.warm_start_pogo_joint(context);
             break;
 
         case TIRE_JOINT:
-            warm_start_tire_joint(joint, context);
+            joint.warm_start_tire_joint(context);
             break;
 
         case MOTION_LOCK_JOINT:
-            warm_start_motion_lock_joint(joint, context);
+            joint.warm_start_motion_lock_joint(context);
             break;
 
         default:
@@ -2253,54 +2253,54 @@ void solve_joint(JointSim *joint, StepContext *context, bool use_bias) {
 
     switch (joint.type) {
         case PARALLEL_JOINT:
-            solve_parallel_joint(joint, context);
+            joint.solve_parallel_joint(context);
             break;
 
         case DISTANCE_JOINT:
-            solve_distance_joint(joint, context, use_bias);
+            joint.solve_distance_joint(context, use_bias);
             break;
 
         case FILTER_JOINT:
             break;
 
         case MOTOR_JOINT:
-            solve_motor_joint(joint, context);
+            joint.solve_motor_joint(context);
             break;
 
         case PRISMATIC_JOINT:
-            solve_prismatic_joint(joint, context, use_bias);
+            joint.solve_prismatic_joint(context, use_bias);
             break;
 
         case REVOLUTE_JOINT:
-            solve_revolute_joint(joint, context, use_bias);
+            joint.solve_revolute_joint(context, use_bias);
             break;
 
         case SPHERICAL_JOINT:
-            solve_spherical_joint(joint, context, use_bias);
+            joint.solve_spherical_joint(context, use_bias);
             break;
 
         case WELD_JOINT:
-            solve_weld_joint(joint, context, use_bias);
+            joint.solve_weld_joint(context, use_bias);
             break;
 
         case WHEEL_JOINT:
-            solve_wheel_joint(joint, context, use_bias);
+            joint.solve_wheel_joint(context, use_bias);
             break;
 
         case MOVER_JOINT:
-            solve_mover_joint(joint, context);
+            joint.solve_mover_joint(context);
             break;
 
         case POGO_JOINT:
-            solve_pogo_joint(joint, context, use_bias);
+            joint.solve_pogo_joint(context, use_bias);
             break;
 
         case TIRE_JOINT:
-            solve_tire_joint(joint, context, use_bias);
+            joint.solve_tire_joint(context, use_bias);
             break;
 
         case MOTION_LOCK_JOINT:
-            solve_motion_lock_joint(joint, context, use_bias);
+            joint.solve_motion_lock_joint(context, use_bias);
             break;
 
         default:
@@ -2316,7 +2316,7 @@ void prepare_joints_overflow(StepContext *context) {
 
     for (int i = 0; i < joint_count; ++i) {
         JointSim *joint = joints + i;
-        prepare_joint(joint, context);
+        joint.prepare_joint(context);
     }
 
 }
@@ -2329,7 +2329,7 @@ void warm_start_joints_overflow(StepContext *context) {
 
     for (int i = 0; i < joint_count; ++i) {
         JointSim *joint = joints + i;
-        warm_start_joint(joint, context);
+        joint.warm_start_joint(context);
     }
 
 }
@@ -2342,7 +2342,7 @@ void solve_joints_overflow(StepContext *context, bool use_bias) {
 
     for (int i = 0; i < joint_count; ++i) {
         JointSim *joint = joints + i;
-        solve_joint(joint, context, use_bias);
+        joint.solve_joint(context, use_bias);
     }
 
 }
@@ -2354,10 +2354,10 @@ void draw_joint(DebugDraw *draw, WorldData *world, JointData *joint) {
         return;
     }
 
-    JointSim *joint_sim = get_joint_sim(world, joint);
+    JointSim *joint_sim = world.get_joint_sim(joint);
 
-    vec.transform transform_a = get_body_transform_quick(world, body_a);
-    vec.transform transform_b = get_body_transform_quick(world, body_b);
+    vec.transform transform_a = world.get_body_transform_quick(body_a);
+    vec.transform transform_b = world.get_body_transform_quick(body_b);
     vec.vec3 p_a = transform_world_point(transform_a, joint_sim.local_frame_a.p);
     vec.vec3 p_b = transform_world_point(transform_b, joint_sim.local_frame_b.p);
 
@@ -2367,11 +2367,11 @@ void draw_joint(DebugDraw *draw, WorldData *world, JointData *joint) {
 
     switch (joint.type) {
         case PARALLEL_JOINT:
-            draw_parallel_joint(draw, joint_sim, transform_a, transform_b, scale);
+            draw.draw_parallel_joint(joint_sim, transform_a, transform_b, scale);
             break;
 
         case DISTANCE_JOINT:
-            draw_distance_joint(draw, joint_sim, transform_a, transform_b);
+            draw.draw_distance_joint(joint_sim, transform_a, transform_b);
             break;
 
         case FILTER_JOINT:
@@ -2385,39 +2385,39 @@ void draw_joint(DebugDraw *draw, WorldData *world, JointData *joint) {
             break;
 
         case PRISMATIC_JOINT:
-            draw_prismatic_joint(draw, joint_sim, transform_a, transform_b, scale);
+            draw.draw_prismatic_joint(joint_sim, transform_a, transform_b, scale);
             break;
 
         case REVOLUTE_JOINT:
-            draw_revolute_joint(draw, joint_sim, transform_a, transform_b, scale);
+            draw.draw_revolute_joint(joint_sim, transform_a, transform_b, scale);
             break;
 
         case SPHERICAL_JOINT:
-            draw_spherical_joint(draw, joint_sim, transform_a, transform_b, scale);
+            draw.draw_spherical_joint(joint_sim, transform_a, transform_b, scale);
             break;
 
         case WELD_JOINT:
-            draw_weld_joint(draw, joint_sim, transform_a, transform_b, scale);
+            draw.draw_weld_joint(joint_sim, transform_a, transform_b, scale);
             break;
 
         case WHEEL_JOINT:
-            draw_wheel_joint(draw, joint_sim, transform_a, transform_b, scale);
+            draw.draw_wheel_joint(joint_sim, transform_a, transform_b, scale);
             break;
 
         case MOVER_JOINT:
-            draw_mover_joint(draw, world, joint_sim, transform_a, transform_b);
+            draw.draw_mover_joint(world, joint_sim, transform_a, transform_b);
             break;
 
         case POGO_JOINT:
-            draw_pogo_joint(draw, world, joint_sim, transform_a, transform_b, scale);
+            draw.draw_pogo_joint(world, joint_sim, transform_a, transform_b, scale);
             break;
 
         case TIRE_JOINT:
-            draw_tire_joint(draw, world, joint_sim, transform_a, transform_b, scale);
+            draw.draw_tire_joint(world, joint_sim, transform_a, transform_b, scale);
             break;
 
         case MOTION_LOCK_JOINT:
-            draw_motion_lock_joint(draw, joint_sim, transform_a, transform_b, scale);
+            draw.draw_motion_lock_joint(joint_sim, transform_a, transform_b, scale);
             break;
 
         default:
@@ -2444,8 +2444,8 @@ void draw_joint(DebugDraw *draw, WorldData *world, JointData *joint) {
 
     if (draw.draw_joint_extras && joint.type != MOVER_JOINT && joint.type != POGO_JOINT &&
          joint.type != TIRE_JOINT) {
-        vec.vec3 force = get_joint_constraint_force(world, joint);
-        vec.vec3 torque = get_joint_constraint_torque(world, joint);
+        vec.vec3 force = world.get_joint_constraint_force(joint);
+        vec.vec3 torque = world.get_joint_constraint_torque(joint);
         vec.vec3 p = lerp_position(p_a, p_b, 0.5f);
 
         draw.DrawSegmentFcn(p, offset_pos(p, draw.force_scale * force), COLOR_AZURE, draw.context);

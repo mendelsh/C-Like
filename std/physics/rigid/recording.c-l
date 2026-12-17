@@ -741,90 +741,90 @@ void rec_buf_free(RecBuffer *buf) {
 // Write primitives
 
 void rec_w_u8(RecBuffer *buf, uint8_t v) {
-    rec_buf_append(buf, &v, 1);
+    buf.rec_buf_append(&v, 1);
 }
 
 void rec_w_u16(RecBuffer *buf, uint16_t v) {
     uint8_t b[2] = { (uint8_t)v, (uint8_t)(v >> 8) };
-    rec_buf_append(buf, b, 2);
+    buf.rec_buf_append(b, 2);
 }
 
 void rec_w_u32(RecBuffer *buf, uint32_t v) {
     uint8_t b[4] = { (uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16), (uint8_t)(v >> 24) };
-    rec_buf_append(buf, b, 4);
+    buf.rec_buf_append(b, 4);
 }
 
 void rec_w_u64(RecBuffer *buf, uint64_t v) {
     uint8_t b[8] = { (uint8_t)v,           (uint8_t)(v >> 8),  (uint8_t)(v >> 16), (uint8_t)(v >> 24),
                      (uint8_t)(v >> 32), (uint8_t)(v >> 40), (uint8_t)(v >> 48), (uint8_t)(v >> 56) };
-    rec_buf_append(buf, b, 8);
+    buf.rec_buf_append(b, 8);
 }
 
 void rec_w_i32(RecBuffer *buf, int32_t v) {
-    rec_w_u32(buf, (uint32_t)v);
+    buf.rec_w_u32((uint32_t)v);
 }
 
 void rec_w_f32(RecBuffer *buf, float v) {
     uint32_t bits;
     memcpy(&bits, &v, 4);
-    rec_w_u32(buf, bits);
+    buf.rec_w_u32(bits);
 }
 
 void rec_w_f64(RecBuffer *buf, double v) {
     uint64_t bits;
     memcpy(&bits, &v, 8);
-    rec_w_u64(buf, bits);
+    buf.rec_w_u64(bits);
 }
 
 void rec_w_bool(RecBuffer *buf, bool v) {
-    rec_w_u8(buf, v ? 1u : 0u);
+    buf.rec_w_u8(v ? 1u : 0u);
 }
 
 void rec_w_vec3(RecBuffer *buf, vec.vec3 v) {
-    rec_w_f32(buf, v.x);
-    rec_w_f32(buf, v.y);
-    rec_w_f32(buf, v.z);
+    buf.rec_w_f32(v.x);
+    buf.rec_w_f32(v.y);
+    buf.rec_w_f32(v.z);
 }
 
 void rec_w_quat(RecBuffer *buf, vec.quat v) {
-    rec_w_f32(buf, v.x);
-    rec_w_f32(buf, v.y);
-    rec_w_f32(buf, v.z);
-    rec_w_f32(buf, v.w);
+    buf.rec_w_f32(v.x);
+    buf.rec_w_f32(v.y);
+    buf.rec_w_f32(v.z);
+    buf.rec_w_f32(v.w);
 }
 
 void rec_w_transform(RecBuffer *buf, vec.transform v) {
-    rec_w_vec3(buf, v.p);
-    rec_w_quat(buf, v.q);
+    buf.rec_w_vec3(v.p);
+    buf.rec_w_quat(v.q);
 }
 
 // World position at full precision so recordings reproduce the simulation far from the origin.
 // In the float build this is three floats, wire-identical to VEC3.
 void rec_w_position(RecBuffer *buf, vec.vec3 v) {
-    rec_w_f32(buf, v.x);
-    rec_w_f32(buf, v.y);
-    rec_w_f32(buf, v.z);
+    buf.rec_w_f32(v.x);
+    buf.rec_w_f32(v.y);
+    buf.rec_w_f32(v.z);
 }
 
 void rec_w_world_xf(RecBuffer *buf, vec.transform v) {
-    rec_w_position(buf, v.p);
-    rec_w_quat(buf, v.q);
+    buf.rec_w_position(v.p);
+    buf.rec_w_quat(v.q);
 }
 
 void rec_w_matrix3(RecBuffer *buf, vec.mat3 v) {
-    rec_w_vec3(buf, v[0]);
-    rec_w_vec3(buf, v[1]);
-    rec_w_vec3(buf, v[2]);
+    buf.rec_w_vec3(v[0]);
+    buf.rec_w_vec3(v[1]);
+    buf.rec_w_vec3(v[2]);
 }
 
 void rec_w_box(RecBuffer *buf, space.Box v) {
-    rec_w_vec3(buf, v.lo);
-    rec_w_vec3(buf, v.hi);
+    buf.rec_w_vec3(v.lo);
+    buf.rec_w_vec3(v.hi);
 }
 
 void rec_w_query_filter(RecBuffer *buf, QueryFilter v) {
-    rec_w_u64(buf, v.category_bits);
-    rec_w_u64(buf, v.mask_bits);
+    buf.rec_w_u64(v.category_bits);
+    buf.rec_w_u64(v.mask_bits);
 }
 
 // Variable length: count, then count points, then radius. The point cloud lives behind a pointer so
@@ -835,100 +835,100 @@ void rec_w_shape_proxy(RecBuffer *buf, collision.ShapeProxy v) {
         count = 0;
     if (count > collision.MAX_SHAPE_CAST_POINTS)
         count = collision.MAX_SHAPE_CAST_POINTS;
-    rec_w_i32(buf, count);
+    buf.rec_w_i32(count);
     for (int i = 0; i < count; ++i) {
-        rec_w_vec3(buf, v.points[i]);
+        buf.rec_w_vec3(v.points[i]);
     }
-    rec_w_f32(buf, v.radius);
+    buf.rec_w_f32(v.radius);
 }
 
 void rec_w_tree_stats(RecBuffer *buf, bvh.Stats v) {
-    rec_w_i32(buf, v.node_visits);
-    rec_w_i32(buf, v.leaf_visits);
+    buf.rec_w_i32(v.node_visits);
+    buf.rec_w_i32(v.leaf_visits);
 }
 
 void rec_w_ray_result(RecBuffer *buf, RayResult v) {
-    rec_w_shape_id(buf, v.shape_id);
-    rec_w_position(buf, v.point);
-    rec_w_vec3(buf, v.normal);
-    rec_w_u64(buf, v.user_material_id);
-    rec_w_f32(buf, v.fraction);
-    rec_w_i32(buf, v.triangle_index);
-    rec_w_i32(buf, v.child_index);
-    rec_w_bool(buf, v.hit);
+    buf.rec_w_shape_id(v.shape_id);
+    buf.rec_w_position(v.point);
+    buf.rec_w_vec3(v.normal);
+    buf.rec_w_u64(v.user_material_id);
+    buf.rec_w_f32(v.fraction);
+    buf.rec_w_i32(v.triangle_index);
+    buf.rec_w_i32(v.child_index);
+    buf.rec_w_bool(v.hit);
 }
 
 void rec_w_plane_result(RecBuffer *buf, collision.PlaneResult v) {
-    rec_w_vec3(buf, v.plane.normal);
-    rec_w_f32(buf, v.plane.offset);
-    rec_w_vec3(buf, v.point);
-    rec_w_i32(buf, v.triangle_index);
-    rec_w_i32(buf, v.child_index);
-    rec_w_i32(buf, v.material_index);
+    buf.rec_w_vec3(v.plane.normal);
+    buf.rec_w_f32(v.plane.offset);
+    buf.rec_w_vec3(v.point);
+    buf.rec_w_i32(v.triangle_index);
+    buf.rec_w_i32(v.child_index);
+    buf.rec_w_i32(v.material_index);
 }
 
 void rec_w_world_id(RecBuffer *buf, World v) {
-    rec_w_u32(buf, store_world_id(v));
+    buf.rec_w_u32(store_world_id(v));
 }
 
 void rec_w_body_id(RecBuffer *buf, Body v) {
-    rec_w_u64(buf, store_body_id(v));
+    buf.rec_w_u64(store_body_id(v));
 }
 
 void rec_w_shape_id(RecBuffer *buf, Shape v) {
-    rec_w_u64(buf, store_shape_id(v));
+    buf.rec_w_u64(store_shape_id(v));
 }
 
 void rec_w_joint_id(RecBuffer *buf, Joint v) {
-    rec_w_u64(buf, store_joint_id(v));
+    buf.rec_w_u64(store_joint_id(v));
 }
 
 // Pointer-free POD; pointer_width in the header gates the layout on replay
 void rec_w_sphere(RecBuffer *buf, collision.Sphere v) {
-    rec_buf_append(buf, &v, (int)sizeof(collision.Sphere));
+    buf.rec_buf_append(&v, (int)sizeof(collision.Sphere));
 }
 
 void rec_w_capsule(RecBuffer *buf, collision.Capsule v) {
-    rec_buf_append(buf, &v, (int)sizeof(collision.Capsule));
+    buf.rec_buf_append(&v, (int)sizeof(collision.Capsule));
 }
 
 void rec_w_geom_id(RecBuffer *buf, uint32_t v) {
-    rec_w_u32(buf, v);
+    buf.rec_w_u32(v);
 }
 
 void rec_w_filter(RecBuffer *buf, Filter v) {
-    rec_w_u64(buf, v.category_bits);
-    rec_w_u64(buf, v.mask_bits);
-    rec_w_i32(buf, v.group_index);
+    buf.rec_w_u64(v.category_bits);
+    buf.rec_w_u64(v.mask_bits);
+    buf.rec_w_i32(v.group_index);
 }
 
 void rec_w_material(RecBuffer *buf, collision.SurfaceMaterial v) {
-    rec_w_f32(buf, v.friction);
-    rec_w_f32(buf, v.restitution);
-    rec_w_f32(buf, v.rolling_resistance);
-    rec_w_vec3(buf, v.tangent_velocity);
-    rec_w_u64(buf, v.user_material_id);
-    rec_w_u32(buf, v.custom_color);
+    buf.rec_w_f32(v.friction);
+    buf.rec_w_f32(v.restitution);
+    buf.rec_w_f32(v.rolling_resistance);
+    buf.rec_w_vec3(v.tangent_velocity);
+    buf.rec_w_u64(v.user_material_id);
+    buf.rec_w_u32(v.custom_color);
 }
 
 void rec_w_mass_data(RecBuffer *buf, collision.MassData v) {
-    rec_w_f32(buf, v.mass);
-    rec_w_vec3(buf, v.center);
-    rec_w_matrix3(buf, v.inertia);
+    buf.rec_w_f32(v.mass);
+    buf.rec_w_vec3(v.center);
+    buf.rec_w_matrix3(v.inertia);
 }
 
 void rec_w_str(RecBuffer *buf, const char *s) {
     if (s == NULL) {
-        rec_w_u16(buf, 0xFFFFu);
+        buf.rec_w_u16(0xFFFFu);
         return;
     }
     int len = 0;
     while (s[len] != '\0' && len < 65534) {
         len++;
     }
-    rec_w_u16(buf, (uint16_t)len);
+    buf.rec_w_u16((uint16_t)len);
     if (len > 0) {
-        rec_buf_append(buf, s, len);
+        buf.rec_buf_append(s, len);
     }
 }
 
@@ -973,245 +973,245 @@ _Static_assert(sizeof(void *) != 8 || sizeof(TireJointDef) == 200,
                 "TireJointDef changed: update rec_w_tire_joint_def and its reader together");
 
 void rec_w_explosion_def(RecBuffer *buf, ExplosionDef v) {
-    rec_w_u64(buf, v.mask_bits);
-    rec_w_position(buf, v.position);
-    rec_w_f32(buf, v.radius);
-    rec_w_f32(buf, v.falloff);
-    rec_w_f32(buf, v.impulse_per_area);
+    buf.rec_w_u64(v.mask_bits);
+    buf.rec_w_position(v.position);
+    buf.rec_w_f32(v.radius);
+    buf.rec_w_f32(v.falloff);
+    buf.rec_w_f32(v.impulse_per_area);
 }
 
 void rec_w_body_def(RecBuffer *buf, BodyDef v) {
-    rec_w_i32(buf, (int32_t)v.type);
-    rec_w_position(buf, v.position);
-    rec_w_quat(buf, v.rotation);
-    rec_w_vec3(buf, v.linear_velocity);
-    rec_w_vec3(buf, v.angular_velocity);
-    rec_w_f32(buf, v.linear_damping);
-    rec_w_f32(buf, v.angular_damping);
-    rec_w_f32(buf, v.gravity_scale);
-    rec_w_f32(buf, v.sleep_threshold);
-    rec_w_f32(buf, v.safety_factor);
-    rec_w_str(buf, v.name);
+    buf.rec_w_i32((int32_t)v.type);
+    buf.rec_w_position(v.position);
+    buf.rec_w_quat(v.rotation);
+    buf.rec_w_vec3(v.linear_velocity);
+    buf.rec_w_vec3(v.angular_velocity);
+    buf.rec_w_f32(v.linear_damping);
+    buf.rec_w_f32(v.angular_damping);
+    buf.rec_w_f32(v.gravity_scale);
+    buf.rec_w_f32(v.sleep_threshold);
+    buf.rec_w_f32(v.safety_factor);
+    buf.rec_w_str(v.name);
     // user_data: not preserved
-    rec_w_u64(buf, 0u);
-    rec_w_bool(buf, v.fixed_rotation);
-    rec_w_bool(buf, v.enable_sleep);
-    rec_w_bool(buf, v.is_awake);
-    rec_w_bool(buf, v.is_bullet);
-    rec_w_bool(buf, v.is_enabled);
-    rec_w_bool(buf, v.allow_fast_rotation);
-    rec_w_bool(buf, v.enable_contact_recycling);
+    buf.rec_w_u64(0u);
+    buf.rec_w_bool(v.fixed_rotation);
+    buf.rec_w_bool(v.enable_sleep);
+    buf.rec_w_bool(v.is_awake);
+    buf.rec_w_bool(v.is_bullet);
+    buf.rec_w_bool(v.is_enabled);
+    buf.rec_w_bool(v.allow_fast_rotation);
+    buf.rec_w_bool(v.enable_contact_recycling);
     // internal_value omitted
 }
 
 void rec_w_shape_def(RecBuffer *buf, ShapeDef v) {
-    rec_w_str(buf, v.name);
+    buf.rec_w_str(v.name);
 
     // user_data: not preserved
-    rec_w_u64(buf, 0u);
+    buf.rec_w_u64(0u);
     // Per-triangle materials: length-prefixed so the reader can rebuild the array.
     // Guard NULL so a default def (material_count=0, materials=NULL) round-trips cleanly.
     int mat_count = (v.materials != NULL) ? v.material_count : 0;
-    rec_w_i32(buf, mat_count);
+    buf.rec_w_i32(mat_count);
     for (int i = 0; i < mat_count; ++i) {
-        rec_w_material(buf, v.materials[i]);
+        buf.rec_w_material(v.materials[i]);
     }
-    rec_w_material(buf, v.base_material);
-    rec_w_f32(buf, v.density);
-    rec_w_f32(buf, v.explosion_scale);
-    rec_w_filter(buf, v.filter);
-    rec_w_bool(buf, v.enable_custom_filtering);
-    rec_w_bool(buf, v.is_sensor);
-    rec_w_bool(buf, v.enable_sensor_events);
-    rec_w_bool(buf, v.enable_contact_events);
-    rec_w_bool(buf, v.enable_hit_events);
-    rec_w_bool(buf, v.enable_pre_solve_events);
-    rec_w_bool(buf, v.invoke_contact_creation);
-    rec_w_bool(buf, v.update_body_mass);
-    rec_w_bool(buf, v.enable_speculative_contact);
+    buf.rec_w_material(v.base_material);
+    buf.rec_w_f32(v.density);
+    buf.rec_w_f32(v.explosion_scale);
+    buf.rec_w_filter(v.filter);
+    buf.rec_w_bool(v.enable_custom_filtering);
+    buf.rec_w_bool(v.is_sensor);
+    buf.rec_w_bool(v.enable_sensor_events);
+    buf.rec_w_bool(v.enable_contact_events);
+    buf.rec_w_bool(v.enable_hit_events);
+    buf.rec_w_bool(v.enable_pre_solve_events);
+    buf.rec_w_bool(v.invoke_contact_creation);
+    buf.rec_w_bool(v.update_body_mass);
+    buf.rec_w_bool(v.enable_speculative_contact);
     // internal_value omitted
 }
 
 // Joint defs share a base. Body ids are written as packed ids for replay remapping.
 static void rec_w_joint_base(RecBuffer *buf, const JointDef *base) {
     // user_data: not preserved
-    rec_w_u64(buf, 0u);
-    rec_w_body_id(buf, base.body_id_a);
-    rec_w_body_id(buf, base.body_id_b);
-    rec_w_transform(buf, base.local_frame_a);
-    rec_w_transform(buf, base.local_frame_b);
-    rec_w_f32(buf, base.force_threshold);
-    rec_w_f32(buf, base.torque_threshold);
-    rec_w_f32(buf, base.constraint_hertz);
-    rec_w_f32(buf, base.constraint_damping_ratio);
-    rec_w_f32(buf, base.draw_scale);
-    rec_w_bool(buf, base.collide_connected);
+    buf.rec_w_u64(0u);
+    buf.rec_w_body_id(base.body_id_a);
+    buf.rec_w_body_id(base.body_id_b);
+    buf.rec_w_transform(base.local_frame_a);
+    buf.rec_w_transform(base.local_frame_b);
+    buf.rec_w_f32(base.force_threshold);
+    buf.rec_w_f32(base.torque_threshold);
+    buf.rec_w_f32(base.constraint_hertz);
+    buf.rec_w_f32(base.constraint_damping_ratio);
+    buf.rec_w_f32(base.draw_scale);
+    buf.rec_w_bool(base.collide_connected);
     // internal_value omitted
 }
 
 void rec_w_parallel_joint_def(RecBuffer *buf, ParallelJointDef v) {
-    rec_w_joint_base(buf, &v.base);
-    rec_w_f32(buf, v.hertz);
-    rec_w_f32(buf, v.damping_ratio);
-    rec_w_f32(buf, v.max_torque);
+    buf.rec_w_joint_base(&v.base);
+    buf.rec_w_f32(v.hertz);
+    buf.rec_w_f32(v.damping_ratio);
+    buf.rec_w_f32(v.max_torque);
 }
 
 void rec_w_motion_lock_joint_def(RecBuffer *buf, MotionLockJointDef v) {
-    rec_w_joint_base(buf, &v.base);
-    rec_w_bool(buf, v.lock_linear_x);
-    rec_w_bool(buf, v.lock_linear_y);
-    rec_w_bool(buf, v.lock_linear_z);
-    rec_w_bool(buf, v.lock_angular_xy);
+    buf.rec_w_joint_base(&v.base);
+    buf.rec_w_bool(v.lock_linear_x);
+    buf.rec_w_bool(v.lock_linear_y);
+    buf.rec_w_bool(v.lock_linear_z);
+    buf.rec_w_bool(v.lock_angular_xy);
 }
 
 void rec_w_distance_joint_def(RecBuffer *buf, DistanceJointDef v) {
-    rec_w_joint_base(buf, &v.base);
-    rec_w_f32(buf, v.length);
-    rec_w_bool(buf, v.enable_spring);
-    rec_w_f32(buf, v.lower_spring_force);
-    rec_w_f32(buf, v.upper_spring_force);
-    rec_w_f32(buf, v.hertz);
-    rec_w_f32(buf, v.damping_ratio);
-    rec_w_bool(buf, v.enable_limit);
-    rec_w_f32(buf, v.min_length);
-    rec_w_f32(buf, v.max_length);
-    rec_w_bool(buf, v.enable_motor);
-    rec_w_f32(buf, v.max_motor_force);
-    rec_w_f32(buf, v.motor_speed);
+    buf.rec_w_joint_base(&v.base);
+    buf.rec_w_f32(v.length);
+    buf.rec_w_bool(v.enable_spring);
+    buf.rec_w_f32(v.lower_spring_force);
+    buf.rec_w_f32(v.upper_spring_force);
+    buf.rec_w_f32(v.hertz);
+    buf.rec_w_f32(v.damping_ratio);
+    buf.rec_w_bool(v.enable_limit);
+    buf.rec_w_f32(v.min_length);
+    buf.rec_w_f32(v.max_length);
+    buf.rec_w_bool(v.enable_motor);
+    buf.rec_w_f32(v.max_motor_force);
+    buf.rec_w_f32(v.motor_speed);
 }
 
 void rec_w_filter_joint_def(RecBuffer *buf, FilterJointDef v) {
-    rec_w_joint_base(buf, &v.base);
+    buf.rec_w_joint_base(&v.base);
 }
 
 void rec_w_motor_joint_def(RecBuffer *buf, MotorJointDef v) {
-    rec_w_joint_base(buf, &v.base);
-    rec_w_vec3(buf, v.linear_velocity);
-    rec_w_f32(buf, v.max_velocity_force);
-    rec_w_vec3(buf, v.angular_velocity);
-    rec_w_f32(buf, v.max_velocity_torque);
-    rec_w_f32(buf, v.linear_hertz);
-    rec_w_f32(buf, v.linear_damping_ratio);
-    rec_w_f32(buf, v.max_spring_force);
-    rec_w_f32(buf, v.angular_hertz);
-    rec_w_f32(buf, v.angular_damping_ratio);
-    rec_w_f32(buf, v.max_spring_torque);
+    buf.rec_w_joint_base(&v.base);
+    buf.rec_w_vec3(v.linear_velocity);
+    buf.rec_w_f32(v.max_velocity_force);
+    buf.rec_w_vec3(v.angular_velocity);
+    buf.rec_w_f32(v.max_velocity_torque);
+    buf.rec_w_f32(v.linear_hertz);
+    buf.rec_w_f32(v.linear_damping_ratio);
+    buf.rec_w_f32(v.max_spring_force);
+    buf.rec_w_f32(v.angular_hertz);
+    buf.rec_w_f32(v.angular_damping_ratio);
+    buf.rec_w_f32(v.max_spring_torque);
 }
 
 void rec_w_prismatic_joint_def(RecBuffer *buf, PrismaticJointDef v) {
-    rec_w_joint_base(buf, &v.base);
-    rec_w_bool(buf, v.enable_spring);
-    rec_w_f32(buf, v.hertz);
-    rec_w_f32(buf, v.damping_ratio);
-    rec_w_f32(buf, v.target_translation);
-    rec_w_bool(buf, v.enable_limit);
-    rec_w_f32(buf, v.lower_translation);
-    rec_w_f32(buf, v.upper_translation);
-    rec_w_bool(buf, v.enable_motor);
-    rec_w_f32(buf, v.max_motor_force);
-    rec_w_f32(buf, v.motor_speed);
+    buf.rec_w_joint_base(&v.base);
+    buf.rec_w_bool(v.enable_spring);
+    buf.rec_w_f32(v.hertz);
+    buf.rec_w_f32(v.damping_ratio);
+    buf.rec_w_f32(v.target_translation);
+    buf.rec_w_bool(v.enable_limit);
+    buf.rec_w_f32(v.lower_translation);
+    buf.rec_w_f32(v.upper_translation);
+    buf.rec_w_bool(v.enable_motor);
+    buf.rec_w_f32(v.max_motor_force);
+    buf.rec_w_f32(v.motor_speed);
 }
 
 void rec_w_revolute_joint_def(RecBuffer *buf, RevoluteJointDef v) {
-    rec_w_joint_base(buf, &v.base);
-    rec_w_f32(buf, v.target_angle);
-    rec_w_bool(buf, v.enable_spring);
-    rec_w_f32(buf, v.hertz);
-    rec_w_f32(buf, v.damping_ratio);
-    rec_w_f32(buf, v.max_spring_torque);
-    rec_w_bool(buf, v.enable_limit);
-    rec_w_f32(buf, v.lower_angle);
-    rec_w_f32(buf, v.upper_angle);
-    rec_w_bool(buf, v.enable_motor);
-    rec_w_f32(buf, v.max_motor_torque);
-    rec_w_f32(buf, v.motor_speed);
+    buf.rec_w_joint_base(&v.base);
+    buf.rec_w_f32(v.target_angle);
+    buf.rec_w_bool(v.enable_spring);
+    buf.rec_w_f32(v.hertz);
+    buf.rec_w_f32(v.damping_ratio);
+    buf.rec_w_f32(v.max_spring_torque);
+    buf.rec_w_bool(v.enable_limit);
+    buf.rec_w_f32(v.lower_angle);
+    buf.rec_w_f32(v.upper_angle);
+    buf.rec_w_bool(v.enable_motor);
+    buf.rec_w_f32(v.max_motor_torque);
+    buf.rec_w_f32(v.motor_speed);
 }
 
 void rec_w_spherical_joint_def(RecBuffer *buf, SphericalJointDef v) {
-    rec_w_joint_base(buf, &v.base);
-    rec_w_bool(buf, v.enable_spring);
-    rec_w_f32(buf, v.hertz);
-    rec_w_f32(buf, v.damping_ratio);
-    rec_w_quat(buf, v.target_rotation);
-    rec_w_bool(buf, v.enable_cone_limit);
-    rec_w_f32(buf, v.cone_angle);
-    rec_w_bool(buf, v.enable_twist_limit);
-    rec_w_f32(buf, v.lower_twist_angle);
-    rec_w_f32(buf, v.upper_twist_angle);
-    rec_w_bool(buf, v.enable_motor);
-    rec_w_f32(buf, v.max_motor_torque);
-    rec_w_vec3(buf, v.motor_velocity);
+    buf.rec_w_joint_base(&v.base);
+    buf.rec_w_bool(v.enable_spring);
+    buf.rec_w_f32(v.hertz);
+    buf.rec_w_f32(v.damping_ratio);
+    buf.rec_w_quat(v.target_rotation);
+    buf.rec_w_bool(v.enable_cone_limit);
+    buf.rec_w_f32(v.cone_angle);
+    buf.rec_w_bool(v.enable_twist_limit);
+    buf.rec_w_f32(v.lower_twist_angle);
+    buf.rec_w_f32(v.upper_twist_angle);
+    buf.rec_w_bool(v.enable_motor);
+    buf.rec_w_f32(v.max_motor_torque);
+    buf.rec_w_vec3(v.motor_velocity);
 }
 
 void rec_w_weld_joint_def(RecBuffer *buf, WeldJointDef v) {
-    rec_w_joint_base(buf, &v.base);
-    rec_w_f32(buf, v.linear_hertz);
-    rec_w_f32(buf, v.angular_hertz);
-    rec_w_f32(buf, v.linear_damping_ratio);
-    rec_w_f32(buf, v.angular_damping_ratio);
+    buf.rec_w_joint_base(&v.base);
+    buf.rec_w_f32(v.linear_hertz);
+    buf.rec_w_f32(v.angular_hertz);
+    buf.rec_w_f32(v.linear_damping_ratio);
+    buf.rec_w_f32(v.angular_damping_ratio);
 }
 
 void rec_w_wheel_joint_def(RecBuffer *buf, WheelJointDef v) {
-    rec_w_joint_base(buf, &v.base);
-    rec_w_bool(buf, v.enable_suspension_spring);
-    rec_w_f32(buf, v.suspension_hertz);
-    rec_w_f32(buf, v.suspension_damping_ratio);
-    rec_w_bool(buf, v.enable_suspension_limit);
-    rec_w_f32(buf, v.lower_suspension_limit);
-    rec_w_f32(buf, v.upper_suspension_limit);
-    rec_w_bool(buf, v.enable_spin_motor);
-    rec_w_f32(buf, v.max_spin_torque);
-    rec_w_f32(buf, v.spin_speed);
-    rec_w_bool(buf, v.enable_steering);
-    rec_w_f32(buf, v.steering_hertz);
-    rec_w_f32(buf, v.steering_damping_ratio);
-    rec_w_f32(buf, v.target_steering_angle);
-    rec_w_f32(buf, v.max_steering_torque);
-    rec_w_bool(buf, v.enable_steering_limit);
-    rec_w_f32(buf, v.lower_steering_limit);
-    rec_w_f32(buf, v.upper_steering_limit);
+    buf.rec_w_joint_base(&v.base);
+    buf.rec_w_bool(v.enable_suspension_spring);
+    buf.rec_w_f32(v.suspension_hertz);
+    buf.rec_w_f32(v.suspension_damping_ratio);
+    buf.rec_w_bool(v.enable_suspension_limit);
+    buf.rec_w_f32(v.lower_suspension_limit);
+    buf.rec_w_f32(v.upper_suspension_limit);
+    buf.rec_w_bool(v.enable_spin_motor);
+    buf.rec_w_f32(v.max_spin_torque);
+    buf.rec_w_f32(v.spin_speed);
+    buf.rec_w_bool(v.enable_steering);
+    buf.rec_w_f32(v.steering_hertz);
+    buf.rec_w_f32(v.steering_damping_ratio);
+    buf.rec_w_f32(v.target_steering_angle);
+    buf.rec_w_f32(v.max_steering_torque);
+    buf.rec_w_bool(v.enable_steering_limit);
+    buf.rec_w_f32(v.lower_steering_limit);
+    buf.rec_w_f32(v.upper_steering_limit);
 }
 
 void rec_w_mover_joint_def(RecBuffer *buf, MoverJointDef v) {
-    rec_w_joint_base(buf, &v.base);
-    rec_w_vec3(buf, v.linear_velocity);
-    rec_w_f32(buf, v.max_force);
+    buf.rec_w_joint_base(&v.base);
+    buf.rec_w_vec3(v.linear_velocity);
+    buf.rec_w_f32(v.max_force);
 }
 
 void rec_w_pogo_joint_def(RecBuffer *buf, PogoJointDef v) {
-    rec_w_joint_base(buf, &v.base);
-    rec_w_vec3(buf, v.normal);
-    rec_w_f32(buf, v.hertz);
-    rec_w_f32(buf, v.damping_ratio);
-    rec_w_f32(buf, v.rest_length);
-    rec_w_f32(buf, v.max_tension_force);
-    rec_w_f32(buf, v.max_compression_force);
-    rec_w_f32(buf, v.impulse);
-    rec_w_f32(buf, v.velocity);
+    buf.rec_w_joint_base(&v.base);
+    buf.rec_w_vec3(v.normal);
+    buf.rec_w_f32(v.hertz);
+    buf.rec_w_f32(v.damping_ratio);
+    buf.rec_w_f32(v.rest_length);
+    buf.rec_w_f32(v.max_tension_force);
+    buf.rec_w_f32(v.max_compression_force);
+    buf.rec_w_f32(v.impulse);
+    buf.rec_w_f32(v.velocity);
 }
 
 void rec_w_tire_joint_def(RecBuffer *buf, TireJointDef v) {
-    rec_w_joint_base(buf, &v.base);
-    rec_w_vec3(buf, v.normal);
-    rec_w_f32(buf, v.radius);
-    rec_w_f32(buf, v.half_width);
-    rec_w_f32(buf, v.max_suspension_length);
-    rec_w_f32(buf, v.rest_length);
-    rec_w_f32(buf, v.suspension_hertz);
-    rec_w_f32(buf, v.suspension_damping_ratio);
-    rec_w_f32(buf, v.bump_damping_ratio);
-    rec_w_f32(buf, v.max_suspension_force);
-    rec_w_f32(buf, v.bump_stop_hertz);
-    rec_w_f32(buf, v.bump_stop_damping_ratio);
-    rec_w_f32(buf, v.lateral_friction);
-    rec_w_f32(buf, v.rolling_friction);
-    rec_w_f32(buf, v.rolling_resistance);
-    rec_w_f32(buf, v.brake_force);
-    rec_w_f32(buf, v.tire_force_height);
-    rec_w_f32(buf, v.suspension_impulse);
-    rec_w_f32(buf, v.stop_impulse);
-    rec_w_f32(buf, v.lateral_impulse);
-    rec_w_f32(buf, v.rolling_impulse);
+    buf.rec_w_joint_base(&v.base);
+    buf.rec_w_vec3(v.normal);
+    buf.rec_w_f32(v.radius);
+    buf.rec_w_f32(v.half_width);
+    buf.rec_w_f32(v.max_suspension_length);
+    buf.rec_w_f32(v.rest_length);
+    buf.rec_w_f32(v.suspension_hertz);
+    buf.rec_w_f32(v.suspension_damping_ratio);
+    buf.rec_w_f32(v.bump_damping_ratio);
+    buf.rec_w_f32(v.max_suspension_force);
+    buf.rec_w_f32(v.bump_stop_hertz);
+    buf.rec_w_f32(v.bump_stop_damping_ratio);
+    buf.rec_w_f32(v.lateral_friction);
+    buf.rec_w_f32(v.rolling_friction);
+    buf.rec_w_f32(v.rolling_resistance);
+    buf.rec_w_f32(v.brake_force);
+    buf.rec_w_f32(v.tire_force_height);
+    buf.rec_w_f32(v.suspension_impulse);
+    buf.rec_w_f32(v.stop_impulse);
+    buf.rec_w_f32(v.lateral_impulse);
+    buf.rec_w_f32(v.rolling_impulse);
 }
 
 // Query recording. A query collects a variable number of hits through a user callback, so the count
@@ -1222,7 +1222,7 @@ void rec_w_tire_joint_def(RecBuffer *buf, TireJointDef v) {
 int rec_reserve_u32(RecBuffer *buf) {
     int offset = buf.size;
     uint8_t zero[4] = { 0, 0, 0, 0 };
-    rec_buf_append(buf, zero, 4);
+    buf.rec_buf_append(zero, 4);
     return offset;
 }
 
@@ -1238,16 +1238,16 @@ void rec_patch_u32(RecBuffer *buf, int offset, uint32_t v) {
 // Frame and append one record into the buffer. Caller holds rec->lock.
 static void rec_commit_record_locked(Recording *rec, uint8_t opcode, const uint8_t *payload, int payload_size) {
     ASSERT(payload_size >= 0 && payload_size < (1 << 24));
-    rec_w_u8(&rec.buffer, opcode);
+    rec.buffer.rec_w_u8(opcode);
     uint8_t sz[3] = { (uint8_t)payload_size, (uint8_t)(payload_size >> 8), (uint8_t)(payload_size >> 16) };
-    rec_buf_append(&rec.buffer, sz, 3);
-    rec_buf_append(&rec.buffer, payload, payload_size);
+    rec.buffer.rec_buf_append(sz, 3);
+    rec.buffer.rec_buf_append(payload, payload_size);
 }
 
 void rec_commit_record(Recording *rec, uint8_t opcode, const uint8_t *payload, int payload_size) {
-    lock_mutex(rec.lock);
-    rec_commit_record_locked(rec, opcode, payload, payload_size);
-    unlock_mutex(rec.lock);
+    rec.lock.lock_mutex();
+    rec.rec_commit_record_locked(opcode, payload, payload_size);
+    rec.lock.unlock_mutex();
 }
 
 void rec_query_begin(RecQueryWriter *w, void *context, uint64_t tag_id, const char *tag_name) {
@@ -1261,22 +1261,22 @@ void rec_query_begin(RecQueryWriter *w, void *context, uint64_t tag_id, const ch
 }
 
 void rec_query_commit(Recording *rec, uint8_t opcode, RecQueryWriter *w) {
-    lock_mutex(rec.lock);
+    rec.lock.lock_mutex();
     // A tagged query writes its identity key right before the query record, under one lock so the pair
     // stays adjacent even with concurrent queries. The key is the hash of the caller (id, name), which
     // are interned once into the trailing tag table so the viewer can show them.
     bool tagged = w.tag_id != 0 || (w.tag_name != NULL && w.tag_name[0] != '\0');
     if (tagged) {
         uint64_t key = hash_query_tag(w.tag_id, w.tag_name);
-        rec_intern_tag(rec, key, w.tag_id, w.tag_name);
+        rec.rec_intern_tag(key, w.tag_id, w.tag_name);
         RecBuffer tag_buf = {0};
-        rec_w_u64(&tag_buf, key);
-        rec_commit_record_locked(rec, REC_OP_QUERY_TAG, tag_buf.data, tag_buf.size);
-        rec_buf_free(&tag_buf);
+        tag_buf.rec_w_u64(key);
+        rec.rec_commit_record_locked(REC_OP_QUERY_TAG, tag_buf.data, tag_buf.size);
+        tag_buf.rec_buf_free();
     }
-    rec_commit_record_locked(rec, opcode, w.buf.data, w.buf.size);
-    unlock_mutex(rec.lock);
-    rec_buf_free(&w.buf);
+    rec.rec_commit_record_locked(opcode, w.buf.data, w.buf.size);
+    rec.lock.unlock_mutex();
+    w.buf.rec_buf_free();
 }
 
 bool rec_overlap_trampoline(Shape id, void *ctx) {
@@ -1284,8 +1284,8 @@ bool rec_overlap_trampoline(Shape id, void *ctx) {
     // The user fcn is NULL for an unfiltered mover cast: accept all, still record the decision so
     // replay reproduces the same per-shape accept stream.
     bool ret = w.user_fcn.overlap_fcn != NULL ? w.user_fcn.overlap_fcn(id, w.user_context) : true;
-    rec_w_shape_id(&w.buf, id);
-    rec_w_bool(&w.buf, ret);
+    w.buf.rec_w_shape_id(id);
+    w.buf.rec_w_bool(ret);
     w.hit_count++;
     return ret;
 }
@@ -1294,14 +1294,14 @@ float rec_cast_trampoline(Shape id, vec.vec3 point, vec.vec3 normal, float fract
                            int child_index, void *ctx) {
     RecQueryWriter *w = (RecQueryWriter *)ctx;
     float ret = w.user_fcn.cast_fcn(id, point, normal, fraction, user_material_id, triangle_index, child_index, w.user_context);
-    rec_w_shape_id(&w.buf, id);
-    rec_w_position(&w.buf, point);
-    rec_w_vec3(&w.buf, normal);
-    rec_w_f32(&w.buf, fraction);
-    rec_w_u64(&w.buf, user_material_id);
-    rec_w_i32(&w.buf, triangle_index);
-    rec_w_i32(&w.buf, child_index);
-    rec_w_f32(&w.buf, ret);
+    w.buf.rec_w_shape_id(id);
+    w.buf.rec_w_position(point);
+    w.buf.rec_w_vec3(normal);
+    w.buf.rec_w_f32(fraction);
+    w.buf.rec_w_u64(user_material_id);
+    w.buf.rec_w_i32(triangle_index);
+    w.buf.rec_w_i32(child_index);
+    w.buf.rec_w_f32(ret);
     w.hit_count++;
     return ret;
 }
@@ -1311,12 +1311,12 @@ float rec_cast_trampoline(Shape id, vec.vec3 point, vec.vec3 normal, float fract
 bool rec_plane_trampoline(Shape id, const collision.PlaneResult *planes, int plane_count, void *ctx) {
     RecQueryWriter *w = (RecQueryWriter *)ctx;
     bool ret = w.user_fcn.plane_fcn(id, planes, plane_count, w.user_context);
-    rec_w_shape_id(&w.buf, id);
-    rec_w_i32(&w.buf, plane_count);
+    w.buf.rec_w_shape_id(id);
+    w.buf.rec_w_i32(plane_count);
     for (int i = 0; i < plane_count; ++i) {
-        rec_w_plane_result(&w.buf, planes[i]);
+        w.buf.rec_w_plane_result(planes[i]);
     }
-    rec_w_bool(&w.buf, ret);
+    w.buf.rec_w_bool(ret);
     w.hit_count++;
     return ret;
 }
@@ -1324,11 +1324,11 @@ bool rec_plane_trampoline(Shape id, const collision.PlaneResult *planes, int pla
 // Record framing
 
 void rec_begin_record(Recording *rec, uint8_t opcode) {
-    rec_w_u8(&rec.buffer, opcode);
+    rec.buffer.rec_w_u8(opcode);
     rec.record_start = rec.buffer.size;
     // Reserve 3 bytes for the u24 payload size, backpatched in rec_end_record.
     uint8_t zero[3] = { 0, 0, 0 };
-    rec_buf_append(&rec.buffer, zero, 3);
+    rec.buffer.rec_buf_append(zero, 3);
 }
 
 void rec_end_record(Recording *rec) {
@@ -1412,7 +1412,7 @@ static uint32_t *registry_head(GeometryRegistry *reg, uint64_t content_hash) {
 }
 
 uint32_t intern_geometry(GeometryRegistry *reg, GeometryKind kind, uint64_t content_hash, const uint8_t *bytes, int byte_count) {
-    uint32_t *head = registry_head(reg, content_hash);
+    uint32_t *head = reg.registry_head(content_hash);
     if (head) {
         // Walk every entry sharing this hash so a collision still finds the identical blob.
         for (int index = (int)*head; index != NULL_INDEX; index = reg.entries.ptr[index].hash_next) {
@@ -1423,11 +1423,11 @@ uint32_t intern_geometry(GeometryRegistry *reg, GeometryKind kind, uint64_t cont
         }
     }
 
-    return registry_push(reg, head, kind, content_hash, bytes, byte_count);
+    return reg.registry_push(head, kind, content_hash, bytes, byte_count);
 }
 
 uint32_t append_geometry(GeometryRegistry *reg, GeometryKind kind, uint64_t content_hash, const uint8_t *bytes, int byte_count) {
-    return registry_push(reg, registry_head(reg, content_hash), kind, content_hash, bytes, byte_count);
+    return reg.registry_push(reg.registry_head(content_hash), kind, content_hash, bytes, byte_count);
 }
 
 void free_registry(GeometryRegistry *reg) {
@@ -1484,19 +1484,19 @@ void rec_intern_tag(Recording *rec, uint64_t key, uint64_t id, const char *name)
 // followed by the query-tag table { u32 tag_count, per-tag uu64 id, STR name }. A reader built before
 // the tag table stops after the geometry entries and ignores the trailing tag bytes.
 void rec_write_registry(Recording *rec) {
-    rec_w_u32(&rec.buffer, (int)(uint32_t)rec.registry.entries.len);
+    rec.buffer.rec_w_u32((int)(uint32_t)rec.registry.entries.len);
     for (int i = 0; i < (int)rec.registry.entries.len; ++i) {
         GeometryEntry *e = rec.registry.entries.ptr + i;
-        rec_w_u8(&rec.buffer, (uint8_t)e.kind);
-        rec_w_u32(&rec.buffer, (uint32_t)e.byte_count);
-        rec_buf_append(&rec.buffer, e.bytes, e.byte_count);
+        rec.buffer.rec_w_u8((uint8_t)e.kind);
+        rec.buffer.rec_w_u32((uint32_t)e.byte_count);
+        rec.buffer.rec_buf_append(e.bytes, e.byte_count);
     }
 
-    rec_w_u32(&rec.buffer, (uint32_t)rec.tag_count);
+    rec.buffer.rec_w_u32((uint32_t)rec.tag_count);
     for (int i = 0; i < rec.tag_count; ++i) {
-        rec_w_u64(&rec.buffer, rec.tags[i].key);
-        rec_w_u64(&rec.buffer, rec.tags[i].id);
-        rec_w_str(&rec.buffer, rec.tags[i].query_name);
+        rec.buffer.rec_w_u64(rec.tags[i].key);
+        rec.buffer.rec_w_u64(rec.tags[i].id);
+        rec.buffer.rec_w_str(rec.tags[i].query_name);
     }
 }
 
@@ -1519,13 +1519,13 @@ void destroy_recording(Recording *recording) {
         return;
     }
 
-    rec_buf_free(&recording.buffer);
-    free_registry(&recording.registry);
+    recording.buffer.rec_buf_free();
+    recording.registry.free_registry();
     if (recording.tags != NULL) {
         counted.free_bytes(recording.tags, (size_t)recording.tag_capacity * sizeof(RecTag));
     }
     recording.tag_map.free();      // (nothing if NULL)
-    destroy_mutex(recording.lock);
+    recording.lock.destroy_mutex();
     counted.free_bytes(recording, sizeof(Recording));
 }
 
@@ -1547,7 +1547,7 @@ void start_recording_into_buffer(WorldData *world, Recording *recording) {
     recording.buffer.size = 0;
     recording.record_start = 0;
     recording.have_bounds = false;
-    free_registry(&recording.registry);
+    recording.registry.free_registry();
     if (recording.tags != NULL) {
         counted.free_bytes(recording.tags, (size_t)recording.tag_capacity * sizeof(RecTag));
         recording.tags = NULL;
@@ -1574,17 +1574,17 @@ void start_recording_into_buffer(WorldData *world, Recording *recording) {
     // place and the world id stays stable across a restart or backward scrub. An empty world still
     // serializes a valid blob, so there is no from-creation special case.
     RecBuffer snap_buf = {0};
-    serialize_world(world, &snap_buf, recording);
+    world.serialize_world(&snap_buf, recording);
     hdr.snapshot_size = (uint64_t)snap_buf.size;
 
-    rec_buf_append(&recording.buffer, &hdr, (int)sizeof(hdr));
-    rec_buf_append(&recording.buffer, snap_buf.data, snap_buf.size);
-    rec_buf_free(&snap_buf);
+    recording.buffer.rec_buf_append(&hdr, (int)sizeof(hdr));
+    recording.buffer.rec_buf_append(snap_buf.data, snap_buf.size);
+    snap_buf.rec_buf_free();
 
     // Anchor the recording with the current world state hash so replay can assert
     // determinism from the very first step.
     World world_id = { (uint16_t)(world.world_id + 1), world.generation };
-    rec_record_state_hash(recording, world_id, hash_world_state(world));
+    rec_record_state_hash(recording, world_id, world.hash_world_state());
 }
 
 void stop_recording_internal(WorldData *world) {
@@ -1604,7 +1604,7 @@ void stop_recording_internal(WorldData *world) {
 
     // Write the trailing registry block
     int registry_offset = rec.buffer.size;
-    rec_write_registry(rec);
+    rec.rec_write_registry();
     int registry_byte_count = rec.buffer.size - registry_offset;
 
     // Backpatch registry_offset and registry_byte_count into the header
@@ -1663,7 +1663,7 @@ Recording *load_recording_from_file(const char *path) {
     size_t read_size = fread(rec.buffer.data, 1, (size_t)file_size, f);
 
     if ((long)read_size != file_size) {
-        destroy_recording(rec);
+        rec.destroy_recording();
         return NULL;
     }
 
@@ -1671,7 +1671,7 @@ Recording *load_recording_from_file(const char *path) {
     RecHeader hdr;
     memcpy(&hdr, rec.buffer.data, sizeof(hdr));
     if (hdr.magic != REC_MAGIC) {
-        destroy_recording(rec);
+        rec.destroy_recording();
         return NULL;
     }
 
@@ -1684,23 +1684,23 @@ Recording *load_recording_from_file(const char *path) {
 static uint32_t rec_intern_blob(Recording *rec, GeometryKind kind, const void *blob, int byte_count) {
     const uint8_t *bytes = (const uint8_t *)blob;
     uint64_t h = collision.hash_non_zero(bytes, byte_count);
-    return intern_geometry(&rec.registry, kind, h, bytes, byte_count);
+    return rec.registry.intern_geometry(kind, h, bytes, byte_count);
 }
 
 uint32_t rec_intern_hull(Recording *rec, const collision.HullData *hull) {
-    return rec_intern_blob(rec, GEOMETRY_HULL, hull, hull.byte_count);
+    return rec.rec_intern_blob(GEOMETRY_HULL, hull, hull.byte_count);
 }
 
 uint32_t rec_intern_mesh(Recording *rec, const collision.MeshData *mesh) {
-    return rec_intern_blob(rec, GEOMETRY_MESH, mesh, mesh.byte_count);
+    return rec.rec_intern_blob(GEOMETRY_MESH, mesh, mesh.byte_count);
 }
 
 uint32_t rec_intern_height_field(Recording *rec, const collision.HeightFieldData *hf) {
-    return rec_intern_blob(rec, GEOMETRY_HEIGHT_FIELD, hf, hf.byte_count);
+    return rec.rec_intern_blob(GEOMETRY_HEIGHT_FIELD, hf, hf.byte_count);
 }
 
 uint32_t rec_intern_compound(Recording *rec, const collision.CompoundData *compound) {
-    return rec_intern_blob(rec, GEOMETRY_COMPOUND, compound, compound.byte_count);
+    return rec.rec_intern_blob(GEOMETRY_COMPOUND, compound, compound.byte_count);
 }
 
 uint64_t hash_world_state(WorldData *world) {
@@ -1715,7 +1715,7 @@ uint64_t hash_world_state(WorldData *world) {
             continue;
         }
 
-        BodySim *sim = get_body_sim(world, body);
+        BodySim *sim = world.get_body_sim(body);
 
         uint32_t bits;
 
@@ -1729,7 +1729,7 @@ uint64_t hash_world_state(WorldData *world) {
         HASH_FLOAT(sim.transform.q.z)
         HASH_FLOAT(sim.transform.q.w)
 
-        BodyState *state = get_body_state(world, body);
+        BodyState *state = world.get_body_state(body);
         if (state != NULL) {
             HASH_FLOAT(state.linear_velocity.x)
             HASH_FLOAT(state.linear_velocity.y)

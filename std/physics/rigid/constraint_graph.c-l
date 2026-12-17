@@ -176,13 +176,13 @@ void add_contact_to_graph(WorldData *world, ContactData *contact) {
     int body_id_a = contact.edges[0].body_id, body_id_b = contact.edges[1].body_id;
     BodyData *body_a = &world.bodies[body_id_a];
     BodyData *body_b = &world.bodies[body_id_b];
-    int color_index = color_for(graph, body_id_a, body_id_b, body_a.type, body_b.type);
+    int color_index = graph.color_for(body_id_a, body_id_b, body_a.type, body_b.type);
     bool is_scalar = (contact.flags & SIM_MESH_CONTACT) || color_index == OVERFLOW_INDEX;
     GraphColor *color = &graph.colors[color_index];
     contact.color_index = color_index;
     contact.local_index = is_scalar ? (int)color.contacts.len : (int)color.convex_contacts.len;
-    contact.encoded_body_sim_a = encode_body_sim_index(body_a);
-    contact.encoded_body_sim_b = encode_body_sim_index(body_b);
+    contact.encoded_body_sim_a = body_a.encode_body_sim_index();
+    contact.encoded_body_sim_b = body_b.encode_body_sim_index();
     if (is_scalar) {
         ASSERT(contact.manifold_count <= collision.MAX_MANIFOLDS);
         ContactSpec spec = {
@@ -236,7 +236,7 @@ JointSim *create_joint_in_graph(WorldData *world, JointData *joint) {
     int body_id_a = joint.edges[0].body_id, body_id_b = joint.edges[1].body_id;
     BodyData *body_a = &world.bodies[body_id_a];
     BodyData *body_b = &world.bodies[body_id_b];
-    int color_index = color_for(graph, body_id_a, body_id_b, body_a.type, body_b.type);
+    int color_index = graph.color_for(body_id_a, body_id_b, body_a.type, body_b.type);
     JointSim *joint_sim = counted.emplace(&graph.colors[color_index].joint_sims);
     memset(joint_sim, 0, sizeof(JointSim));
     joint.color_index = color_index;
@@ -245,7 +245,7 @@ JointSim *create_joint_in_graph(WorldData *world, JointData *joint) {
 }
 
 void add_joint_to_graph(WorldData *world, JointSim *joint_sim, JointData *joint) {
-    JointSim *joint_dst = create_joint_in_graph(world, joint);
+    JointSim *joint_dst = world.create_joint_in_graph(joint);
     memcpy(joint_dst, joint_sim, sizeof(JointSim));
 }
 

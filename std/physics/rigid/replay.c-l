@@ -287,7 +287,7 @@ static void rec_rdr_check(RecReader *rdr, int size) {
 }
 
 static void rec_rdr_blob(RecReader *rdr, void *out, int size) {
-    rec_rdr_check(rdr, size);
+    rdr.rec_rdr_check(size);
     if (!rdr.ok) {
         memset(out, 0, (size_t)size);
         return;
@@ -297,7 +297,7 @@ static void rec_rdr_blob(RecReader *rdr, void *out, int size) {
 }
 
 uint8_t rec_r_u8(RecReader *rdr) {
-    rec_rdr_check(rdr, 1);
+    rdr.rec_rdr_check(1);
     if (!rdr.ok) {
         return 0;
     }
@@ -305,7 +305,7 @@ uint8_t rec_r_u8(RecReader *rdr) {
 }
 
 uint16_t rec_r_u16(RecReader *rdr) {
-    rec_rdr_check(rdr, 2);
+    rdr.rec_rdr_check(2);
     if (!rdr.ok) {
         return 0;
     }
@@ -315,7 +315,7 @@ uint16_t rec_r_u16(RecReader *rdr) {
 }
 
 uint32_t rec_r_u24(RecReader *rdr) {
-    rec_rdr_check(rdr, 3);
+    rdr.rec_rdr_check(3);
     if (!rdr.ok) {
         return 0;
     }
@@ -326,7 +326,7 @@ uint32_t rec_r_u24(RecReader *rdr) {
 }
 
 uint32_t rec_r_u32(RecReader *rdr) {
-    rec_rdr_check(rdr, 4);
+    rdr.rec_rdr_check(4);
     if (!rdr.ok) {
         return 0;
     }
@@ -337,7 +337,7 @@ uint32_t rec_r_u32(RecReader *rdr) {
 }
 
 uint64_t rec_r_u64(RecReader *rdr) {
-    rec_rdr_check(rdr, 8);
+    rdr.rec_rdr_check(8);
     if (!rdr.ok) {
         return 0;
     }
@@ -350,78 +350,78 @@ uint64_t rec_r_u64(RecReader *rdr) {
 }
 
 int32_t rec_r_i32(RecReader *rdr) {
-    return (int32_t)rec_r_u32(rdr);
+    return (int32_t)rdr.rec_r_u32();
 }
 
 float rec_r_f32(RecReader *rdr) {
-    uint32_t bits = rec_r_u32(rdr);
+    uint32_t bits = rdr.rec_r_u32();
     float v;
     memcpy(&v, &bits, 4);
     return v;
 }
 
 double rec_r_f64(RecReader *rdr) {
-    uint64_t bits = rec_r_u64(rdr);
+    uint64_t bits = rdr.rec_r_u64();
     double v;
     memcpy(&v, &bits, 8);
     return v;
 }
 
 bool rec_r_bool(RecReader *rdr) {
-    return rec_r_u8(rdr) != 0u;
+    return rdr.rec_r_u8() != 0u;
 }
 
 vec.vec3 rec_r_vec3(RecReader *rdr) {
     vec.vec3 v;
-    v.x = rec_r_f32(rdr);
-    v.y = rec_r_f32(rdr);
-    v.z = rec_r_f32(rdr);
+    v.x = rdr.rec_r_f32();
+    v.y = rdr.rec_r_f32();
+    v.z = rdr.rec_r_f32();
     return v;
 }
 
 vec.quat rec_r_quat(RecReader *rdr) {
     vec.quat q;
-    q.x = rec_r_f32(rdr);
-    q.y = rec_r_f32(rdr);
-    q.z = rec_r_f32(rdr);
-    q.w = rec_r_f32(rdr);
+    q.x = rdr.rec_r_f32();
+    q.y = rdr.rec_r_f32();
+    q.z = rdr.rec_r_f32();
+    q.w = rdr.rec_r_f32();
     return q;
 }
 
 vec.transform rec_r_transform(RecReader *rdr) {
     vec.transform t;
-    t.p = rec_r_vec3(rdr);
-    t.q = rec_r_quat(rdr);
+    t.p = rdr.rec_r_vec3();
+    t.q = rdr.rec_r_quat();
     return t;
 }
 
 vec.vec3 rec_r_position(RecReader *rdr) {
     vec.vec3 p;
-    p.x = rec_r_f32(rdr);
-    p.y = rec_r_f32(rdr);
-    p.z = rec_r_f32(rdr);
+    p.x = rdr.rec_r_f32();
+    p.y = rdr.rec_r_f32();
+    p.z = rdr.rec_r_f32();
     return p;
 }
 
 vec.transform rec_r_world_xf(RecReader *rdr) {
     vec.transform t;
-    t.p = rec_r_position(rdr);
-    t.q = rec_r_quat(rdr);
+    t.p = rdr.rec_r_position();
+    t.q = rdr.rec_r_quat();
     return t;
 }
 
 vec.mat3 rec_r_matrix3(RecReader *rdr) {
     vec.mat3 m;
-    m[0] = rec_r_vec3(rdr);
-    m[1] = rec_r_vec3(rdr);
-    m[2] = rec_r_vec3(rdr);
+    m[0] = rdr.rec_r_vec3();
+    m[1] = rdr.rec_r_vec3();
+    m[2] = rdr.rec_r_vec3();
     return m;
 }
 
 space.Box rec_r_box(RecReader *rdr) {
     space.Box v;
-    v.lo = rec_r_vec3(rdr);
-    v.hi = rec_r_vec3(rdr);
+    v.lo = rdr.rec_r_vec3();
+    v.hi = rdr.rec_r_vec3();
     return v;
 }
 
@@ -429,8 +429,8 @@ QueryFilter rec_r_query_filter(RecReader *rdr) {
     // id and name are not on the wire here, they ride the separate QueryTag op. Start from the default
     // so they keep the untagged sentinel instead of garbage.
     QueryFilter f = default_query_filter();
-    f.category_bits = rec_r_u64(rdr);
-    f.mask_bits = rec_r_u64(rdr);
+    f.category_bits = rdr.rec_r_u64();
+    f.mask_bits = rdr.rec_r_u64();
     return f;
 }
 
@@ -463,111 +463,111 @@ static bool rec_reserve_scratch(RecReader *rdr, void **data, int *cap, int need,
 // the reader's scratch for its point cloud, valid until the next proxy read.
 collision.ShapeProxy rec_r_shape_proxy(RecReader *rdr) {
     collision.ShapeProxy p = {0};
-    int count = rec_r_i32(rdr);
+    int count = rdr.rec_r_i32();
     if (count < 0)
         count = 0;
     if (count > collision.MAX_SHAPE_CAST_POINTS)
         count = collision.MAX_SHAPE_CAST_POINTS;
     if (count > 0 &&
-         rec_reserve_scratch(rdr, (void **)&rdr.proxy_scratch, &rdr.proxy_scratch_cap, count, (int)sizeof(vec.vec3))) {
+         rdr.rec_reserve_scratch((void **)&rdr.proxy_scratch, &rdr.proxy_scratch_cap, count, (int)sizeof(vec.vec3))) {
         for (int i = 0; i < count; ++i) {
-            rdr.proxy_scratch[i] = rec_r_vec3(rdr);
+            rdr.proxy_scratch[i] = rdr.rec_r_vec3();
         }
         p.points = rdr.proxy_scratch;
         p.count = count;
     }
-    p.radius = rec_r_f32(rdr);
+    p.radius = rdr.rec_r_f32();
     return p;
 }
 
 bvh.Stats rec_r_tree_stats(RecReader *rdr) {
     bvh.Stats v;
-    v.node_visits = rec_r_i32(rdr);
-    v.leaf_visits = rec_r_i32(rdr);
+    v.node_visits = rdr.rec_r_i32();
+    v.leaf_visits = rdr.rec_r_i32();
     return v;
 }
 
 RayResult rec_r_ray_result(RecReader *rdr) {
     RayResult v = {0};
     // shape_id keeps the recorded world0; rec_make_shape_id is applied at compare time
-    v.shape_id = rec_r_shape_id(rdr);
-    v.point = rec_r_position(rdr);
-    v.normal = rec_r_vec3(rdr);
-    v.user_material_id = rec_r_u64(rdr);
-    v.fraction = rec_r_f32(rdr);
-    v.triangle_index = rec_r_i32(rdr);
-    v.child_index = rec_r_i32(rdr);
-    v.hit = rec_r_bool(rdr);
+    v.shape_id = rdr.rec_r_shape_id();
+    v.point = rdr.rec_r_position();
+    v.normal = rdr.rec_r_vec3();
+    v.user_material_id = rdr.rec_r_u64();
+    v.fraction = rdr.rec_r_f32();
+    v.triangle_index = rdr.rec_r_i32();
+    v.child_index = rdr.rec_r_i32();
+    v.hit = rdr.rec_r_bool();
     return v;
 }
 
 collision.PlaneResult rec_r_plane_result(RecReader *rdr) {
     collision.PlaneResult v;
-    v.plane.normal = rec_r_vec3(rdr);
-    v.plane.offset = rec_r_f32(rdr);
-    v.point = rec_r_vec3(rdr);
-    v.triangle_index = rec_r_i32(rdr);
-    v.child_index = rec_r_i32(rdr);
-    v.material_index = rec_r_i32(rdr);
+    v.plane.normal = rdr.rec_r_vec3();
+    v.plane.offset = rdr.rec_r_f32();
+    v.point = rdr.rec_r_vec3();
+    v.triangle_index = rdr.rec_r_i32();
+    v.child_index = rdr.rec_r_i32();
+    v.material_index = rdr.rec_r_i32();
     return v;
 }
 
 World rec_r_world_id(RecReader *rdr) {
-    return load_world_id(rec_r_u32(rdr));
+    return load_world_id(rdr.rec_r_u32());
 }
 
 Body rec_r_body_id(RecReader *rdr) {
-    return load_body_id(rec_r_u64(rdr));
+    return load_body_id(rdr.rec_r_u64());
 }
 
 Shape rec_r_shape_id(RecReader *rdr) {
-    return load_shape_id(rec_r_u64(rdr));
+    return load_shape_id(rdr.rec_r_u64());
 }
 
 Joint rec_r_joint_id(RecReader *rdr) {
-    return load_joint_id(rec_r_u64(rdr));
+    return load_joint_id(rdr.rec_r_u64());
 }
 
 collision.Sphere rec_r_sphere(RecReader *rdr) {
     collision.Sphere s;
-    rec_rdr_blob(rdr, &s, (int)sizeof(s));
+    rdr.rec_rdr_blob(&s, (int)sizeof(s));
     return s;
 }
 
 collision.Capsule rec_r_capsule(RecReader *rdr) {
     collision.Capsule cv;
-    rec_rdr_blob(rdr, &cv, (int)sizeof(cv));
+    rdr.rec_rdr_blob(&cv, (int)sizeof(cv));
     return cv;
 }
 
 uint32_t rec_r_geom_id(RecReader *rdr) {
-    return rec_r_u32(rdr);
+    return rdr.rec_r_u32();
 }
 
 Filter rec_r_filter(RecReader *rdr) {
     Filter f;
-    f.category_bits = rec_r_u64(rdr);
-    f.mask_bits = rec_r_u64(rdr);
-    f.group_index = rec_r_i32(rdr);
+    f.category_bits = rdr.rec_r_u64();
+    f.mask_bits = rdr.rec_r_u64();
+    f.group_index = rdr.rec_r_i32();
     return f;
 }
 
 collision.SurfaceMaterial rec_r_material(RecReader *rdr) {
     collision.SurfaceMaterial m = default_surface_material();
-    m.friction = rec_r_f32(rdr);
-    m.restitution = rec_r_f32(rdr);
-    m.rolling_resistance = rec_r_f32(rdr);
-    m.tangent_velocity = rec_r_vec3(rdr);
-    m.user_material_id = rec_r_u64(rdr);
-    m.custom_color = rec_r_u32(rdr);
+    m.friction = rdr.rec_r_f32();
+    m.restitution = rdr.rec_r_f32();
+    m.rolling_resistance = rdr.rec_r_f32();
+    m.tangent_velocity = rdr.rec_r_vec3();
+    m.user_material_id = rdr.rec_r_u64();
+    m.custom_color = rdr.rec_r_u32();
     return m;
 }
 
 collision.MassData rec_r_mass_data(RecReader *rdr) {
     collision.MassData md;
-    md.mass = rec_r_f32(rdr);
-    md.center = rec_r_vec3(rdr);
-    md.inertia = rec_r_matrix3(rdr);
+    md.mass = rdr.rec_r_f32();
+    md.center = rdr.rec_r_vec3();
+    md.inertia = rdr.rec_r_matrix3();
     return md;
 }
 
@@ -576,7 +576,7 @@ const char *rec_r_str(RecReader *rdr) {
     char *buf = rdr.string_buffers[rdr.next_string];
     rdr.next_string = (rdr.next_string + 1) & 3;
 
-    uint16_t len = rec_r_u16(rdr);
+    uint16_t len = rdr.rec_r_u16();
     if (len == 0xFFFFu) {
         return NULL;
     }
@@ -585,7 +585,7 @@ const char *rec_r_str(RecReader *rdr) {
     if (n > MAX_NAME_LENGTH) {
         n = MAX_NAME_LENGTH;
     }
-    rec_rdr_check(rdr, (int)len);
+    rdr.rec_rdr_check((int)len);
     if (rdr.ok && n > 0) {
         memcpy(buf, rdr.data + rdr.cursor, (size_t)n);
     }
@@ -599,35 +599,35 @@ const char *rec_r_str(RecReader *rdr) {
 
 ExplosionDef rec_r_explosion_def(RecReader *rdr) {
     ExplosionDef def = default_explosion_def();
-    def.mask_bits = rec_r_u64(rdr);
-    def.position = rec_r_position(rdr);
-    def.radius = rec_r_f32(rdr);
-    def.falloff = rec_r_f32(rdr);
-    def.impulse_per_area = rec_r_f32(rdr);
+    def.mask_bits = rdr.rec_r_u64();
+    def.position = rdr.rec_r_position();
+    def.radius = rdr.rec_r_f32();
+    def.falloff = rdr.rec_r_f32();
+    def.impulse_per_area = rdr.rec_r_f32();
     return def;
 }
 
 BodyDef rec_r_body_def(RecReader *rdr) {
     BodyDef def = default_body_def();
-    def.type = (BodyType)rec_r_i32(rdr);
-    def.position = rec_r_position(rdr);
-    def.rotation = rec_r_quat(rdr);
-    def.linear_velocity = rec_r_vec3(rdr);
-    def.angular_velocity = rec_r_vec3(rdr);
-    def.linear_damping = rec_r_f32(rdr);
-    def.angular_damping = rec_r_f32(rdr);
-    def.gravity_scale = rec_r_f32(rdr);
-    def.sleep_threshold = rec_r_f32(rdr);
-    def.safety_factor = rec_r_f32(rdr);
-    def.name = rec_r_str(rdr);
-    (void)rec_r_u64(rdr); // user_data placeholder
-    def.fixed_rotation = rec_r_bool(rdr);
-    def.enable_sleep = rec_r_bool(rdr);
-    def.is_awake = rec_r_bool(rdr);
-    def.is_bullet = rec_r_bool(rdr);
-    def.is_enabled = rec_r_bool(rdr);
-    def.allow_fast_rotation = rec_r_bool(rdr);
-    def.enable_contact_recycling = rec_r_bool(rdr);
+    def.type = (BodyType)rdr.rec_r_i32();
+    def.position = rdr.rec_r_position();
+    def.rotation = rdr.rec_r_quat();
+    def.linear_velocity = rdr.rec_r_vec3();
+    def.angular_velocity = rdr.rec_r_vec3();
+    def.linear_damping = rdr.rec_r_f32();
+    def.angular_damping = rdr.rec_r_f32();
+    def.gravity_scale = rdr.rec_r_f32();
+    def.sleep_threshold = rdr.rec_r_f32();
+    def.safety_factor = rdr.rec_r_f32();
+    def.name = rdr.rec_r_str();
+    (void)rdr.rec_r_u64(); // user_data placeholder
+    def.fixed_rotation = rdr.rec_r_bool();
+    def.enable_sleep = rdr.rec_r_bool();
+    def.is_awake = rdr.rec_r_bool();
+    def.is_bullet = rdr.rec_r_bool();
+    def.is_enabled = rdr.rec_r_bool();
+    def.allow_fast_rotation = rdr.rec_r_bool();
+    def.enable_contact_recycling = rdr.rec_r_bool();
     def.user_data = NULL;
     return def;
 }
@@ -635,249 +635,249 @@ BodyDef rec_r_body_def(RecReader *rdr) {
 ShapeDef rec_r_shape_def(RecReader *rdr) {
     ShapeDef def = default_shape_def();
 
-    def.name = rec_r_str(rdr);
-    (void)rec_r_u64(rdr); // user_data placeholder
+    def.name = rdr.rec_r_str();
+    (void)rdr.rec_r_u64(); // user_data placeholder
 
-    int mat_count = rec_r_i32(rdr);
+    int mat_count = rdr.rec_r_i32();
     if (mat_count < 0) {
         mat_count = 0;
     }
     if (mat_count > 0 &&
-         rec_reserve_scratch(rdr, (void **)&rdr.mat_scratch, &rdr.mat_scratch_cap, mat_count, (int)sizeof(collision.SurfaceMaterial))) {
+         rdr.rec_reserve_scratch((void **)&rdr.mat_scratch, &rdr.mat_scratch_cap, mat_count, (int)sizeof(collision.SurfaceMaterial))) {
         for (int i = 0; i < mat_count; ++i) {
-            rdr.mat_scratch[i] = rec_r_material(rdr);
+            rdr.mat_scratch[i] = rdr.rec_r_material();
         }
         def.materials = rdr.mat_scratch;
         def.material_count = mat_count;
     } else {
         for (int i = 0; i < mat_count; ++i) {
-            (void)rec_r_material(rdr);
+            (void)rdr.rec_r_material();
         }
         def.materials = NULL;
         def.material_count = 0;
     }
 
-    def.base_material = rec_r_material(rdr);
-    def.density = rec_r_f32(rdr);
-    def.explosion_scale = rec_r_f32(rdr);
-    def.filter = rec_r_filter(rdr);
-    def.enable_custom_filtering = rec_r_bool(rdr);
-    def.is_sensor = rec_r_bool(rdr);
-    def.enable_sensor_events = rec_r_bool(rdr);
-    def.enable_contact_events = rec_r_bool(rdr);
-    def.enable_hit_events = rec_r_bool(rdr);
-    def.enable_pre_solve_events = rec_r_bool(rdr);
-    def.invoke_contact_creation = rec_r_bool(rdr);
-    def.update_body_mass = rec_r_bool(rdr);
-    def.enable_speculative_contact = rec_r_bool(rdr);
+    def.base_material = rdr.rec_r_material();
+    def.density = rdr.rec_r_f32();
+    def.explosion_scale = rdr.rec_r_f32();
+    def.filter = rdr.rec_r_filter();
+    def.enable_custom_filtering = rdr.rec_r_bool();
+    def.is_sensor = rdr.rec_r_bool();
+    def.enable_sensor_events = rdr.rec_r_bool();
+    def.enable_contact_events = rdr.rec_r_bool();
+    def.enable_hit_events = rdr.rec_r_bool();
+    def.enable_pre_solve_events = rdr.rec_r_bool();
+    def.invoke_contact_creation = rdr.rec_r_bool();
+    def.update_body_mass = rdr.rec_r_bool();
+    def.enable_speculative_contact = rdr.rec_r_bool();
     def.user_data = NULL;
     return def;
 }
 
 // Shared base for all joint defs. Body ids come in with recorded world0; callers remap them.
 static void rec_r_joint_base(RecReader *rdr, JointDef *base) {
-    (void)rec_r_u64(rdr); // user_data
-    base.body_id_a = rec_r_body_id(rdr);
-    base.body_id_b = rec_r_body_id(rdr);
-    base.local_frame_a = rec_r_transform(rdr);
-    base.local_frame_b = rec_r_transform(rdr);
-    base.force_threshold = rec_r_f32(rdr);
-    base.torque_threshold = rec_r_f32(rdr);
-    base.constraint_hertz = rec_r_f32(rdr);
-    base.constraint_damping_ratio = rec_r_f32(rdr);
-    base.draw_scale = rec_r_f32(rdr);
-    base.collide_connected = rec_r_bool(rdr);
+    (void)rdr.rec_r_u64(); // user_data
+    base.body_id_a = rdr.rec_r_body_id();
+    base.body_id_b = rdr.rec_r_body_id();
+    base.local_frame_a = rdr.rec_r_transform();
+    base.local_frame_b = rdr.rec_r_transform();
+    base.force_threshold = rdr.rec_r_f32();
+    base.torque_threshold = rdr.rec_r_f32();
+    base.constraint_hertz = rdr.rec_r_f32();
+    base.constraint_damping_ratio = rdr.rec_r_f32();
+    base.draw_scale = rdr.rec_r_f32();
+    base.collide_connected = rdr.rec_r_bool();
     base.user_data = NULL;
 }
 
 ParallelJointDef rec_r_parallel_joint_def(RecReader *rdr) {
     ParallelJointDef def = default_parallel_joint_def();
-    rec_r_joint_base(rdr, &def.base);
-    def.hertz = rec_r_f32(rdr);
-    def.damping_ratio = rec_r_f32(rdr);
-    def.max_torque = rec_r_f32(rdr);
+    rdr.rec_r_joint_base(&def.base);
+    def.hertz = rdr.rec_r_f32();
+    def.damping_ratio = rdr.rec_r_f32();
+    def.max_torque = rdr.rec_r_f32();
     return def;
 }
 
 MotionLockJointDef rec_r_motion_lock_joint_def(RecReader *rdr) {
     MotionLockJointDef def = default_motion_lock_joint_def();
-    rec_r_joint_base(rdr, &def.base);
-    def.lock_linear_x = rec_r_bool(rdr);
-    def.lock_linear_y = rec_r_bool(rdr);
-    def.lock_linear_z = rec_r_bool(rdr);
-    def.lock_angular_xy = rec_r_bool(rdr);
+    rdr.rec_r_joint_base(&def.base);
+    def.lock_linear_x = rdr.rec_r_bool();
+    def.lock_linear_y = rdr.rec_r_bool();
+    def.lock_linear_z = rdr.rec_r_bool();
+    def.lock_angular_xy = rdr.rec_r_bool();
     return def;
 }
 
 DistanceJointDef rec_r_distance_joint_def(RecReader *rdr) {
     DistanceJointDef def = default_distance_joint_def();
-    rec_r_joint_base(rdr, &def.base);
-    def.length = rec_r_f32(rdr);
-    def.enable_spring = rec_r_bool(rdr);
-    def.lower_spring_force = rec_r_f32(rdr);
-    def.upper_spring_force = rec_r_f32(rdr);
-    def.hertz = rec_r_f32(rdr);
-    def.damping_ratio = rec_r_f32(rdr);
-    def.enable_limit = rec_r_bool(rdr);
-    def.min_length = rec_r_f32(rdr);
-    def.max_length = rec_r_f32(rdr);
-    def.enable_motor = rec_r_bool(rdr);
-    def.max_motor_force = rec_r_f32(rdr);
-    def.motor_speed = rec_r_f32(rdr);
+    rdr.rec_r_joint_base(&def.base);
+    def.length = rdr.rec_r_f32();
+    def.enable_spring = rdr.rec_r_bool();
+    def.lower_spring_force = rdr.rec_r_f32();
+    def.upper_spring_force = rdr.rec_r_f32();
+    def.hertz = rdr.rec_r_f32();
+    def.damping_ratio = rdr.rec_r_f32();
+    def.enable_limit = rdr.rec_r_bool();
+    def.min_length = rdr.rec_r_f32();
+    def.max_length = rdr.rec_r_f32();
+    def.enable_motor = rdr.rec_r_bool();
+    def.max_motor_force = rdr.rec_r_f32();
+    def.motor_speed = rdr.rec_r_f32();
     return def;
 }
 
 FilterJointDef rec_r_filter_joint_def(RecReader *rdr) {
     FilterJointDef def = default_filter_joint_def();
-    rec_r_joint_base(rdr, &def.base);
+    rdr.rec_r_joint_base(&def.base);
     return def;
 }
 
 MotorJointDef rec_r_motor_joint_def(RecReader *rdr) {
     MotorJointDef def = default_motor_joint_def();
-    rec_r_joint_base(rdr, &def.base);
-    def.linear_velocity = rec_r_vec3(rdr);
-    def.max_velocity_force = rec_r_f32(rdr);
-    def.angular_velocity = rec_r_vec3(rdr);
-    def.max_velocity_torque = rec_r_f32(rdr);
-    def.linear_hertz = rec_r_f32(rdr);
-    def.linear_damping_ratio = rec_r_f32(rdr);
-    def.max_spring_force = rec_r_f32(rdr);
-    def.angular_hertz = rec_r_f32(rdr);
-    def.angular_damping_ratio = rec_r_f32(rdr);
-    def.max_spring_torque = rec_r_f32(rdr);
+    rdr.rec_r_joint_base(&def.base);
+    def.linear_velocity = rdr.rec_r_vec3();
+    def.max_velocity_force = rdr.rec_r_f32();
+    def.angular_velocity = rdr.rec_r_vec3();
+    def.max_velocity_torque = rdr.rec_r_f32();
+    def.linear_hertz = rdr.rec_r_f32();
+    def.linear_damping_ratio = rdr.rec_r_f32();
+    def.max_spring_force = rdr.rec_r_f32();
+    def.angular_hertz = rdr.rec_r_f32();
+    def.angular_damping_ratio = rdr.rec_r_f32();
+    def.max_spring_torque = rdr.rec_r_f32();
     return def;
 }
 
 PrismaticJointDef rec_r_prismatic_joint_def(RecReader *rdr) {
     PrismaticJointDef def = default_prismatic_joint_def();
-    rec_r_joint_base(rdr, &def.base);
-    def.enable_spring = rec_r_bool(rdr);
-    def.hertz = rec_r_f32(rdr);
-    def.damping_ratio = rec_r_f32(rdr);
-    def.target_translation = rec_r_f32(rdr);
-    def.enable_limit = rec_r_bool(rdr);
-    def.lower_translation = rec_r_f32(rdr);
-    def.upper_translation = rec_r_f32(rdr);
-    def.enable_motor = rec_r_bool(rdr);
-    def.max_motor_force = rec_r_f32(rdr);
-    def.motor_speed = rec_r_f32(rdr);
+    rdr.rec_r_joint_base(&def.base);
+    def.enable_spring = rdr.rec_r_bool();
+    def.hertz = rdr.rec_r_f32();
+    def.damping_ratio = rdr.rec_r_f32();
+    def.target_translation = rdr.rec_r_f32();
+    def.enable_limit = rdr.rec_r_bool();
+    def.lower_translation = rdr.rec_r_f32();
+    def.upper_translation = rdr.rec_r_f32();
+    def.enable_motor = rdr.rec_r_bool();
+    def.max_motor_force = rdr.rec_r_f32();
+    def.motor_speed = rdr.rec_r_f32();
     return def;
 }
 
 RevoluteJointDef rec_r_revolute_joint_def(RecReader *rdr) {
     RevoluteJointDef def = default_revolute_joint_def();
-    rec_r_joint_base(rdr, &def.base);
-    def.target_angle = rec_r_f32(rdr);
-    def.enable_spring = rec_r_bool(rdr);
-    def.hertz = rec_r_f32(rdr);
-    def.damping_ratio = rec_r_f32(rdr);
-    def.max_spring_torque = rec_r_f32(rdr);
-    def.enable_limit = rec_r_bool(rdr);
-    def.lower_angle = rec_r_f32(rdr);
-    def.upper_angle = rec_r_f32(rdr);
-    def.enable_motor = rec_r_bool(rdr);
-    def.max_motor_torque = rec_r_f32(rdr);
-    def.motor_speed = rec_r_f32(rdr);
+    rdr.rec_r_joint_base(&def.base);
+    def.target_angle = rdr.rec_r_f32();
+    def.enable_spring = rdr.rec_r_bool();
+    def.hertz = rdr.rec_r_f32();
+    def.damping_ratio = rdr.rec_r_f32();
+    def.max_spring_torque = rdr.rec_r_f32();
+    def.enable_limit = rdr.rec_r_bool();
+    def.lower_angle = rdr.rec_r_f32();
+    def.upper_angle = rdr.rec_r_f32();
+    def.enable_motor = rdr.rec_r_bool();
+    def.max_motor_torque = rdr.rec_r_f32();
+    def.motor_speed = rdr.rec_r_f32();
     return def;
 }
 
 SphericalJointDef rec_r_spherical_joint_def(RecReader *rdr) {
     SphericalJointDef def = default_spherical_joint_def();
-    rec_r_joint_base(rdr, &def.base);
-    def.enable_spring = rec_r_bool(rdr);
-    def.hertz = rec_r_f32(rdr);
-    def.damping_ratio = rec_r_f32(rdr);
-    def.target_rotation = rec_r_quat(rdr);
-    def.enable_cone_limit = rec_r_bool(rdr);
-    def.cone_angle = rec_r_f32(rdr);
-    def.enable_twist_limit = rec_r_bool(rdr);
-    def.lower_twist_angle = rec_r_f32(rdr);
-    def.upper_twist_angle = rec_r_f32(rdr);
-    def.enable_motor = rec_r_bool(rdr);
-    def.max_motor_torque = rec_r_f32(rdr);
-    def.motor_velocity = rec_r_vec3(rdr);
+    rdr.rec_r_joint_base(&def.base);
+    def.enable_spring = rdr.rec_r_bool();
+    def.hertz = rdr.rec_r_f32();
+    def.damping_ratio = rdr.rec_r_f32();
+    def.target_rotation = rdr.rec_r_quat();
+    def.enable_cone_limit = rdr.rec_r_bool();
+    def.cone_angle = rdr.rec_r_f32();
+    def.enable_twist_limit = rdr.rec_r_bool();
+    def.lower_twist_angle = rdr.rec_r_f32();
+    def.upper_twist_angle = rdr.rec_r_f32();
+    def.enable_motor = rdr.rec_r_bool();
+    def.max_motor_torque = rdr.rec_r_f32();
+    def.motor_velocity = rdr.rec_r_vec3();
     return def;
 }
 
 WeldJointDef rec_r_weld_joint_def(RecReader *rdr) {
     WeldJointDef def = default_weld_joint_def();
-    rec_r_joint_base(rdr, &def.base);
-    def.linear_hertz = rec_r_f32(rdr);
-    def.angular_hertz = rec_r_f32(rdr);
-    def.linear_damping_ratio = rec_r_f32(rdr);
-    def.angular_damping_ratio = rec_r_f32(rdr);
+    rdr.rec_r_joint_base(&def.base);
+    def.linear_hertz = rdr.rec_r_f32();
+    def.angular_hertz = rdr.rec_r_f32();
+    def.linear_damping_ratio = rdr.rec_r_f32();
+    def.angular_damping_ratio = rdr.rec_r_f32();
     return def;
 }
 
 WheelJointDef rec_r_wheel_joint_def(RecReader *rdr) {
     WheelJointDef def = default_wheel_joint_def();
-    rec_r_joint_base(rdr, &def.base);
-    def.enable_suspension_spring = rec_r_bool(rdr);
-    def.suspension_hertz = rec_r_f32(rdr);
-    def.suspension_damping_ratio = rec_r_f32(rdr);
-    def.enable_suspension_limit = rec_r_bool(rdr);
-    def.lower_suspension_limit = rec_r_f32(rdr);
-    def.upper_suspension_limit = rec_r_f32(rdr);
-    def.enable_spin_motor = rec_r_bool(rdr);
-    def.max_spin_torque = rec_r_f32(rdr);
-    def.spin_speed = rec_r_f32(rdr);
-    def.enable_steering = rec_r_bool(rdr);
-    def.steering_hertz = rec_r_f32(rdr);
-    def.steering_damping_ratio = rec_r_f32(rdr);
-    def.target_steering_angle = rec_r_f32(rdr);
-    def.max_steering_torque = rec_r_f32(rdr);
-    def.enable_steering_limit = rec_r_bool(rdr);
-    def.lower_steering_limit = rec_r_f32(rdr);
-    def.upper_steering_limit = rec_r_f32(rdr);
+    rdr.rec_r_joint_base(&def.base);
+    def.enable_suspension_spring = rdr.rec_r_bool();
+    def.suspension_hertz = rdr.rec_r_f32();
+    def.suspension_damping_ratio = rdr.rec_r_f32();
+    def.enable_suspension_limit = rdr.rec_r_bool();
+    def.lower_suspension_limit = rdr.rec_r_f32();
+    def.upper_suspension_limit = rdr.rec_r_f32();
+    def.enable_spin_motor = rdr.rec_r_bool();
+    def.max_spin_torque = rdr.rec_r_f32();
+    def.spin_speed = rdr.rec_r_f32();
+    def.enable_steering = rdr.rec_r_bool();
+    def.steering_hertz = rdr.rec_r_f32();
+    def.steering_damping_ratio = rdr.rec_r_f32();
+    def.target_steering_angle = rdr.rec_r_f32();
+    def.max_steering_torque = rdr.rec_r_f32();
+    def.enable_steering_limit = rdr.rec_r_bool();
+    def.lower_steering_limit = rdr.rec_r_f32();
+    def.upper_steering_limit = rdr.rec_r_f32();
     return def;
 }
 
 MoverJointDef rec_r_mover_joint_def(RecReader *rdr) {
     MoverJointDef def = default_mover_joint_def();
-    rec_r_joint_base(rdr, &def.base);
-    def.linear_velocity = rec_r_vec3(rdr);
-    def.max_force = rec_r_f32(rdr);
+    rdr.rec_r_joint_base(&def.base);
+    def.linear_velocity = rdr.rec_r_vec3();
+    def.max_force = rdr.rec_r_f32();
     return def;
 }
 
 PogoJointDef rec_r_pogo_joint_def(RecReader *rdr) {
     PogoJointDef def = default_pogo_joint_def();
-    rec_r_joint_base(rdr, &def.base);
-    def.normal = rec_r_vec3(rdr);
-    def.hertz = rec_r_f32(rdr);
-    def.damping_ratio = rec_r_f32(rdr);
-    def.rest_length = rec_r_f32(rdr);
-    def.max_tension_force = rec_r_f32(rdr);
-    def.max_compression_force = rec_r_f32(rdr);
-    def.impulse = rec_r_f32(rdr);
-    def.velocity = rec_r_f32(rdr);
+    rdr.rec_r_joint_base(&def.base);
+    def.normal = rdr.rec_r_vec3();
+    def.hertz = rdr.rec_r_f32();
+    def.damping_ratio = rdr.rec_r_f32();
+    def.rest_length = rdr.rec_r_f32();
+    def.max_tension_force = rdr.rec_r_f32();
+    def.max_compression_force = rdr.rec_r_f32();
+    def.impulse = rdr.rec_r_f32();
+    def.velocity = rdr.rec_r_f32();
     return def;
 }
 
 TireJointDef rec_r_tire_joint_def(RecReader *rdr) {
     TireJointDef def = default_tire_joint_def();
-    rec_r_joint_base(rdr, &def.base);
-    def.normal = rec_r_vec3(rdr);
-    def.radius = rec_r_f32(rdr);
-    def.half_width = rec_r_f32(rdr);
-    def.max_suspension_length = rec_r_f32(rdr);
-    def.rest_length = rec_r_f32(rdr);
-    def.suspension_hertz = rec_r_f32(rdr);
-    def.suspension_damping_ratio = rec_r_f32(rdr);
-    def.bump_damping_ratio = rec_r_f32(rdr);
-    def.max_suspension_force = rec_r_f32(rdr);
-    def.bump_stop_hertz = rec_r_f32(rdr);
-    def.bump_stop_damping_ratio = rec_r_f32(rdr);
-    def.lateral_friction = rec_r_f32(rdr);
-    def.rolling_friction = rec_r_f32(rdr);
-    def.rolling_resistance = rec_r_f32(rdr);
-    def.brake_force = rec_r_f32(rdr);
-    def.tire_force_height = rec_r_f32(rdr);
-    def.suspension_impulse = rec_r_f32(rdr);
-    def.stop_impulse = rec_r_f32(rdr);
-    def.lateral_impulse = rec_r_f32(rdr);
-    def.rolling_impulse = rec_r_f32(rdr);
+    rdr.rec_r_joint_base(&def.base);
+    def.normal = rdr.rec_r_vec3();
+    def.radius = rdr.rec_r_f32();
+    def.half_width = rdr.rec_r_f32();
+    def.max_suspension_length = rdr.rec_r_f32();
+    def.rest_length = rdr.rec_r_f32();
+    def.suspension_hertz = rdr.rec_r_f32();
+    def.suspension_damping_ratio = rdr.rec_r_f32();
+    def.bump_damping_ratio = rdr.rec_r_f32();
+    def.max_suspension_force = rdr.rec_r_f32();
+    def.bump_stop_hertz = rdr.rec_r_f32();
+    def.bump_stop_damping_ratio = rdr.rec_r_f32();
+    def.lateral_friction = rdr.rec_r_f32();
+    def.rolling_friction = rdr.rec_r_f32();
+    def.rolling_resistance = rdr.rec_r_f32();
+    def.brake_force = rdr.rec_r_f32();
+    def.tire_force_height = rdr.rec_r_f32();
+    def.suspension_impulse = rdr.rec_r_f32();
+    def.stop_impulse = rdr.rec_r_f32();
+    def.lateral_impulse = rdr.rec_r_f32();
+    def.rolling_impulse = rdr.rec_r_f32();
     return def;
 }
 
@@ -923,15 +923,15 @@ static void rec_check_id(RecReader *rdr, const char *kind, int got_index, unsign
 }
 
 static void rec_check_body_id(RecReader *rdr, Body got, Body rec) {
-    rec_check_id(rdr, "body", got.index1, got.generation, rec.index1, rec.generation);
+    rdr.rec_check_id("body", got.index1, got.generation, rec.index1, rec.generation);
 }
 
 static void rec_check_shape_id(RecReader *rdr, Shape got, Shape rec) {
-    rec_check_id(rdr, "shape", got.index1, got.generation, rec.index1, rec.generation);
+    rdr.rec_check_id("shape", got.index1, got.generation, rec.index1, rec.generation);
 }
 
 static void rec_check_joint_id(RecReader *rdr, Joint got, Joint rec) {
-    rec_check_id(rdr, "joint", got.index1, got.generation, rec.index1, rec.generation);
+    rdr.rec_check_id("joint", got.index1, got.generation, rec.index1, rec.generation);
 }
 
 RegistrySlot *rec_get_slot(RecReader *rdr, uint32_t id, GeometryKind kind) {
@@ -1018,805 +1018,805 @@ void rec_dispatch_world_set_isotropic_inertia_tolerance(const RecArgsWorldSetIso
 }
 
 void rec_dispatch_create_body(const RecArgsCreateBody *a, RecReader *rdr) {
-    Body rec_id = rec_r_body_id(rdr);
+    Body rec_id = rdr.rec_r_body_id();
     Body got_id = create_body(rdr.replay_world_id, &a.def);
-    rec_check_body_id(rdr, got_id, rec_id);
+    rdr.rec_check_body_id(got_id, rec_id);
     if (rdr.owner != NULL) {
-        rec_track_body_create(rdr.owner, got_id);
+        rdr.owner.rec_track_body_create(got_id);
     }
 }
 
 void rec_dispatch_destroy_body(const RecArgsDestroyBody *a, RecReader *rdr) {
-    Body id = rec_make_body_id(rdr, a.body);
+    Body id = rdr.rec_make_body_id(a.body);
     if (rdr.owner != NULL) {
-        rec_track_body_destroy(rdr.owner, id);
+        rdr.owner.rec_track_body_destroy(id);
     }
     id.destroy();
 }
 
 void rec_dispatch_body_set_transform(const RecArgsBodySetTransform *a, RecReader *rdr) {
-    (rec_make_body_id(rdr, a.body)).set_transform(a.position, a.rotation);
+    (rdr.rec_make_body_id(a.body)).set_transform(a.position, a.rotation);
 }
 
 void rec_dispatch_body_set_linear_velocity(const RecArgsBodySetLinearVelocity *a, RecReader *rdr) {
-    (rec_make_body_id(rdr, a.body)).set_linear_velocity(a.v);
+    (rdr.rec_make_body_id(a.body)).set_linear_velocity(a.v);
 }
 
 void rec_dispatch_body_set_type(const RecArgsBodySetType *a, RecReader *rdr) {
-    (rec_make_body_id(rdr, a.body)).set_type((BodyType)a.type);
+    (rdr.rec_make_body_id(a.body)).set_type((BodyType)a.type);
 }
 
 void rec_dispatch_body_set_name(const RecArgsBodySetName *a, RecReader *rdr) {
-    (rec_make_body_id(rdr, a.body)).set_name(a.name);
+    (rdr.rec_make_body_id(a.body)).set_name(a.name);
 }
 
 void rec_dispatch_body_set_angular_velocity(const RecArgsBodySetAngularVelocity *a, RecReader *rdr) {
-    (rec_make_body_id(rdr, a.body)).set_angular_velocity(a.w);
+    (rdr.rec_make_body_id(a.body)).set_angular_velocity(a.w);
 }
 
 void rec_dispatch_body_set_target_transform(const RecArgsBodySetTargetTransform *a, RecReader *rdr) {
-    (rec_make_body_id(rdr, a.body)).set_target_transform(a.target, a.time_step, a.wake);
+    (rdr.rec_make_body_id(a.body)).set_target_transform(a.target, a.time_step, a.wake);
 }
 
 void rec_dispatch_body_apply_force(const RecArgsBodyApplyForce *a, RecReader *rdr) {
-    (rec_make_body_id(rdr, a.body)).apply_force(a.force, a.point, a.wake);
+    (rdr.rec_make_body_id(a.body)).apply_force(a.force, a.point, a.wake);
 }
 
 void rec_dispatch_body_apply_force_to_center(const RecArgsBodyApplyForceToCenter *a, RecReader *rdr) {
-    (rec_make_body_id(rdr, a.body)).apply_force_to_center(a.force, a.wake);
+    (rdr.rec_make_body_id(a.body)).apply_force_to_center(a.force, a.wake);
 }
 
 void rec_dispatch_body_apply_torque(const RecArgsBodyApplyTorque *a, RecReader *rdr) {
-    (rec_make_body_id(rdr, a.body)).apply_torque(a.torque, a.wake);
+    (rdr.rec_make_body_id(a.body)).apply_torque(a.torque, a.wake);
 }
 
 void rec_dispatch_body_apply_linear_impulse(const RecArgsBodyApplyLinearImpulse *a, RecReader *rdr) {
-    (rec_make_body_id(rdr, a.body)).apply_linear_impulse(a.impulse, a.point, a.wake);
+    (rdr.rec_make_body_id(a.body)).apply_linear_impulse(a.impulse, a.point, a.wake);
 }
 
 void rec_dispatch_body_apply_linear_impulse_to_center(const RecArgsBodyApplyLinearImpulseToCenter *a, RecReader *rdr) {
-    (rec_make_body_id(rdr, a.body)).apply_linear_impulse_to_center(a.impulse, a.wake);
+    (rdr.rec_make_body_id(a.body)).apply_linear_impulse_to_center(a.impulse, a.wake);
 }
 
 void rec_dispatch_body_apply_angular_impulse(const RecArgsBodyApplyAngularImpulse *a, RecReader *rdr) {
-    (rec_make_body_id(rdr, a.body)).apply_angular_impulse(a.impulse, a.wake);
+    (rdr.rec_make_body_id(a.body)).apply_angular_impulse(a.impulse, a.wake);
 }
 
 void rec_dispatch_body_set_mass_data(const RecArgsBodySetMassData *a, RecReader *rdr) {
-    (rec_make_body_id(rdr, a.body)).set_mass_data(a.mass_data);
+    (rdr.rec_make_body_id(a.body)).set_mass_data(a.mass_data);
 }
 
 void rec_dispatch_body_apply_mass_from_shapes(const RecArgsBodyApplyMassFromShapes *a, RecReader *rdr) {
-    (rec_make_body_id(rdr, a.body)).apply_mass_from_shapes();
+    (rdr.rec_make_body_id(a.body)).apply_mass_from_shapes();
 }
 
 void rec_dispatch_body_set_linear_damping(const RecArgsBodySetLinearDamping *a, RecReader *rdr) {
-    (rec_make_body_id(rdr, a.body)).set_linear_damping(a.damping);
+    (rdr.rec_make_body_id(a.body)).set_linear_damping(a.damping);
 }
 
 void rec_dispatch_body_set_angular_damping(const RecArgsBodySetAngularDamping *a, RecReader *rdr) {
-    (rec_make_body_id(rdr, a.body)).set_angular_damping(a.damping);
+    (rdr.rec_make_body_id(a.body)).set_angular_damping(a.damping);
 }
 
 void rec_dispatch_body_set_gravity_scale(const RecArgsBodySetGravityScale *a, RecReader *rdr) {
-    (rec_make_body_id(rdr, a.body)).set_gravity_scale(a.scale);
+    (rdr.rec_make_body_id(a.body)).set_gravity_scale(a.scale);
 }
 
 void rec_dispatch_body_set_awake(const RecArgsBodySetAwake *a, RecReader *rdr) {
-    (rec_make_body_id(rdr, a.body)).set_awake(a.awake);
+    (rdr.rec_make_body_id(a.body)).set_awake(a.awake);
 }
 
 void rec_dispatch_body_enable_sleep(const RecArgsBodyEnableSleep *a, RecReader *rdr) {
-    (rec_make_body_id(rdr, a.body)).enable_sleep(a.flag);
+    (rdr.rec_make_body_id(a.body)).enable_sleep(a.flag);
 }
 
 void rec_dispatch_body_set_sleep_threshold(const RecArgsBodySetSleepThreshold *a, RecReader *rdr) {
-    (rec_make_body_id(rdr, a.body)).set_sleep_threshold(a.threshold);
+    (rdr.rec_make_body_id(a.body)).set_sleep_threshold(a.threshold);
 }
 
 void rec_dispatch_body_set_safety_factor(const RecArgsBodySetSafetyFactor *a, RecReader *rdr) {
-    (rec_make_body_id(rdr, a.body)).set_safety_factor(a.value);
+    (rdr.rec_make_body_id(a.body)).set_safety_factor(a.value);
 }
 
 void rec_dispatch_body_disable(const RecArgsBodyDisable *a, RecReader *rdr) {
-    (rec_make_body_id(rdr, a.body)).disable();
+    (rdr.rec_make_body_id(a.body)).disable();
 }
 
 void rec_dispatch_body_enable(const RecArgsBodyEnable *a, RecReader *rdr) {
-    (rec_make_body_id(rdr, a.body)).enable();
+    (rdr.rec_make_body_id(a.body)).enable();
 }
 
 void rec_dispatch_body_set_fixed_rotation(const RecArgsBodySetFixedRotation *a, RecReader *rdr) {
-    (rec_make_body_id(rdr, a.body)).set_fixed_rotation(a.flag);
+    (rdr.rec_make_body_id(a.body)).set_fixed_rotation(a.flag);
 }
 
 void rec_dispatch_body_set_bullet(const RecArgsBodySetBullet *a, RecReader *rdr) {
-    (rec_make_body_id(rdr, a.body)).set_bullet(a.flag);
+    (rdr.rec_make_body_id(a.body)).set_bullet(a.flag);
 }
 
 void rec_dispatch_body_allow_fast_rotation(const RecArgsBodyAllowFastRotation *a, RecReader *rdr) {
-    (rec_make_body_id(rdr, a.body)).allow_fast_rotation(a.flag);
+    (rdr.rec_make_body_id(a.body)).allow_fast_rotation(a.flag);
 }
 
 void rec_dispatch_body_enable_contact_recycling(const RecArgsBodyEnableContactRecycling *a, RecReader *rdr) {
-    (rec_make_body_id(rdr, a.body)).enable_contact_recycling(a.flag);
+    (rdr.rec_make_body_id(a.body)).enable_contact_recycling(a.flag);
 }
 
 void rec_dispatch_body_enable_hit_events(const RecArgsBodyEnableHitEvents *a, RecReader *rdr) {
-    (rec_make_body_id(rdr, a.body)).enable_hit_events(a.flag);
+    (rdr.rec_make_body_id(a.body)).enable_hit_events(a.flag);
 }
 
 void rec_dispatch_create_sphere_shape(const RecArgsCreateSphereShape *a, RecReader *rdr) {
-    Shape rec_id = rec_r_shape_id(rdr);
-    Body body_id = rec_make_body_id(rdr, a.body);
+    Shape rec_id = rdr.rec_r_shape_id();
+    Body body_id = rdr.rec_make_body_id(a.body);
     Shape got_id = create_sphere_shape(body_id, &a.def, &a.sphere);
-    rec_check_shape_id(rdr, got_id, rec_id);
+    rdr.rec_check_shape_id(got_id, rec_id);
 }
 
 void rec_dispatch_create_capsule_shape(const RecArgsCreateCapsuleShape *a, RecReader *rdr) {
-    Shape rec_id = rec_r_shape_id(rdr);
-    Body body_id = rec_make_body_id(rdr, a.body);
+    Shape rec_id = rdr.rec_r_shape_id();
+    Body body_id = rdr.rec_make_body_id(a.body);
     Shape got_id = create_capsule_shape(body_id, &a.def, &a.capsule);
-    rec_check_shape_id(rdr, got_id, rec_id);
+    rdr.rec_check_shape_id(got_id, rec_id);
 }
 
 void rec_dispatch_create_hull_shape(const RecArgsCreateHullShape *a, RecReader *rdr) {
-    Shape rec_id = rec_r_shape_id(rdr);
+    Shape rec_id = rdr.rec_r_shape_id();
     if (!rdr.ok) {
         return;
     }
     uint32_t id = a.geometry_id;
-    RegistrySlot *slot = rec_get_slot(rdr, id, GEOMETRY_HULL);
+    RegistrySlot *slot = rdr.rec_get_slot(id, GEOMETRY_HULL);
     if (slot == NULL) {
         printf("replay: hull geometryId %u is invalid\n", id);
         rdr.ok = false;
         return;
     }
-    Body body_id = rec_make_body_id(rdr, a.body);
+    Body body_id = rdr.rec_make_body_id(a.body);
     // Hull is cloned by create_hull_shape into the world DB; no caching needed.
     Shape got_id = create_hull_shape(body_id, &a.def, (const collision.HullData *)slot.bytes);
-    rec_check_shape_id(rdr, got_id, rec_id);
+    rdr.rec_check_shape_id(got_id, rec_id);
 }
 
 void rec_dispatch_create_mesh_shape(const RecArgsCreateMeshShape *a, RecReader *rdr) {
-    Shape rec_id = rec_r_shape_id(rdr);
+    Shape rec_id = rdr.rec_r_shape_id();
     if (!rdr.ok) {
         return;
     }
     uint32_t id = a.geometry_id;
-    RegistrySlot *slot = rec_get_slot(rdr, id, GEOMETRY_MESH);
+    RegistrySlot *slot = rdr.rec_get_slot(id, GEOMETRY_MESH);
     if (slot == NULL) {
         printf("replay: mesh geometryId %u is invalid\n", id);
         rdr.ok = false;
         return;
     }
     const collision.MeshData *mesh = (const collision.MeshData *)slot.bytes;
-    Body body_id = rec_make_body_id(rdr, a.body);
+    Body body_id = rdr.rec_make_body_id(a.body);
     Shape got_id = create_mesh_shape(body_id, &a.def, mesh, a.scale);
-    rec_check_shape_id(rdr, got_id, rec_id);
+    rdr.rec_check_shape_id(got_id, rec_id);
 }
 
 void rec_dispatch_create_height_field_shape(const RecArgsCreateHeightFieldShape *a, RecReader *rdr) {
-    Shape rec_id = rec_r_shape_id(rdr);
+    Shape rec_id = rdr.rec_r_shape_id();
     if (!rdr.ok) {
         return;
     }
     uint32_t id = a.geometry_id;
-    RegistrySlot *slot = rec_get_slot(rdr, id, GEOMETRY_HEIGHT_FIELD);
+    RegistrySlot *slot = rdr.rec_get_slot(id, GEOMETRY_HEIGHT_FIELD);
     if (slot == NULL) {
         printf("replay: heightfield geometryId %u is invalid\n", id);
         rdr.ok = false;
         return;
     }
     const collision.HeightFieldData *hf = (const collision.HeightFieldData *)slot.bytes;
-    Body body_id = rec_make_body_id(rdr, a.body);
+    Body body_id = rdr.rec_make_body_id(a.body);
     Shape got_id = create_height_field_shape(body_id, &a.def, hf);
-    rec_check_shape_id(rdr, got_id, rec_id);
+    rdr.rec_check_shape_id(got_id, rec_id);
 }
 
 void rec_dispatch_create_compound_shape(const RecArgsCreateCompoundShape *a, RecReader *rdr) {
-    Shape rec_id = rec_r_shape_id(rdr);
+    Shape rec_id = rdr.rec_r_shape_id();
     if (!rdr.ok) {
         return;
     }
     uint32_t id = a.geometry_id;
-    RegistrySlot *slot = rec_get_slot(rdr, id, GEOMETRY_COMPOUND);
+    RegistrySlot *slot = rdr.rec_get_slot(id, GEOMETRY_COMPOUND);
     if (slot == NULL) {
         printf("replay: compound geometryId %u is invalid\n", id);
         rdr.ok = false;
         return;
     }
     const collision.CompoundData *compound = (const collision.CompoundData *)slot.bytes;
-    Body body_id = rec_make_body_id(rdr, a.body);
+    Body body_id = rdr.rec_make_body_id(a.body);
     // create_compound_shape takes a non-const def pointer; cast away const for the scratch def
     ShapeDef shape_def = a.def;
     Shape got_id = create_baked_compound_shape(body_id, &shape_def, compound);
-    rec_check_shape_id(rdr, got_id, rec_id);
+    rdr.rec_check_shape_id(got_id, rec_id);
 }
 
 void rec_dispatch_destroy_shape(const RecArgsDestroyShape *a, RecReader *rdr) {
-    (rec_make_shape_id(rdr, a.shape)).destroy(a.update_body_mass);
+    (rdr.rec_make_shape_id(a.shape)).destroy(a.update_body_mass);
 }
 
 void rec_dispatch_shape_set_name(const RecArgsShapeSetName *a, RecReader *rdr) {
-    (rec_make_shape_id(rdr, a.shape)).set_name(a.name);
+    (rdr.rec_make_shape_id(a.shape)).set_name(a.name);
 }
 
 void rec_dispatch_shape_set_density(const RecArgsShapeSetDensity *a, RecReader *rdr) {
-    (rec_make_shape_id(rdr, a.shape)).set_density(a.density, a.update_body_mass);
+    (rdr.rec_make_shape_id(a.shape)).set_density(a.density, a.update_body_mass);
 }
 
 void rec_dispatch_shape_set_friction(const RecArgsShapeSetFriction *a, RecReader *rdr) {
-    (rec_make_shape_id(rdr, a.shape)).set_friction(a.friction);
+    (rdr.rec_make_shape_id(a.shape)).set_friction(a.friction);
 }
 
 void rec_dispatch_shape_set_restitution(const RecArgsShapeSetRestitution *a, RecReader *rdr) {
-    (rec_make_shape_id(rdr, a.shape)).set_restitution(a.restitution);
+    (rdr.rec_make_shape_id(a.shape)).set_restitution(a.restitution);
 }
 
 void rec_dispatch_shape_set_surface_material(const RecArgsShapeSetSurfaceMaterial *a, RecReader *rdr) {
-    (rec_make_shape_id(rdr, a.shape)).set_surface_material(a.material);
+    (rdr.rec_make_shape_id(a.shape)).set_surface_material(a.material);
 }
 
 void rec_dispatch_shape_set_mesh_material(const RecArgsShapeSetMeshMaterial *a, RecReader *rdr) {
-    (rec_make_shape_id(rdr, a.shape)).set_mesh_material(a.material, a.index);
+    (rdr.rec_make_shape_id(a.shape)).set_mesh_material(a.material, a.index);
 }
 
 void rec_dispatch_shape_set_filter(const RecArgsShapeSetFilter *a, RecReader *rdr) {
-    (rec_make_shape_id(rdr, a.shape)).set_filter(a.filter, a.invoke_contacts);
+    (rdr.rec_make_shape_id(a.shape)).set_filter(a.filter, a.invoke_contacts);
 }
 
 void rec_dispatch_shape_enable_sensor_events(const RecArgsShapeEnableSensorEvents *a, RecReader *rdr) {
-    (rec_make_shape_id(rdr, a.shape)).enable_sensor_events(a.flag);
+    (rdr.rec_make_shape_id(a.shape)).enable_sensor_events(a.flag);
 }
 
 void rec_dispatch_shape_enable_contact_events(const RecArgsShapeEnableContactEvents *a, RecReader *rdr) {
-    (rec_make_shape_id(rdr, a.shape)).enable_contact_events(a.flag);
+    (rdr.rec_make_shape_id(a.shape)).enable_contact_events(a.flag);
 }
 
 void rec_dispatch_shape_enable_pre_solve_events(const RecArgsShapeEnablePreSolveEvents *a, RecReader *rdr) {
-    (rec_make_shape_id(rdr, a.shape)).enable_pre_solve_events(a.flag);
+    (rdr.rec_make_shape_id(a.shape)).enable_pre_solve_events(a.flag);
 }
 
 void rec_dispatch_shape_enable_hit_events(const RecArgsShapeEnableHitEvents *a, RecReader *rdr) {
-    (rec_make_shape_id(rdr, a.shape)).enable_hit_events(a.flag);
+    (rdr.rec_make_shape_id(a.shape)).enable_hit_events(a.flag);
 }
 
 void rec_dispatch_shape_set_sphere(const RecArgsShapeSetSphere *a, RecReader *rdr) {
-    (rec_make_shape_id(rdr, a.shape)).set_sphere(&a.sphere);
+    (rdr.rec_make_shape_id(a.shape)).set_sphere(&a.sphere);
 }
 
 void rec_dispatch_shape_set_capsule(const RecArgsShapeSetCapsule *a, RecReader *rdr) {
-    (rec_make_shape_id(rdr, a.shape)).set_capsule(&a.capsule);
+    (rdr.rec_make_shape_id(a.shape)).set_capsule(&a.capsule);
 }
 
 void rec_dispatch_shape_set_hull(const RecArgsShapeSetHull *a, RecReader *rdr) {
     uint32_t id = a.geometry_id;
-    RegistrySlot *slot = rec_get_slot(rdr, id, GEOMETRY_HULL);
+    RegistrySlot *slot = rdr.rec_get_slot(id, GEOMETRY_HULL);
     if (slot == NULL) {
         printf("replay: hull geometryId %u is invalid\n", id);
         rdr.ok = false;
         return;
     }
-    Shape shape_id = rec_make_shape_id(rdr, a.shape);
+    Shape shape_id = rdr.rec_make_shape_id(a.shape);
     shape_id.set_hull((const collision.HullData *)slot.bytes);
 }
 
 void rec_dispatch_shape_set_mesh(const RecArgsShapeSetMesh *a, RecReader *rdr) {
     uint32_t id = a.geometry_id;
-    RegistrySlot *slot = rec_get_slot(rdr, id, GEOMETRY_MESH);
+    RegistrySlot *slot = rdr.rec_get_slot(id, GEOMETRY_MESH);
     if (slot == NULL) {
         printf("replay: mesh geometryId %u is invalid\n", id);
         rdr.ok = false;
         return;
     }
-    Shape shape_id = rec_make_shape_id(rdr, a.shape);
+    Shape shape_id = rdr.rec_make_shape_id(a.shape);
     const collision.MeshData *mesh = (const collision.MeshData *)slot.bytes;
     shape_id.set_mesh(mesh, a.scale);
 }
 
 void rec_dispatch_shape_apply_wind(const RecArgsShapeApplyWind *a, RecReader *rdr) {
-    (rec_make_shape_id(rdr, a.shape)).apply_wind(a.wind, a.drag, a.lift, a.max_speed, a.wake);
+    (rdr.rec_make_shape_id(a.shape)).apply_wind(a.wind, a.drag, a.lift, a.max_speed, a.wake);
 }
 
 // Joint creates: remap body ids in the def before calling the API.
 
 void rec_dispatch_create_parallel_joint(const RecArgsCreateParallelJoint *a, RecReader *rdr) {
-    Joint rec_id = rec_r_joint_id(rdr);
+    Joint rec_id = rdr.rec_r_joint_id();
     ParallelJointDef def = a.def;
-    def.base.body_id_a = rec_make_body_id(rdr, def.base.body_id_a);
-    def.base.body_id_b = rec_make_body_id(rdr, def.base.body_id_b);
-    rec_check_joint_id(rdr, create_parallel_joint(rdr.replay_world_id, &def), rec_id);
+    def.base.body_id_a = rdr.rec_make_body_id(def.base.body_id_a);
+    def.base.body_id_b = rdr.rec_make_body_id(def.base.body_id_b);
+    rdr.rec_check_joint_id(create_parallel_joint(rdr.replay_world_id, &def), rec_id);
 }
 
 void rec_dispatch_create_motion_lock_joint(const RecArgsCreateMotionLockJoint *a, RecReader *rdr) {
-    Joint rec_id = rec_r_joint_id(rdr);
+    Joint rec_id = rdr.rec_r_joint_id();
     MotionLockJointDef def = a.def;
-    def.base.body_id_a = rec_make_body_id(rdr, def.base.body_id_a);
-    def.base.body_id_b = rec_make_body_id(rdr, def.base.body_id_b);
-    rec_check_joint_id(rdr, create_motion_lock_joint(rdr.replay_world_id, &def), rec_id);
+    def.base.body_id_a = rdr.rec_make_body_id(def.base.body_id_a);
+    def.base.body_id_b = rdr.rec_make_body_id(def.base.body_id_b);
+    rdr.rec_check_joint_id(create_motion_lock_joint(rdr.replay_world_id, &def), rec_id);
 }
 
 void rec_dispatch_motion_lock_joint_enable_linear_lock(const RecArgsMotionLockJointEnableLinearLock *a,
                                                              RecReader *rdr) {
-    ((MotionLockJoint)rec_make_joint_id(rdr, a.joint)).enable_linear_lock(a.axis, a.flag);
+    ((MotionLockJoint)rdr.rec_make_joint_id(a.joint)).enable_linear_lock(a.axis, a.flag);
 }
 
 void rec_dispatch_motion_lock_joint_enable_angular_lock(const RecArgsMotionLockJointEnableAngularLock *a,
                                                                RecReader *rdr) {
-    ((MotionLockJoint)rec_make_joint_id(rdr, a.joint)).enable_angular_lock(a.flag);
+    ((MotionLockJoint)rdr.rec_make_joint_id(a.joint)).enable_angular_lock(a.flag);
 }
 
 void rec_dispatch_create_distance_joint(const RecArgsCreateDistanceJoint *a, RecReader *rdr) {
-    Joint rec_id = rec_r_joint_id(rdr);
+    Joint rec_id = rdr.rec_r_joint_id();
     DistanceJointDef def = a.def;
-    def.base.body_id_a = rec_make_body_id(rdr, def.base.body_id_a);
-    def.base.body_id_b = rec_make_body_id(rdr, def.base.body_id_b);
-    rec_check_joint_id(rdr, create_distance_joint(rdr.replay_world_id, &def), rec_id);
+    def.base.body_id_a = rdr.rec_make_body_id(def.base.body_id_a);
+    def.base.body_id_b = rdr.rec_make_body_id(def.base.body_id_b);
+    rdr.rec_check_joint_id(create_distance_joint(rdr.replay_world_id, &def), rec_id);
 }
 
 void rec_dispatch_create_filter_joint(const RecArgsCreateFilterJoint *a, RecReader *rdr) {
-    Joint rec_id = rec_r_joint_id(rdr);
+    Joint rec_id = rdr.rec_r_joint_id();
     FilterJointDef def = a.def;
-    def.base.body_id_a = rec_make_body_id(rdr, def.base.body_id_a);
-    def.base.body_id_b = rec_make_body_id(rdr, def.base.body_id_b);
-    rec_check_joint_id(rdr, create_filter_joint(rdr.replay_world_id, &def), rec_id);
+    def.base.body_id_a = rdr.rec_make_body_id(def.base.body_id_a);
+    def.base.body_id_b = rdr.rec_make_body_id(def.base.body_id_b);
+    rdr.rec_check_joint_id(create_filter_joint(rdr.replay_world_id, &def), rec_id);
 }
 
 void rec_dispatch_create_motor_joint(const RecArgsCreateMotorJoint *a, RecReader *rdr) {
-    Joint rec_id = rec_r_joint_id(rdr);
+    Joint rec_id = rdr.rec_r_joint_id();
     MotorJointDef def = a.def;
-    def.base.body_id_a = rec_make_body_id(rdr, def.base.body_id_a);
-    def.base.body_id_b = rec_make_body_id(rdr, def.base.body_id_b);
-    rec_check_joint_id(rdr, create_motor_joint(rdr.replay_world_id, &def), rec_id);
+    def.base.body_id_a = rdr.rec_make_body_id(def.base.body_id_a);
+    def.base.body_id_b = rdr.rec_make_body_id(def.base.body_id_b);
+    rdr.rec_check_joint_id(create_motor_joint(rdr.replay_world_id, &def), rec_id);
 }
 
 void rec_dispatch_create_prismatic_joint(const RecArgsCreatePrismaticJoint *a, RecReader *rdr) {
-    Joint rec_id = rec_r_joint_id(rdr);
+    Joint rec_id = rdr.rec_r_joint_id();
     PrismaticJointDef def = a.def;
-    def.base.body_id_a = rec_make_body_id(rdr, def.base.body_id_a);
-    def.base.body_id_b = rec_make_body_id(rdr, def.base.body_id_b);
-    rec_check_joint_id(rdr, create_prismatic_joint(rdr.replay_world_id, &def), rec_id);
+    def.base.body_id_a = rdr.rec_make_body_id(def.base.body_id_a);
+    def.base.body_id_b = rdr.rec_make_body_id(def.base.body_id_b);
+    rdr.rec_check_joint_id(create_prismatic_joint(rdr.replay_world_id, &def), rec_id);
 }
 
 void rec_dispatch_create_revolute_joint(const RecArgsCreateRevoluteJoint *a, RecReader *rdr) {
-    Joint rec_id = rec_r_joint_id(rdr);
+    Joint rec_id = rdr.rec_r_joint_id();
     RevoluteJointDef def = a.def;
-    def.base.body_id_a = rec_make_body_id(rdr, def.base.body_id_a);
-    def.base.body_id_b = rec_make_body_id(rdr, def.base.body_id_b);
-    rec_check_joint_id(rdr, create_revolute_joint(rdr.replay_world_id, &def), rec_id);
+    def.base.body_id_a = rdr.rec_make_body_id(def.base.body_id_a);
+    def.base.body_id_b = rdr.rec_make_body_id(def.base.body_id_b);
+    rdr.rec_check_joint_id(create_revolute_joint(rdr.replay_world_id, &def), rec_id);
 }
 
 void rec_dispatch_create_spherical_joint(const RecArgsCreateSphericalJoint *a, RecReader *rdr) {
-    Joint rec_id = rec_r_joint_id(rdr);
+    Joint rec_id = rdr.rec_r_joint_id();
     SphericalJointDef def = a.def;
-    def.base.body_id_a = rec_make_body_id(rdr, def.base.body_id_a);
-    def.base.body_id_b = rec_make_body_id(rdr, def.base.body_id_b);
-    rec_check_joint_id(rdr, create_spherical_joint(rdr.replay_world_id, &def), rec_id);
+    def.base.body_id_a = rdr.rec_make_body_id(def.base.body_id_a);
+    def.base.body_id_b = rdr.rec_make_body_id(def.base.body_id_b);
+    rdr.rec_check_joint_id(create_spherical_joint(rdr.replay_world_id, &def), rec_id);
 }
 
 void rec_dispatch_create_weld_joint(const RecArgsCreateWeldJoint *a, RecReader *rdr) {
-    Joint rec_id = rec_r_joint_id(rdr);
+    Joint rec_id = rdr.rec_r_joint_id();
     WeldJointDef def = a.def;
-    def.base.body_id_a = rec_make_body_id(rdr, def.base.body_id_a);
-    def.base.body_id_b = rec_make_body_id(rdr, def.base.body_id_b);
-    rec_check_joint_id(rdr, create_weld_joint(rdr.replay_world_id, &def), rec_id);
+    def.base.body_id_a = rdr.rec_make_body_id(def.base.body_id_a);
+    def.base.body_id_b = rdr.rec_make_body_id(def.base.body_id_b);
+    rdr.rec_check_joint_id(create_weld_joint(rdr.replay_world_id, &def), rec_id);
 }
 
 void rec_dispatch_create_wheel_joint(const RecArgsCreateWheelJoint *a, RecReader *rdr) {
-    Joint rec_id = rec_r_joint_id(rdr);
+    Joint rec_id = rdr.rec_r_joint_id();
     WheelJointDef def = a.def;
-    def.base.body_id_a = rec_make_body_id(rdr, def.base.body_id_a);
-    def.base.body_id_b = rec_make_body_id(rdr, def.base.body_id_b);
-    rec_check_joint_id(rdr, create_wheel_joint(rdr.replay_world_id, &def), rec_id);
+    def.base.body_id_a = rdr.rec_make_body_id(def.base.body_id_a);
+    def.base.body_id_b = rdr.rec_make_body_id(def.base.body_id_b);
+    rdr.rec_check_joint_id(create_wheel_joint(rdr.replay_world_id, &def), rec_id);
 }
 
 void rec_dispatch_create_mover_joint(const RecArgsCreateMoverJoint *a, RecReader *rdr) {
-    Joint rec_id = rec_r_joint_id(rdr);
+    Joint rec_id = rdr.rec_r_joint_id();
     MoverJointDef def = a.def;
-    def.base.body_id_a = rec_make_body_id(rdr, def.base.body_id_a);
-    def.base.body_id_b = rec_make_body_id(rdr, def.base.body_id_b);
-    rec_check_joint_id(rdr, create_mover_joint(rdr.replay_world_id, &def), rec_id);
+    def.base.body_id_a = rdr.rec_make_body_id(def.base.body_id_a);
+    def.base.body_id_b = rdr.rec_make_body_id(def.base.body_id_b);
+    rdr.rec_check_joint_id(create_mover_joint(rdr.replay_world_id, &def), rec_id);
 }
 
 void rec_dispatch_create_pogo_joint(const RecArgsCreatePogoJoint *a, RecReader *rdr) {
-    Joint rec_id = rec_r_joint_id(rdr);
+    Joint rec_id = rdr.rec_r_joint_id();
     PogoJointDef def = a.def;
-    def.base.body_id_a = rec_make_body_id(rdr, def.base.body_id_a);
-    def.base.body_id_b = rec_make_body_id(rdr, def.base.body_id_b);
-    rec_check_joint_id(rdr, create_pogo_joint(rdr.replay_world_id, &def), rec_id);
+    def.base.body_id_a = rdr.rec_make_body_id(def.base.body_id_a);
+    def.base.body_id_b = rdr.rec_make_body_id(def.base.body_id_b);
+    rdr.rec_check_joint_id(create_pogo_joint(rdr.replay_world_id, &def), rec_id);
 }
 
 void rec_dispatch_create_tire_joint(const RecArgsCreateTireJoint *a, RecReader *rdr) {
-    Joint rec_id = rec_r_joint_id(rdr);
+    Joint rec_id = rdr.rec_r_joint_id();
     TireJointDef def = a.def;
-    def.base.body_id_a = rec_make_body_id(rdr, def.base.body_id_a);
-    def.base.body_id_b = rec_make_body_id(rdr, def.base.body_id_b);
-    rec_check_joint_id(rdr, create_tire_joint(rdr.replay_world_id, &def), rec_id);
+    def.base.body_id_a = rdr.rec_make_body_id(def.base.body_id_a);
+    def.base.body_id_b = rdr.rec_make_body_id(def.base.body_id_b);
+    rdr.rec_check_joint_id(create_tire_joint(rdr.replay_world_id, &def), rec_id);
 }
 
 void rec_dispatch_destroy_joint(const RecArgsDestroyJoint *a, RecReader *rdr) {
-    (rec_make_joint_id(rdr, a.joint)).destroy(a.wake_attached);
+    (rdr.rec_make_joint_id(a.joint)).destroy(a.wake_attached);
 }
 
 void rec_dispatch_joint_set_local_frame_a(const RecArgsJointSetLocalFrameA *a, RecReader *rdr) {
-    (rec_make_joint_id(rdr, a.joint)).set_local_frame_a(a.local_frame);
+    (rdr.rec_make_joint_id(a.joint)).set_local_frame_a(a.local_frame);
 }
 
 void rec_dispatch_joint_set_local_frame_b(const RecArgsJointSetLocalFrameB *a, RecReader *rdr) {
-    (rec_make_joint_id(rdr, a.joint)).set_local_frame_b(a.local_frame);
+    (rdr.rec_make_joint_id(a.joint)).set_local_frame_b(a.local_frame);
 }
 
 void rec_dispatch_joint_set_collide_connected(const RecArgsJointSetCollideConnected *a, RecReader *rdr) {
-    (rec_make_joint_id(rdr, a.joint)).set_collide_connected(a.should_collide);
+    (rdr.rec_make_joint_id(a.joint)).set_collide_connected(a.should_collide);
 }
 
 void rec_dispatch_joint_wake_bodies(const RecArgsJointWakeBodies *a, RecReader *rdr) {
-    (rec_make_joint_id(rdr, a.joint)).wake_bodies();
+    (rdr.rec_make_joint_id(a.joint)).wake_bodies();
 }
 
 void rec_dispatch_joint_set_constraint_tuning(const RecArgsJointSetConstraintTuning *a, RecReader *rdr) {
-    (rec_make_joint_id(rdr, a.joint)).set_constraint_tuning(a.hertz, a.damping_ratio);
+    (rdr.rec_make_joint_id(a.joint)).set_constraint_tuning(a.hertz, a.damping_ratio);
 }
 
 void rec_dispatch_joint_set_force_threshold(const RecArgsJointSetForceThreshold *a, RecReader *rdr) {
-    (rec_make_joint_id(rdr, a.joint)).set_force_threshold(a.threshold);
+    (rdr.rec_make_joint_id(a.joint)).set_force_threshold(a.threshold);
 }
 
 void rec_dispatch_joint_set_torque_threshold(const RecArgsJointSetTorqueThreshold *a, RecReader *rdr) {
-    (rec_make_joint_id(rdr, a.joint)).set_torque_threshold(a.threshold);
+    (rdr.rec_make_joint_id(a.joint)).set_torque_threshold(a.threshold);
 }
 
 void rec_dispatch_parallel_joint_set_spring_hertz(const RecArgsParallelJointSetSpringHertz *a, RecReader *rdr) {
-    ((ParallelJoint)rec_make_joint_id(rdr, a.joint)).set_spring_hertz(a.hertz);
+    ((ParallelJoint)rdr.rec_make_joint_id(a.joint)).set_spring_hertz(a.hertz);
 }
 
 void rec_dispatch_parallel_joint_set_spring_damping_ratio(const RecArgsParallelJointSetSpringDampingRatio *a,
                                                               RecReader *rdr) {
-    ((ParallelJoint)rec_make_joint_id(rdr, a.joint)).set_spring_damping_ratio(a.damping_ratio);
+    ((ParallelJoint)rdr.rec_make_joint_id(a.joint)).set_spring_damping_ratio(a.damping_ratio);
 }
 
 void rec_dispatch_parallel_joint_set_max_torque(const RecArgsParallelJointSetMaxTorque *a, RecReader *rdr) {
-    ((ParallelJoint)rec_make_joint_id(rdr, a.joint)).set_max_torque(a.max_torque);
+    ((ParallelJoint)rdr.rec_make_joint_id(a.joint)).set_max_torque(a.max_torque);
 }
 
 void rec_dispatch_distance_joint_set_length(const RecArgsDistanceJointSetLength *a, RecReader *rdr) {
-    ((DistanceJoint)rec_make_joint_id(rdr, a.joint)).set_length(a.length);
+    ((DistanceJoint)rdr.rec_make_joint_id(a.joint)).set_length(a.length);
 }
 
 void rec_dispatch_distance_joint_enable_spring(const RecArgsDistanceJointEnableSpring *a, RecReader *rdr) {
-    ((DistanceJoint)rec_make_joint_id(rdr, a.joint)).enable_spring(a.enable_spring);
+    ((DistanceJoint)rdr.rec_make_joint_id(a.joint)).enable_spring(a.enable_spring);
 }
 
 void rec_dispatch_distance_joint_set_spring_force_range(const RecArgsDistanceJointSetSpringForceRange *a,
                                                             RecReader *rdr) {
-    ((DistanceJoint)rec_make_joint_id(rdr, a.joint)).set_spring_force_range(a.lower_force, a.upper_force);
+    ((DistanceJoint)rdr.rec_make_joint_id(a.joint)).set_spring_force_range(a.lower_force, a.upper_force);
 }
 
 void rec_dispatch_distance_joint_set_spring_hertz(const RecArgsDistanceJointSetSpringHertz *a, RecReader *rdr) {
-    ((DistanceJoint)rec_make_joint_id(rdr, a.joint)).set_spring_hertz(a.hertz);
+    ((DistanceJoint)rdr.rec_make_joint_id(a.joint)).set_spring_hertz(a.hertz);
 }
 
 void rec_dispatch_distance_joint_set_spring_damping_ratio(const RecArgsDistanceJointSetSpringDampingRatio *a,
                                                               RecReader *rdr) {
-    ((DistanceJoint)rec_make_joint_id(rdr, a.joint)).set_spring_damping_ratio(a.damping_ratio);
+    ((DistanceJoint)rdr.rec_make_joint_id(a.joint)).set_spring_damping_ratio(a.damping_ratio);
 }
 
 void rec_dispatch_distance_joint_enable_limit(const RecArgsDistanceJointEnableLimit *a, RecReader *rdr) {
-    ((DistanceJoint)rec_make_joint_id(rdr, a.joint)).enable_limit(a.enable_limit);
+    ((DistanceJoint)rdr.rec_make_joint_id(a.joint)).enable_limit(a.enable_limit);
 }
 
 void rec_dispatch_distance_joint_set_length_range(const RecArgsDistanceJointSetLengthRange *a, RecReader *rdr) {
-    ((DistanceJoint)rec_make_joint_id(rdr, a.joint)).set_length_range(a.min_length, a.max_length);
+    ((DistanceJoint)rdr.rec_make_joint_id(a.joint)).set_length_range(a.min_length, a.max_length);
 }
 
 void rec_dispatch_distance_joint_enable_motor(const RecArgsDistanceJointEnableMotor *a, RecReader *rdr) {
-    ((DistanceJoint)rec_make_joint_id(rdr, a.joint)).enable_motor(a.enable_motor);
+    ((DistanceJoint)rdr.rec_make_joint_id(a.joint)).enable_motor(a.enable_motor);
 }
 
 void rec_dispatch_distance_joint_set_motor_speed(const RecArgsDistanceJointSetMotorSpeed *a, RecReader *rdr) {
-    ((DistanceJoint)rec_make_joint_id(rdr, a.joint)).set_motor_speed(a.motor_speed);
+    ((DistanceJoint)rdr.rec_make_joint_id(a.joint)).set_motor_speed(a.motor_speed);
 }
 
 void rec_dispatch_distance_joint_set_max_motor_force(const RecArgsDistanceJointSetMaxMotorForce *a, RecReader *rdr) {
-    ((DistanceJoint)rec_make_joint_id(rdr, a.joint)).set_max_motor_force(a.force);
+    ((DistanceJoint)rdr.rec_make_joint_id(a.joint)).set_max_motor_force(a.force);
 }
 
 void rec_dispatch_motor_joint_set_linear_velocity(const RecArgsMotorJointSetLinearVelocity *a, RecReader *rdr) {
-    ((MotorJoint)rec_make_joint_id(rdr, a.joint)).set_linear_velocity(a.velocity);
+    ((MotorJoint)rdr.rec_make_joint_id(a.joint)).set_linear_velocity(a.velocity);
 }
 
 void rec_dispatch_motor_joint_set_angular_velocity(const RecArgsMotorJointSetAngularVelocity *a, RecReader *rdr) {
-    ((MotorJoint)rec_make_joint_id(rdr, a.joint)).set_angular_velocity(a.velocity);
+    ((MotorJoint)rdr.rec_make_joint_id(a.joint)).set_angular_velocity(a.velocity);
 }
 
 void rec_dispatch_motor_joint_set_max_velocity_force(const RecArgsMotorJointSetMaxVelocityForce *a, RecReader *rdr) {
-    ((MotorJoint)rec_make_joint_id(rdr, a.joint)).set_max_velocity_force(a.max_force);
+    ((MotorJoint)rdr.rec_make_joint_id(a.joint)).set_max_velocity_force(a.max_force);
 }
 
 void rec_dispatch_motor_joint_set_max_velocity_torque(const RecArgsMotorJointSetMaxVelocityTorque *a, RecReader *rdr) {
-    ((MotorJoint)rec_make_joint_id(rdr, a.joint)).set_max_velocity_torque(a.max_torque);
+    ((MotorJoint)rdr.rec_make_joint_id(a.joint)).set_max_velocity_torque(a.max_torque);
 }
 
 void rec_dispatch_motor_joint_set_linear_hertz(const RecArgsMotorJointSetLinearHertz *a, RecReader *rdr) {
-    ((MotorJoint)rec_make_joint_id(rdr, a.joint)).set_linear_hertz(a.hertz);
+    ((MotorJoint)rdr.rec_make_joint_id(a.joint)).set_linear_hertz(a.hertz);
 }
 
 void rec_dispatch_motor_joint_set_linear_damping_ratio(const RecArgsMotorJointSetLinearDampingRatio *a, RecReader *rdr) {
-    ((MotorJoint)rec_make_joint_id(rdr, a.joint)).set_linear_damping_ratio(a.damping);
+    ((MotorJoint)rdr.rec_make_joint_id(a.joint)).set_linear_damping_ratio(a.damping);
 }
 
 void rec_dispatch_motor_joint_set_angular_hertz(const RecArgsMotorJointSetAngularHertz *a, RecReader *rdr) {
-    ((MotorJoint)rec_make_joint_id(rdr, a.joint)).set_angular_hertz(a.hertz);
+    ((MotorJoint)rdr.rec_make_joint_id(a.joint)).set_angular_hertz(a.hertz);
 }
 
 void rec_dispatch_motor_joint_set_angular_damping_ratio(const RecArgsMotorJointSetAngularDampingRatio *a,
                                                             RecReader *rdr) {
-    ((MotorJoint)rec_make_joint_id(rdr, a.joint)).set_angular_damping_ratio(a.damping);
+    ((MotorJoint)rdr.rec_make_joint_id(a.joint)).set_angular_damping_ratio(a.damping);
 }
 
 void rec_dispatch_motor_joint_set_max_spring_force(const RecArgsMotorJointSetMaxSpringForce *a, RecReader *rdr) {
-    ((MotorJoint)rec_make_joint_id(rdr, a.joint)).set_max_spring_force(a.max_force);
+    ((MotorJoint)rdr.rec_make_joint_id(a.joint)).set_max_spring_force(a.max_force);
 }
 
 void rec_dispatch_motor_joint_set_max_spring_torque(const RecArgsMotorJointSetMaxSpringTorque *a, RecReader *rdr) {
-    ((MotorJoint)rec_make_joint_id(rdr, a.joint)).set_max_spring_torque(a.max_torque);
+    ((MotorJoint)rdr.rec_make_joint_id(a.joint)).set_max_spring_torque(a.max_torque);
 }
 
 void rec_dispatch_prismatic_joint_enable_spring(const RecArgsPrismaticJointEnableSpring *a, RecReader *rdr) {
-    ((PrismaticJoint)rec_make_joint_id(rdr, a.joint)).enable_spring(a.enable_spring);
+    ((PrismaticJoint)rdr.rec_make_joint_id(a.joint)).enable_spring(a.enable_spring);
 }
 
 void rec_dispatch_prismatic_joint_set_spring_hertz(const RecArgsPrismaticJointSetSpringHertz *a, RecReader *rdr) {
-    ((PrismaticJoint)rec_make_joint_id(rdr, a.joint)).set_spring_hertz(a.hertz);
+    ((PrismaticJoint)rdr.rec_make_joint_id(a.joint)).set_spring_hertz(a.hertz);
 }
 
 void rec_dispatch_prismatic_joint_set_spring_damping_ratio(const RecArgsPrismaticJointSetSpringDampingRatio *a,
                                                                RecReader *rdr) {
-    ((PrismaticJoint)rec_make_joint_id(rdr, a.joint)).set_spring_damping_ratio(a.damping_ratio);
+    ((PrismaticJoint)rdr.rec_make_joint_id(a.joint)).set_spring_damping_ratio(a.damping_ratio);
 }
 
 void rec_dispatch_prismatic_joint_set_target_translation(const RecArgsPrismaticJointSetTargetTranslation *a,
                                                               RecReader *rdr) {
-    ((PrismaticJoint)rec_make_joint_id(rdr, a.joint)).set_target_translation(a.translation);
+    ((PrismaticJoint)rdr.rec_make_joint_id(a.joint)).set_target_translation(a.translation);
 }
 
 void rec_dispatch_prismatic_joint_enable_limit(const RecArgsPrismaticJointEnableLimit *a, RecReader *rdr) {
-    ((PrismaticJoint)rec_make_joint_id(rdr, a.joint)).enable_limit(a.enable_limit);
+    ((PrismaticJoint)rdr.rec_make_joint_id(a.joint)).enable_limit(a.enable_limit);
 }
 
 void rec_dispatch_prismatic_joint_set_limits(const RecArgsPrismaticJointSetLimits *a, RecReader *rdr) {
-    ((PrismaticJoint)rec_make_joint_id(rdr, a.joint)).set_limits(a.lower, a.upper);
+    ((PrismaticJoint)rdr.rec_make_joint_id(a.joint)).set_limits(a.lower, a.upper);
 }
 
 void rec_dispatch_prismatic_joint_enable_motor(const RecArgsPrismaticJointEnableMotor *a, RecReader *rdr) {
-    ((PrismaticJoint)rec_make_joint_id(rdr, a.joint)).enable_motor(a.enable_motor);
+    ((PrismaticJoint)rdr.rec_make_joint_id(a.joint)).enable_motor(a.enable_motor);
 }
 
 void rec_dispatch_prismatic_joint_set_motor_speed(const RecArgsPrismaticJointSetMotorSpeed *a, RecReader *rdr) {
-    ((PrismaticJoint)rec_make_joint_id(rdr, a.joint)).set_motor_speed(a.motor_speed);
+    ((PrismaticJoint)rdr.rec_make_joint_id(a.joint)).set_motor_speed(a.motor_speed);
 }
 
 void rec_dispatch_prismatic_joint_set_max_motor_force(const RecArgsPrismaticJointSetMaxMotorForce *a, RecReader *rdr) {
-    ((PrismaticJoint)rec_make_joint_id(rdr, a.joint)).set_max_motor_force(a.force);
+    ((PrismaticJoint)rdr.rec_make_joint_id(a.joint)).set_max_motor_force(a.force);
 }
 
 void rec_dispatch_revolute_joint_enable_spring(const RecArgsRevoluteJointEnableSpring *a, RecReader *rdr) {
-    ((RevoluteJoint)rec_make_joint_id(rdr, a.joint)).enable_spring(a.enable_spring);
+    ((RevoluteJoint)rdr.rec_make_joint_id(a.joint)).enable_spring(a.enable_spring);
 }
 
 void rec_dispatch_revolute_joint_set_spring_hertz(const RecArgsRevoluteJointSetSpringHertz *a, RecReader *rdr) {
-    ((RevoluteJoint)rec_make_joint_id(rdr, a.joint)).set_spring_hertz(a.hertz);
+    ((RevoluteJoint)rdr.rec_make_joint_id(a.joint)).set_spring_hertz(a.hertz);
 }
 
 void rec_dispatch_revolute_joint_set_spring_damping_ratio(const RecArgsRevoluteJointSetSpringDampingRatio *a,
                                                               RecReader *rdr) {
-    ((RevoluteJoint)rec_make_joint_id(rdr, a.joint)).set_spring_damping_ratio(a.damping_ratio);
+    ((RevoluteJoint)rdr.rec_make_joint_id(a.joint)).set_spring_damping_ratio(a.damping_ratio);
 }
 
 void rec_dispatch_revolute_joint_set_target_angle(const RecArgsRevoluteJointSetTargetAngle *a, RecReader *rdr) {
-    ((RevoluteJoint)rec_make_joint_id(rdr, a.joint)).set_target_angle(a.angle);
+    ((RevoluteJoint)rdr.rec_make_joint_id(a.joint)).set_target_angle(a.angle);
 }
 
 void rec_dispatch_revolute_joint_enable_limit(const RecArgsRevoluteJointEnableLimit *a, RecReader *rdr) {
-    ((RevoluteJoint)rec_make_joint_id(rdr, a.joint)).enable_limit(a.enable_limit);
+    ((RevoluteJoint)rdr.rec_make_joint_id(a.joint)).enable_limit(a.enable_limit);
 }
 
 void rec_dispatch_revolute_joint_set_limits(const RecArgsRevoluteJointSetLimits *a, RecReader *rdr) {
-    ((RevoluteJoint)rec_make_joint_id(rdr, a.joint)).set_limits(a.lower, a.upper);
+    ((RevoluteJoint)rdr.rec_make_joint_id(a.joint)).set_limits(a.lower, a.upper);
 }
 
 void rec_dispatch_revolute_joint_enable_motor(const RecArgsRevoluteJointEnableMotor *a, RecReader *rdr) {
-    ((RevoluteJoint)rec_make_joint_id(rdr, a.joint)).enable_motor(a.enable_motor);
+    ((RevoluteJoint)rdr.rec_make_joint_id(a.joint)).enable_motor(a.enable_motor);
 }
 
 void rec_dispatch_revolute_joint_set_motor_speed(const RecArgsRevoluteJointSetMotorSpeed *a, RecReader *rdr) {
-    ((RevoluteJoint)rec_make_joint_id(rdr, a.joint)).set_motor_speed(a.motor_speed);
+    ((RevoluteJoint)rdr.rec_make_joint_id(a.joint)).set_motor_speed(a.motor_speed);
 }
 
 void rec_dispatch_revolute_joint_set_max_motor_torque(const RecArgsRevoluteJointSetMaxMotorTorque *a, RecReader *rdr) {
-    ((RevoluteJoint)rec_make_joint_id(rdr, a.joint)).set_max_motor_torque(a.torque);
+    ((RevoluteJoint)rdr.rec_make_joint_id(a.joint)).set_max_motor_torque(a.torque);
 }
 
 void rec_dispatch_revolute_joint_set_max_spring_torque(const RecArgsRevoluteJointSetMaxSpringTorque *a,
                                                            RecReader *rdr) {
-    ((RevoluteJoint)rec_make_joint_id(rdr, a.joint)).set_max_spring_torque(a.torque);
+    ((RevoluteJoint)rdr.rec_make_joint_id(a.joint)).set_max_spring_torque(a.torque);
 }
 
 void rec_dispatch_spherical_joint_enable_cone_limit(const RecArgsSphericalJointEnableConeLimit *a, RecReader *rdr) {
-    ((SphericalJoint)rec_make_joint_id(rdr, a.joint)).enable_cone_limit(a.enable_limit);
+    ((SphericalJoint)rdr.rec_make_joint_id(a.joint)).enable_cone_limit(a.enable_limit);
 }
 
 void rec_dispatch_spherical_joint_set_cone_limit(const RecArgsSphericalJointSetConeLimit *a, RecReader *rdr) {
-    ((SphericalJoint)rec_make_joint_id(rdr, a.joint)).set_cone_limit(a.angle_radians);
+    ((SphericalJoint)rdr.rec_make_joint_id(a.joint)).set_cone_limit(a.angle_radians);
 }
 
 void rec_dispatch_spherical_joint_enable_twist_limit(const RecArgsSphericalJointEnableTwistLimit *a, RecReader *rdr) {
-    ((SphericalJoint)rec_make_joint_id(rdr, a.joint)).enable_twist_limit(a.enable_limit);
+    ((SphericalJoint)rdr.rec_make_joint_id(a.joint)).enable_twist_limit(a.enable_limit);
 }
 
 void rec_dispatch_spherical_joint_set_twist_limits(const RecArgsSphericalJointSetTwistLimits *a, RecReader *rdr) {
-    ((SphericalJoint)rec_make_joint_id(rdr, a.joint)).set_twist_limits(a.lower, a.upper);
+    ((SphericalJoint)rdr.rec_make_joint_id(a.joint)).set_twist_limits(a.lower, a.upper);
 }
 
 void rec_dispatch_spherical_joint_enable_spring(const RecArgsSphericalJointEnableSpring *a, RecReader *rdr) {
-    ((SphericalJoint)rec_make_joint_id(rdr, a.joint)).enable_spring(a.enable_spring);
+    ((SphericalJoint)rdr.rec_make_joint_id(a.joint)).enable_spring(a.enable_spring);
 }
 
 void rec_dispatch_spherical_joint_set_spring_hertz(const RecArgsSphericalJointSetSpringHertz *a, RecReader *rdr) {
-    ((SphericalJoint)rec_make_joint_id(rdr, a.joint)).set_spring_hertz(a.hertz);
+    ((SphericalJoint)rdr.rec_make_joint_id(a.joint)).set_spring_hertz(a.hertz);
 }
 
 void rec_dispatch_spherical_joint_set_spring_damping_ratio(const RecArgsSphericalJointSetSpringDampingRatio *a,
                                                                RecReader *rdr) {
-    ((SphericalJoint)rec_make_joint_id(rdr, a.joint)).set_spring_damping_ratio(a.damping_ratio);
+    ((SphericalJoint)rdr.rec_make_joint_id(a.joint)).set_spring_damping_ratio(a.damping_ratio);
 }
 
 void rec_dispatch_spherical_joint_set_target_rotation(const RecArgsSphericalJointSetTargetRotation *a, RecReader *rdr) {
-    ((SphericalJoint)rec_make_joint_id(rdr, a.joint)).set_target_rotation(a.target_rotation);
+    ((SphericalJoint)rdr.rec_make_joint_id(a.joint)).set_target_rotation(a.target_rotation);
 }
 
 void rec_dispatch_spherical_joint_enable_motor(const RecArgsSphericalJointEnableMotor *a, RecReader *rdr) {
-    ((SphericalJoint)rec_make_joint_id(rdr, a.joint)).enable_motor(a.enable_motor);
+    ((SphericalJoint)rdr.rec_make_joint_id(a.joint)).enable_motor(a.enable_motor);
 }
 
 void rec_dispatch_spherical_joint_set_motor_velocity(const RecArgsSphericalJointSetMotorVelocity *a, RecReader *rdr) {
-    ((SphericalJoint)rec_make_joint_id(rdr, a.joint)).set_motor_velocity(a.motor_velocity);
+    ((SphericalJoint)rdr.rec_make_joint_id(a.joint)).set_motor_velocity(a.motor_velocity);
 }
 
 void rec_dispatch_spherical_joint_set_max_motor_torque(const RecArgsSphericalJointSetMaxMotorTorque *a, RecReader *rdr) {
-    ((SphericalJoint)rec_make_joint_id(rdr, a.joint)).set_max_motor_torque(a.torque);
+    ((SphericalJoint)rdr.rec_make_joint_id(a.joint)).set_max_motor_torque(a.torque);
 }
 
 void rec_dispatch_weld_joint_set_linear_hertz(const RecArgsWeldJointSetLinearHertz *a, RecReader *rdr) {
-    ((WeldJoint)rec_make_joint_id(rdr, a.joint)).set_linear_hertz(a.hertz);
+    ((WeldJoint)rdr.rec_make_joint_id(a.joint)).set_linear_hertz(a.hertz);
 }
 
 void rec_dispatch_weld_joint_set_linear_damping_ratio(const RecArgsWeldJointSetLinearDampingRatio *a, RecReader *rdr) {
-    ((WeldJoint)rec_make_joint_id(rdr, a.joint)).set_linear_damping_ratio(a.damping_ratio);
+    ((WeldJoint)rdr.rec_make_joint_id(a.joint)).set_linear_damping_ratio(a.damping_ratio);
 }
 
 void rec_dispatch_weld_joint_set_angular_hertz(const RecArgsWeldJointSetAngularHertz *a, RecReader *rdr) {
-    ((WeldJoint)rec_make_joint_id(rdr, a.joint)).set_angular_hertz(a.hertz);
+    ((WeldJoint)rdr.rec_make_joint_id(a.joint)).set_angular_hertz(a.hertz);
 }
 
 void rec_dispatch_weld_joint_set_angular_damping_ratio(const RecArgsWeldJointSetAngularDampingRatio *a, RecReader *rdr) {
-    ((WeldJoint)rec_make_joint_id(rdr, a.joint)).set_angular_damping_ratio(a.damping_ratio);
+    ((WeldJoint)rdr.rec_make_joint_id(a.joint)).set_angular_damping_ratio(a.damping_ratio);
 }
 
 void rec_dispatch_wheel_joint_enable_suspension(const RecArgsWheelJointEnableSuspension *a, RecReader *rdr) {
-    ((WheelJoint)rec_make_joint_id(rdr, a.joint)).enable_suspension(a.flag);
+    ((WheelJoint)rdr.rec_make_joint_id(a.joint)).enable_suspension(a.flag);
 }
 
 void rec_dispatch_wheel_joint_set_suspension_hertz(const RecArgsWheelJointSetSuspensionHertz *a, RecReader *rdr) {
-    ((WheelJoint)rec_make_joint_id(rdr, a.joint)).set_suspension_hertz(a.hertz);
+    ((WheelJoint)rdr.rec_make_joint_id(a.joint)).set_suspension_hertz(a.hertz);
 }
 
 void rec_dispatch_wheel_joint_set_suspension_damping_ratio(const RecArgsWheelJointSetSuspensionDampingRatio *a,
                                                                RecReader *rdr) {
-    ((WheelJoint)rec_make_joint_id(rdr, a.joint)).set_suspension_damping_ratio(a.damping_ratio);
+    ((WheelJoint)rdr.rec_make_joint_id(a.joint)).set_suspension_damping_ratio(a.damping_ratio);
 }
 
 void rec_dispatch_wheel_joint_enable_suspension_limit(const RecArgsWheelJointEnableSuspensionLimit *a, RecReader *rdr) {
-    ((WheelJoint)rec_make_joint_id(rdr, a.joint)).enable_suspension_limit(a.flag);
+    ((WheelJoint)rdr.rec_make_joint_id(a.joint)).enable_suspension_limit(a.flag);
 }
 
 void rec_dispatch_wheel_joint_set_suspension_limits(const RecArgsWheelJointSetSuspensionLimits *a, RecReader *rdr) {
-    ((WheelJoint)rec_make_joint_id(rdr, a.joint)).set_suspension_limits(a.lower, a.upper);
+    ((WheelJoint)rdr.rec_make_joint_id(a.joint)).set_suspension_limits(a.lower, a.upper);
 }
 
 void rec_dispatch_wheel_joint_enable_spin_motor(const RecArgsWheelJointEnableSpinMotor *a, RecReader *rdr) {
-    ((WheelJoint)rec_make_joint_id(rdr, a.joint)).enable_spin_motor(a.flag);
+    ((WheelJoint)rdr.rec_make_joint_id(a.joint)).enable_spin_motor(a.flag);
 }
 
 void rec_dispatch_wheel_joint_set_spin_motor_speed(const RecArgsWheelJointSetSpinMotorSpeed *a, RecReader *rdr) {
-    ((WheelJoint)rec_make_joint_id(rdr, a.joint)).set_spin_motor_speed(a.speed);
+    ((WheelJoint)rdr.rec_make_joint_id(a.joint)).set_spin_motor_speed(a.speed);
 }
 
 void rec_dispatch_wheel_joint_set_max_spin_torque(const RecArgsWheelJointSetMaxSpinTorque *a, RecReader *rdr) {
-    ((WheelJoint)rec_make_joint_id(rdr, a.joint)).set_max_spin_torque(a.torque);
+    ((WheelJoint)rdr.rec_make_joint_id(a.joint)).set_max_spin_torque(a.torque);
 }
 
 void rec_dispatch_wheel_joint_enable_steering(const RecArgsWheelJointEnableSteering *a, RecReader *rdr) {
-    ((WheelJoint)rec_make_joint_id(rdr, a.joint)).enable_steering(a.flag);
+    ((WheelJoint)rdr.rec_make_joint_id(a.joint)).enable_steering(a.flag);
 }
 
 void rec_dispatch_wheel_joint_set_steering_hertz(const RecArgsWheelJointSetSteeringHertz *a, RecReader *rdr) {
-    ((WheelJoint)rec_make_joint_id(rdr, a.joint)).set_steering_hertz(a.hertz);
+    ((WheelJoint)rdr.rec_make_joint_id(a.joint)).set_steering_hertz(a.hertz);
 }
 
 void rec_dispatch_wheel_joint_set_steering_damping_ratio(const RecArgsWheelJointSetSteeringDampingRatio *a,
                                                              RecReader *rdr) {
-    ((WheelJoint)rec_make_joint_id(rdr, a.joint)).set_steering_damping_ratio(a.damping_ratio);
+    ((WheelJoint)rdr.rec_make_joint_id(a.joint)).set_steering_damping_ratio(a.damping_ratio);
 }
 
 void rec_dispatch_wheel_joint_set_max_steering_torque(const RecArgsWheelJointSetMaxSteeringTorque *a, RecReader *rdr) {
-    ((WheelJoint)rec_make_joint_id(rdr, a.joint)).set_max_steering_torque(a.torque);
+    ((WheelJoint)rdr.rec_make_joint_id(a.joint)).set_max_steering_torque(a.torque);
 }
 
 void rec_dispatch_wheel_joint_enable_steering_limit(const RecArgsWheelJointEnableSteeringLimit *a, RecReader *rdr) {
-    ((WheelJoint)rec_make_joint_id(rdr, a.joint)).enable_steering_limit(a.flag);
+    ((WheelJoint)rdr.rec_make_joint_id(a.joint)).enable_steering_limit(a.flag);
 }
 
 void rec_dispatch_wheel_joint_set_steering_limits(const RecArgsWheelJointSetSteeringLimits *a, RecReader *rdr) {
-    ((WheelJoint)rec_make_joint_id(rdr, a.joint)).set_steering_limits(a.lower, a.upper);
+    ((WheelJoint)rdr.rec_make_joint_id(a.joint)).set_steering_limits(a.lower, a.upper);
 }
 
 void rec_dispatch_wheel_joint_set_target_steering_angle(const RecArgsWheelJointSetTargetSteeringAngle *a,
                                                             RecReader *rdr) {
-    ((WheelJoint)rec_make_joint_id(rdr, a.joint)).set_target_steering_angle(a.radians);
+    ((WheelJoint)rdr.rec_make_joint_id(a.joint)).set_target_steering_angle(a.radians);
 }
 
 void rec_dispatch_mover_joint_set_linear_velocity(
     const RecArgsMoverJointSetLinearVelocity *a, RecReader *rdr) {
-    ((MoverJoint)rec_make_joint_id(rdr, a.joint)).set_linear_velocity(a.velocity);
+    ((MoverJoint)rdr.rec_make_joint_id(a.joint)).set_linear_velocity(a.velocity);
 }
 
 void rec_dispatch_mover_joint_set_max_velocity_force(
     const RecArgsMoverJointSetMaxVelocityForce *a, RecReader *rdr) {
-    ((MoverJoint)rec_make_joint_id(rdr, a.joint)).set_max_velocity_force(a.max_force);
+    ((MoverJoint)rdr.rec_make_joint_id(a.joint)).set_max_velocity_force(a.max_force);
 }
 
 void rec_dispatch_pogo_joint_set_rest_length(const RecArgsPogoJointSetRestLength *a,
                                                   RecReader *rdr) {
-    ((PogoJoint)rec_make_joint_id(rdr, a.joint)).set_rest_length(a.length);
+    ((PogoJoint)rdr.rec_make_joint_id(a.joint)).set_rest_length(a.length);
 }
 
 void rec_dispatch_pogo_joint_set_spring_hertz(const RecArgsPogoJointSetSpringHertz *a,
                                                    RecReader *rdr) {
-    ((PogoJoint)rec_make_joint_id(rdr, a.joint)).set_spring_hertz(a.hertz);
+    ((PogoJoint)rdr.rec_make_joint_id(a.joint)).set_spring_hertz(a.hertz);
 }
 
 void rec_dispatch_pogo_joint_set_spring_damping_ratio(
     const RecArgsPogoJointSetSpringDampingRatio *a, RecReader *rdr) {
-    ((PogoJoint)rec_make_joint_id(rdr, a.joint)).set_spring_damping_ratio(a.damping_ratio);
+    ((PogoJoint)rdr.rec_make_joint_id(a.joint)).set_spring_damping_ratio(a.damping_ratio);
 }
 
 void rec_dispatch_pogo_joint_set_max_tension_force(
     const RecArgsPogoJointSetMaxTensionForce *a, RecReader *rdr) {
-    ((PogoJoint)rec_make_joint_id(rdr, a.joint)).set_max_tension_force(a.force);
+    ((PogoJoint)rdr.rec_make_joint_id(a.joint)).set_max_tension_force(a.force);
 }
 
 void rec_dispatch_pogo_joint_set_max_compression_force(
     const RecArgsPogoJointSetMaxCompressionForce *a, RecReader *rdr) {
-    ((PogoJoint)rec_make_joint_id(rdr, a.joint)).set_max_compression_force(a.force);
+    ((PogoJoint)rdr.rec_make_joint_id(a.joint)).set_max_compression_force(a.force);
 }
 
 void rec_dispatch_pogo_joint_set_normal(const RecArgsPogoJointSetNormal *a, RecReader *rdr) {
-    ((PogoJoint)rec_make_joint_id(rdr, a.joint)).set_normal(a.normal);
+    ((PogoJoint)rdr.rec_make_joint_id(a.joint)).set_normal(a.normal);
 }
 
 void rec_dispatch_tire_joint_set_contact(const RecArgsTireJointSetContact *a, RecReader *rdr) {
-    ((TireJoint)rec_make_joint_id(rdr, a.joint)).set_contact(a.local_point, a.normal);
+    ((TireJoint)rdr.rec_make_joint_id(a.joint)).set_contact(a.local_point, a.normal);
 }
 
 void rec_dispatch_tire_joint_set_brake_force(const RecArgsTireJointSetBrakeForce *a, RecReader *rdr) {
-    ((TireJoint)rec_make_joint_id(rdr, a.joint)).set_brake_force(a.force);
+    ((TireJoint)rdr.rec_make_joint_id(a.joint)).set_brake_force(a.force);
 }
 
 void rec_dispatch_state_hash(const RecArgsStateHash *a, RecReader *rdr) {
     WorldData *world = get_world_from_id(rdr.replay_world_id);
-    uint64_t computed = hash_world_state(world);
+    uint64_t computed = world.hash_world_state();
     if (computed != a.hash) {
         printf("replay: StateHash mismatch (recorded=0x%" PRIx64 ", computed=0x%" PRIx64 ")\n", a.hash, computed);
         rdr.diverged = true;
@@ -1842,7 +1842,7 @@ static RecDrawQuery *rec_stash_query_begin(RecPlayer *player, int kind, const Re
 // Grow the reader's hit scratch to at least n entries, preserving contents. n is bounded by the file
 // size since every recorded hit consumes at least one byte, so a corrupt count fails the read.
 void rec_ensure_hits(RecReader *rdr, int n) {
-    rec_reserve_scratch(rdr, (void **)&rdr.hits, &rdr.hit_cap, n, (int)sizeof(RecRecordedHit));
+    rdr.rec_reserve_scratch((void **)&rdr.hits, &rdr.hit_cap, n, (int)sizeof(RecRecordedHit));
 }
 
 // Bitwise float compare so the determinism check is exact, not within a tolerance.
@@ -1997,15 +1997,15 @@ static void rec_compute_query_bounds(RecDrawQuery *q) {
 }
 
 void rec_dispatch_query_overlap_box(const RecArgsQueryOverlapAABB *a, RecReader *rdr) {
-    uint32_t n = rec_r_u32(rdr);
-    rec_ensure_hits(rdr, (int)n);
+    uint32_t n = rdr.rec_r_u32();
+    rdr.rec_ensure_hits((int)n);
     if (!rdr.ok)
         return;
     for (uint32_t i = 0; i < n; ++i) {
-        rdr.hits[i].id = rec_make_shape_id(rdr, rec_r_shape_id(rdr));
-        rdr.hits[i].user_return_b = rec_r_bool(rdr);
+        rdr.hits[i].id = rdr.rec_make_shape_id(rdr.rec_r_shape_id());
+        rdr.hits[i].user_return_b = rdr.rec_r_bool();
     }
-    (void)rec_r_tree_stats(rdr);
+    (void)rdr.rec_r_tree_stats();
     if (!rdr.ok)
         return;
     RecReplayQueryCtx rc = { rdr, rdr.hits, (int)n, 0 };
@@ -2013,23 +2013,23 @@ void rec_dispatch_query_overlap_box(const RecArgsQueryOverlapAABB *a, RecReader 
     if (rc.cursor != (int)n)
         rdr.diverged = true;
     if (rdr.owner) {
-        RecDrawQuery *q = rec_stash_query_begin(rdr.owner, RECQ_OVERLAP_AABB, rdr.hits, (int)n);
+        RecDrawQuery *q = rdr.owner.rec_stash_query_begin(RECQ_OVERLAP_AABB, rdr.hits, (int)n);
         q.filter = a.filter;
         q.aabb = a.aabb;
-        rec_compute_query_bounds(q);
+        q.rec_compute_query_bounds();
     }
 }
 
 void rec_dispatch_query_overlap_shape(const RecArgsQueryOverlapShape *a, RecReader *rdr) {
-    uint32_t n = rec_r_u32(rdr);
-    rec_ensure_hits(rdr, (int)n);
+    uint32_t n = rdr.rec_r_u32();
+    rdr.rec_ensure_hits((int)n);
     if (!rdr.ok)
         return;
     for (uint32_t i = 0; i < n; ++i) {
-        rdr.hits[i].id = rec_make_shape_id(rdr, rec_r_shape_id(rdr));
-        rdr.hits[i].user_return_b = rec_r_bool(rdr);
+        rdr.hits[i].id = rdr.rec_make_shape_id(rdr.rec_r_shape_id());
+        rdr.hits[i].user_return_b = rdr.rec_r_bool();
     }
-    (void)rec_r_tree_stats(rdr);
+    (void)rdr.rec_r_tree_stats();
     if (!rdr.ok)
         return;
     RecReplayQueryCtx rc = { rdr, rdr.hits, (int)n, 0 };
@@ -2037,30 +2037,30 @@ void rec_dispatch_query_overlap_shape(const RecArgsQueryOverlapShape *a, RecRead
     if (rc.cursor != (int)n)
         rdr.diverged = true;
     if (rdr.owner) {
-        RecDrawQuery *q = rec_stash_query_begin(rdr.owner, RECQ_OVERLAP_SHAPE, rdr.hits, (int)n);
+        RecDrawQuery *q = rdr.owner.rec_stash_query_begin(RECQ_OVERLAP_SHAPE, rdr.hits, (int)n);
         q.filter = a.filter;
         q.origin = a.origin;
-        rec_stash_proxy(q, &a.proxy);
-        rec_compute_query_bounds(q);
+        q.rec_stash_proxy(&a.proxy);
+        q.rec_compute_query_bounds();
     }
 }
 
 void rec_dispatch_query_cast_ray(const RecArgsQueryCastRay *a, RecReader *rdr) {
-    uint32_t n = rec_r_u32(rdr);
-    rec_ensure_hits(rdr, (int)n);
+    uint32_t n = rdr.rec_r_u32();
+    rdr.rec_ensure_hits((int)n);
     if (!rdr.ok)
         return;
     for (uint32_t i = 0; i < n; ++i) {
-        rdr.hits[i].id = rec_make_shape_id(rdr, rec_r_shape_id(rdr));
-        rdr.hits[i].point = rec_r_position(rdr);
-        rdr.hits[i].normal = rec_r_vec3(rdr);
-        rdr.hits[i].fraction = rec_r_f32(rdr);
-        rdr.hits[i].user_material_id = rec_r_u64(rdr);
-        rdr.hits[i].triangle_index = rec_r_i32(rdr);
-        rdr.hits[i].child_index = rec_r_i32(rdr);
-        rdr.hits[i].user_return_f = rec_r_f32(rdr);
+        rdr.hits[i].id = rdr.rec_make_shape_id(rdr.rec_r_shape_id());
+        rdr.hits[i].point = rdr.rec_r_position();
+        rdr.hits[i].normal = rdr.rec_r_vec3();
+        rdr.hits[i].fraction = rdr.rec_r_f32();
+        rdr.hits[i].user_material_id = rdr.rec_r_u64();
+        rdr.hits[i].triangle_index = rdr.rec_r_i32();
+        rdr.hits[i].child_index = rdr.rec_r_i32();
+        rdr.hits[i].user_return_f = rdr.rec_r_f32();
     }
-    (void)rec_r_tree_stats(rdr);
+    (void)rdr.rec_r_tree_stats();
     if (!rdr.ok)
         return;
     RecReplayQueryCtx rc = { rdr, rdr.hits, (int)n, 0 };
@@ -2068,30 +2068,30 @@ void rec_dispatch_query_cast_ray(const RecArgsQueryCastRay *a, RecReader *rdr) {
     if (rc.cursor != (int)n)
         rdr.diverged = true;
     if (rdr.owner) {
-        RecDrawQuery *q = rec_stash_query_begin(rdr.owner, RECQ_CAST_RAY, rdr.hits, (int)n);
+        RecDrawQuery *q = rdr.owner.rec_stash_query_begin(RECQ_CAST_RAY, rdr.hits, (int)n);
         q.filter = a.filter;
         q.origin = a.origin;
         q.translation = a.translation;
-        rec_compute_query_bounds(q);
+        q.rec_compute_query_bounds();
     }
 }
 
 void rec_dispatch_query_cast_shape(const RecArgsQueryCastShape *a, RecReader *rdr) {
-    uint32_t n = rec_r_u32(rdr);
-    rec_ensure_hits(rdr, (int)n);
+    uint32_t n = rdr.rec_r_u32();
+    rdr.rec_ensure_hits((int)n);
     if (!rdr.ok)
         return;
     for (uint32_t i = 0; i < n; ++i) {
-        rdr.hits[i].id = rec_make_shape_id(rdr, rec_r_shape_id(rdr));
-        rdr.hits[i].point = rec_r_position(rdr);
-        rdr.hits[i].normal = rec_r_vec3(rdr);
-        rdr.hits[i].fraction = rec_r_f32(rdr);
-        rdr.hits[i].user_material_id = rec_r_u64(rdr);
-        rdr.hits[i].triangle_index = rec_r_i32(rdr);
-        rdr.hits[i].child_index = rec_r_i32(rdr);
-        rdr.hits[i].user_return_f = rec_r_f32(rdr);
+        rdr.hits[i].id = rdr.rec_make_shape_id(rdr.rec_r_shape_id());
+        rdr.hits[i].point = rdr.rec_r_position();
+        rdr.hits[i].normal = rdr.rec_r_vec3();
+        rdr.hits[i].fraction = rdr.rec_r_f32();
+        rdr.hits[i].user_material_id = rdr.rec_r_u64();
+        rdr.hits[i].triangle_index = rdr.rec_r_i32();
+        rdr.hits[i].child_index = rdr.rec_r_i32();
+        rdr.hits[i].user_return_f = rdr.rec_r_f32();
     }
-    (void)rec_r_tree_stats(rdr);
+    (void)rdr.rec_r_tree_stats();
     if (!rdr.ok)
         return;
     RecReplayQueryCtx rc = { rdr, rdr.hits, (int)n, 0 };
@@ -2099,21 +2099,21 @@ void rec_dispatch_query_cast_shape(const RecArgsQueryCastShape *a, RecReader *rd
     if (rc.cursor != (int)n)
         rdr.diverged = true;
     if (rdr.owner) {
-        RecDrawQuery *q = rec_stash_query_begin(rdr.owner, RECQ_CAST_SHAPE, rdr.hits, (int)n);
+        RecDrawQuery *q = rdr.owner.rec_stash_query_begin(RECQ_CAST_SHAPE, rdr.hits, (int)n);
         q.filter = a.filter;
         q.origin = a.origin;
         q.translation = a.translation;
-        rec_stash_proxy(q, &a.proxy);
-        rec_compute_query_bounds(q);
+        q.rec_stash_proxy(&a.proxy);
+        q.rec_compute_query_bounds();
     }
 }
 
 void rec_dispatch_query_cast_ray_closest(const RecArgsQueryCastRayClosest *a, RecReader *rdr) {
-    RayResult rec = rec_r_ray_result(rdr);
+    RayResult rec = rdr.rec_r_ray_result();
     if (!rdr.ok)
         return;
     RayResult got = rdr.replay_world_id.cast_ray_closest(a.origin, a.translation, a.filter);
-    Shape rec_id = rec_make_shape_id(rdr, rec.shape_id);
+    Shape rec_id = rdr.rec_make_shape_id(rec.shape_id);
     if (got.hit != rec.hit ||
          (got.hit &&
            (got.shape_id.index1 != rec_id.index1 || got.shape_id.generation != rec_id.generation ||
@@ -2128,25 +2128,25 @@ void rec_dispatch_query_cast_ray_closest(const RecArgsQueryCastRayClosest *a, Re
         h.point = rec.point;
         h.normal = rec.normal;
         h.fraction = rec.fraction;
-        RecDrawQuery *q = rec_stash_query_begin(rdr.owner, RECQ_CAST_RAY_CLOSEST, &h, rec.hit ? 1 : 0);
+        RecDrawQuery *q = rdr.owner.rec_stash_query_begin(RECQ_CAST_RAY_CLOSEST, &h, rec.hit ? 1 : 0);
         q.filter = a.filter;
         q.origin = a.origin;
         q.translation = a.translation;
         q.ray_result = rec;
-        rec_compute_query_bounds(q);
+        q.rec_compute_query_bounds();
     }
 }
 
 void rec_dispatch_query_cast_mover(const RecArgsQueryCastMover *a, RecReader *rdr) {
-    uint32_t n = rec_r_u32(rdr);
-    rec_ensure_hits(rdr, (int)n);
+    uint32_t n = rdr.rec_r_u32();
+    rdr.rec_ensure_hits((int)n);
     if (!rdr.ok)
         return;
     for (uint32_t i = 0; i < n; ++i) {
-        rdr.hits[i].id = rec_make_shape_id(rdr, rec_r_shape_id(rdr));
-        rdr.hits[i].user_return_b = rec_r_bool(rdr);
+        rdr.hits[i].id = rdr.rec_make_shape_id(rdr.rec_r_shape_id());
+        rdr.hits[i].user_return_b = rdr.rec_r_bool();
     }
-    float rec_fraction = rec_r_f32(rdr);
+    float rec_fraction = rdr.rec_r_f32();
     if (!rdr.ok)
         return;
     RecReplayQueryCtx rc = { rdr, rdr.hits, (int)n, 0 };
@@ -2154,13 +2154,13 @@ void rec_dispatch_query_cast_mover(const RecArgsQueryCastMover *a, RecReader *rd
     if (rc.cursor != (int)n || rec_f32_differs(got, rec_fraction))
         rdr.diverged = true;
     if (rdr.owner) {
-        RecDrawQuery *q = rec_stash_query_begin(rdr.owner, RECQ_CAST_MOVER, NULL, 0);
+        RecDrawQuery *q = rdr.owner.rec_stash_query_begin(RECQ_CAST_MOVER, NULL, 0);
         q.filter = a.filter;
         q.origin = a.origin;
         q.mover = a.mover;
         q.translation = a.translation;
         q.cast_fraction = rec_fraction;
-        rec_compute_query_bounds(q);
+        q.rec_compute_query_bounds();
     }
 }
 
@@ -2168,20 +2168,20 @@ void rec_dispatch_query_collide_mover(const RecArgsQueryCollideMover *a, RecRead
     // Recorded as shape_count groups, each: shape_id, plane_count, plane_count planes, user return. Flatten
     // into one hit per plane with the group's count and return replicated, so the replay walker can
     // re-group per shape.
-    uint32_t shape_count = rec_r_u32(rdr);
+    uint32_t shape_count = rdr.rec_r_u32();
     int total = 0;
     for (uint32_t s = 0; s < shape_count; ++s) {
-        Shape id = rec_make_shape_id(rdr, rec_r_shape_id(rdr));
-        int plane_count = rec_r_i32(rdr);
+        Shape id = rdr.rec_make_shape_id(rdr.rec_r_shape_id());
+        int plane_count = rdr.rec_r_i32();
         if (plane_count < 0)
             plane_count = 0;
-        rec_ensure_hits(rdr, total + plane_count);
+        rdr.rec_ensure_hits(total + plane_count);
         if (!rdr.ok)
             return;
         for (int i = 0; i < plane_count; ++i) {
-            rdr.hits[total + i].plane = rec_r_plane_result(rdr);
+            rdr.hits[total + i].plane = rdr.rec_r_plane_result();
         }
-        bool ret = rec_r_bool(rdr);
+        bool ret = rdr.rec_r_bool();
         for (int i = 0; i < plane_count; ++i) {
             rdr.hits[total + i].id = id;
             rdr.hits[total + i].plane_count = plane_count;
@@ -2196,11 +2196,11 @@ void rec_dispatch_query_collide_mover(const RecArgsQueryCollideMover *a, RecRead
     if (rc.cursor != total)
         rdr.diverged = true;
     if (rdr.owner) {
-        RecDrawQuery *q = rec_stash_query_begin(rdr.owner, RECQ_COLLIDE_MOVER, rdr.hits, total);
+        RecDrawQuery *q = rdr.owner.rec_stash_query_begin(RECQ_COLLIDE_MOVER, rdr.hits, total);
         q.filter = a.filter;
         q.origin = a.origin;
         q.mover = a.mover;
-        rec_compute_query_bounds(q);
+        q.rec_compute_query_bounds();
     }
 }
 
@@ -2226,8 +2226,8 @@ static int rec_dispatch_one(RecReader *rdr) {
     if (rdr.cursor >= rdr.size || !rdr.ok) {
         return -1;
     }
-    uint8_t opcode = rec_r_u8(rdr);
-    uint32_t payload_size = rec_r_u24(rdr);
+    uint8_t opcode = rdr.rec_r_u8();
+    uint32_t payload_size = rdr.rec_r_u24();
     if (!rdr.ok) {
         return -1;
     }
@@ -2257,14 +2257,14 @@ bool validate_replay(const void *data, int size, int worker_count) {
         return false;
     }
 
-    while (rec_player_step_frame(player)) {
+    while (player.rec_player_step_frame()) {
         if (player.rdr.diverged) {
             break;
         }
     }
 
     bool ok = player.rdr.ok && player.rdr.diverged == false;
-    destroy_player(player);
+    player.destroy_player();
     return ok;
 }
 
@@ -2310,7 +2310,7 @@ static void rec_grow_frame_hits(RecPlayer *player, int need) {
 // Push a draw record for one query and copy its hits into the per-frame store. Ids in hits[] are
 // already remapped to the replay world by the dispatcher.
 static RecDrawQuery *rec_stash_query_begin(RecPlayer *player, int kind, const RecRecordedHit *hits, int hit_count) {
-    rec_grow_frame_queries(player);
+    player.rec_grow_frame_queries();
     RecDrawQuery *q = &player.frame_queries[player.frame_query_count];
     memset(q, 0, sizeof(*q));
     q.kind = kind;
@@ -2320,7 +2320,7 @@ static RecDrawQuery *rec_stash_query_begin(RecPlayer *player, int kind, const Re
     player.rdr.pending_query_key = 0;
     q.hit_start = player.frame_hit_count;
     q.hit_count = hit_count;
-    rec_grow_frame_hits(player, hit_count);
+    player.rec_grow_frame_hits(hit_count);
     for (int i = 0; i < hit_count; ++i) {
         player.frame_hits[player.frame_hit_count + i] = hits[i];
     }
@@ -2357,13 +2357,13 @@ static void rec_seed_body_ids(RecPlayer *player) {
         if (world.bodies.ptr[i].id != i) {
             continue; // free slot
         }
-        rec_track_body_create(player, make_body_id(world, i));
+        player.rec_track_body_create(world.make_body_id(i));
     }
 }
 
 // Seed the outliner list from the current world and save it as the frame-0 restore copy.
 static void rec_seed_frame0_body_ids(RecPlayer *player) {
-    rec_seed_body_ids(player);
+    player.rec_seed_body_ids();
     if (player.frame0_body_ids != NULL) {
         counted.free_bytes(player.frame0_body_ids, (size_t)player.frame0_body_id_count * sizeof(Body));
         player.frame0_body_ids = NULL;
@@ -2388,7 +2388,7 @@ static void rec_load_tags(RecReader *rdr, const uint8_t *rp, const uint8_t *data
     sub.size = (int)(data_end - rp);
     sub.ok = true;
 
-    uint32_t count = rec_r_u32(&sub);
+    uint32_t count = sub.rec_r_u32();
     if (sub.ok == false || count == 0) {
         return;
     }
@@ -2406,9 +2406,9 @@ static void rec_load_tags(RecReader *rdr, const uint8_t *rp, const uint8_t *data
 
     uint32_t loaded = 0;
     for (uint32_t i = 0; i < count; ++i) {
-        uint64_t key = rec_r_u64(&sub);
-        uint64_t id = rec_r_u64(&sub);
-        uint16_t len = rec_r_u16(&sub);
+        uint64_t key = sub.rec_r_u64();
+        uint64_t id = sub.rec_r_u64();
+        uint16_t len = sub.rec_r_u16();
         if (sub.ok == false) {
             break;
         }
@@ -2478,7 +2478,7 @@ static bool rec_load_slots(RecReader *rdr, const void *data, int size, uint64_t 
     if (count == 0) {
         rdr.slots = NULL;
         rdr.slot_count = 0;
-        rec_load_tags(rdr, rp, data_end);
+        rdr.rec_load_tags(rp, data_end);
         return true;
     }
 
@@ -2495,7 +2495,7 @@ static bool rec_load_slots(RecReader *rdr, const void *data, int size, uint64_t 
     for (uint32_t i = 0; i < count; ++i) {
         if (rp + 5 > data_end) {
             printf("replay: registry truncated at entry %u\n", i);
-            rec_free_slots(slots, (int)count);
+            slots.rec_free_slots((int)count);
             return false;
         }
         uint8_t kind = rp[0];
@@ -2521,7 +2521,7 @@ static bool rec_load_slots(RecReader *rdr, const void *data, int size, uint64_t 
         }
         if (error != NULL) {
             printf("replay: registry entry %u %s\n", i, error);
-            rec_free_slots(slots, (int)count);
+            slots.rec_free_slots((int)count);
             return false;
         }
         rp += byte_count;
@@ -2529,7 +2529,7 @@ static bool rec_load_slots(RecReader *rdr, const void *data, int size, uint64_t 
 
     rdr.slots = slots;
     rdr.slot_count = (int)count;
-    rec_load_tags(rdr, rp, data_end);
+    rdr.rec_load_tags(rp, data_end);
     return true;
 }
 
@@ -2589,7 +2589,7 @@ static void rec_seed_keyframe_registry(RecPlayer *player) {
     for (int i = 0; i < player.rdr.slot_count; ++i) {
         RegistrySlot *slot = player.rdr.slots + i;
         uint64_t h = collision.hash_non_zero(slot.bytes, slot.byte_count);
-        uint32_t id = append_geometry(reg, slot.kind, h, slot.bytes, slot.byte_count);
+        uint32_t id = reg.append_geometry(slot.kind, h, slot.bytes, slot.byte_count);
         // Seeding in order without dedup keeps id == slot index.
         ASSERT(id == (uint32_t)i);
         (void)id;
@@ -2605,7 +2605,7 @@ static void rec_capture_keyframe(RecPlayer *player) {
     int reg_count_before = (int)player.keyframe_rec.registry.entries.len;
     (void)reg_count_before;
 
-    serialize_world(world, &buf, player.keyframe_rec);
+    world.serialize_world(&buf, player.keyframe_rec);
     // Registry must not grow: all geometry was pre-seeded and the registry dedups exactly.
     ASSERT((int)player.keyframe_rec.registry.entries.len == reg_count_before);
 
@@ -2624,7 +2624,7 @@ static void rec_capture_keyframe(RecPlayer *player) {
                 kept_bytes += (size_t)kf.image_capacity + (size_t)kf.body_id_count * sizeof(Body);
                 kept += 1;
             } else {
-                free_keyframe(kf);
+                kf.free_keyframe();
             }
         }
         bool progress = (kept < player.keyframe_count);
@@ -2696,7 +2696,7 @@ static World rec_player_create_world(const RecPlayer *player) {
     // Carry the requested worker count so a rebuild on Restart or backward seek keeps the same
     // graph partitioning. Replaying at a different count than recorded is a determinism check.
     world_def.worker_count = math.max(1, player.recorded_worker_count);
-    return create_world(&world_def);
+    return world_def.create_world();
 }
 
 RecPlayer *create_player(const void *data, int size, int worker_count) {
@@ -2779,11 +2779,11 @@ RecPlayer *create_player(const void *data, int size, int worker_count) {
     }
 
     // Count frames and read first step's dt so the viewer can show hz up front.
-    rec_scan_file(player);
+    player.rec_scan_file();
 
     // Create the replay world. Debug-shape callbacks are NULL here; the sample wires
     // them right after Create via rec_player_set_debug_shape_callbacks, which rebuilds.
-    World world_id = rec_player_create_world(player);
+    World world_id = player.rec_player_create_world();
 
     // Initialize the reader.
     player.rdr.data = copy;
@@ -2795,7 +2795,7 @@ RecPlayer *create_player(const void *data, int size, int worker_count) {
     player.rdr.owner = player;
 
     // Load the trailing geometry registry.
-    if (!rec_load_slots(&player.rdr, copy, size, hdr.registry_offset, hdr.registry_byte_count)) {
+    if (!player.rdr.rec_load_slots(copy, size, hdr.registry_offset, hdr.registry_byte_count)) {
         world_id.destroy();
         counted.free_bytes(copy, (size_t)size);
         counted.free_bytes(player, sizeof(RecPlayer));
@@ -2811,7 +2811,7 @@ RecPlayer *create_player(const void *data, int size, int worker_count) {
         if (deserialize_into_shell(copy + snap_start, snap_size, replay_world, &player.rdr) == false) {
             printf("rec_player_create: snapshot deserialization failed\n");
             world_id.destroy();
-            rec_free_slots(player.rdr.slots, player.rdr.slot_count);
+            player.rdr.slots.rec_free_slots(player.rdr.slot_count);
             if (player.rdr.tags != NULL) {
                 counted.free_bytes(player.rdr.tags, (size_t)player.rdr.tag_capacity * sizeof(RecTag));
             }
@@ -2827,12 +2827,12 @@ RecPlayer *create_player(const void *data, int size, int worker_count) {
 
     // Seed the outliner from the restored world (snapshot bodies bypass the create hook) and save
     // the frame-0 restore copy.
-    rec_seed_frame0_body_ids(player);
+    player.rec_seed_frame0_body_ids();
 
     // Build the keyframe recording with a pre-seeded registry that mirrors rdr.slots,
     // so serialize_world geometry ids stay stable across captures.
     player.keyframe_rec = create_recording(0);
-    rec_seed_keyframe_registry(player);
+    player.rec_seed_keyframe_registry();
 
     return player;
 }
@@ -2847,7 +2847,7 @@ void destroy_player(RecPlayer *player) {
     }
 
     // Free shape data.
-    rec_free_slots(player.rdr.slots, player.rdr.slot_count);
+    player.rdr.slots.rec_free_slots(player.rdr.slot_count);
 
     // Free reader scratch.
     if (player.rdr.mat_scratch != NULL) {
@@ -2874,7 +2874,7 @@ void destroy_player(RecPlayer *player) {
 
     // Free keyframe ring.
     for (int i = 0; i < player.keyframe_count; ++i) {
-        free_keyframe(player.keyframes + i);
+        (player.keyframes + i).free_keyframe();
     }
     if (player.keyframes != NULL) {
         counted.free_bytes(player.keyframes, (size_t)player.keyframe_capacity * sizeof(RecKeyframe));
@@ -2882,7 +2882,7 @@ void destroy_player(RecPlayer *player) {
 
     // The keyframe recording owns only its buffer and registry; destroy_recording frees both.
     if (player.keyframe_rec != NULL) {
-        destroy_recording(player.keyframe_rec);
+        player.keyframe_rec.destroy_recording();
     }
 
     // Free the outliner body lists.
@@ -2930,12 +2930,12 @@ bool rec_player_step_frame(RecPlayer *player) {
         // the boundary.
         if (stepped && player.rdr.data[player.rdr.cursor] != REC_OP_STATE_HASH) {
             if (player.frame > player.last_keyframe_frame && player.frame % player.keyframe_interval == 0) {
-                rec_capture_keyframe(player);
+                player.rec_capture_keyframe();
             }
             return true;
         }
 
-        int op = rec_dispatch_one(&player.rdr);
+        int op = player.rdr.rec_dispatch_one();
         if (op < 0) {
             player.at_end = true;
             return stepped;
@@ -2986,7 +2986,7 @@ void rec_player_sub_step_frame(RecPlayer *player) {
         uint8_t current_op_code = player.rdr.data[player.rdr.cursor];
         if (stepped && current_op_code != REC_OP_STATE_HASH) {
             if (player.frame > player.last_keyframe_frame && player.frame % player.keyframe_interval == 0) {
-                rec_capture_keyframe(player);
+                player.rec_capture_keyframe();
             }
             return;
         }
@@ -2996,7 +2996,7 @@ void rec_player_sub_step_frame(RecPlayer *player) {
             return;
         }
 
-        int op = rec_dispatch_one(&player.rdr);
+        int op = player.rdr.rec_dispatch_one();
         if (op < 0) {
             player.at_end = true;
             player.at_pre_step = false;
@@ -3079,16 +3079,16 @@ void rec_player_seek_frame(RecPlayer *player, int target_frame) {
     if (target_frame < player.frame) {
         // Backward seek: restore keyframe or restart from frame 0.
         if (best != NULL) {
-            rec_player_restore_keyframe(player, best);
+            player.rec_player_restore_keyframe(best);
         } else {
-            rec_player_restart(player);
+            player.rec_player_restart();
         }
     } else if (best != NULL && best.frame > player.frame) {
         // Forward seek that can skip ahead via a keyframe.
-        rec_player_restore_keyframe(player, best);
+        player.rec_player_restore_keyframe(best);
     }
 
-    while (player.frame < target_frame && rec_player_step_frame(player)) {
+    while (player.frame < target_frame && player.rec_player_step_frame()) {
     }
 }
 
@@ -3161,7 +3161,7 @@ void rec_player_set_keyframe_policy(RecPlayer *player, size_t budget_bytes, int 
 
     // Drop the ring so it repopulates under the new policy on the next replay.
     for (int i = 0; i < player.keyframe_count; ++i) {
-        free_keyframe(player.keyframes + i);
+        (player.keyframes + i).free_keyframe();
     }
     player.keyframe_count = 0;
     player.keyframe_bytes = 0;
@@ -3283,7 +3283,7 @@ void rec_player_draw_frame_queries(RecPlayer *player, DebugDraw *draw, int query
                     draw.DrawSegmentFcn(q.origin, offset_pos(q.origin, q.translation),
                                           rec_query_sel_color(selected, COLOR_SKY_BLUE), draw.context);
                 }
-                rec_draw_proxy(draw, q.origin, q, rec_query_sel_color(selected, COLOR_LIGHT_GREEN));
+                draw.rec_draw_proxy(q.origin, q, rec_query_sel_color(selected, COLOR_LIGHT_GREEN));
                 for (int hi = q.hit_start; hi < q.hit_start + q.hit_count; ++hi) {
                     const RecRecordedHit *h = &player.frame_hits[hi];
                     if (draw.DrawPointFcn) {
@@ -3295,7 +3295,7 @@ void rec_player_draw_frame_queries(RecPlayer *player, DebugDraw *draw, int query
                     }
                     if (draw.DrawSphereFcn) {
                         vec.vec3 p = offset_pos(q.origin, h.fraction * q.translation);
-                        rec_draw_proxy(draw, p, q, rec_query_sel_color(selected, COLOR_SKY_BLUE));
+                        draw.rec_draw_proxy(p, q, rec_query_sel_color(selected, COLOR_SKY_BLUE));
                     }
                 }
                 break;
@@ -3340,13 +3340,13 @@ void rec_player_draw_frame_queries(RecPlayer *player, DebugDraw *draw, int query
                 if (draw.DrawBoundsFcn) {
                     draw.DrawBoundsFcn(q.aabb, rec_query_sel_color(selected, COLOR_LIME_GREEN), draw.context);
                 }
-                rec_draw_hit_bounds(player, q, draw, rec_query_sel_color(selected, COLOR_MAGENTA));
+                player.rec_draw_hit_bounds(q, draw, rec_query_sel_color(selected, COLOR_MAGENTA));
                 break;
             }
             case RECQ_OVERLAP_SHAPE: {
                 // The overlap proxy sits at the origin; draw it, then the overlapping shape bounds.
-                rec_draw_proxy(draw, q.origin, q, rec_query_sel_color(selected, COLOR_LIME_GREEN));
-                rec_draw_hit_bounds(player, q, draw, rec_query_sel_color(selected, COLOR_MAGENTA));
+                draw.rec_draw_proxy(q.origin, q, rec_query_sel_color(selected, COLOR_LIME_GREEN));
+                player.rec_draw_hit_bounds(q, draw, rec_query_sel_color(selected, COLOR_MAGENTA));
                 break;
             }
             default:
@@ -3461,7 +3461,7 @@ void rec_player_set_debug_shape_callbacks(RecPlayer *player, CreateDebugShapeCal
     if (player.rdr.replay_world_id.is_valid()) {
         player.rdr.replay_world_id.destroy();
     }
-    player.rdr.replay_world_id = rec_player_create_world(player);
+    player.rdr.replay_world_id = player.rec_player_create_world();
     player.rdr.cursor = player.header_end;
     player.rdr.ok = true;
     player.rdr.diverged = false;
@@ -3478,5 +3478,5 @@ void rec_player_set_debug_shape_callbacks(RecPlayer *player, CreateDebugShapeCal
     player.rdr.cursor = player.header_end;
 
     // Rebuild the outliner from the frame-0 world that was just stood up under the new callbacks.
-    rec_seed_frame0_body_ids(player);
+    player.rec_seed_frame0_body_ids();
 }

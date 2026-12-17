@@ -570,7 +570,7 @@ static bool get_neighbor_tangent(const ShapeData *shape, int triangle_index, con
                                   vec.mat3 mesh_to_local, int edge_index, vec.vec3 *tangent) {
     vec.vec3 neighbor_normal;
 
-    bool have_neighbor = get_neighbor_normal(shape, triangle_index, edge_index, &neighbor_normal);
+    bool have_neighbor = shape.get_neighbor_normal(triangle_index, edge_index, &neighbor_normal);
     if (have_neighbor == false) {
         // Cliff edge axis along negative triangle normal.
         *tangent = -collision.make_normal_from_points(vertices[0], vertices[1], vertices[2]);
@@ -635,7 +635,7 @@ static bool is_in_vertex_cone(const ShapeData *shape, int triangle_index, int ve
             }
 
             vec.vec3 neighbor_normal;
-            if (get_neighbor_normal(shape, fan_index, edge_indices[j], &neighbor_normal) == false) {
+            if (shape.get_neighbor_normal(fan_index, edge_indices[j], &neighbor_normal) == false) {
                 // Cliff at boundary or hole.
                 vec.vec3 fan_normal = collision.make_normal_from_points(fan.vertices[0], fan.vertices[1], fan.vertices[2]);
                 if (mesh_normal @ fan_normal < -tolerance) {
@@ -656,11 +656,11 @@ static bool admits_vertex_normal(const ShapeData *shape, int triangle_index, con
         return false;
     }
 
-    if (is_convex_vertex(shape, triangle_index, vertex_index) == false) {
+    if (shape.is_convex_vertex(triangle_index, vertex_index) == false) {
         return false;
     }
 
-    return is_in_vertex_cone(shape, triangle_index, vertex_index, mesh_to_local, normal);
+    return shape.is_in_vertex_cone(triangle_index, vertex_index, mesh_to_local, normal);
 }
 
 // Voronoi test of an edge or vertex normal against the neighbor normals.
@@ -720,7 +720,7 @@ static NeighborResult test_neighbors(const ShapeData *shape, int triangle_index,
         // neighbor_tangent = cross(edgeAxis, neighborTriangleNormal)
         vec.vec3 neighbor_tangent;
         bool have_neighbor =
-            get_neighbor_tangent(shape, triangle_index, vertices, mesh_to_local, edges[i], &neighbor_tangent);
+            shape.get_neighbor_tangent(triangle_index, vertices, mesh_to_local, edges[i], &neighbor_tangent);
 
         // Does the candidate normal lean into the neighbor's face region?
         bool admitted = candidate_normal @ neighbor_tangent <= tolerance;
@@ -736,7 +736,7 @@ static NeighborResult test_neighbors(const ShapeData *shape, int triangle_index,
 
     if (admit) {
         if (vertex_index == NULL_INDEX ||
-             is_in_vertex_cone(shape, triangle_index, vertex_index, mesh_to_local, candidate_normal)) {
+             shape.is_in_vertex_cone(triangle_index, vertex_index, mesh_to_local, candidate_normal)) {
             return NEIGHBOR_ADMIT;
         }
 
@@ -746,7 +746,7 @@ static NeighborResult test_neighbors(const ShapeData *shape, int triangle_index,
 
     // Check vertex area first to avoid a saddle tunnel.
     if (vertex_index != NULL_INDEX && is_in_vertex_region(vertices, vertex_index, candidate_normal) &&
-         is_in_vertex_cone(shape, triangle_index, vertex_index, mesh_to_local, candidate_normal)) {
+         shape.is_in_vertex_cone(triangle_index, vertex_index, mesh_to_local, candidate_normal)) {
         return NEIGHBOR_ADMIT;
     }
 
@@ -878,7 +878,7 @@ static NeighborResult test_hull_face_neighbors(const ShapeData *shape, int trian
                 continue;
             }
 
-            bool admit = admits_vertex_normal(shape, triangle_index, vertices, i, mesh_to_local, normal);
+            bool admit = shape.admits_vertex_normal(triangle_index, vertices, i, mesh_to_local, normal);
             if (admit) {
                 // This vertex tentatively accepts the normal.
                 *near_feature = vertex_features[i];
@@ -949,7 +949,7 @@ static NeighborResult test_hull_face_neighbors(const ShapeData *shape, int trian
     // skip, the face contact is empty when the hull is off this triangle.
     int owner_edge;
     NeighborResult result =
-        test_neighbors(shape, triangle_index, vertices, mesh_to_local, feature, normal, &owner_edge);
+        shape.test_neighbors(triangle_index, vertices, mesh_to_local, feature, normal, &owner_edge);
     return result == NEIGHBOR_SKIP || result == NEIGHBOR_DROP ? NEIGHBOR_SNAP : result;
 }
 
@@ -986,7 +986,7 @@ static void collide_boundary_edge(collision.LocalManifold *manifold, const Shape
         }
 
         vec.vec3 neighbor_normal;
-        on_boundary = on_boundary || get_neighbor_normal(shape_a, triangle_index, i, &neighbor_normal) == false;
+        on_boundary = on_boundary || shape_a.get_neighbor_normal(triangle_index, i, &neighbor_normal) == false;
 
         if (vec.distance_sq(a, output.point_a) < tolerance * tolerance) {
             feature = vertex_features[i];
@@ -1002,7 +1002,7 @@ static void collide_boundary_edge(collision.LocalManifold *manifold, const Shape
     }
 
     int owner_edge;
-    if (test_neighbors(shape_a, triangle_index, vertices, mesh_to_local, feature, output.normal, &owner_edge) !=
+    if (shape_a.test_neighbors(triangle_index, vertices, mesh_to_local, feature, output.normal, &owner_edge) !=
          NEIGHBOR_ADMIT) {
         return;
     }
@@ -1239,10 +1239,9 @@ static int collide_mesh_triangles(Cluster **clusters_out, const ShapeData *shape
         if (handle_ghosts && manifold.point_count > 0 && manifold.feature != collision.FEATURE_TRIANGLE_FACE) {
             if (manifold.feature == collision.FEATURE_HULL_FACE) {
                 result =
-                    test_hull_face_neighbors(shape_a, triangle_index, vertices, relative_matrix, manifold, &near_feature);
+                    shape_a.test_hull_face_neighbors(triangle_index, vertices, relative_matrix, manifold, &near_feature);
             } else {
-                result = test_neighbors(shape_a, triangle_index, vertices, relative_matrix, manifold.feature,
-                                          manifold.normal, &owner_edge);
+                result = shape_a.test_neighbors(triangle_index, vertices, relative_matrix, manifold.feature, manifold.normal, &owner_edge);
             }
 
             // Check deep overlap before skipping.
@@ -1263,7 +1262,7 @@ static int collide_mesh_triangles(Cluster **clusters_out, const ShapeData *shape
                         // No way to snap a deep sphere normal.
                         vec.vec3 neighbor_normal;
                         if (owner_edge != NULL_INDEX &&
-                             get_neighbor_normal(shape_a, triangle_index, owner_edge, &neighbor_normal)) {
+                             shape_a.get_neighbor_normal(triangle_index, owner_edge, &neighbor_normal)) {
                             neighbor_normal = relative_matrix @ neighbor_normal;
                             float neighbor_separation =
                                 neighbor_normal @ (shape_b.sphere.center - vertices[owner_edge]);
@@ -1586,7 +1585,7 @@ bool compute_mesh_manifolds(WorldData *world, int worker_index, ContactData *con
     ASSERT(shape_a.type == collision.MESH_SHAPE || shape_a.type == collision.HEIGHT_SHAPE);
     TaskContext *context = &world.task_contexts[worker_index];
 
-    refresh_cache(contact, shape_a, xf_a, &shape_b.aabb, arena);
+    contact.refresh_cache(shape_a, xf_a, &shape_b.aabb, arena);
 
     MeshContact *mesh_contact = &contact.mesh_contact;
     vec.transform transform_ato_b = inv_mul_world_transforms(xf_b, xf_a);
@@ -1602,7 +1601,7 @@ bool compute_mesh_manifolds(WorldData *world, int worker_index, ContactData *con
     if (cluster_count == 0) {
         // Avoid the call in the common case of no manifold. This path is hot for non-touching contacts.
         if (contact.manifold_count > 0) {
-            resize_contact_manifolds(world, contact, 0);
+            world.resize_contact_manifolds(contact, 0);
         }
         return false;
     }
@@ -1618,7 +1617,7 @@ bool compute_mesh_manifolds(WorldData *world, int worker_index, ContactData *con
     }
 
     // Resize and zero manifolds
-    resize_contact_manifolds(world, contact, cluster_count);
+    world.resize_contact_manifolds(contact, cluster_count);
     collision.Manifold *manifolds = contact.manifolds;
 
     bool consumed[collision.MAX_MANIFOLDS] = {0};
@@ -1693,8 +1692,8 @@ bool compute_mesh_manifolds(WorldData *world, int worker_index, ContactData *con
         }
     }
 
-    const collision.SurfaceMaterial *materials_a = get_shape_materials(shape_a);
-    const collision.SurfaceMaterial *material_b = get_shape_materials(shape_b);
+    const collision.SurfaceMaterial *materials_a = shape_a.get_shape_materials();
+    const collision.SurfaceMaterial *material_b = shape_b.get_shape_materials();
     vec.vec3 tangent_velocity_a = (vec.vec3){0, 0, 0};
 
     // Update friction and restitution if the mesh has per triangle material

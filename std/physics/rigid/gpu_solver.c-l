@@ -591,7 +591,7 @@ bool gpu_solve(StepContext *context) {
     if (g.failed) return false;
     int n = context.awake_body_count;
     int colors = context.active_color_count;
-    pack_sims(g, context.sims, context.states, n);
+    g.pack_sims(context.sims, context.states, n);
     // the contacts, color after color
     int total = 0;
     for (int k = 0; k < colors; ++k) {
@@ -605,7 +605,7 @@ bool gpu_solve(StepContext *context) {
     for (int k = 0; k < colors; ++k) {
         GraphColor *color = &context.graph.colors[active_color_indices[k]];
         starts[k] = count;
-        count += pack_color(context, color, g.cf.ptr + (size_t)count * GPU_CF, g.ci.ptr + (size_t)count * GPU_CI);
+        count += context.pack_color(color, g.cf.ptr + (size_t)count * GPU_CF, g.ci.ptr + (size_t)count * GPU_CI);
     }
     starts[colors] = count;
     float st[..] = g.st[0..g.st.len], sm[..] = g.sm[0..g.sm.len];
@@ -670,10 +670,10 @@ bool gpu_solve(StepContext *context) {
         g.failed = true;                     // (the CPU's from now on; this step too)
         return false;
     }
-    unpack_states(g, context.states, n);
+    g.unpack_states(context.states, n);
     for (int k = 0; k < colors; ++k) {
         GraphColor *color = &context.graph.colors[active_color_indices[k]];
-        unpack_color(context, color, g.cf.ptr + (size_t)starts[k] * GPU_CF);
+        context.unpack_color(color, g.cf.ptr + (size_t)starts[k] * GPU_CF);
     }
     return true;
 }

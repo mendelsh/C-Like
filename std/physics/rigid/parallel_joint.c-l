@@ -74,8 +74,8 @@ void prepare_parallel_joint(JointSim *base, StepContext *context) {
     BodyData *body_b = &world.bodies[base.body_id_b];
 
     ASSERT(body_a.set_index == AWAKE_SET || body_b.set_index == AWAKE_SET);
-    SolverSet *set_a = get_fixed_solver_set(world, body_a.set_index);
-    SolverSet *set_b = get_fixed_solver_set(world, body_b.set_index);
+    SolverSet *set_a = world.get_fixed_solver_set(body_a.set_index);
+    SolverSet *set_b = world.get_fixed_solver_set(body_b.set_index);
 
     int local_index_a = body_a.local_index;
     int local_index_b = body_b.local_index;

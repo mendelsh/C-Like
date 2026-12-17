@@ -73,7 +73,7 @@ void transfer_joint(WorldData *world, SolverSet *target_set, SolverSet *source_s
 // --- (src/solver_set.h ends) ---
 
 void destroy_solver_set(WorldData *world, int set_index) {
-    SolverSet *set = get_solver_set(world, set_index);
+    SolverSet *set = world.get_solver_set(set_index);
     set.body_sims.free();
     set.body_states.free();
     set.contact_indices.free();
@@ -90,9 +90,9 @@ void destroy_solver_set(WorldData *world, int set_index) {
 // nothing).
 void wake_solver_set(WorldData *world, int set_index) {
     ASSERT(set_index >= FIRST_SLEEPING_SET);
-    SolverSet *set = get_solver_set(world, set_index);
-    SolverSet *awake_set = get_solver_set(world, AWAKE_SET);
-    SolverSet *disabled_set = get_solver_set(world, DISABLED_SET);
+    SolverSet *set = world.get_solver_set(set_index);
+    SolverSet *awake_set = world.get_solver_set(AWAKE_SET);
+    SolverSet *disabled_set = world.get_solver_set(DISABLED_SET);
     BodyData *bodies = world.bodies.ptr;
     int body_count = (int)set.body_sims.len;
     for (int i = 0; i < body_count; ++i) {
@@ -151,7 +151,7 @@ void wake_solver_set(WorldData *world, int set_index) {
         ASSERT(contact.flags & CONTACT_TOUCHING_FLAG);
         ASSERT(contact.flags & SIM_TOUCHING_FLAG);
         ASSERT(contact.set_index == set_index);
-        add_contact_to_graph(world, contact);
+        world.add_contact_to_graph(contact);
         contact.set_index = AWAKE_SET;
     }
     // its joints: into the awake set
@@ -160,7 +160,7 @@ void wake_solver_set(WorldData *world, int set_index) {
         JointSim *joint_sim = &set.joint_sims.ptr[i];
         JointData *joint = &world.joints[joint_sim.joint_id];
         ASSERT(joint.set_index == set_index);
-        add_joint_to_graph(world, joint_sim, joint);
+        world.add_joint_to_graph(joint_sim, joint);
         joint.set_index = AWAKE_SET;
     }
     // its islands (usually one; joints made between sleeping islands put
@@ -174,7 +174,7 @@ void wake_solver_set(WorldData *world, int set_index) {
         IslandSim *island_dst = counted.emplace(&awake_set.island_sims);
         memcpy(island_dst, island_src, sizeof(IslandSim));
     }
-    destroy_solver_set(world, set_index);
+    world.destroy_solver_set(set_index);
 }
 
 // Puts island island_id to sleep (not while a split is pending and it has
@@ -186,15 +186,15 @@ void try_sleep_island(WorldData *world, int island_id) {
     ASSERT(island.set_index == AWAKE_SET);
     if (island.constraint_remove_count > 0 && (int)island.bodies.len > 1) return;
     int sleep_set_id = world.solver_set_id_pool.take();
-    if (sleep_set_id == get_solver_set_count(world)) {
+    if (sleep_set_id == world.get_solver_set_count()) {
         SolverSet set = {0};
         set.set_index = NULL_INDEX;
         world.sleeping_sets.push(set);
     }
-    SolverSet *sleep_set = get_solver_set(world, sleep_set_id);
+    SolverSet *sleep_set = world.get_solver_set(sleep_set_id);
     *sleep_set = (SolverSet){0};
-    SolverSet *awake_set = get_fixed_solver_set(world, AWAKE_SET);
-    SolverSet *disabled_set = get_fixed_solver_set(world, DISABLED_SET);
+    SolverSet *awake_set = world.get_fixed_solver_set(AWAKE_SET);
+    SolverSet *disabled_set = world.get_fixed_solver_set(DISABLED_SET);
     ASSERT(0 <= island.local_index && island.local_index < (int)awake_set.island_sims.len);
     sleep_set.set_index = sleep_set_id;
     sleep_set.body_sims.reserve((int)island.bodies.len);
@@ -231,7 +231,7 @@ void try_sleep_island(WorldData *world, int island_id) {
             BodyData *moved_body = &world.bodies[moved_id];
             ASSERT(moved_body.local_index == moved_index);
             moved_body.local_index = awake_body_index;
-            if (moved_body.island_id != island_id) refresh_body_contact_indices(world, moved_body);
+            if (moved_body.island_id != island_id) world.refresh_body_contact_indices(moved_body);
         }
         counted.remove_swap(&awake_set.body_states, awake_body_index);   // (its state: not kept)
         body.set_index = sleep_set_id;
@@ -363,7 +363,7 @@ void try_sleep_island(WorldData *world, int island_id) {
     island.set_index = sleep_set_id;
     island.local_index = 0;
     if (world.split_island_id == island_id) world.split_island_id = NULL_INDEX;
-    validate_solver_sets(world);
+    world.validate_solver_sets();
 }
 
 // Joints made between sets: both asleep, they stay asleep, merged into
@@ -372,8 +372,8 @@ void try_sleep_island(WorldData *world, int island_id) {
 void merge_solver_sets(WorldData *world, int set_id1, int set_id2) {
     ASSERT(set_id1 >= FIRST_SLEEPING_SET);
     ASSERT(set_id2 >= FIRST_SLEEPING_SET);
-    SolverSet *set1 = get_solver_set(world, set_id1);
-    SolverSet *set2 = get_solver_set(world, set_id2);
+    SolverSet *set1 = world.get_solver_set(set_id1);
+    SolverSet *set2 = world.get_solver_set(set_id2);
     if ((int)set1.body_sims.len < (int)set2.body_sims.len) {
         SolverSet *temp_set = set1;
         set1 = set2;
@@ -427,8 +427,8 @@ void merge_solver_sets(WorldData *world, int set_id1, int set_id2) {
         memcpy(island_dst, island_src, sizeof(IslandSim));
     }
     // the merged set destroyed (careful: not what was moved, such as triangle caches)
-    destroy_solver_set(world, set_id2);
-    validate_solver_sets(world);
+    world.destroy_solver_set(set_id2);
+    world.validate_solver_sets();
 }
 
 // Body from source_set to target_set (it has no contacts).
@@ -451,7 +451,7 @@ void transfer_body(WorldData *world, SolverSet *target_set, SolverSet *source_se
         BodyData *moved_body = &world.bodies[moved_id];
         ASSERT(moved_body.local_index == moved_index);
         moved_body.local_index = source_index;
-        refresh_body_contact_indices(world, moved_body);
+        world.refresh_body_contact_indices(moved_body);
     }
     if (source_set.set_index == AWAKE_SET) {
         counted.remove_swap(&source_set.body_states, source_index);
@@ -480,7 +480,7 @@ void transfer_joint(WorldData *world, SolverSet *target_set, SolverSet *source_s
     }
     // the target made and copied, the joint fixed
     if (target_set.set_index == AWAKE_SET) {
-        add_joint_to_graph(world, source_sim, joint);
+        world.add_joint_to_graph(source_sim, joint);
         joint.set_index = AWAKE_SET;
     } else {
         joint.set_index = target_set.set_index;
@@ -491,7 +491,7 @@ void transfer_joint(WorldData *world, SolverSet *target_set, SolverSet *source_s
     }
     // the source destroyed
     if (source_set.set_index == AWAKE_SET) {
-        remove_joint_from_graph(world, joint.edges[0].body_id, joint.edges[1].body_id, color_index, local_index);
+        world.remove_joint_from_graph(joint.edges[0].body_id, joint.edges[1].body_id, color_index, local_index);
     } else {
         int moved_index = counted.remove_swap(&source_set.joint_sims, local_index);
         if (moved_index != NULL_INDEX) {

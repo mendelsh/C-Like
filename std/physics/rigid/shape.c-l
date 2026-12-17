@@ -210,7 +210,7 @@ static ShapeData *get_shape(WorldData *world, Shape shape_id) {
 static void destroy_shape_contacts(WorldData *world, BodyData *body, int shape_id, bool wake_bodies) {
     EACH_CONTACT_EDGE(world, body, contact, edge_index, {
         if (contact.shape_id_a == shape_id || contact.shape_id_b == shape_id) {
-            destroy_contact(world, contact, wake_bodies);
+            world.destroy_contact(contact, wake_bodies);
         }
     })
 }
@@ -264,7 +264,7 @@ static void update_shape_aabbs(ShapeData *shape, space.Box *fat_aabb, vec.transf
     const float speculative_distance = collision.SPECULATIVE_DISTANCE;
     const float aabb_margin = shape.aabb_margin;
 
-    space.Box aabb = compute_fat_shape_box(shape, transform, speculative_distance);
+    space.Box aabb = shape.compute_fat_shape_box(transform, speculative_distance);
     shape.aabb = aabb;
 
     // Smaller margin for static bodies. Cannot be zero due to TOI tolerance.
@@ -315,9 +315,9 @@ static ShapeData *create_shape_internal(WorldData *world, BodyData *body, vec.tr
                     return NULL;
                 }
 
-                shape.hull = add_owned_hull_to_database(world, baked);
+                shape.hull = world.add_owned_hull_to_database(baked);
             } else {
-                shape.hull = add_hull_to_database(world, (const collision.HullData *)geometry);
+                shape.hull = world.add_hull_to_database((const collision.HullData *)geometry);
             }
             break;
 
@@ -352,11 +352,11 @@ static ShapeData *create_shape_internal(WorldData *world, BodyData *body, vec.tr
     shape.flags |= def.enable_pre_solve_events ? ENABLE_PRE_SOLVE_EVENTS : 0;
     shape.flags |= def.enable_speculative_contact ? ENABLE_SPECULATIVE : 0;
     shape.proxy_key = NULL_INDEX;
-    shape.local_centroid = get_shape_centroid(shape);
-    shape.aabb_margin = compute_shape_margin(shape);
+    shape.local_centroid = shape.get_shape_centroid();
+    shape.aabb_margin = shape.compute_shape_margin();
     shape.aabb = (space.Box){ (vec.vec3){0, 0, 0}, (vec.vec3){0, 0, 0} };
     world.fat_aab_bs.ptr[shape_id] = (space.Box){ (vec.vec3){0, 0, 0}, (vec.vec3){0, 0, 0} };
-    shape.name_id = add_name(&world.names, def.name);
+    shape.name_id = world.names.add_name(def.name);
     shape.generation += 1;
 
     if (shape.type == collision.COMPOUND_SHAPE) {
@@ -383,7 +383,7 @@ static ShapeData *create_shape_internal(WorldData *world, BodyData *body, vec.tr
     if (body.set_index != DISABLED_SET) {
         BodyType proxy_type = body.type;
         bool force_pair_creation = def.invoke_contact_creation && shape.type != collision.COMPOUND_SHAPE;
-        create_shape_proxy(world, shape, proxy_type, body_transform, force_pair_creation);
+        world.create_shape_proxy(shape, proxy_type, body_transform, force_pair_creation);
     }
 
     // Add to shape doubly linked list
@@ -408,7 +408,7 @@ static ShapeData *create_shape_internal(WorldData *world, BodyData *body, vec.tr
         shape.sensor_index = NULL_INDEX;
     }
 
-    validate_solver_sets(world);
+    world.validate_solver_sets();
 
     return shape;
 }
@@ -444,7 +444,7 @@ static Shape create_shape(Body body_id, const ShapeDef *def, const void *geometr
         return NULL_SHAPE;
     }
 
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
     if (body.type != STATIC_BODY && (shape_type == collision.COMPOUND_SHAPE || shape_type == collision.HEIGHT_SHAPE)) {
         // Compound and height shapes must be on static bodies.
         return NULL_SHAPE;
@@ -453,23 +453,23 @@ static Shape create_shape(Body body_id, const ShapeDef *def, const void *geometr
     world.locked = true;
     defer world.locked = false;
 
-    vec.transform body_transform = get_body_transform_quick(world, body);
+    vec.transform body_transform = world.get_body_transform_quick(body);
 
     ShapeData *shape =
-        create_shape_internal(world, body, body_transform, def, geometry, shape_type, transform, scale, have_transform);
+        world.create_shape_internal(body, body_transform, def, geometry, shape_type, transform, scale, have_transform);
 
     if (shape == NULL) {
         return NULL_SHAPE;
     }
 
     if (def.update_body_mass == true) {
-        update_body_mass_data(world, body);
+        world.update_body_mass_data(body);
     } else if ((body.flags & DIRTY_MASS) == 0) {
         body.flags |= DIRTY_MASS;
-        sync_body_flags(world, body);
+        world.sync_body_flags(body);
     }
 
-    validate_solver_sets(world);
+    world.validate_solver_sets();
 
     Shape id = { shape.id + 1, body_id.world0, shape.generation };
 
@@ -520,7 +520,7 @@ Shape create_hull_shape(Body body_id, const ShapeDef *def, const collision.HullD
     if (shape_id.index1 != 0) {
         WorldData *world = get_unlocked_world(body_id.world0);
         if (world != NULL && world.recording != NULL) {
-            uint32_t geometry_id = rec_intern_hull(world.recording, hull);
+            uint32_t geometry_id = world.recording.rec_intern_hull(hull);
             rec_record_ret_create_hull_shape(world.recording, shape_id, body_id, *def, geometry_id);
         }
     }
@@ -544,7 +544,7 @@ Shape create_transformed_hull_shape(Body body_id, const ShapeDef *def, const col
             // as a plain hull shape so replay rebuilds identical geometry with no rebake, and the keyframe
             // registry, which interns the live baked hull, stays seeded.
             ShapeData *shape = &world.shapes[shape_id.index1 - 1];
-            uint32_t geometry_id = rec_intern_hull(world.recording, shape.hull);
+            uint32_t geometry_id = world.recording.rec_intern_hull(shape.hull);
             rec_record_ret_create_hull_shape(world.recording, shape_id, body_id, *def, geometry_id);
         }
     }
@@ -562,7 +562,7 @@ Shape create_mesh_shape(Body body_id, const ShapeDef *def, const collision.MeshD
     if (shape_id.index1 != 0) {
         WorldData *world = get_unlocked_world(body_id.world0);
         if (world != NULL && world.recording != NULL) {
-            uint32_t geometry_id = rec_intern_mesh(world.recording, mesh);
+            uint32_t geometry_id = world.recording.rec_intern_mesh(mesh);
             rec_record_ret_create_mesh_shape(world.recording, shape_id, body_id, *def, geometry_id, scale);
         }
     }
@@ -578,7 +578,7 @@ Shape create_height_field_shape(Body body_id, const ShapeDef *def, const collisi
     if (shape_id.index1 != 0) {
         WorldData *world = get_unlocked_world(body_id.world0);
         if (world != NULL && world.recording != NULL) {
-            uint32_t geometry_id = rec_intern_height_field(world.recording, height_field);
+            uint32_t geometry_id = world.recording.rec_intern_height_field(height_field);
             rec_record_ret_create_height_field_shape(world.recording, shape_id, body_id, *def, geometry_id);
         }
     }
@@ -593,7 +593,7 @@ Shape create_baked_compound_shape(Body body_id, ShapeDef *def, const collision.C
     if (shape_id.index1 != 0) {
         WorldData *world = get_unlocked_world(body_id.world0);
         if (world != NULL && world.recording != NULL) {
-            uint32_t geometry_id = rec_intern_compound(world.recording, compound);
+            uint32_t geometry_id = world.recording.rec_intern_compound(compound);
             rec_record_ret_create_compound_shape(world.recording, shape_id, body_id, *def, geometry_id);
         }
     }
@@ -627,9 +627,9 @@ static void destroy_shape_internal(WorldData *world, ShapeData *shape, BodyData 
     body.shape_count -= 1;
 
     // Remove from broad-phase.
-    destroy_shape_proxy(shape, &world.broad_phase);
+    shape.destroy_shape_proxy(&world.broad_phase);
 
-    destroy_shape_contacts(world, body, shape_id, wake_bodies);
+    world.destroy_shape_contacts(body, shape_id, wake_bodies);
 
     if (shape.sensor_index != NULL_INDEX) {
         Sensor *sensor = &world.sensors[shape.sensor_index];
@@ -666,13 +666,13 @@ static void destroy_shape_internal(WorldData *world, ShapeData *shape, BodyData 
     }
 
     // Destroy every shape member from counted.alloc_bytes
-    destroy_shape_allocations(world, shape);
+    world.destroy_shape_allocations(shape);
 
     // Return shape to free list.
     world.shape_id_pool.put(shape_id);
     shape.id = NULL_INDEX;
 
-    validate_solver_sets(world);
+    world.validate_solver_sets();
 }
 
 void destroy(Shape shape_id, bool update_body_mass) {
@@ -686,16 +686,16 @@ void destroy(Shape shape_id, bool update_body_mass) {
     world.locked = true;
     defer world.locked = false;
 
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
 
     // need to wake bodies because this might be a static body
     bool wake_bodies = true;
 
     BodyData *body = &world.bodies[shape.body_id];
-    destroy_shape_internal(world, shape, body, wake_bodies);
+    world.destroy_shape_internal(shape, body, wake_bodies);
 
     if (update_body_mass == true) {
-        update_body_mass_data(world, body);
+        world.update_body_mass_data(body);
     }
 
 }
@@ -730,7 +730,7 @@ space.Box compute_shape_box(const ShapeData *shape, vec.transform transform) {
 
 space.Box compute_fat_shape_box(const ShapeData *shape, vec.transform transform, float extra) {
     vec.vec3 r = { extra, extra, extra };
-    space.Box aabb = compute_shape_box(shape, transform);
+    space.Box aabb = shape.compute_shape_box(transform);
     aabb.lo = aabb.lo - r;
     aabb.hi = aabb.hi + r;
     return aabb;
@@ -907,7 +907,7 @@ float compute_shape_min_extent(const ShapeData *shape, vec.vec3 local_center) {
             return shape.hull.inner_radius;
 
         default:
-            return compute_shape_extent(shape, local_center).min_extent;
+            return shape.compute_shape_extent(local_center).min_extent;
     }
 }
 
@@ -1073,17 +1073,16 @@ void create_shape_proxy(WorldData *world, ShapeData *shape, BodyType type, vec.t
     ASSERT(shape.proxy_key == NULL_INDEX);
 
     space.Box *fat_aabb = world.fat_aab_bs.ptr + shape.id;
-    update_shape_aabbs(shape, fat_aabb, transform, type);
+    shape.update_shape_aabbs(fat_aabb, transform, type);
 
     // Create proxies in the broad-phase.
-    shape.proxy_key = broad_phase_create_proxy(&world.broad_phase, type, *fat_aabb, shape.filter.category_bits, shape.id,
-                                                force_pair_creation);
+    shape.proxy_key = world.broad_phase.broad_phase_create_proxy(type, *fat_aabb, shape.filter.category_bits, shape.id, force_pair_creation);
     ASSERT(PROXY_TYPE(shape.proxy_key) < BODY_TYPE_COUNT);
 }
 
 void destroy_shape_proxy(ShapeData *shape, BroadPhase *bp) {
     if (shape.proxy_key != NULL_INDEX) {
-        broad_phase_destroy_proxy(bp, shape.proxy_key);
+        bp.broad_phase_destroy_proxy(shape.proxy_key);
         shape.proxy_key = NULL_INDEX;
     }
 }
@@ -1092,7 +1091,7 @@ static void destroy_shape_allocation_for_shape_change(WorldData *world, ShapeDat
     collision.ShapeType type = shape.type;
     switch (type) {
         case collision.HULL_SHAPE:
-            remove_hull_from_database(world, shape.hull);
+            world.remove_hull_from_database(shape.hull);
             shape.hull = NULL;
             break;
 
@@ -1107,7 +1106,7 @@ static void destroy_shape_allocation_for_shape_change(WorldData *world, ShapeDat
 }
 
 void destroy_shape_allocations(WorldData *world, ShapeData *shape) {
-    destroy_shape_allocation_for_shape_change(world, shape);
+    world.destroy_shape_allocation_for_shape_change(shape);
 
     if (shape.materials != NULL) {
         ASSERT(shape.material_count > 0);
@@ -1144,8 +1143,8 @@ collision.ShapeProxy make_shape_proxy(const ShapeData *shape) {
 
 Body body(Shape shape_id) {
     WorldData *world = get_world(shape_id.world0);
-    ShapeData *shape = get_shape(world, shape_id);
-    return make_body_id(world, shape.body_id);
+    ShapeData *shape = world.get_shape(shape_id);
+    return world.make_body_id(shape.body_id);
 }
 
 World world(Shape shape_id) {
@@ -1155,13 +1154,13 @@ World world(Shape shape_id) {
 
 void set_user_data(Shape shape_id, void *user_data) {
     WorldData *world = get_world(shape_id.world0);
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
     shape.user_data = user_data;
 }
 
 void *user_data(Shape shape_id) {
     WorldData *world = get_world(shape_id.world0);
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
     return shape.user_data;
 }
 
@@ -1170,19 +1169,19 @@ void set_name(Shape shape_id, const char *name) {
 
     REC(world, shape_set_name, shape_id, name);
 
-    ShapeData *shape = get_shape(world, shape_id);
-    shape.name_id = add_name(&world.names, name);
+    ShapeData *shape = world.get_shape(shape_id);
+    shape.name_id = world.names.add_name(name);
 }
 
 const char *name(Shape shape_id) {
     WorldData *world = get_world(shape_id.world0);
-    ShapeData *shape = get_shape(world, shape_id);
-    return find_name_with_default(&world.names, shape.name_id, "");
+    ShapeData *shape = world.get_shape(shape_id);
+    return world.names.find_name_with_default(shape.name_id, "");
 }
 
 bool is_sensor(Shape shape_id) {
     WorldData *world = get_world(shape_id.world0);
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
     return shape.sensor_index != NULL_INDEX;
 }
 
@@ -1192,16 +1191,16 @@ WorldCastOutput ray_cast(Shape shape_id, vec.vec3 origin, vec.vec3 translation) 
     CHECK_INPUT_RETURN(collision.is_valid_vec3(translation), (WorldCastOutput){0});
 
     WorldData *world = get_world(shape_id.world0);
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
 
     // Re-center on the origin so the cast runs in float precision far from the world origin
-    vec.transform transform = to_relative_transform(get_body_transform(world, shape.body_id), origin);
+    vec.transform transform = to_relative_transform(world.get_body_transform(shape.body_id), origin);
 
     // The ray starts at the origin, so its origin in the re-centered frame is zero
     space.Ray input = { (vec.vec3){0, 0, 0}, translation, 1.0f };
 
     // Lift the re-centered float result back to a world position
-    collision.CastOutput local = ray_cast_shape(shape, transform, &input);
+    collision.CastOutput local = shape.ray_cast_shape(transform, &input);
     WorldCastOutput output;
     output.normal = local.normal;
     output.point = offset_pos(origin, local.point);
@@ -1225,7 +1224,7 @@ void set_density(Shape shape_id, float density, bool update_body_mass) {
 
     REC(world, shape_set_density, shape_id, density, update_body_mass);
 
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
     if (density == shape.density) {
         // early return to avoid expensive function
         return;
@@ -1235,13 +1234,13 @@ void set_density(Shape shape_id, float density, bool update_body_mass) {
 
     if (update_body_mass == true) {
         BodyData *body = &world.bodies[shape.body_id];
-        update_body_mass_data(world, body);
+        world.update_body_mass_data(body);
     }
 }
 
 float density(Shape shape_id) {
     WorldData *world = get_world(shape_id.world0);
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
     return shape.density;
 }
 
@@ -1258,32 +1257,32 @@ void set_friction(Shape shape_id, float friction) {
     CHECK_INPUT(collision.is_valid_float(friction) && friction >= 0.0f);
     WorldData *world = get_world(shape_id.world0);
     REC(world, shape_set_friction, shape_id, friction);
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
     ASSERT(shape.type != collision.COMPOUND_SHAPE);
-    get_shape_materials(shape)[0].friction = friction;
-    invalidate_contact_recycling(world, shape);
+    shape.get_shape_materials()[0].friction = friction;
+    world.invalidate_contact_recycling(shape);
 }
 
 float friction(Shape shape_id) {
     WorldData *world = get_world(shape_id.world0);
-    ShapeData *shape = get_shape(world, shape_id);
-    return get_shape_materials(shape)[0].friction;
+    ShapeData *shape = world.get_shape(shape_id);
+    return shape.get_shape_materials()[0].friction;
 }
 
 void set_restitution(Shape shape_id, float restitution) {
     CHECK_INPUT(collision.is_valid_float(restitution) && restitution >= 0.0f);
     WorldData *world = get_world(shape_id.world0);
     REC(world, shape_set_restitution, shape_id, restitution);
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
     ASSERT(shape.type != collision.COMPOUND_SHAPE);
-    get_shape_materials(shape)[0].restitution = restitution;
-    invalidate_contact_recycling(world, shape);
+    shape.get_shape_materials()[0].restitution = restitution;
+    world.invalidate_contact_recycling(shape);
 }
 
 float restitution(Shape shape_id) {
     WorldData *world = get_world(shape_id.world0);
-    ShapeData *shape = get_shape(world, shape_id);
-    return get_shape_materials(shape)[0].restitution;
+    ShapeData *shape = world.get_shape(shape_id);
+    return shape.get_shape_materials()[0].restitution;
 }
 
 void set_surface_material(Shape shape_id, collision.SurfaceMaterial surface_material) {
@@ -1291,21 +1290,21 @@ void set_surface_material(Shape shape_id, collision.SurfaceMaterial surface_mate
 
     WorldData *world = get_world(shape_id.world0);
     REC(world, shape_set_surface_material, shape_id, surface_material);
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
     ASSERT(shape.type != collision.COMPOUND_SHAPE);
-    get_shape_materials(shape)[0] = surface_material;
-    invalidate_contact_recycling(world, shape);
+    shape.get_shape_materials()[0] = surface_material;
+    world.invalidate_contact_recycling(shape);
 }
 
 collision.SurfaceMaterial surface_material(Shape shape_id) {
     WorldData *world = get_world(shape_id.world0);
-    ShapeData *shape = get_shape(world, shape_id);
-    return get_shape_materials(shape)[0];
+    ShapeData *shape = world.get_shape(shape_id);
+    return shape.get_shape_materials()[0];
 }
 
 int mesh_material_count(Shape shape_id) {
     WorldData *world = get_world(shape_id.world0);
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
     return shape.material_count;
 }
 
@@ -1313,26 +1312,26 @@ void set_mesh_material(Shape shape_id, collision.SurfaceMaterial surface_materia
     CHECK_INPUT(is_valid_material(&surface_material));
 
     WorldData *world = get_world(shape_id.world0);
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
 
     ASSERT(0 <= index && index < shape.material_count);
     ASSERT(shape.type != collision.COMPOUND_SHAPE);
 
     REC(world, shape_set_mesh_material, shape_id, surface_material, index);
-    get_shape_materials(shape)[index] = surface_material;
-    invalidate_contact_recycling(world, shape);
+    shape.get_shape_materials()[index] = surface_material;
+    world.invalidate_contact_recycling(shape);
 }
 
 collision.SurfaceMaterial mesh_surface_material(Shape shape_id, int index) {
     WorldData *world = get_world(shape_id.world0);
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
     ASSERT(0 <= index && index < shape.material_count);
-    return get_shape_materials(shape)[index];
+    return shape.get_shape_materials()[index];
 }
 
 Filter filter(Shape shape_id) {
     WorldData *world = get_world(shape_id.world0);
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
     return shape.filter;
 }
 
@@ -1341,29 +1340,28 @@ static void reset_proxy(WorldData *world, ShapeData *shape, bool wake_bodies, bo
 
     int shape_id = shape.id;
 
-    destroy_shape_contacts(world, body, shape_id, wake_bodies);
+    world.destroy_shape_contacts(body, shape_id, wake_bodies);
 
-    vec.transform transform = get_body_transform_quick(world, body);
+    vec.transform transform = world.get_body_transform_quick(body);
     if (shape.proxy_key != NULL_INDEX) {
         BodyType proxy_type = PROXY_TYPE(shape.proxy_key);
         space.Box *fat_aabb = world.fat_aab_bs.ptr + shape_id;
-        update_shape_aabbs(shape, fat_aabb, transform, proxy_type);
+        shape.update_shape_aabbs(fat_aabb, transform, proxy_type);
 
         if (destroy_proxy) {
-            broad_phase_destroy_proxy(&world.broad_phase, shape.proxy_key);
+            world.broad_phase.broad_phase_destroy_proxy(shape.proxy_key);
 
             bool force_pair_creation = true;
-            shape.proxy_key = broad_phase_create_proxy(&world.broad_phase, proxy_type, *fat_aabb, shape.filter.category_bits,
-                                                        shape_id, force_pair_creation);
+            shape.proxy_key = world.broad_phase.broad_phase_create_proxy(proxy_type, *fat_aabb, shape.filter.category_bits, shape_id, force_pair_creation);
         } else {
-            broad_phase_move_proxy(&world.broad_phase, shape.proxy_key, *fat_aabb);
+            world.broad_phase.broad_phase_move_proxy(shape.proxy_key, *fat_aabb);
         }
     } else {
         BodyType proxy_type = body.type;
-        update_shape_aabbs(shape, world.fat_aab_bs.ptr + shape_id, transform, proxy_type);
+        shape.update_shape_aabbs(world.fat_aab_bs.ptr + shape_id, transform, proxy_type);
     }
 
-    validate_solver_sets(world);
+    world.validate_solver_sets();
 }
 
 void set_filter(Shape shape_id, Filter filter, bool invoke_contacts) {
@@ -1374,7 +1372,7 @@ void set_filter(Shape shape_id, Filter filter, bool invoke_contacts) {
 
     REC(world, shape_set_filter, shape_id, filter, invoke_contacts);
 
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
     if (filter.mask_bits == shape.filter.mask_bits && filter.category_bits == shape.filter.category_bits &&
          filter.group_index == shape.filter.group_index) {
         return;
@@ -1391,7 +1389,7 @@ void set_filter(Shape shape_id, Filter filter, bool invoke_contacts) {
         bool destroy_proxy = filter.category_bits == shape.filter.category_bits;
 
         // need to wake bodies because a filter change may destroy contacts
-        reset_proxy(world, shape, wake_bodies, destroy_proxy);
+        world.reset_proxy(shape, wake_bodies, destroy_proxy);
     }
 
     // note: this does not immediately update sensor overlaps. Instead sensor
@@ -1406,13 +1404,13 @@ void enable_sensor_events(Shape shape_id, bool flag) {
 
     REC(world, shape_enable_sensor_events, shape_id, flag);
 
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
     shape.flags = flag ? shape.flags | ENABLE_SENSOR_EVENTS : shape.flags & ~ENABLE_SENSOR_EVENTS;
 }
 
 bool are_sensor_events_enabled(Shape shape_id) {
     WorldData *world = get_world(shape_id.world0);
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
     return shape.flags & ENABLE_SENSOR_EVENTS;
 }
 
@@ -1424,13 +1422,13 @@ void enable_contact_events(Shape shape_id, bool flag) {
 
     REC(world, shape_enable_contact_events, shape_id, flag);
 
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
     shape.flags = flag ? shape.flags | ENABLE_CONTACT_EVENTS : shape.flags & ~ENABLE_CONTACT_EVENTS;
 }
 
 bool are_contact_events_enabled(Shape shape_id) {
     WorldData *world = get_world(shape_id.world0);
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
     return shape.flags & ENABLE_CONTACT_EVENTS;
 }
 
@@ -1442,13 +1440,13 @@ void enable_pre_solve_events(Shape shape_id, bool flag) {
 
     REC(world, shape_enable_pre_solve_events, shape_id, flag);
 
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
     shape.flags = flag ? shape.flags | ENABLE_PRE_SOLVE_EVENTS : shape.flags & ~ENABLE_PRE_SOLVE_EVENTS;
 }
 
 bool are_pre_solve_events_enabled(Shape shape_id) {
     WorldData *world = get_world(shape_id.world0);
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
     return shape.flags & ENABLE_PRE_SOLVE_EVENTS;
 }
 
@@ -1460,61 +1458,61 @@ void enable_hit_events(Shape shape_id, bool flag) {
 
     REC(world, shape_enable_hit_events, shape_id, flag);
 
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
     shape.flags = flag ? shape.flags | ENABLE_HIT_EVENTS : shape.flags & ~ENABLE_HIT_EVENTS;
-    invalidate_contact_recycling(world, shape);
+    world.invalidate_contact_recycling(shape);
 }
 
 bool are_hit_events_enabled(Shape shape_id) {
     WorldData *world = get_world(shape_id.world0);
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
     return shape.flags & ENABLE_HIT_EVENTS;
 }
 
 collision.ShapeType type(Shape shape_id) {
     WorldData *world = get_world(shape_id.world0);
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
     return shape.type;
 }
 
 collision.Sphere sphere(Shape shape_id) {
     WorldData *world = get_world(shape_id.world0);
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
     ASSERT(shape.type == collision.SPHERE_SHAPE);
     return shape.sphere;
 }
 
 collision.Capsule capsule(Shape shape_id) {
     WorldData *world = get_world(shape_id.world0);
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
     ASSERT(shape.type == collision.CAPSULE_SHAPE);
     return shape.capsule;
 }
 
 const collision.HullData *hull(Shape shape_id) {
     WorldData *world = get_world(shape_id.world0);
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
     ASSERT(shape.type == collision.HULL_SHAPE);
     return shape.hull;
 }
 
 collision.Mesh mesh(Shape shape_id) {
     WorldData *world = get_world(shape_id.world0);
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
     ASSERT(shape.type == collision.MESH_SHAPE);
     return shape.mesh;
 }
 
 const collision.HeightFieldData *height_field(Shape shape_id) {
     WorldData *world = get_world(shape_id.world0);
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
     ASSERT(shape.type == collision.HEIGHT_SHAPE);
     return shape.height_field;
 }
 
 const collision.CompoundData *compound(Shape shape_id) {
     WorldData *world = get_world(shape_id.world0);
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
     ASSERT(shape.type == collision.COMPOUND_SHAPE);
     return shape.compound;
 }
@@ -1532,19 +1530,19 @@ void set_sphere(Shape shape_id, const collision.Sphere *sphere) {
     world.locked = true;
     defer world.locked = false;
 
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
 
-    destroy_shape_allocation_for_shape_change(world, shape);
+    world.destroy_shape_allocation_for_shape_change(shape);
 
     shape.sphere = *sphere;
     shape.type = collision.SPHERE_SHAPE;
-    shape.local_centroid = get_shape_centroid(shape);
-    shape.aabb_margin = compute_shape_margin(shape);
+    shape.local_centroid = shape.get_shape_centroid();
+    shape.aabb_margin = shape.compute_shape_margin();
 
     // need to wake bodies so they can react to the shape change
     bool wake_bodies = true;
     bool destroy_proxy = true;
-    reset_proxy(world, shape, wake_bodies, destroy_proxy);
+    world.reset_proxy(shape, wake_bodies, destroy_proxy);
 
 }
 
@@ -1561,19 +1559,19 @@ void set_capsule(Shape shape_id, const collision.Capsule *capsule) {
     world.locked = true;
     defer world.locked = false;
 
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
 
-    destroy_shape_allocation_for_shape_change(world, shape);
+    world.destroy_shape_allocation_for_shape_change(shape);
 
     shape.capsule = *capsule;
     shape.type = collision.CAPSULE_SHAPE;
-    shape.local_centroid = get_shape_centroid(shape);
-    shape.aabb_margin = compute_shape_margin(shape);
+    shape.local_centroid = shape.get_shape_centroid();
+    shape.aabb_margin = shape.compute_shape_margin();
 
     // need to wake bodies so they can react to the shape change
     bool wake_bodies = true;
     bool destroy_proxy = true;
-    reset_proxy(world, shape, wake_bodies, destroy_proxy);
+    world.reset_proxy(shape, wake_bodies, destroy_proxy);
 
 }
 
@@ -1590,35 +1588,35 @@ void set_hull(Shape shape_id, const collision.HullData *hull) {
     world.locked = true;
     defer world.locked = false;
 
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
 
     // Acquire the new hull before releasing the old so the input may safely alias
     // the shape's current shared data.
-    const collision.HullData *data = add_hull_to_database(world, hull);
+    const collision.HullData *data = world.add_hull_to_database(hull);
 
     // Same shared hull, avoid destroying contacts and recreating the proxy
     if (shape.type == collision.HULL_SHAPE && data == shape.hull) {
-        remove_hull_from_database(world, data);
+        world.remove_hull_from_database(data);
         return;
     }
 
     if (world.recording != NULL) {
         // Intern the shared hull.
-        uint32_t geometry_id = rec_intern_hull(world.recording, data);
+        uint32_t geometry_id = world.recording.rec_intern_hull(data);
         rec_record_shape_set_hull(world.recording, shape_id, geometry_id);
     }
 
-    destroy_shape_allocation_for_shape_change(world, shape);
+    world.destroy_shape_allocation_for_shape_change(shape);
 
     shape.hull = data;
     shape.type = collision.HULL_SHAPE;
-    shape.local_centroid = get_shape_centroid(shape);
-    shape.aabb_margin = compute_shape_margin(shape);
+    shape.local_centroid = shape.get_shape_centroid();
+    shape.aabb_margin = shape.compute_shape_margin();
 
     // need to wake bodies so they can react to the shape change
     bool wake_bodies = true;
     bool destroy_proxy = true;
-    reset_proxy(world, shape, wake_bodies, destroy_proxy);
+    world.reset_proxy(shape, wake_bodies, destroy_proxy);
 
 }
 
@@ -1635,24 +1633,24 @@ void set_mesh(Shape shape_id, const collision.MeshData *mesh_data, vec.vec3 scal
     defer world.locked = false;
 
     if (world.recording != NULL) {
-        uint32_t geometry_id = rec_intern_mesh(world.recording, mesh_data);
+        uint32_t geometry_id = world.recording.rec_intern_mesh(mesh_data);
         rec_record_shape_set_mesh(world.recording, shape_id, geometry_id, scale);
     }
 
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
 
-    destroy_shape_allocation_for_shape_change(world, shape);
+    world.destroy_shape_allocation_for_shape_change(shape);
 
     shape.mesh.data = mesh_data;
     shape.mesh.scale = collision.safe_scale(scale);
     shape.type = collision.MESH_SHAPE;
-    shape.local_centroid = get_shape_centroid(shape);
-    shape.aabb_margin = compute_shape_margin(shape);
+    shape.local_centroid = shape.get_shape_centroid();
+    shape.aabb_margin = shape.compute_shape_margin();
 
     // need to wake bodies so they can react to the shape change
     bool wake_bodies = true;
     bool destroy_proxy = true;
-    reset_proxy(world, shape, wake_bodies, destroy_proxy);
+    world.reset_proxy(shape, wake_bodies, destroy_proxy);
 
 }
 
@@ -1662,7 +1660,7 @@ int contact_capacity(Shape shape_id) {
         return 0;
     }
 
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
     if (shape.sensor_index != NULL_INDEX) {
         return 0;
     }
@@ -1679,7 +1677,7 @@ int contact_data(Shape shape_id, ContactInfo *contact_data, int capacity) {
         return 0;
     }
 
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
     if (shape.sensor_index != NULL_INDEX) {
         return 0;
     }
@@ -1715,7 +1713,7 @@ int sensor_capacity(Shape shape_id) {
         return 0;
     }
 
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
     if (shape.sensor_index == NULL_INDEX) {
         return 0;
     }
@@ -1730,7 +1728,7 @@ int sensor_data(Shape shape_id, Shape *visitor_ids, int capacity) {
         return 0;
     }
 
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
     if (shape.sensor_index == NULL_INDEX) {
         return 0;
     }
@@ -1758,7 +1756,7 @@ space.Box box(Shape shape_id) {
         return (space.Box){0};
     }
 
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
     return shape.aabb;
 }
 
@@ -1768,8 +1766,8 @@ collision.MassData compute_mass_data(Shape shape_id) {
         return (collision.MassData){0};
     }
 
-    ShapeData *shape = get_shape(world, shape_id);
-    return compute_shape_mass(shape);
+    ShapeData *shape = world.get_shape(shape_id);
+    return shape.compute_shape_mass();
 }
 
 vec.vec3 closest_point(Shape shape_id, vec.vec3 target) {
@@ -1778,13 +1776,13 @@ vec.vec3 closest_point(Shape shape_id, vec.vec3 target) {
         return (vec.vec3){0, 0, 0};
     }
 
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
     BodyData *body = &world.bodies[shape.body_id];
     // Low level closest point query is a documented float carve-out far from the origin
-    vec.transform transform = to_relative_transform(get_body_transform_quick(world, body), pos_zero);
+    vec.transform transform = to_relative_transform(world.get_body_transform_quick(body), pos_zero);
 
     collision.DistanceInput input;
-    input.proxy_a = make_shape_proxy(shape);
+    input.proxy_a = shape.make_shape_proxy();
     input.proxy_b = (collision.ShapeProxy){ &target, 1, 0.0f };
     input.transform = vec.transform_inv_mul(transform, vec.transform_identity());
     input.use_radii = true;
@@ -1815,7 +1813,7 @@ void apply_wind(Shape shape_id, vec.vec3 wind, float drag, float lift, float max
 
     REC(world, shape_apply_wind, shape_id, wind, drag, lift, max_speed, wake);
 
-    ShapeData *shape = get_shape(world, shape_id);
+    ShapeData *shape = world.get_shape(shape_id);
 
     collision.ShapeType shape_type = shape.type;
     if (shape_type != collision.SPHERE_SHAPE && shape_type != collision.CAPSULE_SHAPE && shape_type != collision.HULL_SHAPE) {
@@ -1838,13 +1836,13 @@ void apply_wind(Shape shape_id, vec.vec3 wind, float drag, float lift, float max
 
     if (body.set_index != AWAKE_SET) {
         // Must wake for state to exist
-        wake_body_with_lock(world, body);
+        world.wake_body_with_lock(body);
     }
 
     ASSERT(body.set_index == AWAKE_SET);
 
-    BodySim *sim = get_body_sim(world, body);
-    BodyState *state = get_body_state(world, body);
+    BodySim *sim = world.get_body_sim(body);
+    BodyState *state = world.get_body_state(body);
     // Only the rotation is used below, so the demoted world transform is exact
     vec.transform transform = to_relative_transform(sim.transform, pos_zero);
 
@@ -2162,7 +2160,7 @@ collision.TOIOutput shape_time_of_impact(ShapeData *shape_a, ShapeData *shape_b,
     if (type_a == collision.COMPOUND_SHAPE) {
         // todo implement collision.compound_time_of_impact
         CompoundImpactContext context = {0};
-        context.toi_input.proxy_b = make_shape_proxy(shape_b);
+        context.toi_input.proxy_b = shape_b.make_shape_proxy();
         context.toi_input.sweep_b = *sweep_b;
         context.toi_input.max_fraction = max_fraction;
 
@@ -2171,14 +2169,14 @@ collision.TOIOutput shape_time_of_impact(ShapeData *shape_a, ShapeData *shape_b,
             .q = sweep_a.q1,
         };
 
-        vec.vec3 local_centroid_b = get_shape_centroid(shape_b);
+        vec.vec3 local_centroid_b = shape_b.get_shape_centroid();
         context.local_centroid_b = local_centroid_b;
 
-        float min_extent = compute_shape_min_extent(shape_b, context.local_centroid_b);
+        float min_extent = shape_b.compute_shape_min_extent(context.local_centroid_b);
         context.fallback_radius = math.max(0.75f * min_extent, collision.SPECULATIVE_DISTANCE);
 
         // Swept bounds of shape_b
-        space.Box bounds = compute_swept_shape_box(shape_b, sweep_b, max_fraction);
+        space.Box bounds = shape_b.compute_swept_shape_box(sweep_b, max_fraction);
 
         // Bounds local to mesh
         space.Box local_bounds = space.transform(vec.transform_inverse(context.compound_transform), bounds);
@@ -2196,12 +2194,12 @@ collision.TOIOutput shape_time_of_impact(ShapeData *shape_a, ShapeData *shape_b,
         MeshImpactContext context = {0};
         context.toi_input.sweep_a = *sweep_a;
         context.toi_input.proxy_a.count = 3;
-        context.toi_input.proxy_b = make_shape_proxy(shape_b);
+        context.toi_input.proxy_b = shape_b.make_shape_proxy();
         context.toi_input.sweep_b = *sweep_b;
         context.toi_input.max_fraction = max_fraction;
         context.is_sensor = is_sensor;
 
-        vec.vec3 local_centroid_b = get_shape_centroid(shape_b);
+        vec.vec3 local_centroid_b = shape_b.get_shape_centroid();
         context.local_centroid_b = local_centroid_b;
 
         // Assume mesh is static
@@ -2223,12 +2221,12 @@ collision.TOIOutput shape_time_of_impact(ShapeData *shape_a, ShapeData *shape_b,
         context.mesh_local_centroid_b1 = vec.transform_inv_point(xf_a, vec.transform_point(xf_b1, local_centroid_b));
         context.mesh_local_centroid_b2 = vec.transform_inv_point(xf_a, vec.transform_point(xf_b2, local_centroid_b));
 
-        float min_extent = compute_shape_min_extent(shape_b, context.local_centroid_b);
+        float min_extent = shape_b.compute_shape_min_extent(context.local_centroid_b);
         context.fallback_radius = math.max(0.5f * min_extent, collision.LINEAR_SLOP);
 
         // Swept bounds of shape_b
         // todo pass in xf_a to get local bounds directly
-        space.Box bounds = compute_swept_shape_box(shape_b, sweep_b, max_fraction);
+        space.Box bounds = shape_b.compute_swept_shape_box(sweep_b, max_fraction);
 
         // Bounds local to mesh
         space.Box local_bounds = space.transform(vec.transform_inverse(xf_a), bounds);
@@ -2245,8 +2243,8 @@ collision.TOIOutput shape_time_of_impact(ShapeData *shape_a, ShapeData *shape_b,
     ASSERT(shape_b.type != collision.COMPOUND_SHAPE && shape_b.type != collision.MESH_SHAPE && shape_b.type != collision.HEIGHT_SHAPE);
 
     collision.TOIInput input;
-    input.proxy_a = make_shape_proxy(shape_a);
-    input.proxy_b = make_shape_proxy(shape_b);
+    input.proxy_a = shape_a.make_shape_proxy();
+    input.proxy_b = shape_b.make_shape_proxy();
     input.sweep_a = *sweep_a;
     input.sweep_b = *sweep_b;
     input.max_fraction = max_fraction;
@@ -2261,7 +2259,7 @@ collision.TOIOutput shape_time_of_impact(ShapeData *shape_a, ShapeData *shape_b,
 
     if (0.0f == output.fraction) {
         // fallback to TOI of a small circle around the fast shape centroid
-        vec.vec3 centroid = get_shape_centroid(shape_b);
+        vec.vec3 centroid = shape_b.get_shape_centroid();
         input.proxy_b = (collision.ShapeProxy){ &centroid, 1, collision.SPECULATIVE_DISTANCE };
         output = collision.time_of_impact(&input);
         return output;
@@ -2302,5 +2300,5 @@ uint64_t get_shape_user_material_id(const ShapeData *shape, int child_index, int
     }
 
     material_index = collision.clamp_int(material_index, 0, shape.material_count - 1);
-    return get_shape_materials(shape)[material_index].user_material_id;
+    return shape.get_shape_materials()[material_index].user_material_id;
 }

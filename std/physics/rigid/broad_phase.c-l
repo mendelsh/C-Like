@@ -122,7 +122,7 @@ void destroy_broad_phase(BroadPhase *bp) {
         bvh.free(bp.trees + i);
     }
 
-    destroy_set(&bp.pair_set);
+    bp.pair_set.destroy_set();
 
     memset(bp, 0, sizeof(BroadPhase));
 }
@@ -220,14 +220,14 @@ static bool should_create_pair(WorldData *world, int shape_id_a, int shape_id_b)
         return false;
     }
 
-    if (should_shapes_collide(shape_a.filter, shape_b.filter) == false) {
+    if (shape_a.filter.should_shapes_collide(shape_b.filter) == false) {
         return false;
     }
 
     // Does a joint override collision?
     BodyData *body_a = &world.bodies[body_id_a];
     BodyData *body_b = &world.bodies[body_id_b];
-    if (should_bodies_collide(world, body_a, body_b) == false) {
+    if (world.should_bodies_collide(body_a, body_b) == false) {
         return false;
     }
 
@@ -260,7 +260,7 @@ static bool compound_child_callback(int proxy_id, uint64_t user_data, void *cont
     int child_index = (int)user_data;
 
     uint64_t key = shape_pair_key(compound_context.compound_shape_id, compound_context.other_shape_id, child_index);
-    if (contains_key(compound_context.pair_set, key) == false) {
+    if (compound_context.pair_set.contains_key(key) == false) {
         (*compound_context.pair_context.pair_keys).push(key);
     }
 
@@ -283,7 +283,7 @@ static void emit_compound_pairs(PairContext *context, int compound_shape_id, int
 
     // Query bounds are float world space, so the demoted transform is the matching float frame
     vec.transform compound_transform =
-        to_relative_transform(get_body_transform(world, compound_shape.body_id), pos_zero);
+        to_relative_transform(world.get_body_transform(compound_shape.body_id), pos_zero);
     space.Box local_aabb = space.transform(vec.transform_inverse(compound_transform), other_aabb);
 
     CompoundPairContext compound_context = {
@@ -298,7 +298,7 @@ static void emit_compound_pairs(PairContext *context, int compound_shape_id, int
     bvh.View view = collision.get_compound_tree_view(compound_shape.compound);
     view.view_query(local_aabb, DEFAULT_MASK_BITS, false, compound_child_callback, &compound_context);
 
-    if ((int)context.pair_keys.len > start_count && should_create_pair(world, compound_shape_id, other_shape_id) == false) {
+    if ((int)context.pair_keys.len > start_count && world.should_create_pair(compound_shape_id, other_shape_id) == false) {
         (*context.pair_keys).resize(start_count);
     }
 }
@@ -325,9 +325,9 @@ static void flush_candidate_pairs(PairContext *context) {
             if (compound_a) {
                 // Compound versus compound is not supported
                 ASSERT(compound_b == false);
-                emit_compound_pairs(context, candidate.shape_id_a, candidate.shape_id_b);
+                context.emit_compound_pairs(candidate.shape_id_a, candidate.shape_id_b);
             } else if (compound_b) {
-                emit_compound_pairs(context, candidate.shape_id_b, candidate.shape_id_a);
+                context.emit_compound_pairs(candidate.shape_id_b, candidate.shape_id_a);
             } else {
                 plain[plain_count] = candidate;
                 plain_count += 1;
@@ -344,14 +344,14 @@ static void flush_candidate_pairs(PairContext *context) {
     for (int i = 0; i < plain_count; ++i) {
         keys[i] = shape_pair_key(plain[i].shape_id_a, plain[i].shape_id_b, 0);
         hashes[i] = key_hash(keys[i]);
-        prefetch_hash(&bp.pair_set, hashes[i]);
+        bp.pair_set.prefetch_hash(hashes[i]);
     }
 
     // Cull existing pairs.
     CandidatePair candidates[CANDIDATE_BATCH];
     int count2 = 0;
     for (int i = 0; i < plain_count; ++i) {
-        if (contains_hashed_key(&bp.pair_set, keys[i], hashes[i]) == false) {
+        if (bp.pair_set.contains_hashed_key(keys[i], hashes[i]) == false) {
             candidates[count2] = plain[i];
             keys[count2] = keys[i];
             count2 += 1;
@@ -367,7 +367,7 @@ static void flush_candidate_pairs(PairContext *context) {
 
     // Filter candidates.
     for (int i = 0; i < count2; ++i) {
-        if (should_create_pair(world, candidates[i].shape_id_a, candidates[i].shape_id_b)) {
+        if (world.should_create_pair(candidates[i].shape_id_a, candidates[i].shape_id_b)) {
             // The pair passed the gauntlet. A new contact will be created.
             (*context.pair_keys).push(keys[i]);
         }
@@ -381,7 +381,7 @@ static inline void add_candidate_pair(int shape_id_a, int shape_id_b, PairContex
     candidate.shape_id_b = math.max(shape_id_a, shape_id_b);
     context.batch_count += 1;
     if (context.batch_count == CANDIDATE_BATCH) {
-        flush_candidate_pairs(context);
+        context.flush_candidate_pairs();
     }
 }
 
@@ -504,7 +504,7 @@ static void self_pairs_task(int start_index, int end_index, int worker_index, vo
         collide_cross_pairs(nodes, nodes, nodes + node_index, nodes + node_index + 1, &pair_context);
     }
 
-    flush_candidate_pairs(&pair_context);
+    pair_context.flush_candidate_pairs();
 
 }
 
@@ -586,14 +586,14 @@ static void cross_pairs_task(int start_index, int end_index, int worker_index, v
         NodePair seed = cross_context.seeds[i];
         collide_cross_pairs(dynamic_nodes, static_nodes, &seed.a, &seed.b, &pair_context);
     }
-    flush_candidate_pairs(&pair_context);
+    pair_context.flush_candidate_pairs();
 
     pair_context.check_compounds = false;
     for (int i = math.max(start_index, cross_context.static_seed_count); i < end_index; ++i) {
         NodePair seed = cross_context.seeds[i];
         collide_cross_pairs(dynamic_nodes, kinematic_nodes, &seed.a, &seed.b, &pair_context);
     }
-    flush_candidate_pairs(&pair_context);
+    pair_context.flush_candidate_pairs();
 
 }
 
@@ -648,7 +648,7 @@ bool begin_pairs(WorldData *world) {
         cross_context.check_compounds = world.compound_shape_count > 0;
 
         // Collide the dynamic body tree against the static and kinematic trees.
-        stage_parallel_for(world, TASK_PAIRS, &cross_pairs_task, cross_context.cross_move_count, 1, cross_context);
+        world.stage_parallel_for(TASK_PAIRS, &cross_pairs_task, cross_context.cross_move_count, 1, cross_context);
     }
 
     return true;
@@ -656,8 +656,7 @@ bool begin_pairs(WorldData *world) {
 
 void stage_self_pairs(WorldData *world) {
     // Collide the dynamic body tree against itself.
-    stage_parallel_for(world, TASK_PAIRS, &self_pairs_task, world.broad_phase.cross_context.dynamic_move_count, 64,
-                        world);
+    world.stage_parallel_for(TASK_PAIRS, &self_pairs_task, world.broad_phase.cross_context.dynamic_move_count, 64, world);
 }
 
 void end_pairs(WorldData *world) {
@@ -670,7 +669,7 @@ void end_pairs(WorldData *world) {
     bvh.clear_moved(bp.trees + STATIC_BODY);
 
     // Update stale trees.
-    stage_deferred_task(world.step_context, TASK_TREE_REBUILD, &update_trees_task, world);
+    world.step_context.stage_deferred_task(TASK_TREE_REBUILD, &update_trees_task, world);
 
     // Pairs arrive in deterministic order but scrambled relative to body and shape order.
     // Sorting them here improves solver performance and makes contact order independent of
@@ -714,7 +713,7 @@ void end_pairs(WorldData *world) {
         ShapeData *shape_a = &world.shapes[shape_id_a];
         ShapeData *shape_b = &world.shapes[shape_id_b];
 
-        create_contact(world, shape_a, shape_b, child_index);
+        world.create_contact(shape_a, shape_b, child_index);
     }
 
     alloc.pop(pair_keys);
@@ -722,7 +721,7 @@ void end_pairs(WorldData *world) {
     alloc.pop(bp.moved_siblings);
     bp.moved_siblings = NULL;
 
-    validate_solver_sets(world);
+    world.validate_solver_sets();
 
 }
 

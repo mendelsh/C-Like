@@ -346,14 +346,14 @@ BodyData *get_body_full_id(WorldData *world, Body body_id) {
 }
 
 vec.transform get_body_transform_quick(WorldData *world, BodyData *body) {
-    SolverSet *set = get_solver_set(world, body.set_index);
+    SolverSet *set = world.get_solver_set(body.set_index);
     BodySim *body_sim = &set.body_sims[body.local_index];
     return body_sim.transform;
 }
 
 vec.transform get_body_transform(WorldData *world, int body_id) {
     BodyData *body = &world.bodies[body_id];
-    return get_body_transform_quick(world, body);
+    return world.get_body_transform_quick(body);
 }
 
 // Create a Body from a raw id.
@@ -363,14 +363,14 @@ Body make_body_id(WorldData *world, int body_id) {
 }
 
 BodySim *get_body_sim(WorldData *world, BodyData *body) {
-    SolverSet *set = get_solver_set(world, body.set_index);
+    SolverSet *set = world.get_solver_set(body.set_index);
     BodySim *body_sim = &set.body_sims[body.local_index];
     return body_sim;
 }
 
 BodyState *get_body_state(WorldData *world, BodyData *body) {
     if (body.set_index == AWAKE_SET) {
-        SolverSet *set = get_solver_set(world, AWAKE_SET);
+        SolverSet *set = world.get_solver_set(AWAKE_SET);
         return &set.body_states[body.local_index];
     }
 
@@ -378,7 +378,7 @@ BodyState *get_body_state(WorldData *world, BodyData *body) {
 }
 
 void refresh_body_contact_indices(WorldData *world, BodyData *body) {
-    int encoded_body_sim_index = encode_body_sim_index(body);
+    int encoded_body_sim_index = body.encode_body_sim_index();
 
     EACH_CONTACT_EDGE(world, body, contact, edge_index, {
         if (edge_index == 0) {
@@ -390,12 +390,12 @@ void refresh_body_contact_indices(WorldData *world, BodyData *body) {
 }
 
 void sync_body_flags(WorldData *world, BodyData *body) {
-    BodySim *body_sim = get_body_sim(world, body);
+    BodySim *body_sim = world.get_body_sim(body);
 
     // Preserve the sim only flags: fast for contact recycling, time of impact for debug draw.
     body_sim.flags = (body_sim.flags & (IS_FAST | HAD_TIME_OF_IMPACT)) | (body.flags & ~BODY_TRANSIENT_FLAGS);
 
-    BodyState *body_state = get_body_state(world, body);
+    BodyState *body_state = world.get_body_state(body);
     if (body_state != NULL) {
         body_state.flags = body.flags & ~BODY_TRANSIENT_FLAGS;
     }
@@ -405,12 +405,12 @@ static void create_island_for_body(WorldData *world, int set_index, BodyData *bo
     ASSERT(body.island_id == NULL_INDEX);
     ASSERT(set_index != DISABLED_SET);
 
-    Island *island = create_island(world, set_index);
+    Island *island = world.create_island(set_index);
     island.bodies.push(body.id);
     body.island_id = island.island_id;
     body.island_index = 0;
 
-    validate_island(world, island.island_id);
+    world.validate_island(island.island_id);
 }
 
 static void remove_body_from_island(WorldData *world, BodyData *body) {
@@ -436,9 +436,9 @@ static void remove_body_from_island(WorldData *world, BodyData *body) {
         ASSERT((int)island.joints.len == 0);
 
         // Free the island
-        destroy_island(world, island.island_id);
+        world.destroy_island(island.island_id);
     } else {
-        validate_island(world, island_id);
+        world.validate_island(island_id);
     }
 
     body.island_id = NULL_INDEX;
@@ -447,9 +447,9 @@ static void remove_body_from_island(WorldData *world, BodyData *body) {
 
 static void destroy_body_contacts(WorldData *world, BodyData *body, bool wake_bodies) {
     // Destroy the attached contacts
-    EACH_CONTACT_EDGE(world, body, contact, edge_index, { destroy_contact(world, contact, wake_bodies); })
+    EACH_CONTACT_EDGE(world, body, contact, edge_index, { world.destroy_contact(contact, wake_bodies); })
 
-    validate_solver_sets(world);
+    world.validate_solver_sets();
 }
 
 Body create_body(World world_id, const BodyDef *def) {
@@ -487,21 +487,21 @@ Body create_body(World world_id, const BodyDef *def) {
     } else {
         // new set for a sleeping body in its own island
         set_id = world.solver_set_id_pool.take();
-        if (set_id == get_solver_set_count(world)) {
+        if (set_id == world.get_solver_set_count()) {
             // Create a zero initialized solver set. All sub-arrays are also zero initialized.
             world.sleeping_sets.push((SolverSet){0});
         } else {
-            ASSERT(get_solver_set(world, set_id).set_index == NULL_INDEX);
+            ASSERT(world.get_solver_set(set_id).set_index == NULL_INDEX);
         }
 
-        get_solver_set(world, set_id).set_index = set_id;
+        world.get_solver_set(set_id).set_index = set_id;
     }
 
-    ASSERT(0 <= set_id && set_id < get_solver_set_count(world));
+    ASSERT(0 <= set_id && set_id < world.get_solver_set_count());
 
     int body_id = world.body_id_pool.take();
 
-    SolverSet *set = get_solver_set(world, set_id);
+    SolverSet *set = world.get_solver_set(set_id);
     BodySim *body_sim = counted.emplace(&set.body_sims);
     *body_sim = (BodySim){0};
     body_sim.transform.p = def.position;
@@ -565,16 +565,16 @@ Body create_body(World world_id, const BodyDef *def) {
     body.sleep_velocity = 0.0f;
     body.safety_factor = def.safety_factor;
     body.mass = 0.0f;
-    body.name_id = add_name(&world.names, def.name);
+    body.name_id = world.names.add_name(def.name);
     body.type = def.type;
     body.flags = body_sim.flags;
 
     // dynamic and kinematic bodies that are enabled need a island
     if (set_id >= AWAKE_SET) {
-        create_island_for_body(world, set_id, body);
+        world.create_island_for_body(set_id, body);
     }
 
-    validate_solver_sets(world);
+    world.validate_solver_sets();
 
     Body id = { body_id + 1, world.world_id, body.generation };
 
@@ -591,8 +591,8 @@ bool is_body_awake(WorldData *world, BodyData *body) {
 
 bool wake_body(WorldData *world, BodyData *body) {
     if (body.set_index >= FIRST_SLEEPING_SET) {
-        wake_solver_set(world, body.set_index);
-        validate_solver_sets(world);
+        world.wake_solver_set(body.set_index);
+        world.validate_solver_sets();
         return true;
     }
 
@@ -603,7 +603,7 @@ bool wake_body_with_lock(WorldData *world, BodyData *body) {
     ASSERT(world.locked == false);
     world.locked = true;
     defer world.locked = false;
-    bool woke = wake_body(world, body);
+    bool woke = world.wake_body(body);
     return woke;
 }
 
@@ -618,17 +618,17 @@ void destroy(Body body_id) {
     world.locked = true;
     defer world.locked = false;
 
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
 
     // Wake bodies attached to this body, even if this body is static.
     bool wake_bodies = true;
 
     // Destroy the attached joints
     // (the walk reads the next edge first: destroying the joint changes the list)
-    EACH_JOINT_EDGE(world, body, joint, edge_index, { destroy_joint_internal(world, joint, wake_bodies); })
+    EACH_JOINT_EDGE(world, body, joint, edge_index, { world.destroy_joint_internal(joint, wake_bodies); })
 
     // Destroy all contacts attached to this body.
-    destroy_body_contacts(world, body, wake_bodies);
+    world.destroy_body_contacts(body, wake_bodies);
 
     // Destroy the attached shapes and their broad-phase proxies.
     EACH_SHAPE(world, body, shape, {
@@ -638,22 +638,22 @@ void destroy(Body body_id) {
         }
 
         if (shape.sensor_index != NULL_INDEX) {
-            destroy_sensor(world, shape);
+            world.destroy_sensor(shape);
         }
 
-        destroy_shape_proxy(shape, &world.broad_phase);
+        shape.destroy_shape_proxy(&world.broad_phase);
 
-        destroy_shape_allocations(world, shape);
+        world.destroy_shape_allocations(shape);
 
         // Return shape to free list.
         world.shape_id_pool.put(shape.id);
         shape.id = NULL_INDEX;
     })
 
-    remove_body_from_island(world, body);
+    world.remove_body_from_island(body);
 
     // Remove body sim from solver set that owns it
-    SolverSet *set = get_solver_set(world, body.set_index);
+    SolverSet *set = world.get_solver_set(body.set_index);
     int moved_index = counted.remove_swap(&set.body_sims, body.local_index);
     if (moved_index != NULL_INDEX) {
         // Fix moved body index
@@ -662,7 +662,7 @@ void destroy(Body body_id) {
         BodyData *moved_body = &world.bodies[moved_id];
         ASSERT(moved_body.local_index == moved_index);
         moved_body.local_index = body.local_index;
-        refresh_body_contact_indices(world, moved_body);
+        world.refresh_body_contact_indices(moved_body);
     }
 
     // Remove body state from awake set
@@ -672,7 +672,7 @@ void destroy(Body body_id) {
         ASSERT(result == moved_index);
     } else if (set.set_index >= FIRST_SLEEPING_SET && (int)set.body_sims.len == 0) {
         // Remove solver set if it's now an orphan.
-        destroy_solver_set(world, set.set_index);
+        world.destroy_solver_set(set.set_index);
     }
 
     // Free body and id (preserve body revision)
@@ -682,7 +682,7 @@ void destroy(Body body_id) {
     body.local_index = NULL_INDEX;
     body.id = NULL_INDEX;
 
-    validate_solver_sets(world);
+    world.validate_solver_sets();
 
 }
 
@@ -692,7 +692,7 @@ int contact_capacity(Body body_id) {
         return 0;
     }
 
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
 
     // Conservative and fast
     return body.contact_count;
@@ -704,7 +704,7 @@ int contact_data(Body body_id, ContactInfo *contact_data, int capacity) {
         return 0;
     }
 
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
 
     int index = 0;
     EACH_CONTACT_EDGE(world, body, contact, edge_index, {
@@ -736,9 +736,9 @@ space.Box compute_box(Body body_id) {
         return (space.Box){0};
     }
 
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
     if (body.head_shape_id == NULL_INDEX) {
-        vec.transform transform = get_body_transform(world, body.id);
+        vec.transform transform = world.get_body_transform(body.id);
         vec.vec3 p = to_vec3(transform.p);
         return (space.Box){ p, p };
     }
@@ -760,8 +760,8 @@ float closest_point(Body body_id, vec.vec3 *result, vec.vec3 target) {
         return 0.0f;
     }
 
-    BodyData *body = get_body_full_id(world, body_id);
-    vec.transform world_transform = get_body_transform(world, body.id);
+    BodyData *body = world.get_body_full_id(body_id);
+    vec.transform world_transform = world.get_body_transform(body.id);
     vec.transform transform = to_relative_transform(world_transform, pos_zero);
 
     float closest_distance = FLT_MAX;
@@ -780,7 +780,7 @@ float closest_point(Body body_id, vec.vec3 *result, vec.vec3 target) {
             continue;
         }
 
-        input.proxy_b = make_shape_proxy(shape);
+        input.proxy_b = shape.make_shape_proxy();
 
         collision.SimplexCache cache = {0};
         collision.DistanceOutput output = collision.shape_distance(&input, &cache, NULL, 0);
@@ -802,7 +802,7 @@ BodyCastResult cast_ray(Body body_id, vec.vec3 origin, vec.vec3 translation, Que
     }
 
     BodyCastResult result = {0};
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
 
     // The consistent framing is to center on the ray origin.
     space.Ray shape_input = {0};
@@ -813,11 +813,11 @@ BodyCastResult cast_ray(Body body_id, vec.vec3 origin, vec.vec3 translation, Que
     vec.transform transform = to_relative_transform(body_transform, origin);
 
     EACH_SHAPE(world, body, shape, {
-        if (should_query_collide(&shape.filter, &filter) == false) {
+        if (shape.filter.should_query_collide(&filter) == false) {
             continue;
         }
 
-        collision.CastOutput shape_output = ray_cast_shape(shape, transform, &shape_input);
+        collision.CastOutput shape_output = shape.ray_cast_shape(transform, &shape_input);
 
         if (shape_output.hit == false) {
             continue;
@@ -829,7 +829,7 @@ BodyCastResult cast_ray(Body body_id, vec.vec3 origin, vec.vec3 translation, Que
 
         Shape id = { shape.id + 1, body_id.world0, shape.generation };
         int material_index = collision.clamp_int(shape_output.material_index, 0, shape.material_count - 1);
-        uint64_t user_material_id = get_shape_materials(shape)[material_index].user_material_id;
+        uint64_t user_material_id = shape.get_shape_materials()[material_index].user_material_id;
 
         result = (BodyCastResult){
             .shape_id = id,
@@ -857,7 +857,7 @@ BodyCastResult cast_shape(Body body_id, vec.vec3 origin, const collision.ShapePr
     }
 
     BodyCastResult result = {0};
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
 
     vec.transform transform = to_relative_transform(body_transform, origin);
 
@@ -868,11 +868,11 @@ BodyCastResult cast_shape(Body body_id, vec.vec3 origin, const collision.ShapePr
     shape_input.can_encroach = can_encroach;
 
     EACH_SHAPE(world, body, shape, {
-        if (should_query_collide(&shape.filter, &filter) == false) {
+        if (shape.filter.should_query_collide(&filter) == false) {
             continue;
         }
 
-        collision.CastOutput shape_output = shape_cast_shape(shape, transform, &shape_input);
+        collision.CastOutput shape_output = shape.shape_cast_shape(transform, &shape_input);
 
         if (shape_output.hit == false) {
             continue;
@@ -884,7 +884,7 @@ BodyCastResult cast_shape(Body body_id, vec.vec3 origin, const collision.ShapePr
 
         Shape id = { shape.id + 1, body_id.world0, shape.generation };
         int material_index = collision.clamp_int(shape_output.material_index, 0, shape.material_count - 1);
-        uint64_t user_material_id = get_shape_materials(shape)[material_index].user_material_id;
+        uint64_t user_material_id = shape.get_shape_materials()[material_index].user_material_id;
 
         result = (BodyCastResult){
             .shape_id = id,
@@ -910,15 +910,15 @@ bool overlap_shape(Body body_id, vec.vec3 origin, const collision.ShapeProxy *pr
         return false;
     }
 
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
     vec.transform transform = to_relative_transform(body_transform, origin);
 
     EACH_SHAPE(world, body, shape, {
-        if (should_query_collide(&shape.filter, &filter) == false) {
+        if (shape.filter.should_query_collide(&filter) == false) {
             continue;
         }
 
-        bool overlaps = shape_overlaps(shape, transform, proxy);
+        bool overlaps = shape.shape_overlaps(transform, proxy);
         if (overlaps) {
             return true;
         }
@@ -939,12 +939,12 @@ int collide_mover(Body body_id, BodyPlaneResult *body_planes, int plane_capacity
     }
 
     int result_count = 0;
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
 
     vec.transform transform = to_relative_transform(body_transform, origin);
 
     EACH_SHAPE(world, body, shape, {
-        if (should_query_collide(&shape.filter, &filter) == false) {
+        if (shape.filter.should_query_collide(&filter) == false) {
             continue;
         }
 
@@ -983,8 +983,8 @@ BodyTOIResult time_of_impact_mover(Body body_id, vec.vec3 origin, const collisio
     vec.transform xf1 = to_relative_transform(body_transform1, origin);
     vec.transform xf2 = to_relative_transform(body_transform2, origin);
 
-    BodyData *body = get_body_full_id(world, body_id);
-    BodySim *body_sim = get_body_sim(world, body);
+    BodyData *body = world.get_body_full_id(body_id);
+    BodySim *body_sim = world.get_body_sim(body);
     vec.vec3 local_center = body_sim.local_center;
 
     vec.vec3 capsule_points[2] = { mover.center1, mover.center2 };
@@ -1009,7 +1009,7 @@ BodyTOIResult time_of_impact_mover(Body body_id, vec.vec3 origin, const collisio
     input.max_fraction = 1.0f;
 
     EACH_SHAPE(world, body, shape, {
-        if (should_query_collide(&shape.filter, &filter) == false) {
+        if (shape.filter.should_query_collide(&filter) == false) {
             continue;
         }
 
@@ -1018,7 +1018,7 @@ BodyTOIResult time_of_impact_mover(Body body_id, vec.vec3 origin, const collisio
             continue;
         }
 
-        input.proxy_a = make_shape_proxy(shape);
+        input.proxy_a = shape.make_shape_proxy();
 
         collision.TOIOutput output = collision.time_of_impact(&input);
         VALIDATE(output.state != collision.TOI_STATE_UNKNOWN);
@@ -1066,7 +1066,7 @@ static void update_isotropic_inertia(WorldData *world, BodyData *body, BodySim *
         body.flags &= ~ENABLE_GYROSCOPIC_TORQUE;
     }
 
-    sync_body_flags(world, body);
+    world.sync_body_flags(body);
 }
 
 static void update_inverse_inertia(BodySim *body_sim) {
@@ -1087,12 +1087,12 @@ static void update_inverse_inertia(BodySim *body_sim) {
 }
 
 void update_body_mass_data(WorldData *world, BodyData *body) {
-    BodySim *body_sim = get_body_sim(world, body);
+    BodySim *body_sim = world.get_body_sim(body);
 
     // Mass is no longer dirty
     body.flags &= ~DIRTY_MASS;
     body.flags &= ~ENABLE_GYROSCOPIC_TORQUE;
-    sync_body_flags(world, body);
+    world.sync_body_flags(body);
 
     // Compute mass data from shapes. Each shape has its own density.
     body.mass = 0.0f;
@@ -1116,7 +1116,7 @@ void update_body_mass_data(WorldData *world, BodyData *body) {
         // Need extents for kinematic bodies for sleeping to work correctly.
         if (body.type == KINEMATIC_BODY) {
             EACH_SHAPE(world, body, s, {
-                collision.ShapeExtent extent = compute_shape_extent(s, (vec.vec3){0, 0, 0});
+                collision.ShapeExtent extent = s.compute_shape_extent((vec.vec3){0, 0, 0});
                 body_sim.min_extent = math.min(body_sim.min_extent, extent.min_extent);
                 body_sim.max_extent = vec.max(body_sim.max_extent, extent.max_extent);
             })
@@ -1140,7 +1140,7 @@ void update_body_mass_data(WorldData *world, BodyData *body) {
             continue;
         }
 
-        collision.MassData mass_data = compute_shape_mass(s);
+        collision.MassData mass_data = s.compute_shape_mass();
         body.mass += mass_data.mass;
         local_center = local_center + mass_data.mass * mass_data.center;
 
@@ -1167,7 +1167,7 @@ void update_body_mass_data(WorldData *world, BodyData *body) {
         body_sim.inertia = body_sim.inertia + inertia;
     }
 
-    update_inverse_inertia(body_sim);
+    body_sim.update_inverse_inertia();
 
     // Move center of mass.
     vec.vec3 old_center = body_sim.center;
@@ -1176,7 +1176,7 @@ void update_body_mass_data(WorldData *world, BodyData *body) {
     body_sim.center0 = body_sim.center;
 
     // Update center of mass velocity
-    BodyState *state = get_body_state(world, body);
+    BodyState *state = world.get_body_state(body);
     if (state != NULL) {
         vec.vec3 delta_linear = vec.cross(state.angular_velocity, sub_pos(body_sim.center, old_center));
         state.linear_velocity = state.linear_velocity + delta_linear;
@@ -1184,7 +1184,7 @@ void update_body_mass_data(WorldData *world, BodyData *body) {
 
     // Compute body extents relative to center of mass
     EACH_SHAPE(world, body, s, {
-        collision.ShapeExtent extent = compute_shape_extent(s, local_center);
+        collision.ShapeExtent extent = s.compute_shape_extent(local_center);
         body_sim.min_extent = math.min(body_sim.min_extent, extent.min_extent);
         body_sim.max_extent = vec.max(body_sim.max_extent, extent.max_extent);
     })
@@ -1192,54 +1192,54 @@ void update_body_mass_data(WorldData *world, BodyData *body) {
     // When the center of mass changes, any cached contact manifold becomes invalid.
     EACH_CONTACT_EDGE(world, body, contact, edge_index, { contact.flags &= ~RELATIVE_TRANSFORM_VALID; })
 
-    update_isotropic_inertia(world, body, body_sim);
+    world.update_isotropic_inertia(body, body_sim);
 }
 
 vec.vec3 position(Body body_id) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
-    vec.transform transform = get_body_transform_quick(world, body);
+    BodyData *body = world.get_body_full_id(body_id);
+    vec.transform transform = world.get_body_transform_quick(body);
     return transform.p;
 }
 
 vec.quat rotation(Body body_id) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
-    vec.transform transform = get_body_transform_quick(world, body);
+    BodyData *body = world.get_body_full_id(body_id);
+    vec.transform transform = world.get_body_transform_quick(body);
     return transform.q;
 }
 
 vec.transform transform(Body body_id) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
-    return get_body_transform_quick(world, body);
+    BodyData *body = world.get_body_full_id(body_id);
+    return world.get_body_transform_quick(body);
 }
 
 vec.vec3 local_point(Body body_id, vec.vec3 world_point) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
-    vec.transform transform = get_body_transform_quick(world, body);
+    BodyData *body = world.get_body_full_id(body_id);
+    vec.transform transform = world.get_body_transform_quick(body);
     return inv_transform_world_point(transform, world_point);
 }
 
 vec.vec3 world_point(Body body_id, vec.vec3 local_point) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
-    vec.transform transform = get_body_transform_quick(world, body);
+    BodyData *body = world.get_body_full_id(body_id);
+    vec.transform transform = world.get_body_transform_quick(body);
     return transform_world_point(transform, local_point);
 }
 
 vec.vec3 local_vector(Body body_id, vec.vec3 world_vector) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
-    vec.transform transform = get_body_transform_quick(world, body);
+    BodyData *body = world.get_body_full_id(body_id);
+    vec.transform transform = world.get_body_transform_quick(body);
     return vec.quat_inv_rotate(transform.q, world_vector);
 }
 
 vec.vec3 world_vector(Body body_id, vec.vec3 local_vector) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
-    vec.transform transform = get_body_transform_quick(world, body);
+    BodyData *body = world.get_body_full_id(body_id);
+    vec.transform transform = world.get_body_transform_quick(body);
     return vec.quat_rotate(transform.q, local_vector);
 }
 
@@ -1252,8 +1252,8 @@ void set_transform(Body body_id, vec.vec3 position, vec.quat rotation) {
 
     REC(world, body_set_transform, body_id, position, rotation);
 
-    BodyData *body = get_body_full_id(world, body_id);
-    BodySim *body_sim = get_body_sim(world, body);
+    BodyData *body = world.get_body_full_id(body_id);
+    BodySim *body_sim = world.get_body_sim(body);
 
     body_sim.transform.p = position;
     body_sim.transform.q = rotation;
@@ -1272,7 +1272,7 @@ void set_transform(Body body_id, vec.vec3 position, vec.quat rotation) {
     const float speculative_distance = collision.SPECULATIVE_DISTANCE;
 
     EACH_SHAPE(world, body, shape, {
-        space.Box aabb = compute_fat_shape_box(shape, transform, speculative_distance);
+        space.Box aabb = shape.compute_fat_shape_box(transform, speculative_distance);
         shape.aabb = aabb;
 
         space.Box *shape_fat_aabb = &world.fat_aab_bs.ptr[shape.id];
@@ -1282,7 +1282,7 @@ void set_transform(Body body_id, vec.vec3 position, vec.quat rotation) {
 
             // The body could be disabled
             if (shape.proxy_key != NULL_INDEX) {
-                broad_phase_move_proxy(broad_phase, shape.proxy_key, fat_aabb);
+                broad_phase.broad_phase_move_proxy(shape.proxy_key, fat_aabb);
             }
         }
     })
@@ -1290,8 +1290,8 @@ void set_transform(Body body_id, vec.vec3 position, vec.quat rotation) {
 
 vec.vec3 linear_velocity(Body body_id) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
-    BodyState *state = get_body_state(world, body);
+    BodyData *body = world.get_body_full_id(body_id);
+    BodyState *state = world.get_body_state(body);
     if (state != NULL) {
         return state.linear_velocity;
     }
@@ -1300,8 +1300,8 @@ vec.vec3 linear_velocity(Body body_id) {
 
 vec.vec3 angular_velocity(Body body_id) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
-    BodyState *state = get_body_state(world, body);
+    BodyData *body = world.get_body_full_id(body_id);
+    BodyState *state = world.get_body_state(body);
     if (state != NULL) {
         return state.angular_velocity;
     }
@@ -1315,17 +1315,17 @@ void set_linear_velocity(Body body_id, vec.vec3 linear_velocity) {
 
     REC(world, body_set_linear_velocity, body_id, linear_velocity);
 
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
 
     if (body.type == STATIC_BODY) {
         return;
     }
 
     if (vec.length_sq(linear_velocity) > 0.0f) {
-        wake_body_with_lock(world, body);
+        world.wake_body_with_lock(body);
     }
 
-    BodyState *state = get_body_state(world, body);
+    BodyState *state = world.get_body_state(body);
     if (state == NULL) {
         return;
     }
@@ -1340,7 +1340,7 @@ void set_angular_velocity(Body body_id, vec.vec3 angular_velocity) {
 
     REC(world, body_set_angular_velocity, body_id, angular_velocity);
 
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
 
     if (body.type == STATIC_BODY) {
         return;
@@ -1349,10 +1349,10 @@ void set_angular_velocity(Body body_id, vec.vec3 angular_velocity) {
     vec.vec3 w = (body.flags & FIXED_ROTATION) ? (vec.vec3){0, 0, 0} : angular_velocity;
 
     if (vec.length_sq(w) != 0.0f) {
-        wake_body_with_lock(world, body);
+        world.wake_body_with_lock(body);
     }
 
-    BodyState *state = get_body_state(world, body);
+    BodyState *state = world.get_body_state(body);
     if (state == NULL) {
         return;
     }
@@ -1368,7 +1368,7 @@ void set_target_transform(Body body_id, vec.transform target, float time_step, b
 
     REC(world, body_set_target_transform, body_id, target, time_step, wake);
 
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
 
     if (body.set_index == DISABLED_SET) {
         return;
@@ -1382,7 +1382,7 @@ void set_target_transform(Body body_id, vec.transform target, float time_step, b
         return;
     }
 
-    BodySim *sim = get_body_sim(world, body);
+    BodySim *sim = world.get_body_sim(body);
 
     // Compute linear velocity. The center difference is taken in world precision then demoted.
     vec.vec3 center1 = sim.center;
@@ -1420,25 +1420,25 @@ void set_target_transform(Body body_id, vec.transform target, float time_step, b
         }
 
         // Must wake for state to exist
-        wake_body_with_lock(world, body);
+        world.wake_body_with_lock(body);
     }
 
     ASSERT(body.set_index == AWAKE_SET);
 
-    BodyState *state = get_body_state(world, body);
+    BodyState *state = world.get_body_state(body);
     state.linear_velocity = linear_velocity;
     state.angular_velocity = angular_velocity;
 }
 
 vec.vec3 local_point_velocity(Body body_id, vec.vec3 local_point) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
-    BodyState *state = get_body_state(world, body);
+    BodyData *body = world.get_body_full_id(body_id);
+    BodyState *state = world.get_body_state(body);
     if (state == NULL) {
         return (vec.vec3){0, 0, 0};
     }
 
-    SolverSet *set = get_solver_set(world, body.set_index);
+    SolverSet *set = world.get_solver_set(body.set_index);
     BodySim *body_sim = &set.body_sims[body.local_index];
 
     vec.vec3 r = vec.quat_rotate(body_sim.transform.q, local_point - body_sim.local_center);
@@ -1448,13 +1448,13 @@ vec.vec3 local_point_velocity(Body body_id, vec.vec3 local_point) {
 
 vec.vec3 world_point_velocity(Body body_id, vec.vec3 world_point) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
-    BodyState *state = get_body_state(world, body);
+    BodyData *body = world.get_body_full_id(body_id);
+    BodyState *state = world.get_body_state(body);
     if (state == NULL) {
         return (vec.vec3){0, 0, 0};
     }
 
-    SolverSet *set = get_solver_set(world, body.set_index);
+    SolverSet *set = world.get_solver_set(body.set_index);
     BodySim *body_sim = &set.body_sims[body.local_index];
 
     vec.vec3 r = sub_pos(world_point, body_sim.center);
@@ -1470,14 +1470,14 @@ void apply_force(Body body_id, vec.vec3 force, vec.vec3 point, bool wake) {
 
     REC(world, body_apply_force,body_id, force, point, wake);
 
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
 
     if (wake && body.set_index >= FIRST_SLEEPING_SET) {
-        wake_body_with_lock(world, body);
+        world.wake_body_with_lock(body);
     }
 
     if (body.set_index == AWAKE_SET) {
-        BodySim *body_sim = get_body_sim(world, body);
+        BodySim *body_sim = world.get_body_sim(body);
         body_sim.force = body_sim.force + force;
         body_sim.torque = body_sim.torque + vec.cross(sub_pos(point, body_sim.center), force);
     }
@@ -1490,14 +1490,14 @@ void apply_force_to_center(Body body_id, vec.vec3 force, bool wake) {
 
     REC(world, body_apply_force_to_center, body_id, force, wake);
 
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
 
     if (wake && body.set_index >= FIRST_SLEEPING_SET) {
-        wake_body_with_lock(world, body);
+        world.wake_body_with_lock(body);
     }
 
     if (body.set_index == AWAKE_SET) {
-        BodySim *body_sim = get_body_sim(world, body);
+        BodySim *body_sim = world.get_body_sim(body);
         body_sim.force = body_sim.force + force;
     }
 }
@@ -1509,14 +1509,14 @@ void apply_torque(Body body_id, vec.vec3 torque, bool wake) {
 
     REC(world, body_apply_torque, body_id, torque, wake);
 
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
 
     if (wake && body.set_index >= FIRST_SLEEPING_SET) {
-        wake_body_with_lock(world, body);
+        world.wake_body_with_lock(body);
     }
 
     if (body.set_index == AWAKE_SET) {
-        BodySim *body_sim = get_body_sim(world, body);
+        BodySim *body_sim = world.get_body_sim(body);
         body_sim.torque = body_sim.torque + torque;
     }
 }
@@ -1529,15 +1529,15 @@ void apply_linear_impulse(Body body_id, vec.vec3 impulse, vec.vec3 point, bool w
 
     REC(world, body_apply_linear_impulse, body_id, impulse, point, wake);
 
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
 
     if (wake && body.set_index >= FIRST_SLEEPING_SET) {
-        wake_body_with_lock(world, body);
+        world.wake_body_with_lock(body);
     }
 
     if (body.set_index == AWAKE_SET) {
         int local_index = body.local_index;
-        SolverSet *set = get_solver_set(world, AWAKE_SET);
+        SolverSet *set = world.get_solver_set(AWAKE_SET);
         BodyState *state = &set.body_states[local_index];
         BodySim *body_sim = &set.body_sims[local_index];
 
@@ -1560,15 +1560,15 @@ void apply_linear_impulse_to_center(Body body_id, vec.vec3 impulse, bool wake) {
 
     REC(world, body_apply_linear_impulse_to_center, body_id, impulse, wake);
 
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
 
     if (wake && body.set_index >= FIRST_SLEEPING_SET) {
-        wake_body_with_lock(world, body);
+        world.wake_body_with_lock(body);
     }
 
     if (body.set_index == AWAKE_SET) {
         int local_index = body.local_index;
-        SolverSet *set = get_solver_set(world, AWAKE_SET);
+        SolverSet *set = world.get_solver_set(AWAKE_SET);
         BodyState *state = &set.body_states[local_index];
         BodySim *body_sim = &set.body_sims[local_index];
         state.linear_velocity = state.linear_velocity + body_sim.inv_mass * impulse;
@@ -1594,12 +1594,12 @@ void apply_angular_impulse(Body body_id, vec.vec3 impulse, bool wake) {
 
     if (wake && body.set_index >= FIRST_SLEEPING_SET) {
         // this will not invalidate body pointer
-        wake_body_with_lock(world, body);
+        world.wake_body_with_lock(body);
     }
 
     if (body.set_index == AWAKE_SET) {
         int local_index = body.local_index;
-        SolverSet *set = get_solver_set(world, AWAKE_SET);
+        SolverSet *set = world.get_solver_set(AWAKE_SET);
         BodyState *state = &set.body_states[local_index];
         BodySim *body_sim = &set.body_sims[local_index];
 
@@ -1612,7 +1612,7 @@ void apply_angular_impulse(Body body_id, vec.vec3 impulse, bool wake) {
 
 BodyType type(Body body_id) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
     return body.type;
 }
 
@@ -1653,7 +1653,7 @@ void set_type(Body body_id, BodyType type) {
 
     world.locked = true;
     defer world.locked = false;    // (each return: Box3D's left it locked on a compound or height shape)
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
 
     BodyType original_type = body.type;
     if (original_type == type) {
@@ -1680,23 +1680,23 @@ void set_type(Body body_id, BodyType type) {
             body.flags &= ~DYNAMIC_FLAG;
         }
 
-        sync_body_flags(world, body);
+        world.sync_body_flags(body);
 
         // Body type affects the mass properties
-        update_body_mass_data(world, body);
+        world.update_body_mass_data(body);
         return;
     }
 
     // Stage 2: destroy all contacts but don't wake bodies (because we don't need to)
     bool wake_bodies = false;
-    destroy_body_contacts(world, body, wake_bodies);
+    world.destroy_body_contacts(body, wake_bodies);
 
     // Stage 3: wake this body (does nothing if body is static), otherwise it will also wake
     // all bodies in the same sleeping solver set.
-    wake_body(world, body);
+    world.wake_body(body);
 
     // Stage 4: move joints to temporary storage
-    SolverSet *static_set = get_solver_set(world, STATIC_SET);
+    SolverSet *static_set = world.get_solver_set(STATIC_SET);
 
     EACH_JOINT_EDGE(world, body, joint, edge_index, {
         // Joint may be disabled by other body
@@ -1709,16 +1709,16 @@ void set_type(Body body_id, BodyType type) {
         // no joints.
         BodyData *body_a = &world.bodies[joint.edges[0].body_id];
         BodyData *body_b = &world.bodies[joint.edges[1].body_id];
-        wake_body(world, body_a);
-        wake_body(world, body_b);
+        world.wake_body(body_a);
+        world.wake_body(body_b);
 
         // Remove joint from island
-        unlink_joint(world, joint);
+        world.unlink_joint(joint);
 
         // It is necessary to transfer all joints to the static set
         // so they can be added to the constraint graph below and acquire consistent colors.
-        SolverSet *joint_source_set = get_solver_set(world, joint.set_index);
-        transfer_joint(world, static_set, joint_source_set, joint);
+        SolverSet *joint_source_set = world.get_solver_set(joint.set_index);
+        world.transfer_joint(static_set, joint_source_set, joint);
     })
 
     // Stage 5: change the body type and transfer body
@@ -1730,20 +1730,20 @@ void set_type(Body body_id, BodyType type) {
         body.flags &= ~DYNAMIC_FLAG;
     }
 
-    SolverSet *awake_set = get_solver_set(world, AWAKE_SET);
-    SolverSet *source_set = get_solver_set(world, body.set_index);
+    SolverSet *awake_set = world.get_solver_set(AWAKE_SET);
+    SolverSet *source_set = world.get_solver_set(body.set_index);
     SolverSet *target_set = type == STATIC_BODY ? static_set : awake_set;
 
     // Transfer body
-    transfer_body(world, target_set, source_set, body);
+    world.transfer_body(target_set, source_set, body);
 
     // Stage 6: update island participation for the body
     if (original_type == STATIC_BODY) {
         // Create island for body
-        create_island_for_body(world, AWAKE_SET, body);
+        world.create_island_for_body(AWAKE_SET, body);
     } else if (type == STATIC_BODY) {
         // Remove body from island.
-        remove_body_from_island(world, body);
+        world.remove_body_from_island(body);
     }
 
     // Stage 7: Transfer joints to the target set
@@ -1762,19 +1762,19 @@ void set_type(Body body_id, BodyType type) {
         ASSERT(body_b.set_index == STATIC_SET || body_b.set_index == AWAKE_SET);
 
         if (body_a.type == DYNAMIC_BODY || body_b.type == DYNAMIC_BODY) {
-            transfer_joint(world, awake_set, static_set, joint);
+            world.transfer_joint(awake_set, static_set, joint);
         }
     })
 
     // Recreate shape proxies in broadphase
-    vec.transform transform = get_body_transform_quick(world, body);
+    vec.transform transform = world.get_body_transform_quick(body);
     EACH_SHAPE(world, body, shape, {
         // Setting the body type is not supported for bodies with compound shapes
         ASSERT(shape.type != collision.COMPOUND_SHAPE);
 
-        destroy_shape_proxy(shape, &world.broad_phase);
+        shape.destroy_shape_proxy(&world.broad_phase);
         bool force_pair_creation = true;
-        create_shape_proxy(world, shape, type, transform, force_pair_creation);
+        world.create_shape_proxy(shape, type, transform, force_pair_creation);
     })
 
     // Relink all joints
@@ -1791,16 +1791,16 @@ void set_type(Body body_id, BodyType type) {
             continue;
         }
 
-        link_joint(world, joint);
+        world.link_joint(joint);
     })
 
-    sync_body_flags(world, body);
+    world.sync_body_flags(body);
 
     // Body type affects the mass
-    update_body_mass_data(world, body);
+    world.update_body_mass_data(body);
 
-    validate_solver_sets(world);
-    validate_island(world, body.island_id);
+    world.validate_solver_sets();
+    world.validate_island(body.island_id);
 
 }
 
@@ -1809,66 +1809,66 @@ void set_name(Body body_id, const char *name) {
 
     REC(world, body_set_name, body_id, name);
 
-    BodyData *body = get_body_full_id(world, body_id);
-    body.name_id = add_name(&world.names, name);
+    BodyData *body = world.get_body_full_id(body_id);
+    body.name_id = world.names.add_name(name);
 }
 
 const char *name(Body body_id) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
-    return find_name_with_default(&world.names, body.name_id, "");
+    BodyData *body = world.get_body_full_id(body_id);
+    return world.names.find_name_with_default(body.name_id, "");
 }
 
 void set_user_data(Body body_id, void *user_data) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
     body.user_data = user_data;
 }
 
 void *user_data(Body body_id) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
     return body.user_data;
 }
 
 float mass(Body body_id) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
     return body.mass;
 }
 
 vec.mat3 local_rotational_inertia(Body body_id) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
-    BodySim *body_sim = get_body_sim(world, body);
+    BodyData *body = world.get_body_full_id(body_id);
+    BodySim *body_sim = world.get_body_sim(body);
     return body_sim.inertia;
 }
 
 float inverse_mass(Body body_id) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
-    BodySim *sim = get_body_sim(world, body);
+    BodyData *body = world.get_body_full_id(body_id);
+    BodySim *sim = world.get_body_sim(body);
     return sim.inv_mass;
 }
 
 vec.mat3 world_inverse_rotational_inertia(Body body_id) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
-    BodySim *sim = get_body_sim(world, body);
+    BodyData *body = world.get_body_full_id(body_id);
+    BodySim *sim = world.get_body_sim(body);
     return sim.inv_inertia_world;
 }
 
 vec.vec3 local_center(Body body_id) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
-    BodySim *body_sim = get_body_sim(world, body);
+    BodyData *body = world.get_body_full_id(body_id);
+    BodySim *body_sim = world.get_body_sim(body);
     return body_sim.local_center;
 }
 
 vec.vec3 world_center(Body body_id) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
-    BodySim *body_sim = get_body_sim(world, body);
+    BodyData *body = world.get_body_full_id(body_id);
+    BodySim *body_sim = world.get_body_sim(body);
     return body_sim.center;
 }
 
@@ -1884,12 +1884,12 @@ void set_mass_data(Body body_id, collision.MassData mass_data) {
 
     REC(world, body_set_mass_data, body_id, mass_data);
 
-    BodyData *body = get_body_full_id(world, body_id);
-    BodySim *body_sim = get_body_sim(world, body);
+    BodyData *body = world.get_body_full_id(body_id);
+    BodySim *body_sim = world.get_body_sim(body);
 
     // Mass is no longer dirty
     body.flags &= ~DIRTY_MASS;
-    sync_body_flags(world, body);
+    world.sync_body_flags(body);
 
     body.mass = mass_data.mass;
     body_sim.local_center = mass_data.center;
@@ -1902,20 +1902,20 @@ void set_mass_data(Body body_id, collision.MassData mass_data) {
     body_sim.inertia = mass_data.inertia;
 
     // Update center of mass velocity
-    BodyState *state = get_body_state(world, body);
+    BodyState *state = world.get_body_state(body);
     if (state != NULL) {
         vec.vec3 delta_linear = vec.cross(state.angular_velocity, sub_pos(body_sim.center, old_center));
         state.linear_velocity = state.linear_velocity + delta_linear;
     }
 
-    update_inverse_inertia(body_sim);
-    update_isotropic_inertia(world, body, body_sim);
+    body_sim.update_inverse_inertia();
+    world.update_isotropic_inertia(body, body_sim);
 
     // Update extents using supplied mass center.
     body_sim.min_extent = collision.HUGE;
     body_sim.max_extent = (vec.vec3){0, 0, 0};
     EACH_SHAPE(world, body, s, {
-        collision.ShapeExtent extent = compute_shape_extent(s, mass_data.center);
+        collision.ShapeExtent extent = s.compute_shape_extent(mass_data.center);
         body_sim.min_extent = math.min(body_sim.min_extent, extent.min_extent);
         body_sim.max_extent = vec.max(body_sim.max_extent, extent.max_extent);
     })
@@ -1926,8 +1926,8 @@ void set_mass_data(Body body_id, collision.MassData mass_data) {
 
 collision.MassData mass_data(Body body_id) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
-    BodySim *body_sim = get_body_sim(world, body);
+    BodyData *body = world.get_body_full_id(body_id);
+    BodySim *body_sim = world.get_body_sim(body);
     collision.MassData mass_data = { body.mass, body_sim.local_center, body_sim.inertia };
     return mass_data;
 }
@@ -1940,8 +1940,8 @@ void apply_mass_from_shapes(Body body_id) {
 
     REC(world, body_apply_mass_from_shapes, body_id);
 
-    BodyData *body = get_body_full_id(world, body_id);
-    update_body_mass_data(world, body);
+    BodyData *body = world.get_body_full_id(body_id);
+    world.update_body_mass_data(body);
 }
 
 void set_linear_damping(Body body_id, float linear_damping) {
@@ -1954,15 +1954,15 @@ void set_linear_damping(Body body_id, float linear_damping) {
 
     REC(world, body_set_linear_damping, body_id, linear_damping);
 
-    BodyData *body = get_body_full_id(world, body_id);
-    BodySim *body_sim = get_body_sim(world, body);
+    BodyData *body = world.get_body_full_id(body_id);
+    BodySim *body_sim = world.get_body_sim(body);
     body_sim.linear_damping = linear_damping;
 }
 
 float linear_damping(Body body_id) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
-    BodySim *body_sim = get_body_sim(world, body);
+    BodyData *body = world.get_body_full_id(body_id);
+    BodySim *body_sim = world.get_body_sim(body);
     return body_sim.linear_damping;
 }
 
@@ -1976,15 +1976,15 @@ void set_angular_damping(Body body_id, float angular_damping) {
 
     REC(world, body_set_angular_damping, body_id, angular_damping);
 
-    BodyData *body = get_body_full_id(world, body_id);
-    BodySim *body_sim = get_body_sim(world, body);
+    BodyData *body = world.get_body_full_id(body_id);
+    BodySim *body_sim = world.get_body_sim(body);
     body_sim.angular_damping = angular_damping;
 }
 
 float angular_damping(Body body_id) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
-    BodySim *body_sim = get_body_sim(world, body);
+    BodyData *body = world.get_body_full_id(body_id);
+    BodySim *body_sim = world.get_body_sim(body);
     return body_sim.angular_damping;
 }
 
@@ -1999,22 +1999,22 @@ void set_gravity_scale(Body body_id, float gravity_scale) {
 
     REC(world, body_set_gravity_scale, body_id, gravity_scale);
 
-    BodyData *body = get_body_full_id(world, body_id);
-    BodySim *body_sim = get_body_sim(world, body);
+    BodyData *body = world.get_body_full_id(body_id);
+    BodySim *body_sim = world.get_body_sim(body);
     body_sim.gravity_scale = gravity_scale;
 }
 
 float gravity_scale(Body body_id) {
     ASSERT(body_id.is_valid());
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
-    BodySim *body_sim = get_body_sim(world, body);
+    BodyData *body = world.get_body_full_id(body_id);
+    BodySim *body_sim = world.get_body_sim(body);
     return body_sim.gravity_scale;
 }
 
 bool is_awake(Body body_id) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
     return body.set_index == AWAKE_SET;
 }
 
@@ -2029,31 +2029,31 @@ void set_awake(Body body_id, bool awake) {
     world.locked = true;
     defer world.locked = false;
 
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
 
     if (awake && body.set_index >= FIRST_SLEEPING_SET) {
-        wake_body(world, body);
+        world.wake_body(body);
     } else if (awake == false && body.set_index == AWAKE_SET) {
         Island *island = &world.islands[body.island_id];
         if (island.constraint_remove_count > 0) {
             // Must split the island before sleeping. This is expensive.
-            split_island(world, body.island_id);
+            world.split_island(body.island_id);
         }
 
-        try_sleep_island(world, body.island_id);
+        world.try_sleep_island(body.island_id);
     }
 
 }
 
 bool is_enabled(Body body_id) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
     return body.set_index != DISABLED_SET;
 }
 
 bool is_sleep_enabled(Body body_id) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
     return (body.flags & ENABLE_SLEEP) == ENABLE_SLEEP;
 }
 
@@ -2064,13 +2064,13 @@ void set_sleep_threshold(Body body_id, float sleep_threshold) {
 
     REC(world, body_set_sleep_threshold, body_id, sleep_threshold);
 
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
     body.sleep_threshold = sleep_threshold;
 }
 
 float sleep_threshold(Body body_id) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
     return body.sleep_threshold;
 }
 
@@ -2084,13 +2084,13 @@ void set_safety_factor(Body body_id, float safety_factor) {
 
     REC(world, body_set_safety_factor, body_id, safety_factor);
 
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
     body.safety_factor = safety_factor;
 }
 
 float safety_factor(Body body_id) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
     return body.safety_factor;
 }
 
@@ -2102,7 +2102,7 @@ void enable_sleep(Body body_id, bool enable_sleep) {
 
     REC(world, body_enable_sleep, body_id, enable_sleep);
 
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
 
     bool flag = (body.flags & ENABLE_SLEEP) == ENABLE_SLEEP;
     if (enable_sleep == flag) {
@@ -2113,10 +2113,10 @@ void enable_sleep(Body body_id, bool enable_sleep) {
     defer world.locked = false;
 
     body.flags = enable_sleep ? body.flags | ENABLE_SLEEP : body.flags & ~ENABLE_SLEEP;
-    sync_body_flags(world, body);
+    world.sync_body_flags(body);
 
     if (enable_sleep == false) {
-        wake_body(world, body);
+        world.wake_body(body);
     }
 
 }
@@ -2134,7 +2134,7 @@ void disable(Body body_id) {
     world.locked = true;
     defer world.locked = false;
 
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
     if (body.set_index == DISABLED_SET) {
         return;
     }
@@ -2142,13 +2142,13 @@ void disable(Body body_id) {
     // Destroy contacts and wake bodies touching this body. This avoid floating bodies.
     // This is necessary even for static bodies.
     bool wake_bodies = true;
-    destroy_body_contacts(world, body, wake_bodies);
+    world.destroy_body_contacts(body, wake_bodies);
 
     // The current solver set of the body
-    SolverSet *set = get_solver_set(world, body.set_index);
+    SolverSet *set = world.get_solver_set(body.set_index);
 
     // Disabled bodies and connected joints are moved to the disabled set
-    SolverSet *disabled_set = get_solver_set(world, DISABLED_SET);
+    SolverSet *disabled_set = world.get_solver_set(DISABLED_SET);
 
     // Unlink joints and transfer them to the disabled set
     EACH_JOINT_EDGE(world, body, joint, edge_index, {
@@ -2161,24 +2161,24 @@ void disable(Body body_id) {
                    joint.set_index == STATIC_SET);
 
         // Remove joint from island
-        unlink_joint(world, joint);
+        world.unlink_joint(joint);
 
         // Transfer joint to disabled set
-        SolverSet *joint_set = get_solver_set(world, joint.set_index);
-        transfer_joint(world, disabled_set, joint_set, joint);
+        SolverSet *joint_set = world.get_solver_set(joint.set_index);
+        world.transfer_joint(disabled_set, joint_set, joint);
     })
 
     // Remove shapes from broad-phase
-    EACH_SHAPE(world, body, shape, { destroy_shape_proxy(shape, &world.broad_phase); })
+    EACH_SHAPE(world, body, shape, { shape.destroy_shape_proxy(&world.broad_phase); })
 
     // Disabled bodies are not in an island. If the island becomes empty it will be destroyed.
-    remove_body_from_island(world, body);
+    world.remove_body_from_island(body);
 
     // Transfer body sim
-    transfer_body(world, disabled_set, set, body);
+    world.transfer_body(disabled_set, set, body);
 
-    validate_connectivity(world);
-    validate_solver_sets(world);
+    world.validate_connectivity();
+    world.validate_solver_sets();
 
 }
 
@@ -2190,26 +2190,26 @@ void enable(Body body_id) {
 
     REC(world, body_enable, body_id);
 
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
     if (body.set_index != DISABLED_SET) {
         return;
     }
 
-    SolverSet *disabled_set = get_solver_set(world, DISABLED_SET);
+    SolverSet *disabled_set = world.get_solver_set(DISABLED_SET);
     int set_id = body.type == STATIC_BODY ? STATIC_SET : AWAKE_SET;
-    SolverSet *target_set = get_solver_set(world, set_id);
+    SolverSet *target_set = world.get_solver_set(set_id);
 
-    transfer_body(world, target_set, disabled_set, body);
+    world.transfer_body(target_set, disabled_set, body);
 
-    vec.transform transform = get_body_transform_quick(world, body);
+    vec.transform transform = world.get_body_transform_quick(body);
 
     // Add shapes to broad-phase
     BodyType proxy_type = body.type;
     bool force_pair_creation = true;
-    EACH_SHAPE(world, body, shape, { create_shape_proxy(world, shape, proxy_type, transform, force_pair_creation); })
+    EACH_SHAPE(world, body, shape, { world.create_shape_proxy(shape, proxy_type, transform, force_pair_creation); })
 
     if (set_id != STATIC_SET) {
-        create_island_for_body(world, set_id, body);
+        world.create_island_for_body(set_id, body);
     }
 
     // Transfer joints. If the other body is disabled, don't transfer.
@@ -2236,16 +2236,16 @@ void enable(Body body_id) {
             joint_set_id = body_a.set_index;
         }
 
-        SolverSet *joint_set = get_solver_set(world, joint_set_id);
-        transfer_joint(world, joint_set, disabled_set, joint);
+        SolverSet *joint_set = world.get_solver_set(joint_set_id);
+        world.transfer_joint(joint_set, disabled_set, joint);
 
         // Now that the joint is in the correct set, I can link the joint in the island.
         if (joint_set_id != STATIC_SET) {
-            link_joint(world, joint);
+            world.link_joint(joint);
         }
     })
 
-    validate_solver_sets(world);
+    world.validate_solver_sets();
 }
 
 void set_fixed_rotation(Body body_id, bool flag) {
@@ -2256,7 +2256,7 @@ void set_fixed_rotation(Body body_id, bool flag) {
 
     REC(world, body_set_fixed_rotation, body_id, flag);
 
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
     bool fixed_rotation = (body.flags & FIXED_ROTATION) != 0;
     if (fixed_rotation == flag) {
         return;
@@ -2268,21 +2268,21 @@ void set_fixed_rotation(Body body_id, bool flag) {
         body.flags &= ~FIXED_ROTATION;
     }
 
-    sync_body_flags(world, body);
+    world.sync_body_flags(body);
 
-    BodyState *state = get_body_state(world, body);
+    BodyState *state = world.get_body_state(body);
     if (state != NULL && flag) {
         state.angular_velocity = (vec.vec3){0, 0, 0};
     }
 
-    BodySim *body_sim = get_body_sim(world, body);
-    update_inverse_inertia(body_sim);
-    update_isotropic_inertia(world, body, body_sim);
+    BodySim *body_sim = world.get_body_sim(body);
+    body_sim.update_inverse_inertia();
+    world.update_isotropic_inertia(body, body_sim);
 }
 
 bool is_fixed_rotation(Body body_id) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
     return (body.flags & FIXED_ROTATION) != 0;
 }
 
@@ -2296,7 +2296,7 @@ void set_bullet(Body body_id, bool flag) {
 
     uint32_t new_flag = flag ? IS_BULLET : 0;
 
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
     if ((body.flags & IS_BULLET) == new_flag) {
         return;
     }
@@ -2304,12 +2304,12 @@ void set_bullet(Body body_id, bool flag) {
     body.flags &= ~IS_BULLET;
     body.flags |= new_flag;
 
-    sync_body_flags(world, body);
+    world.sync_body_flags(body);
 }
 
 bool is_bullet(Body body_id) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
     return (body.flags & IS_BULLET) != 0;
 }
 
@@ -2323,7 +2323,7 @@ void allow_fast_rotation(Body body_id, bool flag) {
 
     uint32_t new_flag = flag ? ALLOW_FAST_ROTATION : 0;
 
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
     if ((body.flags & ALLOW_FAST_ROTATION) == new_flag) {
         return;
     }
@@ -2331,12 +2331,12 @@ void allow_fast_rotation(Body body_id, bool flag) {
     body.flags &= ~ALLOW_FAST_ROTATION;
     body.flags |= new_flag;
 
-    sync_body_flags(world, body);
+    world.sync_body_flags(body);
 }
 
 bool is_fast_rotation_allowed(Body body_id) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
     return (body.flags & ALLOW_FAST_ROTATION) != 0;
 }
 
@@ -2350,7 +2350,7 @@ void enable_contact_recycling(Body body_id, bool flag) {
 
     uint32_t new_flag = flag ? ENABLE_CONTACT_RECYCLING : 0;
 
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
     if ((body.flags & ENABLE_CONTACT_RECYCLING) == new_flag) {
         return;
     }
@@ -2358,12 +2358,12 @@ void enable_contact_recycling(Body body_id, bool flag) {
     body.flags &= ~ENABLE_CONTACT_RECYCLING;
     body.flags |= new_flag;
 
-    sync_body_flags(world, body);
+    world.sync_body_flags(body);
 }
 
 bool is_contact_recycling_enabled(Body body_id) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
     return (body.flags & ENABLE_CONTACT_RECYCLING) != 0;
 }
 
@@ -2372,7 +2372,7 @@ void enable_hit_events(Body body_id, bool flag) {
 
     REC(world, body_enable_hit_events, body_id, flag);
 
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
     EACH_SHAPE(world, body, shape, {
         shape.flags = flag ? shape.flags | ENABLE_HIT_EVENTS : shape.flags & ~ENABLE_HIT_EVENTS;
     })
@@ -2385,13 +2385,13 @@ World world(Body body_id) {
 
 int shape_count(Body body_id) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
     return body.shape_count;
 }
 
 int shapes(Body body_id, Shape *shape_array, int capacity) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
     int shape_count = 0;
     EACH_SHAPE(world, body, shape, {
         if (shape_count == capacity) break;
@@ -2405,13 +2405,13 @@ int shapes(Body body_id, Shape *shape_array, int capacity) {
 
 int joint_count(Body body_id) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
     return body.joint_count;
 }
 
 int joints(Body body_id, Joint *joint_array, int capacity) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
+    BodyData *body = world.get_body_full_id(body_id);
     int joint_count = 0;
     EACH_JOINT_EDGE(world, body, joint, edge_index, {
         if (joint_count == capacity) break;
@@ -2442,21 +2442,21 @@ bool should_bodies_collide(WorldData *world, BodyData *body_a, BodyData *body_b)
 
 float min_extent(Body body_id) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
-    BodySim *body_sim = get_body_sim(world, body);
+    BodyData *body = world.get_body_full_id(body_id);
+    BodySim *body_sim = world.get_body_sim(body);
     return body_sim.min_extent;
 }
 
 vec.vec3 max_extent(Body body_id) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
-    BodySim *body_sim = get_body_sim(world, body);
+    BodyData *body = world.get_body_full_id(body_id);
+    BodySim *body_sim = world.get_body_sim(body);
     return body_sim.max_extent;
 }
 
 vec.vec3 max_extent_origin(Body body_id) {
     WorldData *world = get_world(body_id.world0);
-    BodyData *body = get_body_full_id(world, body_id);
-    BodySim *body_sim = get_body_sim(world, body);
+    BodyData *body = world.get_body_full_id(body_id);
+    BodySim *body_sim = world.get_body_sim(body);
     return body_sim.max_extent + vec.abs(body_sim.local_center);
 }

@@ -58,7 +58,7 @@ bool is_angular_lock_enabled(MotionLockJoint joint_id) {
 }
 
 vec.vec3 get_motion_lock_joint_force(WorldData *world, JointSim *base) {
-    vec.transform transform_a = get_body_transform(world, base.body_id_a);
+    vec.transform transform_a = world.get_body_transform(base.body_id_a);
     vec.vec3 force = world.inv_h * base.motion_lock_joint.linear_impulse;
     force = vec.quat_rotate(base.local_frame_a.q, force);
     return vec.quat_rotate(transform_a.q, force);
@@ -97,8 +97,8 @@ void prepare_motion_lock_joint(JointSim *base, StepContext *context) {
     BodyData *body_b = &world.bodies[base.body_id_b];
 
     ASSERT(body_a.set_index == AWAKE_SET || body_b.set_index == AWAKE_SET);
-    SolverSet *set_a = get_fixed_solver_set(world, body_a.set_index);
-    SolverSet *set_b = get_fixed_solver_set(world, body_b.set_index);
+    SolverSet *set_a = world.get_fixed_solver_set(body_a.set_index);
+    SolverSet *set_b = world.get_fixed_solver_set(body_b.set_index);
 
     int local_index_a = body_a.local_index;
     int local_index_b = body_b.local_index;
@@ -166,7 +166,7 @@ void warm_start_motion_lock_joint(JointSim *base, StepContext *context) {
 
     vec.vec3 r_a = vec.quat_rotate(state_a.delta_rotation, joint.frame_a.p);
     vec.vec3 r_b = vec.quat_rotate(state_b.delta_rotation, joint.frame_b.p);
-    vec.vec3 d = get_motion_lock_separation(joint, state_a, state_b, r_a, r_b);
+    vec.vec3 d = joint.get_motion_lock_separation(state_a, state_b, r_a, r_b);
 
     vec.mat3 axes = vec.quat_mat3(vec.quat_mul(state_a.delta_rotation, joint.frame_a.q));
     vec.vec3 lambda = joint.linear_impulse;
@@ -272,7 +272,7 @@ void solve_motion_lock_joint(JointSim *base, StepContext *context, bool use_bias
     if (count > 0) {
         vec.vec3 r_a = vec.quat_rotate(state_a.delta_rotation, joint.frame_a.p);
         vec.vec3 r_b = vec.quat_rotate(state_b.delta_rotation, joint.frame_b.p);
-        vec.vec3 d = get_motion_lock_separation(joint, state_a, state_b, r_a, r_b);
+        vec.vec3 d = joint.get_motion_lock_separation(state_a, state_b, r_a, r_b);
         vec.vec3 r_ad = r_a + d;
 
         vec.mat3 frame_axes = vec.quat_mat3(quat_a);
@@ -451,7 +451,7 @@ void draw_motion_lock_joint(DebugDraw *draw, JointSim *base, vec.transform trans
         vec.vec3 axis_b = vec.quat_rotate(frame_b.q, (vec.vec3){0, 0, 1});
         draw.DrawSegmentFcn(frame_a.p, offset_pos(frame_a.p, length * axes[2]), COLOR_YELLOW,
                               draw.context);
-        draw_ring(draw, frame_a, 0.5f * length, COLOR_YELLOW);
+        draw.draw_ring(frame_a, 0.5f * length, COLOR_YELLOW);
         draw.DrawSegmentFcn(frame_b.p, offset_pos(frame_b.p, length * axis_b), COLOR_VIOLET,
                               draw.context);
     }

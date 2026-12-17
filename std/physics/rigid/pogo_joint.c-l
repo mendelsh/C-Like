@@ -131,10 +131,10 @@ float current_length(PogoJoint joint_id) {
     WorldData *world = get_world(joint_id.world0);
     JointSim *base = get_joint_sim_check_type(joint_id, POGO_JOINT);
 
-    vec.transform world_transform_a = get_body_transform(world, base.body_id_a);
+    vec.transform world_transform_a = world.get_body_transform(base.body_id_a);
     vec.transform transform_a = to_relative_transform(world_transform_a, world_transform_a.p);
     vec.transform transform_b =
-        to_relative_transform(get_body_transform(world, base.body_id_b), world_transform_a.p);
+        to_relative_transform(world.get_body_transform(base.body_id_b), world_transform_a.p);
 
     vec.vec3 axis = vec.quat_rotate(vec.quat_mul(transform_b.q, base.local_frame_b.q), (vec.vec3){0, 1, 0});
     vec.vec3 p_a = vec.transform_point(transform_a, base.local_frame_a.p);
@@ -170,8 +170,8 @@ void prepare_pogo_joint(JointSim *base, StepContext *context) {
 
     ASSERT(body_a.set_index == AWAKE_SET || body_b.set_index == AWAKE_SET);
 
-    SolverSet *set_a = get_fixed_solver_set(world, body_a.set_index);
-    SolverSet *set_b = get_fixed_solver_set(world, body_b.set_index);
+    SolverSet *set_a = world.get_fixed_solver_set(body_a.set_index);
+    SolverSet *set_b = world.get_fixed_solver_set(body_b.set_index);
 
     int local_index_a = body_a.local_index;
     int local_index_b = body_b.local_index;

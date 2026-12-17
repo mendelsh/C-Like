@@ -596,8 +596,8 @@ static inline bool prepare_constraint_w(ContactConstraintWide *cv, ContactData *
 #if ENABLE_VALIDATION
             BodyData *body_a = bodies + contact.edges[0].body_id;
             BodyData *body_b = bodies + contact.edges[1].body_id;
-            ASSERT(contact.encoded_body_sim_a == encode_body_sim_index(body_a));
-            ASSERT(contact.encoded_body_sim_b == encode_body_sim_index(body_b));
+            ASSERT(contact.encoded_body_sim_a == body_a.encode_body_sim_index());
+            ASSERT(contact.encoded_body_sim_b == body_b.encode_body_sim_index());
 #endif
 
             cv.index_a[lane] = index_a + 1;
@@ -657,19 +657,19 @@ static inline bool prepare_constraint_w(ContactConstraintWide *cv, ContactData *
     simd.f32x4 recycled_mask;
     if (any_recycled) {
         const RecycleLane *r = recycle_lanes;
-        recycle_matrix_a.cx = (simd.vec3x4){ gather_recycle_w(r, &r.matrix_a[0].x), gather_recycle_w(r, &r.matrix_a[0].y),
-                                         gather_recycle_w(r, &r.matrix_a[0].z) };
-        recycle_matrix_a.cy = (simd.vec3x4){ gather_recycle_w(r, &r.matrix_a[1].x), gather_recycle_w(r, &r.matrix_a[1].y),
-                                         gather_recycle_w(r, &r.matrix_a[1].z) };
-        recycle_matrix_a.cz = (simd.vec3x4){ gather_recycle_w(r, &r.matrix_a[2].x), gather_recycle_w(r, &r.matrix_a[2].y),
-                                         gather_recycle_w(r, &r.matrix_a[2].z) };
-        recycle_matrix_b.cx = (simd.vec3x4){ gather_recycle_w(r, &r.matrix_b[0].x), gather_recycle_w(r, &r.matrix_b[0].y),
-                                         gather_recycle_w(r, &r.matrix_b[0].z) };
-        recycle_matrix_b.cy = (simd.vec3x4){ gather_recycle_w(r, &r.matrix_b[1].x), gather_recycle_w(r, &r.matrix_b[1].y),
-                                         gather_recycle_w(r, &r.matrix_b[1].z) };
-        recycle_matrix_b.cz = (simd.vec3x4){ gather_recycle_w(r, &r.matrix_b[2].x), gather_recycle_w(r, &r.matrix_b[2].y),
-                                         gather_recycle_w(r, &r.matrix_b[2].z) };
-        recycle_dc = (simd.vec3x4){ gather_recycle_w(r, &r.dc.x), gather_recycle_w(r, &r.dc.y), gather_recycle_w(r, &r.dc.z) };
+        recycle_matrix_a.cx = (simd.vec3x4){ r.gather_recycle_w(&r.matrix_a[0].x), r.gather_recycle_w(&r.matrix_a[0].y),
+                                         r.gather_recycle_w(&r.matrix_a[0].z) };
+        recycle_matrix_a.cy = (simd.vec3x4){ r.gather_recycle_w(&r.matrix_a[1].x), r.gather_recycle_w(&r.matrix_a[1].y),
+                                         r.gather_recycle_w(&r.matrix_a[1].z) };
+        recycle_matrix_a.cz = (simd.vec3x4){ r.gather_recycle_w(&r.matrix_a[2].x), r.gather_recycle_w(&r.matrix_a[2].y),
+                                         r.gather_recycle_w(&r.matrix_a[2].z) };
+        recycle_matrix_b.cx = (simd.vec3x4){ r.gather_recycle_w(&r.matrix_b[0].x), r.gather_recycle_w(&r.matrix_b[0].y),
+                                         r.gather_recycle_w(&r.matrix_b[0].z) };
+        recycle_matrix_b.cy = (simd.vec3x4){ r.gather_recycle_w(&r.matrix_b[1].x), r.gather_recycle_w(&r.matrix_b[1].y),
+                                         r.gather_recycle_w(&r.matrix_b[1].z) };
+        recycle_matrix_b.cz = (simd.vec3x4){ r.gather_recycle_w(&r.matrix_b[2].x), r.gather_recycle_w(&r.matrix_b[2].y),
+                                         r.gather_recycle_w(&r.matrix_b[2].z) };
+        recycle_dc = (simd.vec3x4){ r.gather_recycle_w(&r.dc.x), r.gather_recycle_w(&r.dc.y), r.gather_recycle_w(&r.dc.z) };
         recycled_mask = simd.gt(ints_to_float_w(recycled_lanes), simd.zero());
     } else {
         recycle_matrix_a = (Matrix3W){0};
@@ -707,16 +707,16 @@ static inline bool prepare_constraint_w(ContactConstraintWide *cv, ContactData *
     GATHER_LANES(tangent_velocity.y, contact_lanes, tangent_velocity.y);
     GATHER_LANES(tangent_velocity.z, contact_lanes, tangent_velocity.z);
 
-    SymMatrix3W inv_iab = add_sym_w(i_a, i_b);
+    SymMatrix3W inv_iab = i_a.add_sym_w(i_b);
     if (simd.all_zero(cv.rolling_resistance) == false) {
-        cv.rolling_mass = invert_sym_w(inv_iab);
+        cv.rolling_mass = inv_iab.invert_sym_w();
     } else {
         cv.rolling_mass = (SymMatrix3W){ zero_w, zero_w, zero_w, zero_w, zero_w, zero_w };
     }
 
     simd.f32x4 rolling_resistance_mask = simd.gt(cv.rolling_resistance, zero_w);
 
-    ContactManifoldWide *manifolds = get_manifolds_w(cv);
+    ContactManifoldWide *manifolds = cv.get_manifolds_w();
     for (int manifold_index = 0; manifold_index < manifold_count; ++manifold_index) {
         ContactManifoldWide *cm = manifolds + manifold_index;
 
@@ -827,8 +827,8 @@ static inline bool prepare_constraint_w(ContactConstraintWide *cv, ContactData *
 #else
                 simd.f32x4 base_separation = simd.set(p0[base_offset], p1[base_offset], p2[base_offset], p3[base_offset]);
 #endif
-                simd.vec3x4 q_a = mul_full_mvw(recycle_matrix_a, r_a);
-                simd.vec3x4 q_b = mul_full_mvw(recycle_matrix_b, r_b);
+                simd.vec3x4 q_a = recycle_matrix_a.mul_full_mvw(r_a);
+                simd.vec3x4 q_b = recycle_matrix_b.mul_full_mvw(r_b);
                 simd.vec3x4 dp = {
                     simd.add(recycle_dc.x, simd.sub(q_b.x, q_a.x)),
                     simd.add(recycle_dc.y, simd.sub(q_b.y, q_a.y)),
@@ -881,8 +881,8 @@ static inline bool prepare_constraint_w(ContactConstraintWide *cv, ContactData *
             simd.vec3x4 rn_a = simd.cross(r_a, normal);
             simd.vec3x4 rn_b = simd.cross(r_b, normal);
             simd.f32x4 k_normal = simd.add(m_a, m_b);
-            k_normal = simd.add(k_normal, simd.dot(rn_a, mul_mvw(i_a, rn_a)));
-            k_normal = simd.add(k_normal, simd.dot(rn_b, mul_mvw(i_b, rn_b)));
+            k_normal = simd.add(k_normal, simd.dot(rn_a, i_a.mul_mvw(rn_a)));
+            k_normal = simd.add(k_normal, simd.dot(rn_b, i_b.mul_mvw(rn_b)));
             simd.f32x4 valid = simd.and(simd.gt(k_normal, zero_w), point_mask);
             cp.normal_masses = simd.blend(zero_w, simd.div(one_w, k_normal), valid);
         }
@@ -906,10 +906,10 @@ static inline bool prepare_constraint_w(ContactConstraintWide *cv, ContactData *
             simd.vec3x4 rt_a2 = simd.cross(center_a, tangent2);
             simd.vec3x4 rt_b1 = simd.cross(center_b, tangent1);
             simd.vec3x4 rt_b2 = simd.cross(center_b, tangent2);
-            simd.vec3x4 i_art_a1 = mul_mvw(i_a, rt_a1);
-            simd.vec3x4 i_art_a2 = mul_mvw(i_a, rt_a2);
-            simd.vec3x4 i_brt_b1 = mul_mvw(i_b, rt_b1);
-            simd.vec3x4 i_brt_b2 = mul_mvw(i_b, rt_b2);
+            simd.vec3x4 i_art_a1 = i_a.mul_mvw(rt_a1);
+            simd.vec3x4 i_art_a2 = i_a.mul_mvw(rt_a2);
+            simd.vec3x4 i_brt_b1 = i_b.mul_mvw(rt_b1);
+            simd.vec3x4 i_brt_b2 = i_b.mul_mvw(rt_b2);
 
             simd.f32x4 kxx = simd.add(simd.add(simd.add(m_a, m_b), simd.dot(rt_a1, i_art_a1)), simd.dot(rt_b1, i_brt_b1));
             simd.f32x4 kyy = simd.add(simd.add(simd.add(m_a, m_b), simd.dot(rt_a2, i_art_a2)), simd.dot(rt_b2, i_brt_b2));
@@ -924,7 +924,7 @@ static inline bool prepare_constraint_w(ContactConstraintWide *cv, ContactData *
         }
 
         {
-            simd.f32x4 k_twist = simd.dot(normal, mul_mvw(inv_iab, normal));
+            simd.f32x4 k_twist = simd.dot(normal, inv_iab.mul_mvw(normal));
             cm.twist_mass = simd.blend(zero_w, simd.div(one_w, k_twist), simd.gt(k_twist, zero_w));
         }
     }
@@ -1008,7 +1008,7 @@ void prepare_contacts_convex_w4(SolverBlock block, StepContext *context) {
                 }
             }
 
-            bool have_restitution = prepare_constraint_w(cv, contacts, 1, context, warm_start_scale);
+            bool have_restitution = cv.prepare_constraint_w(contacts, 1, context, warm_start_scale);
             any_restitution = any_restitution || have_restitution;
         }
 
@@ -1067,7 +1067,7 @@ void prepare_contacts_mesh_wide_w4(SolverBlock block, StepContext *context) {
             }
 
             int manifold_count = manifold_starts[wide_index + 1] - manifold_starts[wide_index];
-            bool have_restitution = prepare_constraint_w(cv, contacts, manifold_count, context, warm_start_scale);
+            bool have_restitution = cv.prepare_constraint_w(contacts, manifold_count, context, warm_start_scale);
             any_restitution = any_restitution || have_restitution;
         }
 
@@ -1094,7 +1094,7 @@ static inline void warm_start_contacts_w(SolverBlock block, StepContext *context
         simd.vec3x4 angular_impulse_a = { zero_w, zero_w, zero_w };
         simd.vec3x4 angular_impulse_b = { zero_w, zero_w, zero_w };
 
-        const ContactManifoldWide *manifolds = get_manifolds_w(cv);
+        const ContactManifoldWide *manifolds = cv.get_manifolds_w();
         for (int manifold_index = 0; manifold_index < manifold_count; ++manifold_index) {
             const ContactManifoldWide *cm = manifolds + manifold_index;
 
@@ -1143,7 +1143,7 @@ static inline void warm_start_contacts_w(SolverBlock block, StepContext *context
         scatter_bodies(states, cv.index_a, &b_a);
         scatter_bodies(states, cv.index_b, &b_b);
 
-        cv = next_constraint_w(cv, manifold_count);
+        cv = cv.next_constraint_w(manifold_count);
     }
 }
 
@@ -1179,15 +1179,15 @@ static inline void push_contacts_w(SolverBlock block, StepContext *context, void
         simd.vec3x4 dp = simd.sub_vec(b_b.dp, b_a.dp);
         simd.f32x4 inv_mass = simd.add(cv.inv_mass_a, cv.inv_mass_b);
 
-        ContactManifoldWide *manifolds = get_manifolds_w(cv);
+        ContactManifoldWide *manifolds = cv.get_manifolds_w();
         for (int manifold_index = 0; manifold_index < manifold_count; ++manifold_index) {
             ContactManifoldWide *cm = manifolds + manifold_index;
 
             // Convert to normals to local space to reduce transform math.
             // Read the normal rather than put on stack to avoid register spills.
             simd.f32x4 normal_separation = simd.dot(cm.normal, dp);
-            simd.vec3x4 normal_a = inv_rotate_vector_w(b_a.dq, cm.normal);
-            simd.vec3x4 normal_b = inv_rotate_vector_w(b_b.dq, cm.normal);
+            simd.vec3x4 normal_a = b_a.dq.inv_rotate_vector_w(cm.normal);
+            simd.vec3x4 normal_b = b_b.dq.inv_rotate_vector_w(cm.normal);
 
             simd.f32x4 linear_normal_velocity = simd.dot(cm.normal, simd.sub_vec(b_b.v, b_a.v));
             simd.f32x4 manifold_impulse = zero_w;
@@ -1217,8 +1217,8 @@ static inline void push_contacts_w(SolverBlock block, StepContext *context, void
 
                 simd.vec3x4 u_a = simd.cross(r_a, cm.normal);
                 simd.vec3x4 u_b = simd.cross(r_b, cm.normal);
-                simd.vec3x4 g_a = mul_mvw(cv.inv_ia, u_a);
-                simd.vec3x4 g_b = mul_mvw(cv.inv_ib, u_b);
+                simd.vec3x4 g_a = cv.inv_ia.mul_mvw(u_a);
+                simd.vec3x4 g_b = cv.inv_ib.mul_mvw(u_b);
 
                 simd.f32x4 vn = simd.add(linear_normal_velocity, simd.sub(simd.dot(u_b, b_b.w), simd.dot(u_a, b_a.w)));
 
@@ -1241,7 +1241,7 @@ static inline void push_contacts_w(SolverBlock block, StepContext *context, void
         scatter_bodies(states, cv.index_a, &b_a);
         scatter_bodies(states, cv.index_b, &b_b);
 
-        cv = next_constraint_w(cv, manifold_count);
+        cv = cv.next_constraint_w(manifold_count);
     }
 }
 
@@ -1264,14 +1264,14 @@ static inline void solve_contacts_w(SolverBlock block, StepContext *context, voi
         simd.vec3x4 dp = simd.sub_vec(b_b.dp, b_a.dp);
         simd.f32x4 inv_mass = simd.add(cv.inv_mass_a, cv.inv_mass_b);
 
-        ContactManifoldWide *manifolds = get_manifolds_w(cv);
+        ContactManifoldWide *manifolds = cv.get_manifolds_w();
         for (int manifold_index = 0; manifold_index < manifold_count; ++manifold_index) {
             ContactManifoldWide *cm = manifolds + manifold_index;
 
             // Read the normal rather than put on stack to avoid register spills.
             simd.f32x4 normal_separation = simd.dot(cm.normal, dp);
-            simd.vec3x4 normal_a = inv_rotate_vector_w(b_a.dq, cm.normal);
-            simd.vec3x4 normal_b = inv_rotate_vector_w(b_b.dq, cm.normal);
+            simd.vec3x4 normal_a = b_a.dq.inv_rotate_vector_w(cm.normal);
+            simd.vec3x4 normal_b = b_b.dq.inv_rotate_vector_w(cm.normal);
 
             simd.vec3x4 dv = simd.sub_vec(b_b.v, b_a.v);
             simd.f32x4 linear_normal_velocity = simd.dot(cm.normal, dv);
@@ -1298,8 +1298,8 @@ static inline void solve_contacts_w(SolverBlock block, StepContext *context, voi
 
                 simd.vec3x4 u_a = simd.cross(r_a, cm.normal);
                 simd.vec3x4 u_b = simd.cross(r_b, cm.normal);
-                simd.vec3x4 g_a = mul_mvw(cv.inv_ia, u_a);
-                simd.vec3x4 g_b = mul_mvw(cv.inv_ib, u_b);
+                simd.vec3x4 g_a = cv.inv_ia.mul_mvw(u_a);
+                simd.vec3x4 g_b = cv.inv_ib.mul_mvw(u_b);
 
                 simd.f32x4 vn = simd.add(linear_normal_velocity, simd.sub(simd.dot(u_b, b_b.w), simd.dot(u_a, b_a.w)));
 
@@ -1320,7 +1320,7 @@ static inline void solve_contacts_w(SolverBlock block, StepContext *context, voi
             // Rolling resistance. After normal constraints because it uses the normal impulse.
             if (any_rolling) {
                 // flip A/B order to negate
-                simd.vec3x4 delta_impulse = mul_mvw(cv.rolling_mass, simd.sub_vec(b_a.w, b_b.w));
+                simd.vec3x4 delta_impulse = cv.rolling_mass.mul_mvw(simd.sub_vec(b_a.w, b_b.w));
                 simd.vec3x4 old_impulse = cm.rolling_impulse;
                 cm.rolling_impulse = simd.add_vec(old_impulse, delta_impulse);
 
@@ -1359,8 +1359,8 @@ static inline void solve_contacts_w(SolverBlock block, StepContext *context, voi
                 impulse = simd.max(simd.sub(simd.neg(max_lambda), old_impulse), simd.min(impulse, simd.sub(max_lambda, old_impulse)));
                 cm.twist_impulse = simd.add(old_impulse, impulse);
 
-                b_a.w = simd.sub_scaled(b_a.w, impulse, mul_mvw(cv.inv_ia, cm.normal));
-                b_b.w = simd.add_scaled(b_b.w, impulse, mul_mvw(cv.inv_ib, cm.normal));
+                b_a.w = simd.sub_scaled(b_a.w, impulse, cv.inv_ia.mul_mvw(cm.normal));
+                b_b.w = simd.add_scaled(b_b.w, impulse, cv.inv_ib.mul_mvw(cm.normal));
             }
 
             // Central friction. Friction goes last to improve stacking stability.
@@ -1381,9 +1381,9 @@ static inline void solve_contacts_w(SolverBlock block, StepContext *context, voi
                 };
 
                 // Incremental tangent impulse
-                Vec2W delta_impulse = mul_mv2_w(cm.tangent_mass, vt);
+                Vec2W delta_impulse = cm.tangent_mass.mul_mv2_w(vt);
                 delta_impulse = (Vec2W){ simd.neg(delta_impulse.x), simd.neg(delta_impulse.y) };
-                Vec2W new_impulse = add_v2_w(cm.friction_impulse, delta_impulse);
+                Vec2W new_impulse = cm.friction_impulse.add_v2_w(delta_impulse);
 
                 simd.f32x4 max_impulse = simd.mul(cv.friction, total_normal_impulse);
 
@@ -1423,7 +1423,7 @@ static inline void solve_contacts_w(SolverBlock block, StepContext *context, voi
         scatter_bodies(states, cv.index_a, &b_a);
         scatter_bodies(states, cv.index_b, &b_b);
 
-        cv = next_constraint_w(cv, manifold_count);
+        cv = cv.next_constraint_w(manifold_count);
     }
 }
 
@@ -1439,7 +1439,7 @@ static inline void apply_restitution_w(SolverBlock block, StepContext *context, 
     for (int i = 0; i < block.count; ++i) {
         ContactConstraintWide *cv = next;
         int manifold_count = fixed_manifold_count > 0 ? fixed_manifold_count : cv.manifold_count;
-        next = next_constraint_w(cv, manifold_count);
+        next = cv.next_constraint_w(manifold_count);
 
         if (propagate == false && simd.all_zero(cv.restitution)) {
             continue;
@@ -1451,13 +1451,13 @@ static inline void apply_restitution_w(SolverBlock block, StepContext *context, 
         simd.f32x4 restitution_mask = simd.gt(cv.restitution, zero_w);
         simd.vec3x4 dp = simd.sub_vec(b_b.dp, b_a.dp);
 
-        ContactManifoldWide *manifolds = get_manifolds_w(cv);
+        ContactManifoldWide *manifolds = cv.get_manifolds_w();
         for (int manifold_index = 0; manifold_index < manifold_count; ++manifold_index) {
             ContactManifoldWide *cm = manifolds + manifold_index;
 
             simd.f32x4 normal_separation = simd.dot(cm.normal, dp);
-            simd.vec3x4 normal_a = inv_rotate_vector_w(b_a.dq, cm.normal);
-            simd.vec3x4 normal_b = inv_rotate_vector_w(b_b.dq, cm.normal);
+            simd.vec3x4 normal_a = b_a.dq.inv_rotate_vector_w(cm.normal);
+            simd.vec3x4 normal_b = b_b.dq.inv_rotate_vector_w(cm.normal);
 
             // Read the point count rather than put on stack to avoid register spills.
             for (int point_index = 0; point_index < cm.point_count; ++point_index) {
@@ -1524,7 +1524,7 @@ static inline void store_impulses_w(SolverBlock block, StepContext *context, int
     ContactConstraintWide *cv = get_constraint_w(base, manifold_starts, block.start_index, fixed_manifold_count);
     for (int i = 0; i < block.count; ++i) {
         int manifold_count = fixed_manifold_count > 0 ? fixed_manifold_count : cv.manifold_count;
-        const ContactManifoldWide *manifolds = get_manifolds_w(cv);
+        const ContactManifoldWide *manifolds = cv.get_manifolds_w();
 
         // Prefetch the next wide constraint's convex manifolds and the contacts two ahead.
         // The manifold address comes from the contact, which was prefetched in the previous iteration.
@@ -1629,7 +1629,7 @@ static inline void store_impulses_w(SolverBlock block, StepContext *context, int
             }
         }
 
-        cv = next_constraint_w(cv, manifold_count);
+        cv = cv.next_constraint_w(manifold_count);
     }
 
     task_context.has_hit_events = has_hit_events;
@@ -1638,47 +1638,47 @@ static inline void store_impulses_w(SolverBlock block, StepContext *context, int
 // These wrappers allow the implementation be shared between convex and mesh contacts.
 
 void warm_start_contacts_convex_w4(SolverBlock block, StepContext *context) {
-    warm_start_contacts_w(block, context, context.graph.colors[block.color_index].wide_constraints, NULL, 1);
+    block.warm_start_contacts_w(context, context.graph.colors[block.color_index].wide_constraints, NULL, 1);
 }
 
 void push_contacts_convex_w4(SolverBlock block, StepContext *context) {
-    push_contacts_w(block, context, context.graph.colors[block.color_index].wide_constraints, NULL, 1);
+    block.push_contacts_w(context, context.graph.colors[block.color_index].wide_constraints, NULL, 1);
 }
 
 void solve_contacts_convex_w4(SolverBlock block, StepContext *context) {
-    solve_contacts_w(block, context, context.graph.colors[block.color_index].wide_constraints, NULL, 1);
+    block.solve_contacts_w(context, context.graph.colors[block.color_index].wide_constraints, NULL, 1);
 }
 
 void apply_restitution_convex_w4(SolverBlock block, StepContext *context) {
-    apply_restitution_w(block, context, context.graph.colors[block.color_index].wide_constraints, NULL, 1);
+    block.apply_restitution_w(context, context.graph.colors[block.color_index].wide_constraints, NULL, 1);
 }
 
 void store_impulses_convex_w4(SolverBlock block, StepContext *context, int worker_index) {
-    store_impulses_w(block, context, worker_index, context.wide_constraints, NULL, 1);
+    block.store_impulses_w(context, worker_index, context.wide_constraints, NULL, 1);
 }
 
 void warm_start_contacts_mesh_wide_w4(SolverBlock block, StepContext *context) {
     GraphColor *color = context.graph.colors + block.color_index;
-    warm_start_contacts_w(block, context, color.wide_mesh_constraints, color.wide_mesh_manifold_starts, 0);
+    block.warm_start_contacts_w(context, color.wide_mesh_constraints, color.wide_mesh_manifold_starts, 0);
 }
 
 void push_contacts_mesh_wide_w4(SolverBlock block, StepContext *context) {
     GraphColor *color = context.graph.colors + block.color_index;
-    push_contacts_w(block, context, color.wide_mesh_constraints, color.wide_mesh_manifold_starts, 0);
+    block.push_contacts_w(context, color.wide_mesh_constraints, color.wide_mesh_manifold_starts, 0);
 }
 
 void solve_contacts_mesh_wide_w4(SolverBlock block, StepContext *context) {
     GraphColor *color = context.graph.colors + block.color_index;
-    solve_contacts_w(block, context, color.wide_mesh_constraints, color.wide_mesh_manifold_starts, 0);
+    block.solve_contacts_w(context, color.wide_mesh_constraints, color.wide_mesh_manifold_starts, 0);
 }
 
 void apply_restitution_mesh_wide_w4(SolverBlock block, StepContext *context) {
     GraphColor *color = context.graph.colors + block.color_index;
-    apply_restitution_w(block, context, color.wide_mesh_constraints, color.wide_mesh_manifold_starts, 0);
+    block.apply_restitution_w(context, color.wide_mesh_constraints, color.wide_mesh_manifold_starts, 0);
 }
 
 void store_impulses_mesh_wide_w4(SolverBlock block, StepContext *context, int worker_index) {
-    store_impulses_w(block, context, worker_index, context.wide_mesh_constraints, context.wide_mesh_manifold_starts, 0);
+    block.store_impulses_w(context, worker_index, context.wide_mesh_constraints, context.wide_mesh_manifold_starts, 0);
 }
 
 // --- for the GPU solver (gpu_solver.c-l): a color's convex constraints,

@@ -137,6 +137,6 @@ void stage_parallel_for(WorldData *world, TaskType type, thread.BlockFn *callbac
         ParallelForTask *task = step_context.parallel_for_tasks + i;
         task.shared = shared;
         task.worker_index = i;
-        add_task(step_context, type, parallel_for_trampoline, task);
+        step_context.add_task(type, parallel_for_trampoline, task);
     }
 }

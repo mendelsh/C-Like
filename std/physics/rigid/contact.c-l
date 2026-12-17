@@ -300,14 +300,14 @@ static {
         }
         if (geom_manifold.point_count == 0) {
             // (no call in the usual no-manifold case: hot for contacts not touching)
-            if (contact.manifold_count > 0) resize_contact_manifolds(world, contact, 0);
+            if (contact.manifold_count > 0) world.resize_contact_manifolds(contact, 0);
             return false;
         }
         collision.ManifoldPoint old_points[collision.MAX_MANIFOLD_POINTS];
         int old_count = 0;
         ASSERT(contact.manifold_count <= 1);
         if (contact.manifold_count == 0) {
-            resize_contact_manifolds(world, contact, 1);
+            world.resize_contact_manifolds(contact, 1);
         } else {
             const collision.Manifold *old_manifold = contact.manifolds;
             old_count = old_manifold.point_count;
@@ -356,7 +356,7 @@ static {
     bool update_convex_contact(WorldData *world, int worker_index, ContactData *contact, ShapeData *shape_a,
                                const vec.transform *xf_a, ShapeData *shape_b, const vec.transform *xf_b, bool flip,
                                const Frame *arena) {
-        bool touching = compute_convex_manifold(world, worker_index, contact, shape_a, xf_a, shape_b, xf_b, arena);
+        bool touching = world.compute_convex_manifold(worker_index, contact, shape_a, xf_a, shape_b, xf_b, arena);
         if (touching == false) {
             ASSERT(contact.manifolds == NULL && contact.manifold_count == 0);
             return false;
@@ -374,15 +374,15 @@ static {
                 mp.anchor_b = anchor_a;
             }
         }
-        const collision.SurfaceMaterial *material_a = get_shape_materials(shape_a);
-        const collision.SurfaceMaterial *material_b = get_shape_materials(shape_b);
+        const collision.SurfaceMaterial *material_a = shape_a.get_shape_materials();
+        const collision.SurfaceMaterial *material_b = shape_b.get_shape_materials();
         // (kept up to date: the shapes' values may change)
         contact.friction =
             world.friction_callback(material_a.friction, material_a.user_material_id, material_b.friction, material_b.user_material_id);
         contact.restitution = world.restitution_callback(material_a.restitution, material_a.user_material_id,
                                                          material_b.restitution, material_b.user_material_id);
         if (material_a.rolling_resistance > 0.0f || material_b.rolling_resistance > 0.0f) {
-            float max_radius = math.max(rolling_radius(shape_a, true), rolling_radius(shape_b, true));
+            float max_radius = math.max(shape_a.rolling_radius(true), shape_b.rolling_radius(true));
             contact.rolling_resistance = math.max(material_a.rolling_resistance, material_b.rolling_resistance) * max_radius;
         } else {
             contact.rolling_resistance = 0.0f;
@@ -399,7 +399,7 @@ static {
             vec.vec3 normal = manifold.normal;
             touching = world.pre_solve_fcn(shape_id_a, shape_id_b, point, normal, world.pre_solve_context);
             if (touching == false) {
-                resize_contact_manifolds(world, contact, 0);        // (the contact disabled)
+                world.resize_contact_manifolds(contact, 0);        // (the contact disabled)
                 contact.flags &= ~RELATIVE_TRANSFORM_VALID;        // (the recycling cache no good)
                 return false;
             }
@@ -426,7 +426,7 @@ static {
 
 ContactInfo data(Contact contact_id) {
     WorldData *world = get_world(contact_id.world0);
-    ContactData *contact = contact_full_id(world, contact_id);
+    ContactData *contact = world.contact_full_id(contact_id);
     const ShapeData *shape_a = &world.shapes[contact.shape_id_a];
     const ShapeData *shape_b = &world.shapes[contact.shape_id_b];
     ContactInfo data = {0};
@@ -475,8 +475,8 @@ void resize_contact_manifolds(WorldData *world, ContactData *contact, int count)
     ASSERT(0 <= count && count <= collision.MAX_MANIFOLDS);
     int old_count = contact.manifold_count;
     if (old_count != count) {
-        free_manifolds(world, contact.manifolds, old_count);   // (zeroed by the allocator)
-        contact.manifolds = allocate_manifolds(world, count);
+        world.free_manifolds(contact.manifolds, old_count);   // (zeroed by the allocator)
+        contact.manifolds = world.allocate_manifolds(count);
         contact.manifold_count = count;
     } else if (count > 0) {
         memset(contact.manifolds, 0, count * sizeof(collision.Manifold));
@@ -518,7 +518,7 @@ void prepare_recycled_contact(ContactData *contact, const BodySim *awake_sims, c
     ASSERT(encoded_b >= 0 || is_static_sim_index(encoded_b));
     const BodySim *body_sim_a = encoded_a >= 0 ? awake_sims + encoded_a : static_sims - encoded_a - 2;
     const BodySim *body_sim_b = encoded_b >= 0 ? awake_sims + encoded_b : static_sims - encoded_b - 2;
-    update_recycled_manifolds(contact, body_sim_a, body_sim_b);
+    contact.update_recycled_manifolds(body_sim_a, body_sim_b);
     contact.flags &= ~SIM_RECYCLED;
 }
 
@@ -533,7 +533,7 @@ void create_contact(WorldData *world, ShapeData *shape_a, ShapeData *shape_b, in
     ASSERT(0 <= type_b && type_b < collision.SHAPE_TYPE_COUNT);
     if (registers[type_a][type_b].supported == false) return;
     if (registers[type_a][type_b].primary == false) {
-        create_contact(world, shape_b, shape_a, child_index);
+        world.create_contact(shape_b, shape_a, child_index);
         return;
     }
     BodyData *body_a = &world.bodies[shape_a.body_id];
@@ -544,7 +544,7 @@ void create_contact(WorldData *world, ShapeData *shape_a, ShapeData *shape_b, in
     // the sleeping islands linked, the contact moved to the merged one; a
     // shape can move a little and then sleep)
     int set_index = body_a.set_index == AWAKE_SET || body_b.set_index == AWAKE_SET ? AWAKE_SET : DISABLED_SET;
-    SolverSet *set = get_fixed_solver_set(world, set_index);
+    SolverSet *set = world.get_fixed_solver_set(set_index);
     int contact_id = world.contact_id_pool.take();
     if (contact_id == (int)world.contacts.len) {
         ContactData empty_contact = {0};
@@ -565,8 +565,8 @@ void create_contact(WorldData *world, ShapeData *shape_a, ShapeData *shape_b, in
     contact.shape_id_a = shape_id_a;
     contact.shape_id_b = shape_id_b;
     contact.child_index = child_index;
-    contact.encoded_body_sim_a = encode_body_sim_index(body_a);
-    contact.encoded_body_sim_b = encode_body_sim_index(body_b);
+    contact.encoded_body_sim_a = body_a.encode_body_sim_index();
+    contact.encoded_body_sim_b = body_b.encode_body_sim_index();
     if (shape_a.type == collision.MESH_SHAPE || shape_a.type == collision.HEIGHT_SHAPE) {
         contact.flags |= SIM_MESH_CONTACT;
     } else if (shape_a.type == collision.COMPOUND_SHAPE) {
@@ -592,12 +592,12 @@ void create_contact(WorldData *world, ShapeData *shape_a, ShapeData *shape_b, in
     [ContactData]link_edge(world.contacts.ptr, contact_id, 0, shape_a.body_id, &body_a.head_contact_key, &body_a.contact_count);
     [ContactData]link_edge(world.contacts.ptr, contact_id, 1, shape_b.body_id, &body_b.head_contact_key, &body_b.contact_count);
     uint64_t pair_key = shape_pair_key(shape_id_a, shape_id_b, child_index);   // (the pair set: quick lookups)
-    add_key(&world.broad_phase.pair_set, pair_key);
+    world.broad_phase.pair_set.add_key(pair_key);
     set.contact_indices.push(contact_id);
     // rolling resistance (assumed not to change)
-    float max_radius = math.max(rolling_radius(shape_a, false), rolling_radius(shape_b, false));
+    float max_radius = math.max(shape_a.rolling_radius(false), shape_b.rolling_radius(false));
     contact.rolling_resistance =
-        math.max(get_shape_materials(shape_a)[0].rolling_resistance, get_shape_materials(shape_b)[0].rolling_resistance) *
+        math.max(shape_a.get_shape_materials()[0].rolling_resistance, shape_b.get_shape_materials()[0].rolling_resistance) *
         max_radius;
     if ((shape_a.flags & ENABLE_PRE_SOLVE_EVENTS) || (shape_b.flags & ENABLE_PRE_SOLVE_EVENTS)) {
         contact.flags |= SIM_ENABLE_PRE_SOLVE_EVENTS;
@@ -609,8 +609,8 @@ void create_contact(WorldData *world, ShapeData *shape_a, ShapeData *shape_b, in
 // filtering changed.
 void destroy_contact(WorldData *world, ContactData *contact, bool wake_bodies) {
     uint64_t pair_key = shape_pair_key(contact.shape_id_a, contact.shape_id_b, contact.child_index);
-    remove_key(&world.broad_phase.pair_set, pair_key);
-    resize_contact_manifolds(world, contact, 0);
+    world.broad_phase.pair_set.remove_key(pair_key);
+    world.resize_contact_manifolds(contact, 0);
     int body_id_a = contact.edges[0].body_id;
     int body_id_b = contact.edges[1].body_id;
     BodyData *body_a = &world.bodies[body_id_a];
@@ -642,16 +642,16 @@ void destroy_contact(WorldData *world, ContactData *contact, bool wake_bodies) {
     [ContactData]unlink_edge(world.contacts.ptr, contact_id, 1, &body_b.head_contact_key, &body_b.contact_count);
     if (contact.flags & SIM_MESH_CONTACT) contact.mesh_contact.triangle_cache.free();
     // out of the array that holds it
-    if (contact.island_id != NULL_INDEX) unlink_contact(world, contact);
+    if (contact.island_id != NULL_INDEX) world.unlink_contact(contact);
     if (contact.color_index != NULL_INDEX) {
         // an active constraint
         ASSERT(contact.set_index == AWAKE_SET);
         bool mesh_contact = contact.flags & SIM_MESH_CONTACT;
-        remove_contact_from_graph(world, body_id_a, body_id_b, contact.color_index, contact.local_index, mesh_contact);
+        world.remove_contact_from_graph(body_id_a, body_id_b, contact.color_index, contact.local_index, mesh_contact);
     } else {
         // not touching, or asleep, or a sensor
         ASSERT(contact.set_index != AWAKE_SET || (contact.flags & CONTACT_TOUCHING_FLAG) == 0);
-        SolverSet *set = get_solver_set(world, contact.set_index);
+        SolverSet *set = world.get_solver_set(contact.set_index);
         int local_index = contact.local_index;
         int moved_index = counted.remove_swap(&set.contact_indices, local_index);
         if (moved_index != NULL_INDEX) {
@@ -667,8 +667,8 @@ void destroy_contact(WorldData *world, ContactData *contact, bool wake_bodies) {
     contact.local_index = NULL_INDEX;
     world.contact_id_pool.put(contact_id);
     if (wake_bodies && touching) {
-        wake_body(world, body_a);
-        wake_body(world, body_b);
+        world.wake_body(body_a);
+        world.wake_body(body_b);
     }
 }
 
@@ -692,7 +692,7 @@ bool update_contact(WorldData *world, int worker_index, ContactData *contact, Sh
         child_shape_a.type = child.type;
         if (child.type != collision.MESH_SHAPE) {      // (its own material, not a mesh's)
             ASSERT(0 <= child.material_indices[0] && child.material_indices[0] < shape_a.material_count);
-            const collision.SurfaceMaterial *parent_materials = get_shape_materials(shape_a);
+            const collision.SurfaceMaterial *parent_materials = shape_a.get_shape_materials();
             child_shape_a.material = parent_materials[child.material_indices[0]];
             child_shape_a.materials = NULL;
             child_shape_a.material_count = 1;
@@ -700,32 +700,26 @@ bool update_contact(WorldData *world, int worker_index, ContactData *contact, Sh
         if (child.type == collision.CAPSULE_SHAPE) {
             child_shape_a.capsule = child.capsule;
             if (shape_b.type == collision.HULL_SHAPE) {
-                touching = update_convex_contact(world, worker_index, contact, shape_b, transform_b, &child_shape_a, transform_a,
-                                                 true, arena);
+                touching = world.update_convex_contact(worker_index, contact, shape_b, transform_b, &child_shape_a, transform_a, true, arena);
             } else {
-                touching = update_convex_contact(world, worker_index, contact, &child_shape_a, transform_a, shape_b, transform_b,
-                                                 false, arena);
+                touching = world.update_convex_contact(worker_index, contact, &child_shape_a, transform_a, shape_b, transform_b, false, arena);
             }
         } else if (child.type == collision.HULL_SHAPE) {
             child_shape_a.hull = child.hull;
             vec.transform xf_child = mul_world_transforms(xf_a, child.transform);
-            touching = update_convex_contact(world, worker_index, contact, &child_shape_a, &xf_child, shape_b, transform_b, false,
-                                             arena);
+            touching = world.update_convex_contact(worker_index, contact, &child_shape_a, &xf_child, shape_b, transform_b, false, arena);
         } else if (child.type == collision.MESH_SHAPE) {
             child_shape_a.mesh = child.mesh;
             vec.transform xf_child = mul_world_transforms(xf_a, child.transform);
-            touching = compute_mesh_manifolds(world, worker_index, contact, &child_shape_a, child.material_indices, &xf_child,
-                                              shape_b, transform_b, is_fast, arena);
-            mesh_hit_events(contact, touching, shape_a, shape_b);
+            touching = world.compute_mesh_manifolds(worker_index, contact, &child_shape_a, child.material_indices, &xf_child, shape_b, transform_b, is_fast, arena);
+            contact.mesh_hit_events(touching, shape_a, shape_b);
         } else {
             ASSERT(child.type == collision.SPHERE_SHAPE);
             child_shape_a.sphere = child.sphere;
             if (shape_b.type == collision.CAPSULE_SHAPE || shape_b.type == collision.HULL_SHAPE) {
-                touching = update_convex_contact(world, worker_index, contact, shape_b, transform_b, &child_shape_a, transform_a,
-                                                 true, arena);
+                touching = world.update_convex_contact(worker_index, contact, shape_b, transform_b, &child_shape_a, transform_a, true, arena);
             } else {
-                touching = update_convex_contact(world, worker_index, contact, &child_shape_a, transform_a, shape_b, transform_b,
-                                                 false, arena);
+                touching = world.update_convex_contact(worker_index, contact, &child_shape_a, transform_a, shape_b, transform_b, false, arena);
             }
         }
         // the anchor relative to the child's origin (world orientation): to the compound's
@@ -741,11 +735,10 @@ bool update_contact(WorldData *world, int worker_index, ContactData *contact, Sh
             }
         }
     } else if (shape_a.type == collision.MESH_SHAPE || shape_a.type == collision.HEIGHT_SHAPE) {
-        touching = compute_mesh_manifolds(world, worker_index, contact, shape_a, NULL, transform_a, shape_b, transform_b, is_fast,
-                                          arena);
-        mesh_hit_events(contact, touching, shape_a, shape_b);
+        touching = world.compute_mesh_manifolds(worker_index, contact, shape_a, NULL, transform_a, shape_b, transform_b, is_fast, arena);
+        contact.mesh_hit_events(touching, shape_a, shape_b);
     } else {
-        touching = update_convex_contact(world, worker_index, contact, shape_a, transform_a, shape_b, transform_b, false, arena);
+        touching = world.update_convex_contact(worker_index, contact, shape_a, transform_a, shape_b, transform_b, false, arena);
     }
     if (touching) {
         // anchors relative to the centers of mass
