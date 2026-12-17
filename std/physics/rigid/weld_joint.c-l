@@ -86,8 +86,8 @@ void prepare_weld_joint(JointSim *base, StepContext *context) {
 
     WorldData *world = context.world;
 
-    BodyData *body_a = array_get(world.bodies, base.body_id_a);
-    BodyData *body_b = array_get(world.bodies, base.body_id_b);
+    BodyData *body_a = &world.bodies[base.body_id_a];
+    BodyData *body_b = &world.bodies[base.body_id_b];
 
     ASSERT(body_a.set_index == AWAKE_SET || body_b.set_index == AWAKE_SET);
     SolverSet *set_a = get_fixed_solver_set(world, body_a.set_index);
@@ -96,8 +96,8 @@ void prepare_weld_joint(JointSim *base, StepContext *context) {
     int local_index_a = body_a.local_index;
     int local_index_b = body_b.local_index;
 
-    BodySim *body_sim_a = array_get(set_a.body_sims, local_index_a);
-    BodySim *body_sim_b = array_get(set_b.body_sims, local_index_b);
+    BodySim *body_sim_a = &set_a.body_sims[local_index_a];
+    BodySim *body_sim_b = &set_b.body_sims[local_index_b];
 
     base.inv_mass_a = body_sim_a.inv_mass;
     base.inv_mass_b = body_sim_b.inv_mass;

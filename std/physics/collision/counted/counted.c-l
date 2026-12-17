@@ -10,12 +10,15 @@
 //     float *v = counted.alloc_bytes(100 * sizeof(float));   // 0 bytes: NULL
 //     counted.free_bytes(v, 100 * sizeof(float));             // its size too
 //     [int, int, ALLOC = counted.Heap]map.Map *m = map.create_map();
+//     [Body]counted.Array bodies = {};        // a std/list here (Box3D's arrays)
+//     int moved = counted.remove_swap(&bodies, i);  // the last moved into i: its index
 //
 // A module of its own: a container's allocator module has alloc, grow and
 // free (of a Heap); collision's own names don't.
 #module counted
 
 #import std/mem
+#import std/list
 #import std/atomic
 
 #include <assert.h>
@@ -112,4 +115,63 @@ void *grow(Heap *h, void *p, size_t old, size_t n) {
 void free(Heap *h, void *p, size_t n) {
     (void)h;
     free_bytes(p, n);
+}
+
+// --- Box3D's arrays: std lists on this memory ---
+
+/// A std/list whose memory is counted's ([BodyData]counted.Array): l.push,
+/// l.len, l[i], l.reserve, l.resize, l.clear, l.free, ...; the few of Box3D's
+/// array operations a list hasn't are below.
+[T] typedef [T, ALLOC = Heap]list.List Array;
+
+/// Item index removed, the last moved into its place: the last's old index
+/// (whose things point at it now point at index); -1 if index was the last.
+[T] int remove_swap([T, ALLOC = Heap]list.List *a, int index) {
+    assert(0 <= index && index < (int)a.len);
+    a.len -= 1;
+    if (index != (int)a.len) {
+        a.ptr[index] = a.ptr[a.len];
+        return (int)a.len;
+    }
+    return -1;
+}
+
+/// A new item at the end (zeroed): where it is.
+[T] T *emplace([T, ALLOC = Heap]list.List *a) {
+    T zero = {};
+    *a = list.push(*a, zero);
+    return a.ptr + a.len - 1;
+}
+
+/// A new item at the end (zeroed): its index.
+[T] int add_index([T, ALLOC = Heap]list.List *a) {
+    T zero = {};
+    *a = list.push(*a, zero);
+    return (int)a.len - 1;
+}
+
+/// The last item, taken off.
+[T] T take_last([T, ALLOC = Heap]list.List *a) {
+    assert(a.len > 0);
+    a.len -= 1;
+    return a.ptr[a.len];
+}
+
+/// n items from src added at the end.
+[T] void append_n([T, ALLOC = Heap]list.List *a, const T *src, int n) {
+    if (n <= 0) return;
+    *a = list.reserve(*a, a.len + (size_t)n);
+    memcpy(a.ptr + a.len, src, (size_t)n * sizeof(T));
+    a.len += (size_t)n;
+}
+
+/// All of its memory zeroed (past len too).
+[T] void zero_all([T, ALLOC = Heap]list.List *a) {
+    size_t c = list.cap(*a);
+    if (c > 0) memset(a.ptr, 0, c * sizeof(T));
+}
+
+/// Its memory in bytes.
+[T] int bytes_of([T, ALLOC = Heap]list.List a) {
+    return (int)(list.cap(a) * sizeof(T));
 }

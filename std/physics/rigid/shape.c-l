@@ -201,7 +201,7 @@ inline bool is_convex(collision.ShapeType type) {
 
 static ShapeData *get_shape(WorldData *world, Shape shape_id) {
     int id = shape_id.index1 - 1;
-    ShapeData *shape = array_get(world.shapes, id);
+    ShapeData *shape = &world.shapes[id];
     ASSERT(shape.id == id && shape.generation == shape_id.generation);
     return shape;
 }
@@ -277,16 +277,16 @@ static ShapeData *create_shape_internal(WorldData *world, BodyData *body, vec.tr
                                        bool have_shape_transform) {
     int shape_id = world.shape_id_pool.take();
 
-    if (shape_id == world.shapes.count) {
-        array_push(world.shapes, (ShapeData){0});
-        array_push(world.fat_aab_bs, (space.Box){0});
+    if (shape_id == (int)world.shapes.len) {
+        world.shapes.push((ShapeData){0});
+        world.fat_aab_bs.push((space.Box){0});
     } else {
-        ASSERT(world.shapes.data[shape_id].id == NULL_INDEX);
+        ASSERT(world.shapes.ptr[shape_id].id == NULL_INDEX);
     }
 
-    ASSERT(world.fat_aab_bs.count == world.shapes.count);
+    ASSERT((int)world.fat_aab_bs.len == (int)world.shapes.len);
 
-    ShapeData *shape = array_get(world.shapes, shape_id);
+    ShapeData *shape = &world.shapes[shape_id];
 
     switch (shape_type) {
         case collision.CAPSULE_SHAPE:
@@ -355,7 +355,7 @@ static ShapeData *create_shape_internal(WorldData *world, BodyData *body, vec.tr
     shape.local_centroid = get_shape_centroid(shape);
     shape.aabb_margin = compute_shape_margin(shape);
     shape.aabb = (space.Box){ (vec.vec3){0, 0, 0}, (vec.vec3){0, 0, 0} };
-    world.fat_aab_bs.data[shape_id] = (space.Box){ (vec.vec3){0, 0, 0}, (vec.vec3){0, 0, 0} };
+    world.fat_aab_bs.ptr[shape_id] = (space.Box){ (vec.vec3){0, 0, 0}, (vec.vec3){0, 0, 0} };
     shape.name_id = add_name(&world.names, def.name);
     shape.generation += 1;
 
@@ -388,7 +388,7 @@ static ShapeData *create_shape_internal(WorldData *world, BodyData *body, vec.tr
 
     // Add to shape doubly linked list
     if (body.head_shape_id != NULL_INDEX) {
-        ShapeData *head_shape = array_get(world.shapes, body.head_shape_id);
+        ShapeData *head_shape = &world.shapes[body.head_shape_id];
         head_shape.prev_shape_id = shape_id;
     }
 
@@ -398,11 +398,11 @@ static ShapeData *create_shape_internal(WorldData *world, BodyData *body, vec.tr
     body.shape_count += 1;
 
     if (def.is_sensor) {
-        shape.sensor_index = world.sensors.count;
-        Sensor *sensor = array_emplace(world.sensors);
-        array_create_n(sensor.hits, 4);
-        array_create_n(sensor.overlaps1, 16);
-        array_create_n(sensor.overlaps2, 16);
+        shape.sensor_index = (int)world.sensors.len;
+        Sensor *sensor = counted.emplace(&world.sensors);
+        sensor.hits = {}; sensor.hits.reserve(4);
+        sensor.overlaps1 = {}; sensor.overlaps1.reserve(16);
+        sensor.overlaps2 = {}; sensor.overlaps2.reserve(16);
         sensor.shape_id = shape_id;
     } else {
         shape.sensor_index = NULL_INDEX;
@@ -439,7 +439,7 @@ static Shape create_shape(Body body_id, const ShapeDef *def, const void *geometr
         return (Shape){0};
     }
 
-    if (world.shapes.count == MAX_SHAPES && world.shape_id_pool.free_ids.len == 0) {
+    if ((int)world.shapes.len == MAX_SHAPES && world.shape_id_pool.free_ids.len == 0) {
         ASSERT(false);
         return NULL_SHAPE;
     }
@@ -543,7 +543,7 @@ Shape create_transformed_hull_shape(Body body_id, const ShapeDef *def, const col
             // The transform and scale are baked into fresh hull data at create time. Record the baked hull
             // as a plain hull shape so replay rebuilds identical geometry with no rebake, and the keyframe
             // registry, which interns the live baked hull, stays seeded.
-            ShapeData *shape = array_get(world.shapes, shape_id.index1 - 1);
+            ShapeData *shape = &world.shapes[shape_id.index1 - 1];
             uint32_t geometry_id = rec_intern_hull(world.recording, shape.hull);
             rec_record_ret_create_hull_shape(world.recording, shape_id, body_id, *def, geometry_id);
         }
@@ -611,12 +611,12 @@ static void destroy_shape_internal(WorldData *world, ShapeData *shape, BodyData 
 
     // Remove the shape from the body's doubly linked list.
     if (shape.prev_shape_id != NULL_INDEX) {
-        ShapeData *prev_shape = array_get(world.shapes, shape.prev_shape_id);
+        ShapeData *prev_shape = &world.shapes[shape.prev_shape_id];
         prev_shape.next_shape_id = shape.next_shape_id;
     }
 
     if (shape.next_shape_id != NULL_INDEX) {
-        ShapeData *next_shape = array_get(world.shapes, shape.next_shape_id);
+        ShapeData *next_shape = &world.shapes[shape.next_shape_id];
         next_shape.prev_shape_id = shape.prev_shape_id;
     }
 
@@ -632,9 +632,9 @@ static void destroy_shape_internal(WorldData *world, ShapeData *shape, BodyData 
     destroy_shape_contacts(world, body, shape_id, wake_bodies);
 
     if (shape.sensor_index != NULL_INDEX) {
-        Sensor *sensor = array_get(world.sensors, shape.sensor_index);
-        for (int i = 0; i < sensor.overlaps2.count; ++i) {
-            Visitor *ref = sensor.overlaps2.data + i;
+        Sensor *sensor = &world.sensors[shape.sensor_index];
+        for (int i = 0; i < (int)sensor.overlaps2.len; ++i) {
+            Visitor *ref = sensor.overlaps2.ptr + i;
             SensorEndTouchEvent event = {
                 .sensor_shape_id = {
                         .index1 = shape_id + 1,
@@ -648,19 +648,19 @@ static void destroy_shape_internal(WorldData *world, ShapeData *shape, BodyData 
                     },
             };
 
-            array_push(world.sensor_end_events[world.end_event_array_index], event);
+            world.sensor_end_events[world.end_event_array_index].push(event);
         }
 
         // Destroy sensor
-        array_destroy(sensor.hits);
-        array_destroy(sensor.overlaps1);
-        array_destroy(sensor.overlaps2);
+        sensor.hits.free();
+        sensor.overlaps1.free();
+        sensor.overlaps2.free();
 
-        int moved_index = array_remove_swap(world.sensors, shape.sensor_index);
+        int moved_index = counted.remove_swap(&world.sensors, shape.sensor_index);
         if (moved_index != NULL_INDEX) {
             // Fixup moved sensor
-            Sensor *moved_sensor = array_get(world.sensors, shape.sensor_index);
-            ShapeData *other_sensor_shape = array_get(world.shapes, moved_sensor.shape_id);
+            Sensor *moved_sensor = &world.sensors[shape.sensor_index];
+            ShapeData *other_sensor_shape = &world.shapes[moved_sensor.shape_id];
             other_sensor_shape.sensor_index = shape.sensor_index;
         }
     }
@@ -691,7 +691,7 @@ void destroy(Shape shape_id, bool update_body_mass) {
     // need to wake bodies because this might be a static body
     bool wake_bodies = true;
 
-    BodyData *body = array_get(world.bodies, shape.body_id);
+    BodyData *body = &world.bodies[shape.body_id];
     destroy_shape_internal(world, shape, body, wake_bodies);
 
     if (update_body_mass == true) {
@@ -1072,7 +1072,7 @@ int collide_shape_mover(collision.PlaneResult *planes, int plane_capacity, const
 void create_shape_proxy(WorldData *world, ShapeData *shape, BodyType type, vec.transform transform, bool force_pair_creation) {
     ASSERT(shape.proxy_key == NULL_INDEX);
 
-    space.Box *fat_aabb = world.fat_aab_bs.data + shape.id;
+    space.Box *fat_aabb = world.fat_aab_bs.ptr + shape.id;
     update_shape_aabbs(shape, fat_aabb, transform, type);
 
     // Create proxies in the broad-phase.
@@ -1234,7 +1234,7 @@ void set_density(Shape shape_id, float density, bool update_body_mass) {
     shape.density = density;
 
     if (update_body_mass == true) {
-        BodyData *body = array_get(world.bodies, shape.body_id);
+        BodyData *body = &world.bodies[shape.body_id];
         update_body_mass_data(world, body);
     }
 }
@@ -1246,7 +1246,7 @@ float density(Shape shape_id) {
 }
 
 static void invalidate_contact_recycling(WorldData *world, ShapeData *shape) {
-    BodyData *body = array_get(world.bodies, shape.body_id);
+    BodyData *body = &world.bodies[shape.body_id];
     EACH_CONTACT_EDGE(world, body, contact, edge_index, {
         if (contact.shape_id_a == shape.id || contact.shape_id_b == shape.id) {
             contact.flags &= ~RELATIVE_TRANSFORM_VALID;
@@ -1337,7 +1337,7 @@ Filter filter(Shape shape_id) {
 }
 
 static void reset_proxy(WorldData *world, ShapeData *shape, bool wake_bodies, bool destroy_proxy) {
-    BodyData *body = array_get(world.bodies, shape.body_id);
+    BodyData *body = &world.bodies[shape.body_id];
 
     int shape_id = shape.id;
 
@@ -1346,7 +1346,7 @@ static void reset_proxy(WorldData *world, ShapeData *shape, bool wake_bodies, bo
     vec.transform transform = get_body_transform_quick(world, body);
     if (shape.proxy_key != NULL_INDEX) {
         BodyType proxy_type = PROXY_TYPE(shape.proxy_key);
-        space.Box *fat_aabb = world.fat_aab_bs.data + shape_id;
+        space.Box *fat_aabb = world.fat_aab_bs.ptr + shape_id;
         update_shape_aabbs(shape, fat_aabb, transform, proxy_type);
 
         if (destroy_proxy) {
@@ -1360,7 +1360,7 @@ static void reset_proxy(WorldData *world, ShapeData *shape, bool wake_bodies, bo
         }
     } else {
         BodyType proxy_type = body.type;
-        update_shape_aabbs(shape, world.fat_aab_bs.data + shape_id, transform, proxy_type);
+        update_shape_aabbs(shape, world.fat_aab_bs.ptr + shape_id, transform, proxy_type);
     }
 
     validate_solver_sets(world);
@@ -1667,7 +1667,7 @@ int contact_capacity(Shape shape_id) {
         return 0;
     }
 
-    BodyData *body = array_get(world.bodies, shape.body_id);
+    BodyData *body = &world.bodies[shape.body_id];
 
     // Conservative and fast
     return body.contact_count;
@@ -1684,7 +1684,7 @@ int contact_data(Shape shape_id, ContactInfo *contact_data, int capacity) {
         return 0;
     }
 
-    BodyData *body = array_get(world.bodies, shape.body_id);
+    BodyData *body = &world.bodies[shape.body_id];
     int index = 0;
     EACH_CONTACT_EDGE(world, body, contact, edge_index, {
         if (index == capacity) break;
@@ -1692,8 +1692,8 @@ int contact_data(Shape shape_id, ContactInfo *contact_data, int capacity) {
         // Does contact involve this shape and is it touching?
         if ((contact.shape_id_a == shape_id.index1 - 1 || contact.shape_id_b == shape_id.index1 - 1) &&
              (contact.flags & CONTACT_TOUCHING_FLAG) != 0) {
-            ShapeData *shape_a = &world.shapes.data[contact.shape_id_a];
-            ShapeData *shape_b = &world.shapes.data[contact.shape_id_b];
+            ShapeData *shape_a = &world.shapes.ptr[contact.shape_id_a];
+            ShapeData *shape_b = &world.shapes.ptr[contact.shape_id_b];
 
             contact_data[index].contact_id = (Contact){ contact.contact_id + 1, shape_id.world0, 0, contact.generation };
             contact_data[index].shape_id_a = (Shape){ shape_a.id + 1, shape_id.world0, shape_a.generation };
@@ -1720,8 +1720,8 @@ int sensor_capacity(Shape shape_id) {
         return 0;
     }
 
-    Sensor *sensor = array_get(world.sensors, shape.sensor_index);
-    return sensor.overlaps2.count;
+    Sensor *sensor = &world.sensors[shape.sensor_index];
+    return (int)sensor.overlaps2.len;
 }
 
 int sensor_data(Shape shape_id, Shape *visitor_ids, int capacity) {
@@ -1735,10 +1735,10 @@ int sensor_data(Shape shape_id, Shape *visitor_ids, int capacity) {
         return 0;
     }
 
-    Sensor *sensor = array_get(world.sensors, shape.sensor_index);
+    Sensor *sensor = &world.sensors[shape.sensor_index];
 
-    int count = math.min(sensor.overlaps2.count, capacity);
-    Visitor *refs = sensor.overlaps2.data;
+    int count = math.min((int)sensor.overlaps2.len, capacity);
+    Visitor *refs = sensor.overlaps2.ptr;
     for (int i = 0; i < count; ++i) {
         Shape visitor_id = {
             .index1 = refs[i].shape_id + 1,
@@ -1779,7 +1779,7 @@ vec.vec3 closest_point(Shape shape_id, vec.vec3 target) {
     }
 
     ShapeData *shape = get_shape(world, shape_id);
-    BodyData *body = array_get(world.bodies, shape.body_id);
+    BodyData *body = &world.bodies[shape.body_id];
     // Low level closest point query is a documented float carve-out far from the origin
     vec.transform transform = to_relative_transform(get_body_transform_quick(world, body), pos_zero);
 
@@ -1822,7 +1822,7 @@ void apply_wind(Shape shape_id, vec.vec3 wind, float drag, float lift, float max
         return;
     }
 
-    BodyData *body = array_get(world.bodies, shape.body_id);
+    BodyData *body = &world.bodies[shape.body_id];
 
     if (body.type != DYNAMIC_BODY) {
         return;
@@ -1966,14 +1966,14 @@ void apply_wind(Shape shape_id, vec.vec3 wind, float drag, float lift, float max
                         torque = torque + delta_torque;
 
 #if DEBUG_WIND
-                        int line_index = world.task_contexts.data[0].line_count;
+                        int line_index = world.task_contexts.ptr[0].line_count;
                         if (line_index < DEBUG_LINE_CAPACITY) {
-                            DebugLine *line = world.task_contexts.data[0].lines + line_index;
+                            DebugLine *line = world.task_contexts.ptr[0].lines + line_index;
                             line.p1 = offset_pos(sim.transform.p, matrix @ local_center);
                             line.p2 = offset_pos(line.p1, delta_force);
                             line.label = i;
                             line.color = COLOR_BLANCHED_ALMOND;
-                            world.task_contexts.data[0].line_count += 1;
+                            world.task_contexts.ptr[0].line_count += 1;
                         }
 #endif
                     }

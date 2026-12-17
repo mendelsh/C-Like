@@ -46,7 +46,6 @@ struct TriangleCache {
     ContactCache cache;
 };
 
-DECLARE_ARRAY(TriangleCache);
 
 enum ContactFlags {
     // Set when the solid shapes are touching.
@@ -111,7 +110,7 @@ struct ContactEdge {
 };
 
 struct MeshContact {
-    Array_TriangleCache triangle_cache;
+    [TriangleCache]counted.Array triangle_cache;
     space.Box query_bounds;
 };
 
@@ -191,7 +190,6 @@ struct ContactSpec {
     uint16_t manifold_count;
 };
 
-DECLARE_ARRAY(ContactSpec);
 
 // Set the manifold count and zero the manifolds. A count of zero releases any heap storage.
 void resize_contact_manifolds(WorldData *world, ContactData *contact, int count);
@@ -244,7 +242,7 @@ static {
 
     ContactData *contact_full_id(WorldData *world, Contact contact_id) {
         int id = contact_id.index1 - 1;
-        ContactData *contact = array_get(world.contacts, id);
+        ContactData *contact = &world.contacts[id];
         ASSERT(contact.contact_id == id && contact.generation == contact_id.generation);
         return contact;
     }
@@ -296,8 +294,8 @@ static {
                 ASSERT(type_b == collision.HULL_SHAPE);
                 collision.collide_hulls_at_width(&geom_manifold, point_capacity, shape_a.hull, shape_b.hull, transform_bto_a,
                                       &cache.sat_cache, world.simd_width);
-                world.task_contexts.data[worker_index].sat_call_count += 1;
-                world.task_contexts.data[worker_index].sat_cache_hit_count += cache.sat_cache.hit;
+                world.task_contexts.ptr[worker_index].sat_call_count += 1;
+                world.task_contexts.ptr[worker_index].sat_cache_hit_count += cache.sat_cache.hit;
             }
         }
         if (geom_manifold.point_count == 0) {
@@ -429,8 +427,8 @@ static {
 ContactInfo data(Contact contact_id) {
     WorldData *world = get_world(contact_id.world0);
     ContactData *contact = contact_full_id(world, contact_id);
-    const ShapeData *shape_a = array_get(world.shapes, contact.shape_id_a);
-    const ShapeData *shape_b = array_get(world.shapes, contact.shape_id_b);
+    const ShapeData *shape_a = &world.shapes[contact.shape_id_a];
+    const ShapeData *shape_b = &world.shapes[contact.shape_id_b];
     ContactInfo data = {0};
     data.contact_id = contact_id;
     data.shape_id_a = (Shape){
@@ -538,8 +536,8 @@ void create_contact(WorldData *world, ShapeData *shape_a, ShapeData *shape_b, in
         create_contact(world, shape_b, shape_a, child_index);
         return;
     }
-    BodyData *body_a = array_get(world.bodies, shape_a.body_id);
-    BodyData *body_b = array_get(world.bodies, shape_b.body_id);
+    BodyData *body_a = &world.bodies[shape_a.body_id];
+    BodyData *body_b = &world.bodies[shape_b.body_id];
     ASSERT(body_a.set_index != DISABLED_SET && body_b.set_index != DISABLED_SET);
     ASSERT(body_a.set_index != STATIC_SET || body_b.set_index != STATIC_SET);
     // sleeping, not touching: in the disabled set (found touching later:
@@ -548,20 +546,20 @@ void create_contact(WorldData *world, ShapeData *shape_a, ShapeData *shape_b, in
     int set_index = body_a.set_index == AWAKE_SET || body_b.set_index == AWAKE_SET ? AWAKE_SET : DISABLED_SET;
     SolverSet *set = get_fixed_solver_set(world, set_index);
     int contact_id = world.contact_id_pool.take();
-    if (contact_id == world.contacts.count) {
+    if (contact_id == (int)world.contacts.len) {
         ContactData empty_contact = {0};
-        array_push(world.contacts, empty_contact);
+        world.contacts.push(empty_contact);
     }
     int shape_id_a = shape_a.id;
     int shape_id_b = shape_b.id;
-    ContactData *contact = array_get(world.contacts, contact_id);
+    ContactData *contact = &world.contacts[contact_id];
     int generation = contact.generation;
     *contact = (ContactData){0};
     contact.contact_id = contact_id;
     contact.generation = generation + 1;
     contact.set_index = set_index;
     contact.color_index = NULL_INDEX;
-    contact.local_index = set.contact_indices.count;
+    contact.local_index = (int)set.contact_indices.len;
     contact.island_id = NULL_INDEX;
     contact.island_index = NULL_INDEX;
     contact.shape_id_a = shape_id_a;
@@ -591,11 +589,11 @@ void create_contact(WorldData *world, ShapeData *shape_a, ShapeData *shape_b, in
         (contact.flags & ENABLE_SPECULATIVE_POINTS) != 0) {
         contact.flags |= CONTACT_RECYCLE_FLAG;
     }
-    [ContactData]link_edge(world.contacts.data, contact_id, 0, shape_a.body_id, &body_a.head_contact_key, &body_a.contact_count);
-    [ContactData]link_edge(world.contacts.data, contact_id, 1, shape_b.body_id, &body_b.head_contact_key, &body_b.contact_count);
+    [ContactData]link_edge(world.contacts.ptr, contact_id, 0, shape_a.body_id, &body_a.head_contact_key, &body_a.contact_count);
+    [ContactData]link_edge(world.contacts.ptr, contact_id, 1, shape_b.body_id, &body_b.head_contact_key, &body_b.contact_count);
     uint64_t pair_key = shape_pair_key(shape_id_a, shape_id_b, child_index);   // (the pair set: quick lookups)
     add_key(&world.broad_phase.pair_set, pair_key);
-    array_push(set.contact_indices, contact_id);
+    set.contact_indices.push(contact_id);
     // rolling resistance (assumed not to change)
     float max_radius = math.max(rolling_radius(shape_a, false), rolling_radius(shape_b, false));
     contact.rolling_resistance =
@@ -615,15 +613,15 @@ void destroy_contact(WorldData *world, ContactData *contact, bool wake_bodies) {
     resize_contact_manifolds(world, contact, 0);
     int body_id_a = contact.edges[0].body_id;
     int body_id_b = contact.edges[1].body_id;
-    BodyData *body_a = array_get(world.bodies, body_id_a);
-    BodyData *body_b = array_get(world.bodies, body_id_b);
+    BodyData *body_a = &world.bodies[body_id_a];
+    BodyData *body_b = &world.bodies[body_id_b];
     uint32_t flags = contact.flags;
     bool touching = (flags & CONTACT_TOUCHING_FLAG) != 0;
     // the end touch event
     if (touching && (flags & CONTACT_ENABLE_CONTACT_EVENTS) != 0) {
         uint16_t world_id = world.world_id;
-        const ShapeData *shape_a = array_get(world.shapes, contact.shape_id_a);
-        const ShapeData *shape_b = array_get(world.shapes, contact.shape_id_b);
+        const ShapeData *shape_a = &world.shapes[contact.shape_id_a];
+        const ShapeData *shape_b = &world.shapes[contact.shape_id_b];
         Shape shape_id_a = {shape_a.id + 1, world_id, shape_a.generation};
         Shape shape_id_b = {shape_b.id + 1, world_id, shape_b.generation};
         Contact contact_id = {
@@ -637,12 +635,12 @@ void destroy_contact(WorldData *world, ContactData *contact, bool wake_bodies) {
             .shape_id_b = shape_id_b,
             .contact_id = contact_id,
         };
-        array_push(world.contact_end_events[world.end_event_array_index], event);
+        world.contact_end_events[world.end_event_array_index].push(event);
     }
     int contact_id = contact.contact_id;
-    [ContactData]unlink_edge(world.contacts.data, contact_id, 0, &body_a.head_contact_key, &body_a.contact_count);
-    [ContactData]unlink_edge(world.contacts.data, contact_id, 1, &body_b.head_contact_key, &body_b.contact_count);
-    if (contact.flags & SIM_MESH_CONTACT) array_destroy(contact.mesh_contact.triangle_cache);
+    [ContactData]unlink_edge(world.contacts.ptr, contact_id, 0, &body_a.head_contact_key, &body_a.contact_count);
+    [ContactData]unlink_edge(world.contacts.ptr, contact_id, 1, &body_b.head_contact_key, &body_b.contact_count);
+    if (contact.flags & SIM_MESH_CONTACT) contact.mesh_contact.triangle_cache.free();
     // out of the array that holds it
     if (contact.island_id != NULL_INDEX) unlink_contact(world, contact);
     if (contact.color_index != NULL_INDEX) {
@@ -655,10 +653,10 @@ void destroy_contact(WorldData *world, ContactData *contact, bool wake_bodies) {
         ASSERT(contact.set_index != AWAKE_SET || (contact.flags & CONTACT_TOUCHING_FLAG) == 0);
         SolverSet *set = get_solver_set(world, contact.set_index);
         int local_index = contact.local_index;
-        int moved_index = array_remove_swap(set.contact_indices, local_index);
+        int moved_index = counted.remove_swap(&set.contact_indices, local_index);
         if (moved_index != NULL_INDEX) {
-            int moved_contact_index = set.contact_indices.data[local_index];
-            ContactData *moved_contact = array_get(world.contacts, moved_contact_index);
+            int moved_contact_index = set.contact_indices.ptr[local_index];
+            ContactData *moved_contact = &world.contacts[moved_contact_index];
             moved_contact.local_index = local_index;
         }
     }

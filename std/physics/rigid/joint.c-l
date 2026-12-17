@@ -719,7 +719,7 @@ ExplosionDef default_explosion_def(void) {
 
 JointData *get_joint_full_id(WorldData *world, Joint joint_id) {
     int id = joint_id.index1 - 1;
-    JointData *joint = array_get(world.joints, id);
+    JointData *joint = &world.joints[id];
     ASSERT(joint.joint_id == id && joint.generation == joint_id.generation);
     return joint;
 }
@@ -728,11 +728,11 @@ JointSim *get_joint_sim(WorldData *world, JointData *joint) {
     if (joint.set_index == AWAKE_SET) {
         ASSERT(0 <= joint.color_index && joint.color_index < GRAPH_COLOR_COUNT);
         GraphColor *color = world.constraint_graph.colors + joint.color_index;
-        return array_get(color.joint_sims, joint.local_index);
+        return &color.joint_sims[joint.local_index];
     }
 
     SolverSet *set = get_solver_set(world, joint.set_index);
-    return array_get(set.joint_sims, joint.local_index);
+    return &set.joint_sims[joint.local_index];
 }
 
 JointSim *get_joint_sim_check_type(Joint joint_id, JointType type) {
@@ -799,11 +799,11 @@ static JointPair create_joint(WorldData *world, const JointDef *def, JointType t
 
     // Create joint id and joint
     int joint_id = world.joint_id_pool.take();
-    if (joint_id == world.joints.count) {
-        array_push(world.joints, (JointData){0});
+    if (joint_id == (int)world.joints.len) {
+        world.joints.push((JointData){0});
     }
 
-    JointData *joint = array_get(world.joints, joint_id);
+    JointData *joint = &world.joints[joint_id];
     joint.joint_id = joint_id;
     joint.user_data = def.user_data;
     joint.generation += 1;
@@ -817,8 +817,8 @@ static JointPair create_joint(WorldData *world, const JointDef *def, JointType t
     joint.collide_connected = def.collide_connected;
 
     // first in each body's list of joints
-    [JointData]link_edge(world.joints.data, joint_id, 0, body_id_a, &body_a.head_joint_key, &body_a.joint_count);
-    [JointData]link_edge(world.joints.data, joint_id, 1, body_id_b, &body_b.head_joint_key, &body_b.joint_count);
+    [JointData]link_edge(world.joints.ptr, joint_id, 0, body_id_a, &body_a.head_joint_key, &body_a.joint_count);
+    [JointData]link_edge(world.joints.ptr, joint_id, 1, body_id_b, &body_b.head_joint_key, &body_b.joint_count);
 
     JointSim *joint_sim;
 
@@ -826,9 +826,9 @@ static JointPair create_joint(WorldData *world, const JointDef *def, JointType t
         // if either body is disabled, create in disabled set
         SolverSet *set = get_solver_set(world, DISABLED_SET);
         joint.set_index = DISABLED_SET;
-        joint.local_index = set.joint_sims.count;
+        joint.local_index = (int)set.joint_sims.len;
 
-        joint_sim = array_emplace(set.joint_sims);
+        joint_sim = counted.emplace(&set.joint_sims);
         memset(joint_sim, 0, sizeof(JointSim));
 
         joint_sim.joint_id = joint_id;
@@ -838,9 +838,9 @@ static JointPair create_joint(WorldData *world, const JointDef *def, JointType t
         // joint is not attached to a dynamic body
         SolverSet *set = get_solver_set(world, STATIC_SET);
         joint.set_index = STATIC_SET;
-        joint.local_index = set.joint_sims.count;
+        joint.local_index = (int)set.joint_sims.len;
 
-        joint_sim = array_emplace(set.joint_sims);
+        joint_sim = counted.emplace(&set.joint_sims);
         memset(joint_sim, 0, sizeof(JointSim));
 
         joint_sim.joint_id = joint_id;
@@ -868,9 +868,9 @@ static JointPair create_joint(WorldData *world, const JointDef *def, JointType t
 
         SolverSet *set = get_solver_set(world, set_index);
         joint.set_index = set_index;
-        joint.local_index = set.joint_sims.count;
+        joint.local_index = (int)set.joint_sims.len;
 
-        joint_sim = array_emplace(set.joint_sims);
+        joint_sim = counted.emplace(&set.joint_sims);
         memset(joint_sim, 0, sizeof(JointSim));
 
         joint_sim.joint_id = joint_id;
@@ -889,7 +889,7 @@ static JointPair create_joint(WorldData *world, const JointDef *def, JointType t
             SolverSet *merged_set = get_solver_set(world, set_index);
 
             // Careful! The joint sim pointer was orphaned by the set merge.
-            joint_sim = array_get(merged_set.joint_sims, joint.local_index);
+            joint_sim = &merged_set.joint_sims[joint.local_index];
         }
 
         ASSERT(joint.set_index == set_index);
@@ -1474,12 +1474,12 @@ void destroy_joint_internal(WorldData *world, JointData *joint, bool wake_bodies
 
     int id_a = joint.edges[0].body_id;
     int id_b = joint.edges[1].body_id;
-    BodyData *body_a = array_get(world.bodies, id_a);
-    BodyData *body_b = array_get(world.bodies, id_b);
+    BodyData *body_a = &world.bodies[id_a];
+    BodyData *body_b = &world.bodies[id_b];
 
     // out of each body's list of joints
-    [JointData]unlink_edge(world.joints.data, joint_id, 0, &body_a.head_joint_key, &body_a.joint_count);
-    [JointData]unlink_edge(world.joints.data, joint_id, 1, &body_b.head_joint_key, &body_b.joint_count);
+    [JointData]unlink_edge(world.joints.ptr, joint_id, 0, &body_a.head_joint_key, &body_a.joint_count);
+    [JointData]unlink_edge(world.joints.ptr, joint_id, 1, &body_b.head_joint_key, &body_b.joint_count);
 
     if (joint.island_id != NULL_INDEX) {
         ASSERT(joint.set_index > DISABLED_SET);
@@ -1496,12 +1496,12 @@ void destroy_joint_internal(WorldData *world, JointData *joint, bool wake_bodies
         remove_joint_from_graph(world, joint.edges[0].body_id, joint.edges[1].body_id, joint.color_index, local_index);
     } else {
         SolverSet *set = get_solver_set(world, set_index);
-        int moved_index = array_remove_swap(set.joint_sims, local_index);
+        int moved_index = counted.remove_swap(&set.joint_sims, local_index);
         if (moved_index != NULL_INDEX) {
             // Fix moved joint
-            JointSim *moved_joint_sim = set.joint_sims.data + local_index;
+            JointSim *moved_joint_sim = set.joint_sims.ptr + local_index;
             int moved_id = moved_joint_sim.joint_id;
-            JointData *moved_joint = array_get(world.joints, moved_id);
+            JointData *moved_joint = &world.joints[moved_id];
             ASSERT(moved_joint.local_index == moved_index);
             moved_joint.local_index = local_index;
         }
@@ -1607,8 +1607,8 @@ void set_collide_connected(Joint joint_id, bool should_collide) {
 
     joint.collide_connected = should_collide;
 
-    BodyData *body_a = array_get(world.bodies, joint.edges[0].body_id);
-    BodyData *body_b = array_get(world.bodies, joint.edges[1].body_id);
+    BodyData *body_a = &world.bodies[joint.edges[0].body_id];
+    BodyData *body_b = &world.bodies[joint.edges[1].body_id];
 
     if (should_collide) {
         // need to tell the broad-phase to look for new pairs for one of the
@@ -1657,8 +1657,8 @@ void wake_bodies(Joint joint_id) {
     defer world.locked = false;
 
     JointData *joint = get_joint_full_id(world, joint_id);
-    BodyData *body_a = array_get(world.bodies, joint.edges[0].body_id);
-    BodyData *body_b = array_get(world.bodies, joint.edges[1].body_id);
+    BodyData *body_a = &world.bodies[joint.edges[0].body_id];
+    BodyData *body_b = &world.bodies[joint.edges[1].body_id];
 
     wake_body(world, body_a);
     wake_body(world, body_b);
@@ -2311,8 +2311,8 @@ void solve_joint(JointSim *joint, StepContext *context, bool use_bias) {
 void prepare_joints_overflow(StepContext *context) {
 
     ConstraintGraph *graph = context.graph;
-    JointSim *joints = graph.colors[OVERFLOW_INDEX].joint_sims.data;
-    int joint_count = graph.colors[OVERFLOW_INDEX].joint_sims.count;
+    JointSim *joints = graph.colors[OVERFLOW_INDEX].joint_sims.ptr;
+    int joint_count = (int)graph.colors[OVERFLOW_INDEX].joint_sims.len;
 
     for (int i = 0; i < joint_count; ++i) {
         JointSim *joint = joints + i;
@@ -2324,8 +2324,8 @@ void prepare_joints_overflow(StepContext *context) {
 void warm_start_joints_overflow(StepContext *context) {
 
     ConstraintGraph *graph = context.graph;
-    JointSim *joints = graph.colors[OVERFLOW_INDEX].joint_sims.data;
-    int joint_count = graph.colors[OVERFLOW_INDEX].joint_sims.count;
+    JointSim *joints = graph.colors[OVERFLOW_INDEX].joint_sims.ptr;
+    int joint_count = (int)graph.colors[OVERFLOW_INDEX].joint_sims.len;
 
     for (int i = 0; i < joint_count; ++i) {
         JointSim *joint = joints + i;
@@ -2337,8 +2337,8 @@ void warm_start_joints_overflow(StepContext *context) {
 void solve_joints_overflow(StepContext *context, bool use_bias) {
 
     ConstraintGraph *graph = context.graph;
-    JointSim *joints = graph.colors[OVERFLOW_INDEX].joint_sims.data;
-    int joint_count = graph.colors[OVERFLOW_INDEX].joint_sims.count;
+    JointSim *joints = graph.colors[OVERFLOW_INDEX].joint_sims.ptr;
+    int joint_count = (int)graph.colors[OVERFLOW_INDEX].joint_sims.len;
 
     for (int i = 0; i < joint_count; ++i) {
         JointSim *joint = joints + i;
@@ -2348,8 +2348,8 @@ void solve_joints_overflow(StepContext *context, bool use_bias) {
 }
 
 void draw_joint(DebugDraw *draw, WorldData *world, JointData *joint) {
-    BodyData *body_a = array_get(world.bodies, joint.edges[0].body_id);
-    BodyData *body_b = array_get(world.bodies, joint.edges[1].body_id);
+    BodyData *body_a = &world.bodies[joint.edges[0].body_id];
+    BodyData *body_b = &world.bodies[joint.edges[1].body_id];
     if (body_a.set_index == DISABLED_SET || body_b.set_index == DISABLED_SET) {
         return;
     }

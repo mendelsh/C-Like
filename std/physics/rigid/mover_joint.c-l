@@ -60,8 +60,8 @@ void prepare_mover_joint(JointSim *base, StepContext *context) {
 
     WorldData *world = context.world;
 
-    BodyData *body_a = array_get(world.bodies, id_a);
-    BodyData *body_b = array_get(world.bodies, id_b);
+    BodyData *body_a = &world.bodies[id_a];
+    BodyData *body_b = &world.bodies[id_b];
 
     ASSERT(body_a.set_index == AWAKE_SET || body_b.set_index == AWAKE_SET);
 
@@ -71,8 +71,8 @@ void prepare_mover_joint(JointSim *base, StepContext *context) {
     int local_index_a = body_a.local_index;
     int local_index_b = body_b.local_index;
 
-    BodySim *body_sim_a = array_get(set_a.body_sims, local_index_a);
-    BodySim *body_sim_b = array_get(set_b.body_sims, local_index_b);
+    BodySim *body_sim_a = &set_a.body_sims[local_index_a];
+    BodySim *body_sim_b = &set_b.body_sims[local_index_b];
 
     float m_a = body_sim_a.inv_mass;
     float m_b = body_sim_b.inv_mass;
@@ -222,8 +222,8 @@ void draw_mover_joint(DebugDraw *draw, WorldData *world, JointSim *base,
     vec.vec3 axis_x = matrix_b[0];
     vec.vec3 axis_z = matrix_b[2];
 
-    BodyData *body_a = array_get(world.bodies, base.body_id_a);
-    BodyData *body_b = array_get(world.bodies, base.body_id_b);
+    BodyData *body_a = &world.bodies[base.body_id_a];
+    BodyData *body_b = &world.bodies[base.body_id_b];
     BodyState *state_a = get_body_state(world, body_a);
     BodyState *state_b = get_body_state(world, body_b);
     vec.vec3 v_a = state_a != NULL ? state_a.linear_velocity : (vec.vec3){0, 0, 0};

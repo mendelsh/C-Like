@@ -2352,9 +2352,9 @@ static void rec_track_body_destroy(RecPlayer *player, Body id) {
 static void rec_seed_body_ids(RecPlayer *player) {
     WorldData *world = get_world_from_id(player.rdr.replay_world_id);
     player.body_id_count = 0;
-    int count = world.bodies.count;
+    int count = (int)world.bodies.len;
     for (int i = 0; i < count; ++i) {
-        if (world.bodies.data[i].id != i) {
+        if (world.bodies.ptr[i].id != i) {
             continue; // free slot
         }
         rec_track_body_create(player, make_body_id(world, i));
@@ -2602,12 +2602,12 @@ static void rec_capture_keyframe(RecPlayer *player) {
     WorldData *world = get_world_from_id(player.rdr.replay_world_id);
     RecBuffer buf = {0};
 
-    int reg_count_before = player.keyframe_rec.registry.entries.count;
+    int reg_count_before = (int)player.keyframe_rec.registry.entries.len;
     (void)reg_count_before;
 
     serialize_world(world, &buf, player.keyframe_rec);
     // Registry must not grow: all geometry was pre-seeded and the registry dedups exactly.
-    ASSERT(player.keyframe_rec.registry.entries.count == reg_count_before);
+    ASSERT((int)player.keyframe_rec.registry.entries.len == reg_count_before);
 
     size_t body_bytes = (size_t)player.body_id_count * sizeof(Body);
     size_t new_bytes = (size_t)buf.capacity + body_bytes;

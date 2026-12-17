@@ -23,10 +23,6 @@
 // --- from src/solver_set.h: its types, inline functions and macros ---
 
 
-DECLARE_ARRAY(BodySim);
-DECLARE_ARRAY(BodyState);
-DECLARE_ARRAY(JointSim);
-DECLARE_ARRAY(IslandSim);
 
 // This holds solver set data. The following sets are used:
 // - static set for all static bodies and joints between static bodies
@@ -38,25 +34,25 @@ DECLARE_ARRAY(IslandSim);
 // https://www.youtube.com/watch?v=nZNd5FjSquk
 struct SolverSet {
     // Body array. Empty for unused set.
-    Array_BodySim body_sims;
+    [BodySim]counted.Array body_sims;
 
     // Body state only exists for active set
-    Array_BodyState body_states;
+    [BodyState]counted.Array body_states;
 
     // This holds sleeping/disabled joints. Empty for static/active set.
-    Array_JointSim joint_sims;
+    [JointSim]counted.Array joint_sims;
 
     // This holds all contacts for sleeping sets.
     // This holds non-touching contacts for the awake set.
     // This should be empty for the static and disabled sets.
-    Array_int contact_indices;
+    [int]counted.Array contact_indices;
 
     // The awake set has an array of islands. Sleeping sets normally have a single islands. However, joints
     // created between sleeping sets causes the sets to merge, leaving them with multiple islands. These sleeping
     // islands will be naturally merged with the set is woken.
     // The static and disabled sets have no islands.
     // Islands live in the solver sets to limit the number of islands that need to be considered for sleeping.
-    Array_IslandSim island_sims;
+    [IslandSim]counted.Array island_sims;
 
     // Aligns with WorldData::solver_set_id_pool. Used to create a stable id for body/contact/joint/islands.
     int set_index;
@@ -78,11 +74,11 @@ void transfer_joint(WorldData *world, SolverSet *target_set, SolverSet *source_s
 
 void destroy_solver_set(WorldData *world, int set_index) {
     SolverSet *set = get_solver_set(world, set_index);
-    array_destroy(set.body_sims);
-    array_destroy(set.body_states);
-    array_destroy(set.contact_indices);
-    array_destroy(set.joint_sims);
-    array_destroy(set.island_sims);
+    set.body_sims.free();
+    set.body_states.free();
+    set.contact_indices.free();
+    set.joint_sims.free();
+    set.island_sims.free();
     world.solver_set_id_pool.put(set_index);
     *set = (SolverSet){0};
     set.set_index = NULL_INDEX;
@@ -97,18 +93,18 @@ void wake_solver_set(WorldData *world, int set_index) {
     SolverSet *set = get_solver_set(world, set_index);
     SolverSet *awake_set = get_solver_set(world, AWAKE_SET);
     SolverSet *disabled_set = get_solver_set(world, DISABLED_SET);
-    BodyData *bodies = world.bodies.data;
-    int body_count = set.body_sims.count;
+    BodyData *bodies = world.bodies.ptr;
+    int body_count = (int)set.body_sims.len;
     for (int i = 0; i < body_count; ++i) {
-        BodySim *sim_src = &set.body_sims.data[i];
+        BodySim *sim_src = &set.body_sims.ptr[i];
         BodyData *body = &bodies[sim_src.body_id];
         ASSERT(body.set_index == set_index);
         body.set_index = AWAKE_SET;
-        body.local_index = awake_set.body_sims.count;
+        body.local_index = (int)awake_set.body_sims.len;
         body.sleep_time = 0.0f;                   // (its sleep timer again)
-        BodySim *sim_dst = array_emplace(awake_set.body_sims);
+        BodySim *sim_dst = counted.emplace(&awake_set.body_sims);
         memcpy(sim_dst, sim_src, sizeof(BodySim));
-        BodyState *state = array_emplace(awake_set.body_states);
+        BodyState *state = counted.emplace(&awake_set.body_states);
         *state = IDENTITY_BODY_STATE;
         state.flags = body.flags;
         // its contacts not touching: from the disabled set to the awake set
@@ -117,7 +113,7 @@ void wake_solver_set(WorldData *world, int set_index) {
         while (contact_key != NULL_INDEX) {
             int edge_index = contact_key & 1;
             int contact_id = contact_key >> 1;
-            ContactData *contact = array_get(world.contacts, contact_id);
+            ContactData *contact = &world.contacts[contact_id];
             contact_key = contact.edges[edge_index].next_key;
             if (contact.set_index != DISABLED_SET) {
                 ASSERT(contact.set_index == AWAKE_SET || contact.set_index == set_index);
@@ -130,28 +126,28 @@ void wake_solver_set(WorldData *world, int set_index) {
                 continue;
             }
             int local_index = contact.local_index;
-            ASSERT(0 <= local_index && local_index < disabled_set.contact_indices.count);
-            ASSERT(disabled_set.contact_indices.data[local_index] == contact_id);
+            ASSERT(0 <= local_index && local_index < (int)disabled_set.contact_indices.len);
+            ASSERT(disabled_set.contact_indices.ptr[local_index] == contact_id);
             ASSERT((contact.flags & CONTACT_TOUCHING_FLAG) == 0 && contact.manifold_count == 0);
             contact.set_index = AWAKE_SET;
-            contact.local_index = awake_set.contact_indices.count;
-            array_push(awake_set.contact_indices, contact_id);
+            contact.local_index = (int)awake_set.contact_indices.len;
+            awake_set.contact_indices.push(contact_id);
             if (edge_index == 0) contact.encoded_body_sim_a = encoded_body_sim_index;
             else contact.encoded_body_sim_b = encoded_body_sim_index;
-            int moved_local_index = array_remove_swap(disabled_set.contact_indices, local_index);
+            int moved_local_index = counted.remove_swap(&disabled_set.contact_indices, local_index);
             if (moved_local_index != NULL_INDEX) {
-                int moved_contact_index = disabled_set.contact_indices.data[local_index];
-                ContactData *moved_contact = array_get(world.contacts, moved_contact_index);
+                int moved_contact_index = disabled_set.contact_indices.ptr[local_index];
+                ContactData *moved_contact = &world.contacts[moved_contact_index];
                 ASSERT(moved_contact.local_index == moved_local_index);
                 moved_contact.local_index = local_index;
             }
         }
     }
     // its touching contacts: from the sleeping set into the constraint graph
-    int contact_count = set.contact_indices.count;
+    int contact_count = (int)set.contact_indices.len;
     for (int i = 0; i < contact_count; ++i) {
-        int contact_index = set.contact_indices.data[i];
-        ContactData *contact = array_get(world.contacts, contact_index);
+        int contact_index = set.contact_indices.ptr[i];
+        ContactData *contact = &world.contacts[contact_index];
         ASSERT(contact.flags & CONTACT_TOUCHING_FLAG);
         ASSERT(contact.flags & SIM_TOUCHING_FLAG);
         ASSERT(contact.set_index == set_index);
@@ -159,23 +155,23 @@ void wake_solver_set(WorldData *world, int set_index) {
         contact.set_index = AWAKE_SET;
     }
     // its joints: into the awake set
-    int joint_count = set.joint_sims.count;
+    int joint_count = (int)set.joint_sims.len;
     for (int i = 0; i < joint_count; ++i) {
-        JointSim *joint_sim = &set.joint_sims.data[i];
-        JointData *joint = array_get(world.joints, joint_sim.joint_id);
+        JointSim *joint_sim = &set.joint_sims.ptr[i];
+        JointData *joint = &world.joints[joint_sim.joint_id];
         ASSERT(joint.set_index == set_index);
         add_joint_to_graph(world, joint_sim, joint);
         joint.set_index = AWAKE_SET;
     }
     // its islands (usually one; joints made between sleeping islands put
     // more in one set): into the awake set
-    int island_count = set.island_sims.count;
+    int island_count = (int)set.island_sims.len;
     for (int i = 0; i < island_count; ++i) {
-        IslandSim *island_src = &set.island_sims.data[i];
-        Island *island = array_get(world.islands, island_src.island_id);
+        IslandSim *island_src = &set.island_sims.ptr[i];
+        Island *island = &world.islands[island_src.island_id];
         island.set_index = AWAKE_SET;
-        island.local_index = awake_set.island_sims.count;
-        IslandSim *island_dst = array_emplace(awake_set.island_sims);
+        island.local_index = (int)awake_set.island_sims.len;
+        IslandSim *island_dst = counted.emplace(&awake_set.island_sims);
         memcpy(island_dst, island_src, sizeof(IslandSim));
     }
     destroy_solver_set(world, set_index);
@@ -186,37 +182,37 @@ void wake_solver_set(WorldData *world, int set_index) {
 // joints and itself moved there; its contacts not touching to the
 // disabled set (when the body on their other end sleeps too).
 void try_sleep_island(WorldData *world, int island_id) {
-    Island *island = array_get(world.islands, island_id);
+    Island *island = &world.islands[island_id];
     ASSERT(island.set_index == AWAKE_SET);
-    if (island.constraint_remove_count > 0 && island.bodies.count > 1) return;
+    if (island.constraint_remove_count > 0 && (int)island.bodies.len > 1) return;
     int sleep_set_id = world.solver_set_id_pool.take();
     if (sleep_set_id == get_solver_set_count(world)) {
         SolverSet set = {0};
         set.set_index = NULL_INDEX;
-        array_push(world.sleeping_sets, set);
+        world.sleeping_sets.push(set);
     }
     SolverSet *sleep_set = get_solver_set(world, sleep_set_id);
     *sleep_set = (SolverSet){0};
     SolverSet *awake_set = get_fixed_solver_set(world, AWAKE_SET);
     SolverSet *disabled_set = get_fixed_solver_set(world, DISABLED_SET);
-    ASSERT(0 <= island.local_index && island.local_index < awake_set.island_sims.count);
+    ASSERT(0 <= island.local_index && island.local_index < (int)awake_set.island_sims.len);
     sleep_set.set_index = sleep_set_id;
-    array_reserve(sleep_set.body_sims, island.bodies.count);
-    array_reserve(sleep_set.contact_indices, island.contacts.count);
-    array_reserve(sleep_set.joint_sims, island.joints.count);
+    sleep_set.body_sims.reserve((int)island.bodies.len);
+    sleep_set.contact_indices.reserve((int)island.contacts.len);
+    sleep_set.joint_sims.reserve((int)island.joints.len);
 
     // its bodies to the sleeping set (this shuffles the awake set's bodies)
-    for (int i = 0; i < island.bodies.count; ++i) {
-        int body_id = island.bodies.data[i];
-        BodyData *body = array_get(world.bodies, body_id);
+    for (int i = 0; i < (int)island.bodies.len; ++i) {
+        int body_id = island.bodies.ptr[i];
+        BodyData *body = &world.bodies[body_id];
         ASSERT(body.set_index == AWAKE_SET);
         ASSERT(body.island_id == island_id);
         ASSERT(body.island_index == i);
         // its move event says it fell asleep (it may be put to sleep before it ever moved)
         if (body.body_move_index != NULL_INDEX) {
             // (the move index can be stale after a snapshot is restored)
-            if (body.body_move_index < world.body_move_events.count) {
-                BodyMoveEvent *move_event = &world.body_move_events.data[body.body_move_index];
+            if (body.body_move_index < (int)world.body_move_events.len) {
+                BodyMoveEvent *move_event = &world.body_move_events.ptr[body.body_move_index];
                 if (move_event.body_id.index1 - 1 == body_id && move_event.body_id.generation == body.generation) {
                     move_event.fell_asleep = true;
                 }
@@ -224,20 +220,20 @@ void try_sleep_island(WorldData *world, int island_id) {
             body.body_move_index = NULL_INDEX;
         }
         int awake_body_index = body.local_index;
-        BodySim *awake_sim = array_get(awake_set.body_sims, awake_body_index);
-        int sleep_body_index = sleep_set.body_sims.count;
-        BodySim *sleep_body_sim = array_emplace(sleep_set.body_sims);
+        BodySim *awake_sim = &awake_set.body_sims[awake_body_index];
+        int sleep_body_index = (int)sleep_set.body_sims.len;
+        BodySim *sleep_body_sim = counted.emplace(&sleep_set.body_sims);
         memcpy(sleep_body_sim, awake_sim, sizeof(BodySim));
-        int moved_index = array_remove_swap(awake_set.body_sims, awake_body_index);
+        int moved_index = counted.remove_swap(&awake_set.body_sims, awake_body_index);
         if (moved_index != NULL_INDEX) {
-            BodySim *moved_sim = &awake_set.body_sims.data[awake_body_index];
+            BodySim *moved_sim = &awake_set.body_sims.ptr[awake_body_index];
             int moved_id = moved_sim.body_id;
-            BodyData *moved_body = array_get(world.bodies, moved_id);
+            BodyData *moved_body = &world.bodies[moved_id];
             ASSERT(moved_body.local_index == moved_index);
             moved_body.local_index = awake_body_index;
             if (moved_body.island_id != island_id) refresh_body_contact_indices(world, moved_body);
         }
-        array_remove_swap(awake_set.body_states, awake_body_index);   // (its state: not kept)
+        counted.remove_swap(&awake_set.body_states, awake_body_index);   // (its state: not kept)
         body.set_index = sleep_set_id;
         body.local_index = sleep_body_index;
         // its contacts not touching to the disabled set (between sleeping
@@ -246,7 +242,7 @@ void try_sleep_island(WorldData *world, int island_id) {
         while (contact_key != NULL_INDEX) {
             int contact_id = contact_key >> 1;
             int edge_index = contact_key & 1;
-            ContactData *contact = array_get(world.contacts, contact_id);
+            ContactData *contact = &world.contacts[contact_id];
             ASSERT(contact.set_index == AWAKE_SET);
             contact_key = contact.edges[edge_index].next_key;
             if (contact.color_index != NULL_INDEX) {
@@ -258,19 +254,19 @@ void try_sleep_island(WorldData *world, int island_id) {
             // the other body still awake: it moves this contact when it sleeps
             int other_edge_index = edge_index ^ 1;
             int other_body_id = contact.edges[other_edge_index].body_id;
-            BodyData *other_body = array_get(world.bodies, other_body_id);
+            BodyData *other_body = &world.bodies[other_body_id];
             if (other_body.set_index == AWAKE_SET) continue;
             int local_index = contact.local_index;
-            ASSERT(awake_set.contact_indices.data[local_index] == contact_id);
+            ASSERT(awake_set.contact_indices.ptr[local_index] == contact_id);
             ASSERT(contact.manifold_count == 0);
             ASSERT((contact.flags & CONTACT_TOUCHING_FLAG) == 0);
             contact.set_index = DISABLED_SET;
-            contact.local_index = disabled_set.contact_indices.count;     // (validation needs it)
-            array_push(disabled_set.contact_indices, contact.contact_id);
-            int moved_local_index = array_remove_swap(awake_set.contact_indices, local_index);
+            contact.local_index = (int)disabled_set.contact_indices.len;     // (validation needs it)
+            disabled_set.contact_indices.push(contact.contact_id);
+            int moved_local_index = counted.remove_swap(&awake_set.contact_indices, local_index);
             if (moved_local_index != NULL_INDEX) {
-                int moved_contact_index = awake_set.contact_indices.data[local_index];
-                ContactData *moved_contact = array_get(world.contacts, moved_contact_index);
+                int moved_contact_index = awake_set.contact_indices.ptr[local_index];
+                ContactData *moved_contact = &world.contacts[moved_contact_index];
                 ASSERT(moved_contact.local_index == moved_local_index);
                 moved_contact.local_index = local_index;
             }
@@ -278,9 +274,9 @@ void try_sleep_island(WorldData *world, int island_id) {
     }
 
     // its touching contacts to the sleeping set (this shuffles the awake set's)
-    for (int i = 0; i < island.contacts.count; ++i) {
-        int contact_id = island.contacts.data[i].contact_id;
-        ContactData *contact = array_get(world.contacts, contact_id);
+    for (int i = 0; i < (int)island.contacts.len; ++i) {
+        int contact_id = island.contacts.ptr[i].contact_id;
+        ContactData *contact = &world.contacts[contact_id];
         ASSERT(contact.set_index == AWAKE_SET);
         ASSERT(contact.island_id == island_id);
         ASSERT(contact.island_index == i);
@@ -292,22 +288,22 @@ void try_sleep_island(WorldData *world, int island_id) {
             color.body_set.clear(contact.edges[0].body_id);
             color.body_set.clear(contact.edges[1].body_id);
         }
-        int sleep_contact_index = sleep_set.contact_indices.count;
-        array_push(sleep_set.contact_indices, contact_id);
+        int sleep_contact_index = (int)sleep_set.contact_indices.len;
+        sleep_set.contact_indices.push(contact_id);
         int local_index = contact.local_index;
         if ((contact.flags & SIM_MESH_CONTACT) || color_index == OVERFLOW_INDEX) {
-            int moved_local_index = array_remove_swap(color.contacts, local_index);
+            int moved_local_index = counted.remove_swap(&color.contacts, local_index);
             if (moved_local_index != NULL_INDEX) {
-                int moved_contact_id = color.contacts.data[local_index].contact_id;
-                ContactData *moved_contact = array_get(world.contacts, moved_contact_id);
+                int moved_contact_id = color.contacts.ptr[local_index].contact_id;
+                ContactData *moved_contact = &world.contacts[moved_contact_id];
                 ASSERT(moved_contact.local_index == moved_local_index);
                 moved_contact.local_index = local_index;
             }
         } else {
-            int moved_local_index = array_remove_swap(color.convex_contacts, local_index);
+            int moved_local_index = counted.remove_swap(&color.convex_contacts, local_index);
             if (moved_local_index != NULL_INDEX) {
-                int moved_contact_id = color.convex_contacts.data[local_index];
-                ContactData *moved_contact = array_get(world.contacts, moved_contact_id);
+                int moved_contact_id = color.convex_contacts.ptr[local_index];
+                ContactData *moved_contact = &world.contacts[moved_contact_id];
                 ASSERT(moved_contact.local_index == moved_local_index);
                 moved_contact.local_index = local_index;
             }
@@ -320,9 +316,9 @@ void try_sleep_island(WorldData *world, int island_id) {
     }
 
     // its joints (this shuffles the awake set's)
-    for (int i = 0; i < island.joints.count; ++i) {
-        int joint_id = island.joints.data[i].joint_id;
-        JointData *joint = array_get(world.joints, joint_id);
+    for (int i = 0; i < (int)island.joints.len; ++i) {
+        int joint_id = island.joints.ptr[i].joint_id;
+        JointData *joint = &world.joints[joint_id];
         ASSERT(joint.set_index == AWAKE_SET);
         ASSERT(joint.island_id == island_id);
         ASSERT(joint.island_index == i);
@@ -330,19 +326,19 @@ void try_sleep_island(WorldData *world, int island_id) {
         int local_index = joint.local_index;
         ASSERT(0 <= color_index && color_index < GRAPH_COLOR_COUNT);
         GraphColor *color = &world.constraint_graph.colors[color_index];
-        JointSim *awake_joint_sim = array_get(color.joint_sims, local_index);
+        JointSim *awake_joint_sim = &color.joint_sims[local_index];
         if (color_index != OVERFLOW_INDEX) {
             color.body_set.clear(joint.edges[0].body_id);
             color.body_set.clear(joint.edges[1].body_id);
         }
-        int sleep_joint_index = sleep_set.joint_sims.count;
-        JointSim *sleep_joint_sim = array_emplace(sleep_set.joint_sims);
+        int sleep_joint_index = (int)sleep_set.joint_sims.len;
+        JointSim *sleep_joint_sim = counted.emplace(&sleep_set.joint_sims);
         memcpy(sleep_joint_sim, awake_joint_sim, sizeof(JointSim));
-        int moved_index = array_remove_swap(color.joint_sims, local_index);
+        int moved_index = counted.remove_swap(&color.joint_sims, local_index);
         if (moved_index != NULL_INDEX) {
-            JointSim *moved_joint_sim = &color.joint_sims.data[local_index];
+            JointSim *moved_joint_sim = &color.joint_sims.ptr[local_index];
             int moved_id = moved_joint_sim.joint_id;
-            JointData *moved_joint = array_get(world.joints, moved_id);
+            JointData *moved_joint = &world.joints[moved_id];
             ASSERT(moved_joint.local_index == moved_index);
             moved_joint.local_index = local_index;
         }
@@ -354,13 +350,13 @@ void try_sleep_island(WorldData *world, int island_id) {
     // the island itself
     ASSERT(island.set_index == AWAKE_SET);
     int island_index = island.local_index;
-    IslandSim *sleep_island = array_emplace(sleep_set.island_sims);
+    IslandSim *sleep_island = counted.emplace(&sleep_set.island_sims);
     sleep_island.island_id = island_id;
-    int moved_island_index = array_remove_swap(awake_set.island_sims, island_index);
+    int moved_island_index = counted.remove_swap(&awake_set.island_sims, island_index);
     if (moved_island_index != NULL_INDEX) {
-        IslandSim *moved_island_sim = &awake_set.island_sims.data[island_index];
+        IslandSim *moved_island_sim = &awake_set.island_sims.ptr[island_index];
         int moved_island_id = moved_island_sim.island_id;
-        Island *moved_island = array_get(world.islands, moved_island_id);
+        Island *moved_island = &world.islands[moved_island_id];
         ASSERT(moved_island.local_index == moved_island_index);
         moved_island.local_index = island_index;
     }
@@ -378,7 +374,7 @@ void merge_solver_sets(WorldData *world, int set_id1, int set_id2) {
     ASSERT(set_id2 >= FIRST_SLEEPING_SET);
     SolverSet *set1 = get_solver_set(world, set_id1);
     SolverSet *set2 = get_solver_set(world, set_id2);
-    if (set1.body_sims.count < set2.body_sims.count) {
+    if ((int)set1.body_sims.len < (int)set2.body_sims.len) {
         SolverSet *temp_set = set1;
         set1 = set2;
         set2 = temp_set;
@@ -387,47 +383,47 @@ void merge_solver_sets(WorldData *world, int set_id1, int set_id2) {
         set_id2 = temp_id;
     }
     // its bodies
-    BodyData *bodies = world.bodies.data;
-    int body_count = set2.body_sims.count;
+    BodyData *bodies = world.bodies.ptr;
+    int body_count = (int)set2.body_sims.len;
     for (int i = 0; i < body_count; ++i) {
-        BodySim *sim_src = &set2.body_sims.data[i];
+        BodySim *sim_src = &set2.body_sims.ptr[i];
         BodyData *body = &bodies[sim_src.body_id];
         ASSERT(body.set_index == set_id2);
         body.set_index = set_id1;
-        body.local_index = set1.body_sims.count;
-        BodySim *sim_dst = array_emplace(set1.body_sims);
+        body.local_index = (int)set1.body_sims.len;
+        BodySim *sim_dst = counted.emplace(&set1.body_sims);
         memcpy(sim_dst, sim_src, sizeof(BodySim));
     }
     // its contacts
-    int contact_count = set2.contact_indices.count;
+    int contact_count = (int)set2.contact_indices.len;
     for (int i = 0; i < contact_count; ++i) {
-        int contact_index = set2.contact_indices.data[i];
-        ContactData *contact = array_get(world.contacts, contact_index);
+        int contact_index = set2.contact_indices.ptr[i];
+        ContactData *contact = &world.contacts[contact_index];
         ASSERT(contact.set_index == set_id2);
         contact.set_index = set_id1;
-        contact.local_index = set1.contact_indices.count;
-        array_push(set1.contact_indices, contact_index);
+        contact.local_index = (int)set1.contact_indices.len;
+        set1.contact_indices.push(contact_index);
     }
     // its joints
-    int joint_count = set2.joint_sims.count;
+    int joint_count = (int)set2.joint_sims.len;
     for (int i = 0; i < joint_count; ++i) {
-        JointSim *joint_src = &set2.joint_sims.data[i];
-        JointData *joint = array_get(world.joints, joint_src.joint_id);
+        JointSim *joint_src = &set2.joint_sims.ptr[i];
+        JointData *joint = &world.joints[joint_src.joint_id];
         ASSERT(joint.set_index == set_id2);
         joint.set_index = set_id1;
-        joint.local_index = set1.joint_sims.count;
-        JointSim *joint_dst = array_emplace(set1.joint_sims);
+        joint.local_index = (int)set1.joint_sims.len;
+        JointSim *joint_dst = counted.emplace(&set1.joint_sims);
         memcpy(joint_dst, joint_src, sizeof(JointSim));
     }
     // its islands
-    int island_count = set2.island_sims.count;
+    int island_count = (int)set2.island_sims.len;
     for (int i = 0; i < island_count; ++i) {
-        IslandSim *island_src = &set2.island_sims.data[i];
+        IslandSim *island_src = &set2.island_sims.ptr[i];
         int island_id = island_src.island_id;
-        Island *island = array_get(world.islands, island_id);
+        Island *island = &world.islands[island_id];
         island.set_index = set_id1;
-        island.local_index = set1.island_sims.count;
-        IslandSim *island_dst = array_emplace(set1.island_sims);
+        island.local_index = (int)set1.island_sims.len;
+        IslandSim *island_dst = counted.emplace(&set1.island_sims);
         memcpy(island_dst, island_src, sizeof(IslandSim));
     }
     // the merged set destroyed (careful: not what was moved, such as triangle caches)
@@ -440,27 +436,27 @@ void transfer_body(WorldData *world, SolverSet *target_set, SolverSet *source_se
     ASSERT(body.head_contact_key == NULL_INDEX);
     if (target_set == source_set) return;
     int source_index = body.local_index;
-    BodySim *source_sim = array_get(source_set.body_sims, source_index);
-    int target_index = target_set.body_sims.count;
-    BodySim *target_sim = array_emplace(target_set.body_sims);
+    BodySim *source_sim = &source_set.body_sims[source_index];
+    int target_index = (int)target_set.body_sims.len;
+    BodySim *target_sim = counted.emplace(&target_set.body_sims);
     memcpy(target_sim, source_sim, sizeof(BodySim));
     // its passing flags cleared
     body.flags &= ~BODY_TRANSIENT_FLAGS;
     target_sim.flags &= ~(IS_FAST | BODY_TRANSIENT_FLAGS);
     // out of the set that had it
-    int moved_index = array_remove_swap(source_set.body_sims, source_index);
+    int moved_index = counted.remove_swap(&source_set.body_sims, source_index);
     if (moved_index != NULL_INDEX) {
-        BodySim *moved_sim = &source_set.body_sims.data[source_index];
+        BodySim *moved_sim = &source_set.body_sims.ptr[source_index];
         int moved_id = moved_sim.body_id;
-        BodyData *moved_body = array_get(world.bodies, moved_id);
+        BodyData *moved_body = &world.bodies[moved_id];
         ASSERT(moved_body.local_index == moved_index);
         moved_body.local_index = source_index;
         refresh_body_contact_indices(world, moved_body);
     }
     if (source_set.set_index == AWAKE_SET) {
-        array_remove_swap(source_set.body_states, source_index);
+        counted.remove_swap(&source_set.body_states, source_index);
     } else if (target_set.set_index == AWAKE_SET) {
-        BodyState *state = array_emplace(target_set.body_states);
+        BodyState *state = counted.emplace(&target_set.body_states);
         *state = IDENTITY_BODY_STATE;
         state.flags = body.flags;
     }
@@ -477,10 +473,10 @@ void transfer_joint(WorldData *world, SolverSet *target_set, SolverSet *source_s
     if (source_set.set_index == AWAKE_SET) {
         ASSERT(0 <= color_index && color_index < GRAPH_COLOR_COUNT);
         GraphColor *color = &world.constraint_graph.colors[color_index];
-        source_sim = array_get(color.joint_sims, local_index);
+        source_sim = &color.joint_sims[local_index];
     } else {
         ASSERT(color_index == NULL_INDEX);
-        source_sim = array_get(source_set.joint_sims, local_index);
+        source_sim = &source_set.joint_sims[local_index];
     }
     // the target made and copied, the joint fixed
     if (target_set.set_index == AWAKE_SET) {
@@ -488,20 +484,20 @@ void transfer_joint(WorldData *world, SolverSet *target_set, SolverSet *source_s
         joint.set_index = AWAKE_SET;
     } else {
         joint.set_index = target_set.set_index;
-        joint.local_index = target_set.joint_sims.count;
+        joint.local_index = (int)target_set.joint_sims.len;
         joint.color_index = NULL_INDEX;
-        JointSim *target_sim = array_emplace(target_set.joint_sims);
+        JointSim *target_sim = counted.emplace(&target_set.joint_sims);
         memcpy(target_sim, source_sim, sizeof(JointSim));
     }
     // the source destroyed
     if (source_set.set_index == AWAKE_SET) {
         remove_joint_from_graph(world, joint.edges[0].body_id, joint.edges[1].body_id, color_index, local_index);
     } else {
-        int moved_index = array_remove_swap(source_set.joint_sims, local_index);
+        int moved_index = counted.remove_swap(&source_set.joint_sims, local_index);
         if (moved_index != NULL_INDEX) {
-            JointSim *moved_joint_sim = &source_set.joint_sims.data[local_index];
+            JointSim *moved_joint_sim = &source_set.joint_sims.ptr[local_index];
             int moved_id = moved_joint_sim.joint_id;
-            JointData *moved_joint = array_get(world.joints, moved_id);
+            JointData *moved_joint = &world.joints[moved_id];
             moved_joint.local_index = local_index;
         }
     }

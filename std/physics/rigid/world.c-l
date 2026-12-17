@@ -37,29 +37,6 @@
 #define DEBUG_LINE_CAPACITY 64
 
 
-DECLARE_ARRAY(Slab);
-DECLARE_ARRAY(BodyData);
-DECLARE_ARRAY(SolverSet);
-DECLARE_ARRAY(JointData);
-DECLARE_ARRAY(ContactData);
-DECLARE_ARRAY(Island);
-struct Array_Box {
-    space.Box *data;
-    int count;
-    int capacity;
-};
-DECLARE_ARRAY(ShapeData);
-DECLARE_ARRAY(Sensor);
-DECLARE_ARRAY(SensorTaskContext);
-DECLARE_ARRAY(SensorHit);
-DECLARE_ARRAY(BodyMoveEvent);
-DECLARE_ARRAY(SensorBeginTouchEvent);
-DECLARE_ARRAY(ContactBeginTouchEvent);
-DECLARE_ARRAY(SensorEndTouchEvent);
-DECLARE_ARRAY(ContactEndTouchEvent);
-DECLARE_ARRAY(ContactHitEvent);
-DECLARE_ARRAY(JointEvent);
-
 enum SetType {
     STATIC_SET = 0,
     DISABLED_SET = 1,
@@ -85,10 +62,10 @@ struct TaskContext {
     Frame arena;
 
     // Collect per thread sensor continuous hit events.
-    Array_SensorHit sensor_hits;
+    [SensorHit]counted.Array sensor_hits;
 
     // Broad-phase pairs.
-    Array_uint64_t pair_keys;
+    [uint64_t]counted.Array pair_keys;
 
     // These bits align with the ConstraintGraph::contactBlocks and signal a change in contact status
     BitSet contact_state_bit_set;
@@ -130,7 +107,6 @@ struct TaskContext {
     char cache_line[64];
 };
 
-DECLARE_ARRAY(TaskContext);
 
 // The world struct manages all physics entities, dynamic simulation,  and asynchronous queries.
 // The world also contains efficient memory management facilities.
@@ -151,7 +127,7 @@ struct WorldData {
     // This is a sparse array that maps body ids to the body data
     // stored in solver sets. As sims move within a set or across set.
     // Indices come from id pool.
-    Array_BodyData bodies;
+    [BodyData]counted.Array bodies;
 
     // Provides free list for solver sets.
     IdPool solver_set_id_pool;
@@ -161,35 +137,35 @@ struct WorldData {
     // This is split up so that the static set can be accessed without being remapped during a static query while
     // the physics step is concurrently putting an island to sleep (race condition).
     SolverSet fixed_sets[FIRST_SLEEPING_SET];
-    Array_SolverSet sleeping_sets;
+    [SolverSet]counted.Array sleeping_sets;
 
     // Used to create stable ids for joints
     IdPool joint_id_pool;
 
     // This is a sparse array that maps joint ids to the joint data stored in the constraint graph
     // or in the solver sets.
-    Array_JointData joints;
+    [JointData]counted.Array joints;
 
     // Used to create stable ids for contacts
     IdPool contact_id_pool;
 
     // This is a sparse array that maps contact ids to the contact data stored in the constraint graph
     // or in the solver sets.
-    Array_ContactData contacts;
+    [ContactData]counted.Array contacts;
 
     // Used to create stable ids for islands
     IdPool island_id_pool;
 
     // This is a sparse array that maps island ids to the island data stored in the solver sets.
-    Array_Island islands;
+    [Island]counted.Array islands;
 
     IdPool shape_id_pool;
 
     // These are sparse arrays that point into the pools above
-    Array_ShapeData shapes;
+    [ShapeData]counted.Array shapes;
 
     // This follows the shape array and is split out for the hot path in the narrow phase.
-    Array_Box fat_aab_bs;
+    [space.Box]counted.Array fat_aab_bs;
 
     // Compound shapes are static only, so only the broad-phase static pass can meet one. This
     // lets a world without compounds skip the shape type read in the pair batch.
@@ -204,23 +180,23 @@ struct WorldData {
     NameCache names;
 
     // This is a dense array of sensor data.
-    Array_Sensor sensors;
+    [Sensor]counted.Array sensors;
 
     // Per thread storage
-    Array_TaskContext task_contexts;
-    Array_SensorTaskContext sensor_task_contexts;
+    [TaskContext]counted.Array task_contexts;
+    [SensorTaskContext]counted.Array sensor_task_contexts;
 
-    Array_BodyMoveEvent body_move_events;
-    Array_SensorBeginTouchEvent sensor_begin_events;
-    Array_ContactBeginTouchEvent contact_begin_events;
+    [BodyMoveEvent]counted.Array body_move_events;
+    [SensorBeginTouchEvent]counted.Array sensor_begin_events;
+    [ContactBeginTouchEvent]counted.Array contact_begin_events;
 
     // End events are double buffered so that the user doesn't need to flush events
-    Array_SensorEndTouchEvent sensor_end_events[2];
-    Array_ContactEndTouchEvent contact_end_events[2];
+    [SensorEndTouchEvent]counted.Array sensor_end_events[2];
+    [ContactEndTouchEvent]counted.Array contact_end_events[2];
     int end_event_array_index;
 
-    Array_ContactHitEvent contact_hit_events;
-    Array_JointEvent joint_events;
+    [ContactHitEvent]counted.Array contact_hit_events;
+    [JointEvent]counted.Array joint_events;
 
     // Used to track debug draw
     BitSet debug_body_set;
@@ -317,7 +293,7 @@ inline SolverSet *get_solver_set(WorldData *world, int set_index) {
         return world.fixed_sets + set_index;
     }
 
-    return array_get(world.sleeping_sets, set_index - FIRST_SLEEPING_SET);
+    return &world.sleeping_sets[set_index - FIRST_SLEEPING_SET];
 }
 
 inline SolverSet *get_fixed_solver_set(WorldData *world, int set_index) {
@@ -326,7 +302,7 @@ inline SolverSet *get_fixed_solver_set(WorldData *world, int set_index) {
 }
 
 inline int get_solver_set_count(const WorldData *world) {
-    return FIRST_SLEEPING_SET + world.sleeping_sets.count;
+    return FIRST_SLEEPING_SET + (int)world.sleeping_sets.len;
 }
 
 WorldData *get_unlocked_world_from_id(World id);
@@ -510,42 +486,42 @@ static float default_restitution_callback(float restitution_a, uint64_t material
 }
 
 static void create_worker_contexts(WorldData *world) {
-    array_resize(world.task_contexts, world.worker_count);
-    array_mem_zero(world.task_contexts);
+    world.task_contexts.resize(world.worker_count);
+    counted.zero_all(&world.task_contexts);
 
-    array_resize(world.sensor_task_contexts, world.worker_count);
-    array_mem_zero(world.sensor_task_contexts);
+    world.sensor_task_contexts.resize(world.worker_count);
+    counted.zero_all(&world.sensor_task_contexts);
 
     for (int i = 0; i < world.worker_count; ++i) {
-        world.task_contexts.data[i].arena = frame.make(128 * 1024);
-        array_reserve(world.task_contexts.data[i].sensor_hits, 8);
-        array_reserve(world.task_contexts.data[i].pair_keys, 64);
-        world.task_contexts.data[i].contact_state_bit_set = bitset.make(1024);
-        world.task_contexts.data[i].hit_event_bit_set = bitset.make(1024);
-        world.task_contexts.data[i].has_hit_events = false;
-        world.task_contexts.data[i].joint_state_bit_set = bitset.make(1024);
-        world.task_contexts.data[i].awake_island_bit_set = bitset.make(256);
-        world.task_contexts.data[i].split_island_id = NULL_INDEX;
+        world.task_contexts.ptr[i].arena = frame.make(128 * 1024);
+        world.task_contexts.ptr[i].sensor_hits.reserve(8);
+        world.task_contexts.ptr[i].pair_keys.reserve(64);
+        world.task_contexts.ptr[i].contact_state_bit_set = bitset.make(1024);
+        world.task_contexts.ptr[i].hit_event_bit_set = bitset.make(1024);
+        world.task_contexts.ptr[i].has_hit_events = false;
+        world.task_contexts.ptr[i].joint_state_bit_set = bitset.make(1024);
+        world.task_contexts.ptr[i].awake_island_bit_set = bitset.make(256);
+        world.task_contexts.ptr[i].split_island_id = NULL_INDEX;
 
-        world.sensor_task_contexts.data[i].event_bits = bitset.make(128);
+        world.sensor_task_contexts.ptr[i].event_bits = bitset.make(128);
     }
 }
 
 static void destroy_worker_contexts(WorldData *world) {
     for (int i = 0; i < world.worker_count; ++i) {
-        world.task_contexts.data[i].arena.free();
-        array_destroy(world.task_contexts.data[i].sensor_hits);
-        array_destroy(world.task_contexts.data[i].pair_keys);
-        world.task_contexts.data[i].contact_state_bit_set.free();
-        world.task_contexts.data[i].hit_event_bit_set.free();
-        world.task_contexts.data[i].joint_state_bit_set.free();
-        world.task_contexts.data[i].awake_island_bit_set.free();
+        world.task_contexts.ptr[i].arena.free();
+        world.task_contexts.ptr[i].sensor_hits.free();
+        world.task_contexts.ptr[i].pair_keys.free();
+        world.task_contexts.ptr[i].contact_state_bit_set.free();
+        world.task_contexts.ptr[i].hit_event_bit_set.free();
+        world.task_contexts.ptr[i].joint_state_bit_set.free();
+        world.task_contexts.ptr[i].awake_island_bit_set.free();
 
-        world.sensor_task_contexts.data[i].event_bits.free();
+        world.sensor_task_contexts.ptr[i].event_bits.free();
     }
 
-    array_destroy(world.task_contexts);
-    array_destroy(world.sensor_task_contexts);
+    world.task_contexts.free();
+    world.sensor_task_contexts.free();
 }
 
 World create_world(const WorldDef *def) {
@@ -611,8 +587,8 @@ World create_world(const WorldDef *def) {
     world.body_id_pool = (IdPool){};
 
     int body_capacity = math.max(16, def.capacity.static_body_count + def.capacity.dynamic_body_count);
-    array_reserve(world.bodies, body_capacity);
-    array_reserve(world.sleeping_sets, 8);
+    world.bodies.reserve(body_capacity);
+    world.sleeping_sets.reserve(8);
 
     // add empty static, active, and disabled body sets
     world.solver_set_id_pool = (IdPool){};
@@ -621,7 +597,7 @@ World create_world(const WorldDef *def) {
     // static set
     set.set_index = world.solver_set_id_pool.take();
     world.fixed_sets[set.set_index] = set;
-    array_reserve(get_solver_set(world, STATIC_SET).body_sims, math.max(16, def.capacity.static_body_count));
+    (get_solver_set(world, STATIC_SET).body_sims).reserve(math.max(16, def.capacity.static_body_count));
     ASSERT(get_solver_set(world, STATIC_SET).set_index == STATIC_SET);
 
     // disabled set
@@ -632,16 +608,16 @@ World create_world(const WorldDef *def) {
     // awake set
     set.set_index = world.solver_set_id_pool.take();
     world.fixed_sets[set.set_index] = set;
-    array_reserve(get_solver_set(world, AWAKE_SET).body_sims, math.max(16, def.capacity.dynamic_body_count));
-    array_reserve(get_solver_set(world, AWAKE_SET).body_states, math.max(16, def.capacity.dynamic_body_count));
-    array_reserve(get_solver_set(world, AWAKE_SET).contact_indices, math.max(16, def.capacity.contact_count));
+    (get_solver_set(world, AWAKE_SET).body_sims).reserve(math.max(16, def.capacity.dynamic_body_count));
+    (get_solver_set(world, AWAKE_SET).body_states).reserve(math.max(16, def.capacity.dynamic_body_count));
+    (get_solver_set(world, AWAKE_SET).contact_indices).reserve(math.max(16, def.capacity.contact_count));
     ASSERT(get_solver_set(world, AWAKE_SET).set_index == AWAKE_SET);
 
     world.shape_id_pool = (IdPool){};
 
     int shape_capacity = math.max(16, def.capacity.static_shape_count + def.capacity.dynamic_shape_count);
-    array_reserve(world.shapes, shape_capacity);
-    array_reserve(world.fat_aab_bs, shape_capacity);
+    world.shapes.reserve(shape_capacity);
+    world.fat_aab_bs.reserve(shape_capacity);
 
     world.hull_database = map.create_map();
     world.hull_data_bytes = 0;
@@ -649,25 +625,25 @@ World create_world(const WorldDef *def) {
     world.names = create_name_cache();
 
     world.contact_id_pool = (IdPool){};
-    array_reserve(world.contacts, math.max(16, def.capacity.contact_count));
+    world.contacts.reserve(math.max(16, def.capacity.contact_count));
 
     world.joint_id_pool = (IdPool){};
-    array_reserve(world.joints, 16);
+    world.joints.reserve(16);
 
     world.island_id_pool = (IdPool){};
-    array_reserve(world.islands, math.max(16, def.capacity.dynamic_body_count));
+    world.islands.reserve(math.max(16, def.capacity.dynamic_body_count));
 
-    array_reserve(world.sensors, 4);
+    world.sensors.reserve(4);
 
-    array_reserve(world.body_move_events, 4);
-    array_reserve(world.sensor_begin_events, 4);
-    array_reserve(world.sensor_end_events[0], 4);
-    array_reserve(world.sensor_end_events[1], 4);
-    array_reserve(world.contact_begin_events, 4);
-    array_reserve(world.contact_end_events[0], 4);
-    array_reserve(world.contact_end_events[1], 4);
-    array_reserve(world.contact_hit_events, 4);
-    array_reserve(world.joint_events, 4);
+    world.body_move_events.reserve(4);
+    world.sensor_begin_events.reserve(4);
+    world.sensor_end_events[0].reserve(4);
+    world.sensor_end_events[1].reserve(4);
+    world.contact_begin_events.reserve(4);
+    world.contact_end_events[0].reserve(4);
+    world.contact_end_events[1].reserve(4);
+    world.contact_hit_events.reserve(4);
+    world.joint_events.reserve(4);
     world.end_event_array_index = 0;
 
     world.step_index = 0;
@@ -783,28 +759,28 @@ void destroy(World world_id) {
 
     destroy_worker_contexts(world);
 
-    array_destroy(world.body_move_events);
-    array_destroy(world.sensor_begin_events);
-    array_destroy(world.sensor_end_events[0]);
-    array_destroy(world.sensor_end_events[1]);
-    array_destroy(world.contact_begin_events);
-    array_destroy(world.contact_end_events[0]);
-    array_destroy(world.contact_end_events[1]);
-    array_destroy(world.contact_hit_events);
-    array_destroy(world.joint_events);
+    world.body_move_events.free();
+    world.sensor_begin_events.free();
+    world.sensor_end_events[0].free();
+    world.sensor_end_events[1].free();
+    world.contact_begin_events.free();
+    world.contact_end_events[0].free();
+    world.contact_end_events[1].free();
+    world.contact_hit_events.free();
+    world.joint_events.free();
 
-    int sensor_count = world.sensors.count;
+    int sensor_count = (int)world.sensors.len;
     for (int i = 0; i < sensor_count; ++i) {
-        array_destroy(world.sensors.data[i].hits);
-        array_destroy(world.sensors.data[i].overlaps1);
-        array_destroy(world.sensors.data[i].overlaps2);
+        world.sensors.ptr[i].hits.free();
+        world.sensors.ptr[i].overlaps1.free();
+        world.sensors.ptr[i].overlaps2.free();
     }
 
-    array_destroy(world.sensors);
-    array_destroy(world.bodies);
+    world.sensors.free();
+    world.bodies.free();
 
-    int shape_capacity = world.shapes.count;
-    ShapeData *shapes = world.shapes.data;
+    int shape_capacity = (int)world.shapes.len;
+    ShapeData *shapes = world.shapes.ptr;
     for (int i = 0; i < shape_capacity; ++i) {
         ShapeData *shape = shapes + i;
         if (shape.id != NULL_INDEX) {
@@ -812,13 +788,13 @@ void destroy(World world_id) {
         }
     }
 
-    int contact_capacity = world.contacts.count;
-    ContactData *contacts = world.contacts.data;
+    int contact_capacity = (int)world.contacts.len;
+    ContactData *contacts = world.contacts.ptr;
     for (int i = 0; i < contact_capacity; ++i) {
         ContactData *contact = contacts + i;
         if (contact.contact_id != NULL_INDEX) {
             if (contact.flags & SIM_MESH_CONTACT) {
-                array_destroy(contact.mesh_contact.triangle_cache);
+                contact.mesh_contact.triangle_cache.free();
             }
         }
     }
@@ -830,17 +806,17 @@ void destroy(World world_id) {
 
     destroy_name_cache(&world.names);
 
-    array_destroy(world.shapes);
-    array_destroy(world.fat_aab_bs);
-    array_destroy(world.contacts);
-    array_destroy(world.joints);
+    world.shapes.free();
+    world.fat_aab_bs.free();
+    world.contacts.free();
+    world.joints.free();
 
-    for (int i = 0; i < world.islands.count; ++i) {
-        array_destroy(world.islands.data[i].bodies);
-        array_destroy(world.islands.data[i].contacts);
-        array_destroy(world.islands.data[i].joints);
+    for (int i = 0; i < (int)world.islands.len; ++i) {
+        world.islands.ptr[i].bodies.free();
+        world.islands.ptr[i].contacts.free();
+        world.islands.ptr[i].joints.free();
     }
-    array_destroy(world.islands);
+    world.islands.free();
 
     // Destroy solver sets
     int set_capacity = get_solver_set_count(world);
@@ -851,7 +827,7 @@ void destroy(World world_id) {
         }
     }
 
-    array_destroy(world.sleeping_sets);
+    world.sleeping_sets.free();
 
     destroy_graph(&world.constraint_graph);
     destroy_broad_phase(&world.broad_phase);
@@ -931,9 +907,9 @@ static inline BodySim *resolve_contact_body_sim(WorldData *world, BodySim *awake
         return static_sims - encoded_index - 2;
     }
 
-    BodyData *body = array_get(world.bodies, body_id);
+    BodyData *body = &world.bodies[body_id];
     SolverSet *set = get_solver_set(world, body.set_index);
-    return array_get(set.body_sims, body.local_index);
+    return &set.body_sims[body.local_index];
 }
 
 static void collide_task(int start_index, int end_index, int worker_index, void *context) {
@@ -941,13 +917,13 @@ static void collide_task(int start_index, int end_index, int worker_index, void 
     StepContext *step_context = (StepContext *)context;
     WorldData *world = step_context.world;
     ConstraintGraph *graph = &world.constraint_graph;
-    TaskContext *task_context = world.task_contexts.data + worker_index;
+    TaskContext *task_context = world.task_contexts.ptr + worker_index;
     int *contact_indices = step_context.awake_contact_indices;
-    ContactData *contacts = world.contacts.data;
-    ShapeData *shapes = world.shapes.data;
-    const space.Box *fat_aab_bs = world.fat_aab_bs.data;
-    BodySim *awake_sims = get_solver_set(world, AWAKE_SET).body_sims.data;
-    BodySim *static_sims = get_solver_set(world, STATIC_SET).body_sims.data;
+    ContactData *contacts = world.contacts.ptr;
+    ShapeData *shapes = world.shapes.ptr;
+    const space.Box *fat_aab_bs = world.fat_aab_bs.ptr;
+    BodySim *awake_sims = get_solver_set(world, AWAKE_SET).body_sims.ptr;
+    BodySim *static_sims = get_solver_set(world, STATIC_SET).body_sims.ptr;
 
     ASSERT(start_index < end_index);
 
@@ -974,7 +950,7 @@ static void collide_task(int start_index, int end_index, int worker_index, void 
         }
 
         int contact_index = contact_indices[i];
-        ASSERT(contact_index < world.contacts.count);
+        ASSERT(contact_index < (int)world.contacts.len);
 
         ContactData *contact = contacts + contact_index;
         VALIDATE(contact.contact_id == contact_index);
@@ -1099,7 +1075,7 @@ static void collide_task(int start_index, int end_index, int worker_index, void 
             ASSERT(contact.color_index != NULL_INDEX);
             ASSERT(0 <= contact.color_index && contact.color_index < GRAPH_COLOR_COUNT);
             GraphColor *color = graph.colors + contact.color_index;
-            ContactSpec *spec = array_get(color.contacts, contact.local_index);
+            ContactSpec *spec = &color.contacts[contact.local_index];
             spec.manifold_count = (uint16_t)contact.manifold_count;
         }
 
@@ -1133,16 +1109,16 @@ static void add_non_touching_contact(WorldData *world, ContactData *contact) {
     ASSERT(contact.set_index == AWAKE_SET);
     SolverSet *set = get_solver_set(world, AWAKE_SET);
     contact.color_index = NULL_INDEX;
-    contact.local_index = set.contact_indices.count;
-    array_push(set.contact_indices, contact.contact_id);
+    contact.local_index = (int)set.contact_indices.len;
+    set.contact_indices.push(contact.contact_id);
 }
 
 static void remove_non_touching_contact(WorldData *world, int set_index, int local_index) {
     SolverSet *set = get_solver_set(world, set_index);
-    int moved_index = array_remove_swap(set.contact_indices, local_index);
+    int moved_index = counted.remove_swap(&set.contact_indices, local_index);
     if (moved_index != NULL_INDEX) {
-        int moved_contact_index = set.contact_indices.data[local_index];
-        ContactData *moved_contact = array_get(world.contacts, moved_contact_index);
+        int moved_contact_index = set.contact_indices.ptr[local_index];
+        ContactData *moved_contact = &world.contacts[moved_contact_index];
         ASSERT(moved_contact.set_index == set_index);
         ASSERT(moved_contact.color_index == NULL_INDEX);
         ASSERT(moved_contact.local_index == moved_index);
@@ -1161,11 +1137,11 @@ static void begin_collide(StepContext *context) {
 
     GraphColor *graph_colors = world.constraint_graph.colors;
     for (int i = 0; i < GRAPH_COLOR_COUNT; ++i) {
-        touching_count += graph_colors[i].convex_contacts.count + graph_colors[i].contacts.count;
+        touching_count += (int)graph_colors[i].convex_contacts.len + (int)graph_colors[i].contacts.len;
     }
 
     SolverSet *awake_set = get_solver_set(world, AWAKE_SET);
-    int non_touching_count = awake_set.contact_indices.count;
+    int non_touching_count = (int)awake_set.contact_indices.len;
 
     int contact_count = touching_count + non_touching_count;
     context.collide_contact_count = contact_count;
@@ -1179,15 +1155,15 @@ static void begin_collide(StepContext *context) {
     int contact_index = 0;
     for (int i = 0; i < GRAPH_COLOR_COUNT; ++i) {
         GraphColor *color = graph_colors + i;
-        int count = color.convex_contacts.count;
+        int count = (int)color.convex_contacts.len;
         for (int j = 0; j < count; ++j) {
-            contact_indices[contact_index] = color.convex_contacts.data[j];
+            contact_indices[contact_index] = color.convex_contacts.ptr[j];
             contact_index += 1;
         }
 
-        count = color.contacts.count;
+        count = (int)color.contacts.len;
         for (int j = 0; j < count; ++j) {
-            contact_indices[contact_index] = color.contacts.data[j].contact_id;
+            contact_indices[contact_index] = color.contacts.ptr[j].contact_id;
             contact_index += 1;
         }
     }
@@ -1195,7 +1171,7 @@ static void begin_collide(StepContext *context) {
     ASSERT(contact_index == touching_count);
 
     if (non_touching_count > 0) {
-        int *non_touching_indices = awake_set.contact_indices.data;
+        int *non_touching_indices = awake_set.contact_indices.ptr;
         memcpy(contact_indices + touching_count, non_touching_indices, non_touching_count * sizeof(int));
     }
 
@@ -1204,7 +1180,7 @@ static void begin_collide(StepContext *context) {
     // Contact bit set on ids because contact pointers are unstable as they move between touching and not touching.
     int contact_id_capacity = world.contact_id_pool.capacity();
     for (int i = 0; i < world.worker_count; ++i) {
-        TaskContext *task_context = world.task_contexts.data + i;
+        TaskContext *task_context = world.task_contexts.ptr + i;
         task_context.contact_state_bit_set.resize(contact_id_capacity);
         task_context.sat_call_count = 0;
         task_context.sat_cache_hit_count = 0;
@@ -1234,17 +1210,17 @@ static void end_collide(StepContext *context) {
     int sat_multiplier = context.dt > 0.0f ? 1 : 0;
 
     // Bitwise OR all contact bits
-    BitSet *bit_set = &world.task_contexts.data[0].contact_state_bit_set;
-    world.sat_call_count = sat_multiplier * world.task_contexts.data[0].sat_call_count;
-    world.sat_cache_hit_count = sat_multiplier * world.task_contexts.data[0].sat_cache_hit_count;
-    memcpy(world.manifold_counts, world.task_contexts.data[0].manifold_counts, collision.MAX_MANIFOLDS * sizeof(int));
+    BitSet *bit_set = &world.task_contexts.ptr[0].contact_state_bit_set;
+    world.sat_call_count = sat_multiplier * world.task_contexts.ptr[0].sat_call_count;
+    world.sat_cache_hit_count = sat_multiplier * world.task_contexts.ptr[0].sat_cache_hit_count;
+    memcpy(world.manifold_counts, world.task_contexts.ptr[0].manifold_counts, collision.MAX_MANIFOLDS * sizeof(int));
 
     for (int i = 1; i < world.worker_count; ++i) {
-        bit_set.merge(&world.task_contexts.data[i].contact_state_bit_set);
-        world.sat_call_count += world.task_contexts.data[i].sat_call_count;
-        world.sat_cache_hit_count += world.task_contexts.data[i].sat_cache_hit_count;
+        bit_set.merge(&world.task_contexts.ptr[i].contact_state_bit_set);
+        world.sat_call_count += world.task_contexts.ptr[i].sat_call_count;
+        world.sat_cache_hit_count += world.task_contexts.ptr[i].sat_cache_hit_count;
         for (int j = 0; j < collision.MAX_MANIFOLDS; ++j) {
-            world.manifold_counts[j] += world.task_contexts.data[i].manifold_counts[j];
+            world.manifold_counts[j] += world.task_contexts.ptr[i].manifold_counts[j];
         }
     }
 
@@ -1252,12 +1228,12 @@ static void end_collide(StepContext *context) {
     // step's demand exceeded it. Contact processing is the only consumer of
     // these arenas and is finished by this point.
     for (int i = 0; i < world.worker_count; ++i) {
-        world.task_contexts.data[i].arena.sync();
+        world.task_contexts.ptr[i].arena.sync();
     }
 
     int end_event_array_index = world.end_event_array_index;
 
-    const ShapeData *shapes = world.shapes.data;
+    const ShapeData *shapes = world.shapes.ptr;
     uint16_t world_id = world.world_id;
 
     // Process contact state changes. Iterate over set bits
@@ -1267,7 +1243,7 @@ static void end_collide(StepContext *context) {
             uint32_t ctz = (uint32_t)bits.lsb(word_bits);
             int contact_id = (int)(64 * k + ctz);
 
-            ContactData *contact = array_get(world.contacts, contact_id);
+            ContactData *contact = &world.contacts[contact_id];
             ASSERT(contact.set_index == AWAKE_SET);
 
             const ShapeData *shape_a = shapes + contact.shape_id_a;
@@ -1291,7 +1267,7 @@ static void end_collide(StepContext *context) {
 
                 if (flags & CONTACT_ENABLE_CONTACT_EVENTS) {
                     ContactBeginTouchEvent event = { shape_id_a, shape_id_b, contact_full_id };
-                    array_push(world.contact_begin_events, event);
+                    world.contact_begin_events.push(event);
                 }
 
                 ASSERT(contact.manifold_count > 0);
@@ -1319,7 +1295,7 @@ static void end_collide(StepContext *context) {
 
                 if (contact.flags & CONTACT_ENABLE_CONTACT_EVENTS) {
                     ContactEndTouchEvent event = { shape_id_a, shape_id_b, contact_full_id };
-                    array_push(world.contact_end_events[end_event_array_index], event);
+                    world.contact_end_events[end_event_array_index].push(event);
                 }
 
                 ASSERT(contact.manifold_count == 0);
@@ -1426,8 +1402,8 @@ static void end_step(WorldData *world) {
 
     // Swap end event array buffers
     world.end_event_array_index = 1 - world.end_event_array_index;
-    array_clear(world.sensor_end_events[world.end_event_array_index]);
-    array_clear(world.contact_end_events[world.end_event_array_index]);
+    world.sensor_end_events[world.end_event_array_index].clear();
+    world.contact_end_events[world.end_event_array_index].clear();
 
     if (world.recording != NULL) {
         World world_id = { (uint16_t)(world.world_id + 1), world.generation };
@@ -1488,7 +1464,7 @@ static TaskBatch advance_step(WorldData *world) {
                 context.phase = STEP_COLLIDE;
                 context.collide_ticks = get_ticks();
                 context.solve_skipped =
-                    (context.dt > 0.0f) == false || get_solver_set(world, AWAKE_SET).body_sims.count == 0;
+                    (context.dt > 0.0f) == false || (int)get_solver_set(world, AWAKE_SET).body_sims.len == 0;
 
                 begin_collide(context);
 
@@ -1566,17 +1542,17 @@ static TaskBatch start_step(WorldData *world, World world_id, float time_step, i
 
     // Clear debug buffers
     for (int i = 0; i < world.worker_count; ++i) {
-        world.task_contexts.data[i].point_count = 0;
-        world.task_contexts.data[i].line_count = 0;
+        world.task_contexts.ptr[i].point_count = 0;
+        world.task_contexts.ptr[i].line_count = 0;
     }
 
     // Prepare to capture events
     // Ensure user does not access stale data if there is an early return
-    array_clear(world.body_move_events);
-    array_clear(world.sensor_begin_events);
-    array_clear(world.contact_begin_events);
-    array_clear(world.contact_hit_events);
-    array_clear(world.joint_events);
+    world.body_move_events.clear();
+    world.sensor_begin_events.clear();
+    world.contact_begin_events.clear();
+    world.contact_hit_events.clear();
+    world.joint_events.clear();
 
     world.profile = (Profile){0};
 
@@ -1602,7 +1578,7 @@ static TaskBatch start_step(WorldData *world, World world_id, float time_step, i
         cv.static_shape_count = math.max(cv.static_shape_count, world.broad_phase.trees[STATIC_BODY].proxy_count);
         cv.dynamic_shape_count = math.max(cv.dynamic_shape_count, world.broad_phase.trees[DYNAMIC_BODY].proxy_count);
 
-        int static_body_count = get_solver_set(world, STATIC_SET).body_sims.count;
+        int static_body_count = (int)get_solver_set(world, STATIC_SET).body_sims.len;
         cv.static_body_count = math.max(cv.static_body_count, static_body_count);
 
         // this includes kinematic bodies
@@ -1796,13 +1772,13 @@ static bool draw_query_callback(int proxy_id, uint64_t user_data, void *context)
     WorldData *world = draw_context.world;
     DebugDraw *draw = draw_context.draw;
 
-    ShapeData *shape = array_get(world.shapes, shape_id);
+    ShapeData *shape = &world.shapes[shape_id];
     ASSERT(shape.id == shape_id);
 
     world.debug_body_set.set(shape.body_id);
 
     if (draw.draw_shapes) {
-        BodyData *body = array_get(world.bodies, shape.body_id);
+        BodyData *body = &world.bodies[shape.body_id];
         BodySim *body_sim = get_body_sim(world, body);
 
         HexColor color;
@@ -1902,7 +1878,7 @@ static bool draw_query_callback(int proxy_id, uint64_t user_data, void *context)
     }
 
     if (draw.draw_bounds) {
-        draw.DrawBoundsFcn(world.fat_aab_bs.data[shape_id], COLOR_GOLD, draw.context);
+        draw.DrawBoundsFcn(world.fat_aab_bs.ptr[shape_id], COLOR_GOLD, draw.context);
     }
 
     return true;
@@ -1959,7 +1935,7 @@ void draw(World world_id, DebugDraw *draw, uint64_t mask_bits) {
             uint32_t ctz = (uint32_t)bits.lsb(word);
             int body_id = (int)(64 * word_index + ctz);
 
-            BodyData *body = array_get(world.bodies, body_id);
+            BodyData *body = &world.bodies[body_id];
             BodySim *body_sim = get_body_sim(world, body);
 
             if (draw.draw_body_names && body.name_id != NULL_NAME) {
@@ -2030,9 +2006,9 @@ void draw(World world_id, DebugDraw *draw, uint64_t mask_bits) {
 
                     // avoid double draw
                     if (world.debug_contact_set.get(contact_id) == false) {
-                        BodyData *body_a = array_get(world.bodies, contact.edges[0].body_id);
+                        BodyData *body_a = &world.bodies[contact.edges[0].body_id];
                         BodySim *body_sim_a = get_body_sim(world, body_a);
-                        BodyData *body_b = array_get(world.bodies, contact.edges[1].body_id);
+                        BodyData *body_b = &world.bodies[contact.edges[1].body_id];
                         BodySim *body_sim_b = get_body_sim(world, body_b);
 
                         const collision.Manifold *manifolds = contact.manifolds;
@@ -2128,7 +2104,7 @@ void draw(World world_id, DebugDraw *draw, uint64_t mask_bits) {
             if (draw.draw_islands) {
                 int island_id = body.island_id;
                 if (island_id != NULL_INDEX && world.debug_island_set.get(island_id) == false) {
-                    Island *island = world.islands.data + island_id;
+                    Island *island = world.islands.ptr + island_id;
                     if (island.set_index == NULL_INDEX) {
                         continue;
                     }
@@ -2139,11 +2115,11 @@ void draw(World world_id, DebugDraw *draw, uint64_t mask_bits) {
                         .hi = { -FLT_MAX, -FLT_MAX, -FLT_MAX },
                     };
 
-                    for (int b = 0; b < island.bodies.count; ++b) {
-                        int island_body_id = island.bodies.data[b];
-                        BodyData *island_body = array_get(world.bodies, island_body_id);
+                    for (int b = 0; b < (int)island.bodies.len; ++b) {
+                        int island_body_id = island.bodies.ptr[b];
+                        BodyData *island_body = &world.bodies[island_body_id];
                         EACH_SHAPE(world, island_body, shape, {
-                            aabb = space.merge(aabb, world.fat_aab_bs.data[shape.id]);
+                            aabb = space.merge(aabb, world.fat_aab_bs.ptr[shape.id]);
                             shape_count += 1;
                         })
                     }
@@ -2165,8 +2141,8 @@ void draw(World world_id, DebugDraw *draw, uint64_t mask_bits) {
     float length_units = get_length_units_per_meter();
     vec.vec3 offset = { 0.002f * length_units, 0.002f * length_units, 0.002f * length_units };
     for (int i = 0; i < world.worker_count; ++i) {
-        int point_count = world.task_contexts.data[i].point_count;
-        DebugPoint *points = world.task_contexts.data[i].points;
+        int point_count = world.task_contexts.ptr[i].point_count;
+        DebugPoint *points = world.task_contexts.ptr[i].points;
         for (int j = 0; j < point_count; ++j) {
             DebugPoint *point = points + j;
             vec.vec3 p = point.p;
@@ -2176,8 +2152,8 @@ void draw(World world_id, DebugDraw *draw, uint64_t mask_bits) {
             draw.DrawStringFcn(ps, buffer, point.color, draw.context);
         }
 
-        int line_count = world.task_contexts.data[i].line_count;
-        DebugLine *lines = world.task_contexts.data[i].lines;
+        int line_count = world.task_contexts.ptr[i].line_count;
+        DebugLine *lines = world.task_contexts.ptr[i].lines;
         for (int j = 0; j < line_count; ++j) {
             DebugLine *line = lines + j;
             vec.vec3 p1 = line.p1;
@@ -2225,8 +2201,8 @@ BodyEvents body_events(World world_id) {
         return (BodyEvents){0};
     }
 
-    int count = world.body_move_events.count;
-    BodyEvents events = { world.body_move_events.data, count };
+    int count = (int)world.body_move_events.len;
+    BodyEvents events = { world.body_move_events.ptr, count };
     return events;
 }
 
@@ -2239,12 +2215,12 @@ SensorEvents sensor_events(World world_id) {
     // Careful to use previous buffer
     int end_event_array_index = 1 - world.end_event_array_index;
 
-    int begin_count = world.sensor_begin_events.count;
-    int end_count = world.sensor_end_events[end_event_array_index].count;
+    int begin_count = (int)world.sensor_begin_events.len;
+    int end_count = (int)world.sensor_end_events[end_event_array_index].len;
 
     SensorEvents events = {
-        .begin_events = world.sensor_begin_events.data,
-        .end_events = world.sensor_end_events[end_event_array_index].data,
+        .begin_events = world.sensor_begin_events.ptr,
+        .end_events = world.sensor_end_events[end_event_array_index].ptr,
         .begin_count = begin_count,
         .end_count = end_count,
     };
@@ -2260,14 +2236,14 @@ ContactEvents contact_events(World world_id) {
     // Careful to use previous buffer
     int end_event_array_index = 1 - world.end_event_array_index;
 
-    int begin_count = world.contact_begin_events.count;
-    int end_count = world.contact_end_events[end_event_array_index].count;
-    int hit_count = world.contact_hit_events.count;
+    int begin_count = (int)world.contact_begin_events.len;
+    int end_count = (int)world.contact_end_events[end_event_array_index].len;
+    int hit_count = (int)world.contact_hit_events.len;
 
     ContactEvents events = {
-        .begin_events = world.contact_begin_events.data,
-        .end_events = world.contact_end_events[end_event_array_index].data,
-        .hit_events = world.contact_hit_events.data,
+        .begin_events = world.contact_begin_events.ptr,
+        .end_events = world.contact_end_events[end_event_array_index].ptr,
+        .hit_events = world.contact_hit_events.ptr,
         .begin_count = begin_count,
         .end_count = end_count,
         .hit_count = hit_count,
@@ -2282,8 +2258,8 @@ JointEvents joint_events(World world_id) {
         return (JointEvents){0};
     }
 
-    int count = world.joint_events.count;
-    JointEvents events = { world.joint_events.data, count };
+    int count = (int)world.joint_events.len;
+    JointEvents events = { world.joint_events.ptr, count };
     return events;
 }
 
@@ -2314,12 +2290,12 @@ bool is_valid(Body id) {
         return false;
     }
 
-    if (id.index1 < 1 || world.bodies.count < id.index1) {
+    if (id.index1 < 1 || (int)world.bodies.len < id.index1) {
         // invalid index
         return false;
     }
 
-    BodyData *body = world.bodies.data + (id.index1 - 1);
+    BodyData *body = world.bodies.ptr + (id.index1 - 1);
     if (body.set_index == NULL_INDEX) {
         // this was freed
         return false;
@@ -2347,11 +2323,11 @@ bool is_valid(Shape id) {
     }
 
     int shape_id = id.index1 - 1;
-    if (shape_id < 0 || world.shapes.count <= shape_id) {
+    if (shape_id < 0 || (int)world.shapes.len <= shape_id) {
         return false;
     }
 
-    ShapeData *shape = world.shapes.data + shape_id;
+    ShapeData *shape = world.shapes.ptr + shape_id;
     if (shape.id == NULL_INDEX) {
         // shape is free
         return false;
@@ -2374,11 +2350,11 @@ bool is_valid(Joint id) {
     }
 
     int joint_id = id.index1 - 1;
-    if (joint_id < 0 || world.joints.count <= joint_id) {
+    if (joint_id < 0 || (int)world.joints.len <= joint_id) {
         return false;
     }
 
-    JointData *joint = world.joints.data + joint_id;
+    JointData *joint = world.joints.ptr + joint_id;
     if (joint.joint_id == NULL_INDEX) {
         // joint is free
         return false;
@@ -2401,11 +2377,11 @@ bool is_valid(Contact id) {
     }
 
     int contact_id = id.index1 - 1;
-    if (contact_id < 0 || world.contacts.count <= contact_id) {
+    if (contact_id < 0 || (int)world.contacts.len <= contact_id) {
         return false;
     }
 
-    ContactData *contact = world.contacts.data + contact_id;
+    ContactData *contact = world.contacts.ptr + contact_id;
     if (contact.contact_id == NULL_INDEX) {
         // contact is free
         return false;
@@ -2434,7 +2410,7 @@ void enable_sleeping(World world_id, bool flag) {
         int set_count = get_solver_set_count(world);
         for (int i = FIRST_SLEEPING_SET; i < set_count; ++i) {
             SolverSet *set = get_solver_set(world, i);
-            if (set.body_sims.count > 0) {
+            if ((int)set.body_sims.len > 0) {
                 wake_solver_set(world, i);
             }
         }
@@ -2477,7 +2453,7 @@ int awake_body_count(World world_id) {
         return 0;
     }
     SolverSet *awake_set = get_solver_set(world, AWAKE_SET);
-    return awake_set.body_sims.count;
+    return (int)awake_set.body_sims.len;
 }
 
 void enable_continuous(World world_id, bool flag) {
@@ -2798,21 +2774,21 @@ static uint64_t get_world_byte_count(WorldData *world, bool log) {
 
     // Islands own per-island body/contact/joint link arrays
     int island_link_bytes = 0;
-    for (int i = 0; i < world.islands.count; ++i) {
-        Island *island = world.islands.data + i;
-        island_link_bytes += array_byte_count(island.bodies);
-        island_link_bytes += array_byte_count(island.contacts);
-        island_link_bytes += array_byte_count(island.joints);
+    for (int i = 0; i < (int)world.islands.len; ++i) {
+        Island *island = world.islands.ptr + i;
+        island_link_bytes += counted.bytes_of(island.bodies);
+        island_link_bytes += counted.bytes_of(island.contacts);
+        island_link_bytes += counted.bytes_of(island.joints);
     }
 
     // world arrays
-    int body_array_bytes = array_byte_count(world.bodies);
-    int solver_set_array_bytes = array_byte_count(world.sleeping_sets);
-    int joint_array_bytes = array_byte_count(world.joints);
-    int contact_array_bytes = array_byte_count(world.contacts);
-    int island_array_bytes = array_byte_count(world.islands);
-    int shape_array_bytes = array_byte_count(world.shapes);
-    int sensor_array_bytes = array_byte_count(world.sensors);
+    int body_array_bytes = counted.bytes_of(world.bodies);
+    int solver_set_array_bytes = counted.bytes_of(world.sleeping_sets);
+    int joint_array_bytes = counted.bytes_of(world.joints);
+    int contact_array_bytes = counted.bytes_of(world.contacts);
+    int island_array_bytes = counted.bytes_of(world.islands);
+    int shape_array_bytes = counted.bytes_of(world.shapes);
+    int sensor_array_bytes = counted.bytes_of(world.sensors);
     total += (uint64_t)body_array_bytes + solver_set_array_bytes + joint_array_bytes + contact_array_bytes + island_array_bytes +
              island_link_bytes + shape_array_bytes + sensor_array_bytes;
 
@@ -2830,11 +2806,11 @@ static uint64_t get_world_byte_count(WorldData *world, bool log) {
 
     // Sensors own overlap tracking arrays. The sensor array is dense.
     int sensor_overlap_bytes = 0;
-    for (int i = 0; i < world.sensors.count; ++i) {
-        Sensor *sensor = world.sensors.data + i;
-        sensor_overlap_bytes += array_byte_count(sensor.hits);
-        sensor_overlap_bytes += array_byte_count(sensor.overlaps1);
-        sensor_overlap_bytes += array_byte_count(sensor.overlaps2);
+    for (int i = 0; i < (int)world.sensors.len; ++i) {
+        Sensor *sensor = world.sensors.ptr + i;
+        sensor_overlap_bytes += counted.bytes_of(sensor.hits);
+        sensor_overlap_bytes += counted.bytes_of(sensor.overlaps1);
+        sensor_overlap_bytes += counted.bytes_of(sensor.overlaps2);
     }
     total += sensor_overlap_bytes;
 
@@ -2907,11 +2883,11 @@ static uint64_t get_world_byte_count(WorldData *world, bool log) {
             continue;
         }
 
-        body_sim_capacity += set.body_sims.capacity;
-        body_state_capacity += set.body_states.capacity;
-        joint_sim_capacity += set.joint_sims.capacity;
-        contact_index_capacity += set.contact_indices.capacity;
-        island_sim_capacity += set.island_sims.capacity;
+        body_sim_capacity += (int)set.body_sims.cap();
+        body_state_capacity += (int)set.body_states.cap();
+        joint_sim_capacity += (int)set.joint_sims.cap();
+        contact_index_capacity += (int)set.contact_indices.cap();
+        island_sim_capacity += (int)set.island_sims.cap();
     }
 
     int set_body_sim_bytes = body_sim_capacity * (int)sizeof(BodySim);
@@ -2937,8 +2913,8 @@ static uint64_t get_world_byte_count(WorldData *world, bool log) {
     for (int i = 0; i < GRAPH_COLOR_COUNT; ++i) {
         GraphColor *cv = world.constraint_graph.colors + i;
         body_bit_set_bytes += cv.body_set.bytes();
-        graph_contact_bytes += array_byte_count(cv.convex_contacts) + array_byte_count(cv.contacts);
-        graph_joint_sim_bytes += array_byte_count(cv.joint_sims);
+        graph_contact_bytes += counted.bytes_of(cv.convex_contacts) + counted.bytes_of(cv.contacts);
+        graph_joint_sim_bytes += counted.bytes_of(cv.joint_sims);
     }
     total += (uint64_t)body_bit_set_bytes + graph_joint_sim_bytes + graph_contact_bytes;
 
@@ -2950,20 +2926,20 @@ static uint64_t get_world_byte_count(WorldData *world, bool log) {
     }
 
     // Per worker task storage and its bit sets
-    int task_context_bytes = array_byte_count(world.task_contexts);
-    for (int i = 0; i < world.task_contexts.count; ++i) {
-        TaskContext *task_context = world.task_contexts.data + i;
-        task_context_bytes += array_byte_count(task_context.sensor_hits);
-        task_context_bytes += array_byte_count(task_context.pair_keys);
+    int task_context_bytes = counted.bytes_of(world.task_contexts);
+    for (int i = 0; i < (int)world.task_contexts.len; ++i) {
+        TaskContext *task_context = world.task_contexts.ptr + i;
+        task_context_bytes += counted.bytes_of(task_context.sensor_hits);
+        task_context_bytes += counted.bytes_of(task_context.pair_keys);
         task_context_bytes += task_context.contact_state_bit_set.bytes();
         task_context_bytes += task_context.joint_state_bit_set.bytes();
         task_context_bytes += task_context.hit_event_bit_set.bytes();
         task_context_bytes += task_context.awake_island_bit_set.bytes();
     }
 
-    int sensor_task_context_bytes = array_byte_count(world.sensor_task_contexts);
-    for (int i = 0; i < world.sensor_task_contexts.count; ++i) {
-        SensorTaskContext *task_context = world.sensor_task_contexts.data + i;
+    int sensor_task_context_bytes = counted.bytes_of(world.sensor_task_contexts);
+    for (int i = 0; i < (int)world.sensor_task_contexts.len; ++i) {
+        SensorTaskContext *task_context = world.sensor_task_contexts.ptr + i;
         sensor_task_context_bytes += task_context.event_bits.bytes();
     }
     total += (uint64_t)task_context_bytes + sensor_task_context_bytes;
@@ -2976,15 +2952,15 @@ static uint64_t get_world_byte_count(WorldData *world, bool log) {
 
     // Double buffered event arrays
     int event_bytes = 0;
-    event_bytes += array_byte_count(world.body_move_events);
-    event_bytes += array_byte_count(world.sensor_begin_events);
-    event_bytes += array_byte_count(world.contact_begin_events);
-    event_bytes += array_byte_count(world.sensor_end_events[0]);
-    event_bytes += array_byte_count(world.sensor_end_events[1]);
-    event_bytes += array_byte_count(world.contact_end_events[0]);
-    event_bytes += array_byte_count(world.contact_end_events[1]);
-    event_bytes += array_byte_count(world.contact_hit_events);
-    event_bytes += array_byte_count(world.joint_events);
+    event_bytes += counted.bytes_of(world.body_move_events);
+    event_bytes += counted.bytes_of(world.sensor_begin_events);
+    event_bytes += counted.bytes_of(world.contact_begin_events);
+    event_bytes += counted.bytes_of(world.sensor_end_events[0]);
+    event_bytes += counted.bytes_of(world.sensor_end_events[1]);
+    event_bytes += counted.bytes_of(world.contact_end_events[0]);
+    event_bytes += counted.bytes_of(world.contact_end_events[1]);
+    event_bytes += counted.bytes_of(world.contact_hit_events);
+    event_bytes += counted.bytes_of(world.joint_events);
     total += event_bytes;
 
     if (log) {
@@ -3056,11 +3032,11 @@ Counters counters(World world_id) {
     s.awake_contact_count = 0;
     for (int i = 0; i < GRAPH_COLOR_COUNT; ++i) {
         GraphColor *color = world.constraint_graph.colors + i;
-        int color_contact_count = color.convex_contacts.count + color.contacts.count;
-        s.color_counts[i] = color_contact_count + color.joint_sims.count;
+        int color_contact_count = (int)color.convex_contacts.len + (int)color.contacts.len;
+        s.color_counts[i] = color_contact_count + (int)color.joint_sims.len;
         s.awake_contact_count += color_contact_count;
     }
-    s.awake_contact_count += get_solver_set(world, AWAKE_SET).contact_indices.count;
+    s.awake_contact_count += (int)get_solver_set(world, AWAKE_SET).contact_indices.len;
 
     s.recycled_contact_count = 0;
     s.arena_capacity = 0;
@@ -3068,13 +3044,13 @@ Counters counters(World world_id) {
     s.push_back_iterations = 0;
     s.root_iterations = 0;
     for (int i = 0; i < world.worker_count; ++i) {
-        s.recycled_contact_count += world.task_contexts.data[i].recycled_contact_count;
+        s.recycled_contact_count += world.task_contexts.ptr[i].recycled_contact_count;
 
-        s.distance_iterations = math.max(s.distance_iterations, world.task_contexts.data[i].distance_iterations);
-        s.push_back_iterations = math.max(s.push_back_iterations, world.task_contexts.data[i].push_back_iterations);
-        s.root_iterations = math.max(s.root_iterations, world.task_contexts.data[i].root_iterations);
+        s.distance_iterations = math.max(s.distance_iterations, world.task_contexts.ptr[i].distance_iterations);
+        s.push_back_iterations = math.max(s.push_back_iterations, world.task_contexts.ptr[i].push_back_iterations);
+        s.root_iterations = math.max(s.root_iterations, world.task_contexts.ptr[i].root_iterations);
 
-        int peak = world.task_contexts.data[i].arena.peak();
+        int peak = world.task_contexts.ptr[i].arena.peak();
         if (peak > s.arena_capacity) {
             s.arena_capacity = peak;
         }
@@ -3097,7 +3073,7 @@ static bool tree_query_callback(int proxy_id, uint64_t user_data, void *context)
     WorldQueryContext *world_context = (WorldQueryContext *)context;
     WorldData *world = world_context.world;
 
-    ShapeData *shape = array_get(world.shapes, shape_id);
+    ShapeData *shape = &world.shapes[shape_id];
 
     Filter shape_filter = shape.filter;
     QueryFilter query_filter = world_context.filter;
@@ -3179,7 +3155,7 @@ static bool tree_overlap_callback(int proxy_id, uint64_t user_data, void *contex
     WorldOverlapContext *world_context = (WorldOverlapContext *)context;
     WorldData *world = world_context.world;
 
-    ShapeData *shape = array_get(world.shapes, shape_id);
+    ShapeData *shape = &world.shapes[shape_id];
 
     Filter shape_filter = shape.filter;
     QueryFilter query_filter = world_context.filter;
@@ -3189,7 +3165,7 @@ static bool tree_overlap_callback(int proxy_id, uint64_t user_data, void *contex
     }
 
     // Re-center on the query origin so the overlap test stays in float precision far from the origin
-    BodyData *body = array_get(world.bodies, shape.body_id);
+    BodyData *body = &world.bodies[shape.body_id];
     vec.transform transform = to_relative_transform(get_body_transform_quick(world, body), world_context.origin);
 
     bool overlapping = shape_overlaps(shape, transform, &world_context.proxy);
@@ -3280,7 +3256,7 @@ static bool tree_collide_callback(int proxy_id, uint64_t user_data, void *contex
     WorldMoverContext *world_context = (WorldMoverContext *)context;
     WorldData *world = world_context.world;
 
-    ShapeData *shape = array_get(world.shapes, shape_id);
+    ShapeData *shape = &world.shapes[shape_id];
 
     Filter shape_filter = shape.filter;
     QueryFilter query_filter = world_context.filter;
@@ -3290,7 +3266,7 @@ static bool tree_collide_callback(int proxy_id, uint64_t user_data, void *contex
     }
 
     // Re-center on the query origin, the mover and the resulting planes are origin relative
-    BodyData *body = array_get(world.bodies, shape.body_id);
+    BodyData *body = &world.bodies[shape.body_id];
     vec.transform body_transform = get_body_transform_quick(world, body);
     vec.transform transform = to_relative_transform(body_transform, world_context.origin);
 
@@ -3366,7 +3342,7 @@ static float ray_cast_callback(const space.Ray *input, int proxy_id, uint64_t us
     WorldRayCastContext *world_context = (WorldRayCastContext *)context;
     WorldData *world = world_context.world;
 
-    ShapeData *shape = array_get(world.shapes, shape_id);
+    ShapeData *shape = &world.shapes[shape_id];
     Filter shape_filter = shape.filter;
     QueryFilter query_filter = world_context.filter;
 
@@ -3374,7 +3350,7 @@ static float ray_cast_callback(const space.Ray *input, int proxy_id, uint64_t us
         return input.max_fraction;
     }
 
-    BodyData *body = array_get(world.bodies, shape.body_id);
+    BodyData *body = &world.bodies[shape.body_id];
     vec.transform body_transform = get_body_transform_quick(world, body);
     vec.transform transform = to_relative_transform(body_transform, world_context.origin);
 
@@ -3562,7 +3538,7 @@ static float shape_cast_callback(const space.BoxCast *input, int proxy_id, uint6
     WorldShapeCastContext *world_context = (WorldShapeCastContext *)context;
     WorldData *world = world_context.world;
 
-    ShapeData *shape = array_get(world.shapes, shape_id);
+    ShapeData *shape = &world.shapes[shape_id];
     Filter shape_filter = shape.filter;
     QueryFilter query_filter = world_context.filter;
 
@@ -3576,7 +3552,7 @@ static float shape_cast_callback(const space.BoxCast *input, int proxy_id, uint6
     local_input.max_fraction = input.max_fraction;
 
     // Re-center on the query origin so the per-shape cast stays in float precision far from the origin
-    BodyData *body = array_get(world.bodies, shape.body_id);
+    BodyData *body = &world.bodies[shape.body_id];
     vec.transform transform = to_relative_transform(get_body_transform_quick(world, body), world_context.origin);
 
     collision.CastOutput output = shape_cast_shape(shape, transform, &local_input);
@@ -3712,7 +3688,7 @@ static float mover_cast_callback(const space.BoxCast *input, int proxy_id, uint6
     WorldMoverCastContext *world_context = (WorldMoverCastContext *)context;
     WorldData *world = world_context.world;
 
-    ShapeData *shape = array_get(world.shapes, shape_id);
+    ShapeData *shape = &world.shapes[shape_id];
     Filter shape_filter = shape.filter;
     QueryFilter query_filter = world_context.filter;
 
@@ -3733,7 +3709,7 @@ static float mover_cast_callback(const space.BoxCast *input, int proxy_id, uint6
     local_input.max_fraction = input.max_fraction;
 
     // Re-center on the query origin so the per-shape cast stays in float precision far from the origin
-    BodyData *body = array_get(world.bodies, shape.body_id);
+    BodyData *body = &world.bodies[shape.body_id];
     vec.transform transform = to_relative_transform(get_body_transform_quick(world, body), world_context.origin);
 
     collision.CastOutput output = shape_cast_shape(shape, transform, &local_input);
@@ -3860,12 +3836,12 @@ static bool explosion_callback(int proxy_id, uint64_t user_data, void *context) 
     ExplosionContext *explosion_context = (ExplosionContext *)context;
     WorldData *world = explosion_context.world;
 
-    ShapeData *shape = array_get(world.shapes, shape_id);
+    ShapeData *shape = &world.shapes[shape_id];
     if (shape.explosion_scale == 0.0f) {
         return true;
     }
 
-    BodyData *body = array_get(world.bodies, shape.body_id);
+    BodyData *body = &world.bodies[shape.body_id];
     ASSERT(body.type == DYNAMIC_BODY);
 
     vec.transform xf = get_body_transform_quick(world, body);
@@ -3919,8 +3895,8 @@ static bool explosion_callback(int proxy_id, uint64_t user_data, void *context) 
 
     int local_index = body.local_index;
     SolverSet *set = get_solver_set(world, AWAKE_SET);
-    BodyState *state = array_get(set.body_states, local_index);
-    BodySim *body_sim = array_get(set.body_sims, local_index);
+    BodyState *state = &set.body_states[local_index];
+    BodySim *body_sim = &set.body_sims[local_index];
     state.linear_velocity = state.linear_velocity + body_sim.inv_mass * impulse;
 
     // Lever arm from the center of mass to the closest point, rotated to world
@@ -3990,8 +3966,8 @@ void enable_speculative(World world_id, bool flag) {
 #if ENABLE_VALIDATION
 // This validates island graph connectivity for each body
 void validate_connectivity(WorldData *world) {
-    BodyData *bodies = world.bodies.data;
-    int body_capacity = world.bodies.count;
+    BodyData *bodies = world.bodies.ptr;
+    int body_capacity = (int)world.bodies.len;
 
     for (int body_index = 0; body_index < body_capacity; ++body_index) {
         BodyData *body = bodies + body_index;
@@ -4021,7 +3997,7 @@ void validate_connectivity(WorldData *world) {
         EACH_JOINT_EDGE(world, body, joint, edge_index, {
             int other_edge_index = edge_index ^ 1;
 
-            BodyData *other_body = array_get(world.bodies, joint.edges[other_edge_index].body_id);
+            BodyData *other_body = &world.bodies[joint.edges[other_edge_index].body_id];
 
             if (body_set_index == DISABLED_SET || other_body.set_index == DISABLED_SET) {
                 ASSERT(joint.island_id == NULL_INDEX);
@@ -4042,21 +4018,21 @@ void validate_connectivity(WorldData *world) {
 
 // Validates solver sets, but not island connectivity
 void validate_solver_sets(WorldData *world) {
-    ASSERT(world.body_id_pool.capacity() == world.bodies.count);
-    ASSERT(world.contact_id_pool.capacity() == world.contacts.count);
-    ASSERT(world.joint_id_pool.capacity() == world.joints.count);
-    ASSERT(world.island_id_pool.capacity() == world.islands.count);
+    ASSERT(world.body_id_pool.capacity() == (int)world.bodies.len);
+    ASSERT(world.contact_id_pool.capacity() == (int)world.contacts.len);
+    ASSERT(world.joint_id_pool.capacity() == (int)world.joints.len);
+    ASSERT(world.island_id_pool.capacity() == (int)world.islands.len);
     ASSERT(world.solver_set_id_pool.capacity() == get_solver_set_count(world));
 
     // Ensure the encoded body sim indices are correct.
-    for (int contact_index = 0; contact_index < world.contacts.count; ++contact_index) {
-        ContactData *contact = world.contacts.data + contact_index;
+    for (int contact_index = 0; contact_index < (int)world.contacts.len; ++contact_index) {
+        ContactData *contact = world.contacts.ptr + contact_index;
         if (contact.contact_id == NULL_INDEX) {
             continue;
         }
 
-        BodyData *body_a = array_get(world.bodies, contact.edges[0].body_id);
-        BodyData *body_b = array_get(world.bodies, contact.edges[1].body_id);
+        BodyData *body_a = &world.bodies[contact.edges[0].body_id];
+        BodyData *body_b = &world.bodies[contact.edges[1].body_id];
         ASSERT(contact.encoded_body_sim_a == encode_body_sim_index(body_a));
         ASSERT(contact.encoded_body_sim_b == encode_body_sim_index(body_b));
     }
@@ -4075,29 +4051,29 @@ void validate_solver_sets(WorldData *world) {
             active_set_count += 1;
 
             if (set_index == STATIC_SET) {
-                ASSERT(set.contact_indices.count == 0);
-                ASSERT(set.island_sims.count == 0);
-                ASSERT(set.body_states.count == 0);
+                ASSERT((int)set.contact_indices.len == 0);
+                ASSERT((int)set.island_sims.len == 0);
+                ASSERT((int)set.body_states.len == 0);
             } else if (set_index == DISABLED_SET) {
-                ASSERT(set.island_sims.count == 0);
-                ASSERT(set.body_states.count == 0);
+                ASSERT((int)set.island_sims.len == 0);
+                ASSERT((int)set.body_states.len == 0);
             } else if (set_index == AWAKE_SET) {
-                ASSERT(set.body_sims.count == set.body_states.count);
-                ASSERT(set.joint_sims.count == 0);
+                ASSERT((int)set.body_sims.len == (int)set.body_states.len);
+                ASSERT((int)set.joint_sims.len == 0);
             } else {
-                ASSERT(set.body_states.count == 0);
+                ASSERT((int)set.body_states.len == 0);
             }
 
             // Validate bodies
             {
-                BodyData *bodies = world.bodies.data;
-                ASSERT(set.body_sims.count >= 0);
-                total_body_count += set.body_sims.count;
-                for (int i = 0; i < set.body_sims.count; ++i) {
-                    BodySim *body_sim = set.body_sims.data + i;
+                BodyData *bodies = world.bodies.ptr;
+                ASSERT((int)set.body_sims.len >= 0);
+                total_body_count += (int)set.body_sims.len;
+                for (int i = 0; i < (int)set.body_sims.len; ++i) {
+                    BodySim *body_sim = set.body_sims.ptr + i;
 
                     int body_id = body_sim.body_id;
-                    ASSERT(0 <= body_id && body_id < world.bodies.count);
+                    ASSERT(0 <= body_id && body_id < (int)world.bodies.len);
                     BodyData *body = bodies + body_id;
                     ASSERT(body.set_index == set_index);
                     ASSERT(body.local_index == i);
@@ -4146,7 +4122,7 @@ void validate_solver_sets(WorldData *world) {
                         int joint_id = joint.joint_id;
                         int other_edge_index = edge_index ^ 1;
 
-                        BodyData *other_body = array_get(world.bodies, joint.edges[other_edge_index].body_id);
+                        BodyData *other_body = &world.bodies[joint.edges[other_edge_index].body_id];
 
                         if (set_index == DISABLED_SET || other_body.set_index == DISABLED_SET) {
                             ASSERT(joint.set_index == DISABLED_SET);
@@ -4170,11 +4146,11 @@ void validate_solver_sets(WorldData *world) {
 
             // Validate contacts
             {
-                ASSERT(set.contact_indices.count >= 0);
-                total_contact_count += set.contact_indices.count;
-                for (int i = 0; i < set.contact_indices.count; ++i) {
-                    int contact_index = set.contact_indices.data[i];
-                    ContactData *contact = array_get(world.contacts, contact_index);
+                ASSERT((int)set.contact_indices.len >= 0);
+                total_contact_count += (int)set.contact_indices.len;
+                for (int i = 0; i < (int)set.contact_indices.len; ++i) {
+                    int contact_index = set.contact_indices.ptr[i];
+                    ContactData *contact = &world.contacts[contact_index];
                     if (set_index == AWAKE_SET) {
                         // contact should be non-touching if awake
                         // or it could be this contact hasn't been transferred yet
@@ -4188,11 +4164,11 @@ void validate_solver_sets(WorldData *world) {
 
             // Validate joints
             {
-                ASSERT(set.joint_sims.count >= 0);
-                total_joint_count += set.joint_sims.count;
-                for (int i = 0; i < set.joint_sims.count; ++i) {
-                    JointSim *joint_sim = set.joint_sims.data + i;
-                    JointData *joint = array_get(world.joints, joint_sim.joint_id);
+                ASSERT((int)set.joint_sims.len >= 0);
+                total_joint_count += (int)set.joint_sims.len;
+                for (int i = 0; i < (int)set.joint_sims.len; ++i) {
+                    JointSim *joint_sim = set.joint_sims.ptr + i;
+                    JointData *joint = &world.joints[joint_sim.joint_id];
                     ASSERT(joint.set_index == set_index);
                     ASSERT(joint.color_index == NULL_INDEX);
                     ASSERT(joint.local_index == i);
@@ -4201,21 +4177,21 @@ void validate_solver_sets(WorldData *world) {
 
             // Validate islands
             {
-                ASSERT(set.island_sims.count >= 0);
-                total_island_count += set.island_sims.count;
-                for (int i = 0; i < set.island_sims.count; ++i) {
-                    IslandSim *island_sim = set.island_sims.data + i;
-                    Island *island = array_get(world.islands, island_sim.island_id);
+                ASSERT((int)set.island_sims.len >= 0);
+                total_island_count += (int)set.island_sims.len;
+                for (int i = 0; i < (int)set.island_sims.len; ++i) {
+                    IslandSim *island_sim = set.island_sims.ptr + i;
+                    Island *island = &world.islands[island_sim.island_id];
                     ASSERT(island.set_index == set_index);
                     ASSERT(island.local_index == i);
                 }
             }
         } else {
-            ASSERT(set.body_sims.count == 0);
-            ASSERT(set.contact_indices.count == 0);
-            ASSERT(set.joint_sims.count == 0);
-            ASSERT(set.island_sims.count == 0);
-            ASSERT(set.body_states.count == 0);
+            ASSERT((int)set.body_sims.len == 0);
+            ASSERT((int)set.contact_indices.len == 0);
+            ASSERT((int)set.joint_sims.len == 0);
+            ASSERT((int)set.island_sims.len == 0);
+            ASSERT((int)set.body_states.len == 0);
         }
     }
 
@@ -4233,11 +4209,11 @@ void validate_solver_sets(WorldData *world) {
         GraphColor *color = world.constraint_graph.colors + color_index;
         int bit_count = 0;
 
-        ASSERT(color.convex_contacts.count >= 0);
-        total_contact_count += color.convex_contacts.count;
-        for (int i = 0; i < color.convex_contacts.count; ++i) {
-            int contact_id = color.convex_contacts.data[i];
-            ContactData *contact = array_get(world.contacts, contact_id);
+        ASSERT((int)color.convex_contacts.len >= 0);
+        total_contact_count += (int)color.convex_contacts.len;
+        for (int i = 0; i < (int)color.convex_contacts.len; ++i) {
+            int contact_id = color.convex_contacts.ptr[i];
+            ContactData *contact = &world.contacts[contact_id];
             // contact should be touching in the constraint graph or awaiting transfer to non-touching
             ASSERT(contact.manifold_count > 0 || (contact.flags & (SIM_STOPPED_TOUCHING | SIM_DISJOINT)) != 0);
             ASSERT(contact.set_index == AWAKE_SET);
@@ -4248,8 +4224,8 @@ void validate_solver_sets(WorldData *world) {
             int body_id_b = contact.edges[1].body_id;
 
             if (color_index < OVERFLOW_INDEX) {
-                BodyData *body_a = array_get(world.bodies, body_id_a);
-                BodyData *body_b = array_get(world.bodies, body_id_b);
+                BodyData *body_a = &world.bodies[body_id_a];
+                BodyData *body_b = &world.bodies[body_id_b];
                 ASSERT(color.body_set.get(body_id_a) == (body_a.type == DYNAMIC_BODY));
                 ASSERT(color.body_set.get(body_id_b) == (body_b.type == DYNAMIC_BODY));
 
@@ -4258,10 +4234,10 @@ void validate_solver_sets(WorldData *world) {
             }
         }
 
-        total_contact_count += color.contacts.count;
-        for (int i = 0; i < color.contacts.count; ++i) {
-            int contact_id = color.contacts.data[i].contact_id;
-            ContactData *contact = array_get(world.contacts, contact_id);
+        total_contact_count += (int)color.contacts.len;
+        for (int i = 0; i < (int)color.contacts.len; ++i) {
+            int contact_id = color.contacts.ptr[i].contact_id;
+            ContactData *contact = &world.contacts[contact_id];
             // contact should be touching in the constraint graph or awaiting transfer to non-touching
             ASSERT(contact.manifold_count > 0 || (contact.flags & (SIM_STOPPED_TOUCHING | SIM_DISJOINT)) != 0);
             ASSERT(contact.set_index == AWAKE_SET);
@@ -4272,8 +4248,8 @@ void validate_solver_sets(WorldData *world) {
             int body_id_b = contact.edges[1].body_id;
 
             if (color_index < OVERFLOW_INDEX) {
-                BodyData *body_a = array_get(world.bodies, body_id_a);
-                BodyData *body_b = array_get(world.bodies, body_id_b);
+                BodyData *body_a = &world.bodies[body_id_a];
+                BodyData *body_b = &world.bodies[body_id_b];
                 ASSERT(color.body_set.get(body_id_a) == (body_a.type == DYNAMIC_BODY));
                 ASSERT(color.body_set.get(body_id_b) == (body_b.type == DYNAMIC_BODY));
 
@@ -4282,11 +4258,11 @@ void validate_solver_sets(WorldData *world) {
             }
         }
 
-        ASSERT(color.joint_sims.count >= 0);
-        total_joint_count += color.joint_sims.count;
-        for (int i = 0; i < color.joint_sims.count; ++i) {
-            JointSim *joint_sim = color.joint_sims.data + i;
-            JointData *joint = array_get(world.joints, joint_sim.joint_id);
+        ASSERT((int)color.joint_sims.len >= 0);
+        total_joint_count += (int)color.joint_sims.len;
+        for (int i = 0; i < (int)color.joint_sims.len; ++i) {
+            JointSim *joint_sim = color.joint_sims.ptr + i;
+            JointData *joint = &world.joints[joint_sim.joint_id];
             ASSERT(joint.set_index == AWAKE_SET);
             ASSERT(joint.color_index == color_index);
             ASSERT(joint.local_index == i);
@@ -4295,8 +4271,8 @@ void validate_solver_sets(WorldData *world) {
             int body_id_b = joint.edges[1].body_id;
 
             if (color_index < OVERFLOW_INDEX) {
-                BodyData *body_a = array_get(world.bodies, body_id_a);
-                BodyData *body_b = array_get(world.bodies, body_id_b);
+                BodyData *body_a = &world.bodies[body_id_a];
+                BodyData *body_b = &world.bodies[body_id_b];
                 ASSERT(color.body_set.get(body_id_a) == (body_a.type == DYNAMIC_BODY));
                 ASSERT(color.body_set.get(body_id_b) == (body_b.type == DYNAMIC_BODY));
 
@@ -4360,12 +4336,12 @@ void validate_solver_sets(WorldData *world) {
 // Validate contact touching status.
 void validate_contacts(WorldData *world) {
     ConstraintGraph *graph = &world.constraint_graph;
-    int contact_count = world.contacts.count;
+    int contact_count = (int)world.contacts.len;
     ASSERT(contact_count == world.contact_id_pool.capacity());
     int allocated_contact_count = 0;
 
     for (int contact_index = 0; contact_index < contact_count; ++contact_index) {
-        ContactData *contact = array_get(world.contacts, contact_index);
+        ContactData *contact = &world.contacts[contact_index];
         if (contact.contact_id == NULL_INDEX) {
             continue;
         }
@@ -4385,11 +4361,11 @@ void validate_contacts(WorldData *world) {
 
                 if ((contact.flags & SIM_MESH_CONTACT) != 0 || contact.color_index == OVERFLOW_INDEX) {
                     GraphColor *color = graph.colors + contact.color_index;
-                    int contact_id = array_get(color.contacts, contact.local_index)->contact_id;
+                    int contact_id = color.contacts[contact.local_index].contact_id;
                     ASSERT(contact_id == contact_index);
                 } else {
                     GraphColor *color = graph.colors + contact.color_index;
-                    int contact_id = *array_get(color.convex_contacts, contact.local_index);
+                    int contact_id = *&color.convex_contacts[contact.local_index];
                     ASSERT(contact_id == contact_index);
                 }
             } else {
@@ -4397,7 +4373,7 @@ void validate_contacts(WorldData *world) {
                 ASSERT(contact.manifolds == NULL);
                 ASSERT(contact.manifold_count == 0);
 
-                int *index = array_get(set.contact_indices, contact.local_index);
+                int *index = &set.contact_indices[contact.local_index];
                 ASSERT(*index == contact_index);
             }
         } else if (set_id >= FIRST_SLEEPING_SET) {
@@ -4405,34 +4381,34 @@ void validate_contacts(WorldData *world) {
             ASSERT(touching == true);
             ASSERT(contact.manifolds != NULL);
             ASSERT(contact.manifold_count > 0);
-            int *index = array_get(set.contact_indices, contact.local_index);
+            int *index = &set.contact_indices[contact.local_index];
             ASSERT(*index == contact_index);
         } else {
             // Sleeping and non-touching contacts belong in the disabled set
             ASSERT(touching == false && set_id == DISABLED_SET);
             ASSERT(contact.manifolds == NULL);
             ASSERT(contact.manifold_count == 0);
-            int *index = array_get(set.contact_indices, contact.local_index);
+            int *index = &set.contact_indices[contact.local_index];
             ASSERT(*index == contact_index);
         }
 
         if (contact.flags & SIM_MESH_CONTACT) {
-            int cache_count = contact.mesh_contact.triangle_cache.count;
+            int cache_count = (int)contact.mesh_contact.triangle_cache.len;
             if (cache_count > 0) {
-                ASSERT(contact.mesh_contact.triangle_cache.data != NULL);
-                ASSERT(contact.mesh_contact.triangle_cache.capacity >= cache_count);
+                ASSERT(contact.mesh_contact.triangle_cache.ptr != NULL);
+                ASSERT((int)contact.mesh_contact.triangle_cache.cap() >= cache_count);
 
-                ShapeData *shape_a = array_get(world.shapes, contact.shape_id_a);
+                ShapeData *shape_a = &world.shapes[contact.shape_id_a];
                 if (shape_a.type == collision.MESH_SHAPE) {
                     int triangle_count = shape_a.mesh.data.triangle_count;
                     for (int i = 0; i < cache_count; ++i) {
-                        int triangle_index = contact.mesh_contact.triangle_cache.data[i].triangle_index;
+                        int triangle_index = contact.mesh_contact.triangle_cache.ptr[i].triangle_index;
                         ASSERT(0 <= triangle_index && triangle_index < triangle_count);
                     }
                 } else if (shape_a.type == collision.HEIGHT_SHAPE) {
                     int triangle_count = collision.get_height_field_triangle_count(shape_a.height_field);
                     for (int i = 0; i < cache_count; ++i) {
-                        int triangle_index = contact.mesh_contact.triangle_cache.data[i].triangle_index;
+                        int triangle_index = contact.mesh_contact.triangle_cache.ptr[i].triangle_index;
                         ASSERT(0 <= triangle_index && triangle_index < triangle_count);
                     }
                 } else {
@@ -4442,7 +4418,7 @@ void validate_contacts(WorldData *world) {
 
                     int triangle_count = child.mesh.data.triangle_count;
                     for (int i = 0; i < cache_count; ++i) {
-                        int triangle_index = contact.mesh_contact.triangle_cache.data[i].triangle_index;
+                        int triangle_index = contact.mesh_contact.triangle_cache.ptr[i].triangle_index;
                         ASSERT(0 <= triangle_index && triangle_index < triangle_count);
                     }
                 }

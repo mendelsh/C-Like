@@ -58,10 +58,10 @@ struct GraphColor {
     BitSet body_set;
 
     // cache friendly arrays
-    Array_JointSim joint_sims;
+    [JointSim]counted.Array joint_sims;
 
-    Array_int convex_contacts;
-    Array_ContactSpec contacts;
+    [int]counted.Array convex_contacts;
+    [ContactSpec]counted.Array contacts;
 
     // These are used for convex contacts
     void *wide_constraints;
@@ -162,9 +162,9 @@ void destroy_graph(ConstraintGraph *graph) {
         GraphColor *color = &graph.colors[i];
         ASSERT(i != OVERFLOW_INDEX || color.body_set.bits == NULL);   // (the overflow color has none)
         color.body_set.free();
-        array_destroy(color.convex_contacts);
-        array_destroy(color.contacts);
-        array_destroy(color.joint_sims);
+        color.convex_contacts.free();
+        color.contacts.free();
+        color.joint_sims.free();
     }
 }
 
@@ -174,13 +174,13 @@ void add_contact_to_graph(WorldData *world, ContactData *contact) {
     ASSERT(contact.flags & CONTACT_TOUCHING_FLAG);
     ConstraintGraph *graph = &world.constraint_graph;
     int body_id_a = contact.edges[0].body_id, body_id_b = contact.edges[1].body_id;
-    BodyData *body_a = array_get(world.bodies, body_id_a);
-    BodyData *body_b = array_get(world.bodies, body_id_b);
+    BodyData *body_a = &world.bodies[body_id_a];
+    BodyData *body_b = &world.bodies[body_id_b];
     int color_index = color_for(graph, body_id_a, body_id_b, body_a.type, body_b.type);
     bool is_scalar = (contact.flags & SIM_MESH_CONTACT) || color_index == OVERFLOW_INDEX;
     GraphColor *color = &graph.colors[color_index];
     contact.color_index = color_index;
-    contact.local_index = is_scalar ? color.contacts.count : color.convex_contacts.count;
+    contact.local_index = is_scalar ? (int)color.contacts.len : (int)color.convex_contacts.len;
     contact.encoded_body_sim_a = encode_body_sim_index(body_a);
     contact.encoded_body_sim_b = encode_body_sim_index(body_b);
     if (is_scalar) {
@@ -190,9 +190,9 @@ void add_contact_to_graph(WorldData *world, ContactData *contact) {
             .manifold_start = 0,
             .manifold_count = (uint16_t)contact.manifold_count,
         };
-        array_push(color.contacts, spec);
+        color.contacts.push(spec);
     } else {
-        array_push(color.convex_contacts, contact.contact_id);
+        color.convex_contacts.push(contact.contact_id);
     }
 }
 
@@ -207,21 +207,21 @@ void remove_contact_from_graph(WorldData *world, int body_id_a, int body_id_b, i
         color.body_set.clear(body_id_b);
     }
     if (mesh_contact || color_index == OVERFLOW_INDEX) {
-        int moved_index = array_remove_swap(color.contacts, local_index);
+        int moved_index = counted.remove_swap(&color.contacts, local_index);
         if (moved_index != NULL_INDEX) {
             // the contact moved into its place: its index fixed
-            int moved_contact_id = color.contacts.data[local_index].contact_id;
-            ContactData *moved_contact = array_get(world.contacts, moved_contact_id);
+            int moved_contact_id = color.contacts.ptr[local_index].contact_id;
+            ContactData *moved_contact = &world.contacts[moved_contact_id];
             ASSERT(moved_contact.set_index == AWAKE_SET);
             ASSERT(moved_contact.color_index == color_index);
             ASSERT(moved_contact.local_index == moved_index);
             moved_contact.local_index = local_index;
         }
     } else {
-        int moved_index = array_remove_swap(color.convex_contacts, local_index);
+        int moved_index = counted.remove_swap(&color.convex_contacts, local_index);
         if (moved_index != NULL_INDEX) {
-            int moved_contact_id = color.convex_contacts.data[local_index];
-            ContactData *moved_contact = array_get(world.contacts, moved_contact_id);
+            int moved_contact_id = color.convex_contacts.ptr[local_index];
+            ContactData *moved_contact = &world.contacts[moved_contact_id];
             ASSERT(moved_contact.set_index == AWAKE_SET);
             ASSERT(moved_contact.color_index == color_index);
             ASSERT(moved_contact.local_index == moved_index);
@@ -234,13 +234,13 @@ void remove_contact_from_graph(WorldData *world, int body_id_a, int body_id_b, i
 JointSim *create_joint_in_graph(WorldData *world, JointData *joint) {
     ConstraintGraph *graph = &world.constraint_graph;
     int body_id_a = joint.edges[0].body_id, body_id_b = joint.edges[1].body_id;
-    BodyData *body_a = array_get(world.bodies, body_id_a);
-    BodyData *body_b = array_get(world.bodies, body_id_b);
+    BodyData *body_a = &world.bodies[body_id_a];
+    BodyData *body_b = &world.bodies[body_id_b];
     int color_index = color_for(graph, body_id_a, body_id_b, body_a.type, body_b.type);
-    JointSim *joint_sim = array_emplace(graph.colors[color_index].joint_sims);
+    JointSim *joint_sim = counted.emplace(&graph.colors[color_index].joint_sims);
     memset(joint_sim, 0, sizeof(JointSim));
     joint.color_index = color_index;
-    joint.local_index = graph.colors[color_index].joint_sims.count - 1;
+    joint.local_index = (int)graph.colors[color_index].joint_sims.len - 1;
     return joint_sim;
 }
 
@@ -258,12 +258,12 @@ void remove_joint_from_graph(WorldData *world, int body_id_a, int body_id_b, int
         color.body_set.clear(body_id_a);
         color.body_set.clear(body_id_b);
     }
-    int moved_index = array_remove_swap(color.joint_sims, local_index);
+    int moved_index = counted.remove_swap(&color.joint_sims, local_index);
     if (moved_index != NULL_INDEX) {
         // the joint moved into its place: its index fixed
-        JointSim *moved_joint_sim = &color.joint_sims.data[local_index];
+        JointSim *moved_joint_sim = &color.joint_sims.ptr[local_index];
         int moved_id = moved_joint_sim.joint_id;
-        JointData *moved_joint = array_get(world.joints, moved_id);
+        JointData *moved_joint = &world.joints[moved_id];
         ASSERT(moved_joint.set_index == AWAKE_SET);
         ASSERT(moved_joint.color_index == color_index);
         ASSERT(moved_joint.local_index == moved_index);

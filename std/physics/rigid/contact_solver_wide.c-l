@@ -562,7 +562,7 @@ static inline bool prepare_constraint_w(ContactConstraintWide *cv, ContactData *
     const BodySim *static_sims = context.static_sims;
     BodyState *states = context.states;
 #if ENABLE_VALIDATION
-    BodyData *bodies = context.world.bodies.data;
+    BodyData *bodies = context.world.bodies.ptr;
 #endif
 
     simd.f32x4 zero_w = simd.zero();
@@ -1001,7 +1001,7 @@ void prepare_contacts_convex_w4(SolverBlock block, StepContext *context) {
             for (int lane = 0; lane < SIMD_WIDTH; ++lane) {
                 int contact_index = SIMD_WIDTH * local_wide_index + lane;
                 if (contact_index < color_contact_count) {
-                    contacts[lane] = array_get(world.contacts, contact_ids[contact_index]);
+                    contacts[lane] = &world.contacts[contact_ids[contact_index]];
                     ASSERT(contacts[lane].manifold_count == 1);
                 } else {
                     contacts[lane] = NULL;
@@ -1057,7 +1057,7 @@ void prepare_contacts_mesh_wide_w4(SolverBlock block, StepContext *context) {
                 int contact_index = SIMD_WIDTH * local_wide_index + lane;
                 if (contact_index < color_contact_count) {
                     ContactSpec *spec = specs + order[contact_index];
-                    ContactData *contact = array_get(world.contacts, spec.contact_id);
+                    ContactData *contact = &world.contacts[spec.contact_id];
                     ASSERT(contact.contact_id == spec.contact_id);
                     ASSERT(contact.manifold_count == spec.manifold_count);
                     contacts[lane] = contact;
@@ -1516,7 +1516,7 @@ static inline void apply_restitution_w(SolverBlock block, StepContext *context, 
 static inline void store_impulses_w(SolverBlock block, StepContext *context, int worker_index, void *base,
                                        const int *manifold_starts, int fixed_manifold_count) {
     WorldData *world = context.world;
-    TaskContext *task_context = world.task_contexts.data + worker_index;
+    TaskContext *task_context = world.task_contexts.ptr + worker_index;
     BitSet *hit_event_bit_set = &task_context.hit_event_bit_set;
     bool has_hit_events = task_context.has_hit_events;
     float neg_hit_threshold = -world.hit_event_threshold;

@@ -31,13 +31,12 @@ struct NameEntry {
     char *name;
 };
 
-DECLARE_ARRAY(NameEntry);
 
 // Name id -> its entry's index (std/map, in Box3D's memory)
 typedef [uint32_t, int, ALLOC = counted.Heap]map.Map NameMap;
 
 struct NameCache {
-    Array_NameEntry entries;
+    [NameEntry]counted.Array entries;
     NameMap *map;
 };
 
@@ -87,20 +86,20 @@ uint32_t hash32(const void *data, size_t length) {
 
 NameCache create_name_cache(void) {
     NameCache cache = {0};
-    array_create(cache.entries);
+    cache.entries = {};
 
     cache.map = map.create_map();
     return cache;
 }
 
 void destroy_name_cache(NameCache *cache) {
-    int count = cache.entries.count;
+    int count = (int)cache.entries.len;
     for (int i = 0; i < count; ++i) {
-        NameEntry *entry = cache.entries.data + i;
+        NameEntry *entry = cache.entries.ptr + i;
         counted.free_bytes(entry.name, entry.length + 1);
     }
 
-    array_destroy(cache.entries);
+    cache.entries.free();
     cache.map.free();
 }
 
@@ -116,7 +115,7 @@ uint32_t add_name(NameCache *cache, const char *name) {
 
     int *found = cache.map.get_ptr(&id);
     if (found) {
-        if (strcmp(cache.entries.data[*found].name, name) != 0) {
+        if (strcmp(cache.entries.ptr[*found].name, name) != 0) {
             // Different name, same hash
             collision.log_message("Hash collision on %s", name);
         }
@@ -125,14 +124,14 @@ uint32_t add_name(NameCache *cache, const char *name) {
 
     char *clone = counted.alloc_bytes(length + 1);
     memcpy(clone, name, length + 1);
-    int index = cache.entries.count;
+    int index = (int)cache.entries.len;
     NameEntry entry = {
         .hash = id,
         .name = clone,
         .length = (int)length,
     };
 
-    array_push(cache.entries, entry);
+    cache.entries.push(entry);
 
     cache.map.insert(&id, &index);
     return id;
@@ -142,7 +141,7 @@ const char *find_name(const NameCache *cache, uint32_t id) {
     int *found = cache.map.get_ptr(&id);
     if (found) {
         int index = *found;
-        const NameEntry *entry = array_get(cache.entries, index);
+        const NameEntry *entry = &cache.entries[index];
         return entry.name;
     }
 
@@ -164,13 +163,13 @@ void load_name(NameCache *cache, uint32_t id, char *name, int length) {
         return;
     }
 
-    int index = cache.entries.count;
+    int index = (int)cache.entries.len;
     NameEntry entry = {
         .hash = id,
         .name = name,
         .length = length,
     };
 
-    array_push(cache.entries, entry);
+    cache.entries.push(entry);
     cache.map.insert(&id, &index);
 }

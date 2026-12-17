@@ -33,19 +33,6 @@ struct Primitive {
     int8_t bin_index[3];
 };
 
-DECLARE_ARRAY(VertexNode);
-DECLARE_ARRAY(MeshNode);
-DECLARE_ARRAY(MeshTriangle);
-// An array of vec3s (DECLARE_ARRAY_NATIVE's, written out: the macro
-// pastes the type's name into its own)
-struct Array_vec3 {
-    vec.vec3 *data;
-    int count;
-    int capacity;
-};
-DECLARE_ARRAY(Primitive);
-DECLARE_ARRAY_NATIVE(uint8_t);
-
 // Cell key -> the cell's first vertex node (std/map, in Box3D's memory)
 typedef [uint64_t, int, ALLOC = counted.Heap]map.Map VertexMap;
 
@@ -330,7 +317,7 @@ static inline vec.vec3 get_strided_vertex(const vec.vec3 *vertices, int index, s
 }
 
 struct SpatialHash {
-    Array_VertexNode nodes;
+    [VertexNode]counted.Array nodes;
     const vec.vec3 *vertices;
     int vertex_count;
     size_t stride;
@@ -346,7 +333,7 @@ static void create_spatial_hash(SpatialHash *h, const vec.vec3 *vertices, int ve
     h.stride = stride;
     h.tolerance = tolerance;
     h.cell_size = 2.0f * tolerance;
-    array_create_n(h.nodes, vertex_count);
+    h.nodes = {}; h.nodes.reserve(vertex_count);
 
     h.vertex_map = map.create_map((size_t)vertex_count * 2);
 
@@ -355,7 +342,7 @@ static void create_spatial_hash(SpatialHash *h, const vec.vec3 *vertices, int ve
 
 static void destroy_spatial_hash(SpatialHash *h) {
     h.vertex_map.free();
-    array_destroy(h.nodes);
+    h.nodes.free();
 }
 
 // Welding works by bucketing nearby vertices into identical keys in a hash table.
@@ -392,7 +379,7 @@ static int32_t spatial_hash_find_duplicate(SpatialHash *h, int32_t current_index
                     int node_index = *head;
 
                     while (node_index != NULL_INDEX) {
-                        VertexNode node = h.nodes.data[node_index];
+                        VertexNode node = h.nodes.ptr[node_index];
 
                         int32_t existing_index = node.vertex_index;
                         assert(existing_index < current_index);
@@ -429,17 +416,17 @@ static int32_t spatial_hash_find_duplicate(SpatialHash *h, int32_t current_index
             .next_node_index = node_index,
         };
 
-        *head = h.nodes.count;
-        array_push(h.nodes, node);
+        *head = (int)h.nodes.len;
+        h.nodes.push(node);
     } else {
         VertexNode node = {
             .vertex_index = current_index,
             .next_node_index = NULL_INDEX,
         };
 
-        int first = h.nodes.count;
+        int first = (int)h.nodes.len;
         h.vertex_map.add(&current_key, &first);
-        array_push(h.nodes, node);
+        h.nodes.push(node);
     }
 
     // Not welded
@@ -466,20 +453,20 @@ static int weld_vertices(WeldData *data, float tolerance) {
     // Create spatial hash and find duplicates
     SpatialHash spatial_hash;
     create_spatial_hash(&spatial_hash, data.src_vertices, vertex_count, stride, tolerance);
-    Array_int vertex_mapping = {0};
-    array_resize(vertex_mapping, vertex_count);
+    [int]counted.Array vertex_mapping = {};
+    vertex_mapping.resize(vertex_count);
 
     for (int i = 0; i < vertex_count; ++i) {
         int32_t duplicate_index = spatial_hash_find_duplicate(&spatial_hash, i);
 
         if (duplicate_index == NULL_INDEX) {
             // New unique vertex
-            vertex_mapping.data[i] = unique_count;
+            vertex_mapping.ptr[i] = unique_count;
             data.dst_vertices[unique_count] = get_strided_vertex(data.src_vertices, i, stride);
             unique_count += 1;
         } else {
             // Found duplicate, map to existing vertex
-            vertex_mapping.data[i] = vertex_mapping.data[duplicate_index];
+            vertex_mapping.ptr[i] = vertex_mapping.ptr[duplicate_index];
         }
     }
 
@@ -488,11 +475,11 @@ static int weld_vertices(WeldData *data, float tolerance) {
     for (int i = 0; i < index_count; ++i) {
         int src_index = data.src_indices[i];
         assert(0 <= src_index && src_index < vertex_count);
-        data.dst_indices[i] = vertex_mapping.data[src_index];
+        data.dst_indices[i] = vertex_mapping.ptr[src_index];
     }
 
     destroy_spatial_hash(&spatial_hash);
-    array_destroy(vertex_mapping);
+    vertex_mapping.free();
 
     return unique_count;
 }
@@ -852,7 +839,7 @@ static bool validate_split(int count, Primitive *primitives, const Split *split)
 
 #endif
 
-static int build_recursive(Array_MeshNode * nodes, int count, Primitive *primitives, Primitive *base,
+static int build_recursive([MeshNode]counted.Array * nodes, int count, Primitive *primitives, Primitive *base,
                              bool use_median_split, int *height) {
     if (count > DESIRED_TRIANGLES_PER_LEAF) {
         // Try to split the input set using the SAH
@@ -871,8 +858,8 @@ static int build_recursive(Array_MeshNode * nodes, int count, Primitive *primiti
                 space.Box bounds = primitive_bounds(primitives, count);
 
                 // We have only a few triangles left. Create a leaf.
-                int index = array_add_index(*nodes);
-                store_leaf(&nodes.data[index], &bounds, count, (int)(primitives - base));
+                int index = counted.add_index(&(*nodes));
+                store_leaf(&nodes.ptr[index], &bounds, count, (int)(primitives - base));
 
                 return index;
             }
@@ -880,7 +867,7 @@ static int build_recursive(Array_MeshNode * nodes, int count, Primitive *primiti
         VALIDATE(validate_split(count, primitives, &split));
 
         // Allocate node and recurse
-        int index = array_add_index(*nodes);
+        int index = counted.add_index(&(*nodes));
         int height_left = 0, height_right = 0;
         int left_index = build_recursive(nodes, split.index, primitives, base, use_median_split, &height_left);
         int right_index = build_recursive(nodes, count - split.index, primitives + split.index, base, use_median_split,
@@ -892,7 +879,7 @@ static int build_recursive(Array_MeshNode * nodes, int count, Primitive *primiti
         assert(left_index - index == 1 && right_index - index > 1);
 
         space.Box aabb = space.merge(split.left_bounds, split.right_bounds);
-        MeshNode *node = array_get(*nodes, index);
+        MeshNode *node = &(*nodes)[index];
         node.data.as_node.axis = split.axis;
         node.data.as_node.child_offset = right_index - index;
         node.lo = aabb.lo;
@@ -906,8 +893,8 @@ static int build_recursive(Array_MeshNode * nodes, int count, Primitive *primiti
 
     space.Box aabb = primitive_bounds(primitives, count);
 
-    int index = array_add_index(*nodes);
-    store_leaf(&nodes.data[index], &aabb, count, (int)(primitives - base));
+    int index = counted.add_index(&(*nodes));
+    store_leaf(&nodes.ptr[index], &aabb, count, (int)(primitives - base));
 
     *height = 1;
 
@@ -920,11 +907,11 @@ static bool sort_mesh_triangles(MeshData *mesh) {
 
     // Sort triangles in depth-first-order
     int offset = 0;
-    Array_MeshTriangle temp_triangles;
-    array_create_n(temp_triangles, mesh.triangle_count);
+    [MeshTriangle]counted.Array temp_triangles;
+    temp_triangles = {}; temp_triangles.reserve(mesh.triangle_count);
 
-    Array_uint8_t temp_material_indices;
-    array_create_n(temp_material_indices, mesh.triangle_count);
+    [uint8_t]counted.Array temp_material_indices;
+    temp_material_indices = {}; temp_material_indices.reserve(mesh.triangle_count);
 
     int count = 0;
     MeshNode *stack[MESH_STACK_SIZE];
@@ -946,8 +933,8 @@ static bool sort_mesh_triangles(MeshData *mesh) {
 
             for (int triangle = 0; triangle < triangle_count; ++triangle) {
                 int index = triangle_offset + triangle;
-                array_push(temp_triangles, triangles[index]);
-                array_push(temp_material_indices, material_indices[index]);
+                temp_triangles.push(triangles[index]);
+                temp_material_indices.push(material_indices[index]);
             }
 
             node.triangle_offset = offset;
@@ -955,16 +942,16 @@ static bool sort_mesh_triangles(MeshData *mesh) {
         }
     }
 
-    assert(offset == temp_triangles.count);
-    assert(temp_triangles.count == mesh.triangle_count);
-    assert(temp_material_indices.count == mesh.triangle_count);
+    assert(offset == (int)temp_triangles.len);
+    assert((int)temp_triangles.len == mesh.triangle_count);
+    assert((int)temp_material_indices.len == mesh.triangle_count);
 
     // Copy sorted triangle array back to tree
-    memcpy(triangles, temp_triangles.data, mesh.triangle_count * sizeof(MeshTriangle));
-    memcpy(material_indices, temp_material_indices.data, mesh.triangle_count * sizeof(uint8_t));
+    memcpy(triangles, temp_triangles.ptr, mesh.triangle_count * sizeof(MeshTriangle));
+    memcpy(material_indices, temp_material_indices.ptr, mesh.triangle_count * sizeof(uint8_t));
 
-    array_destroy(temp_triangles);
-    array_destroy(temp_material_indices);
+    temp_triangles.free();
+    temp_material_indices.free();
 
     return true;
 }
@@ -1968,8 +1955,8 @@ MeshData *create_grid_mesh(int x_count, int z_count, float cell_width, int mater
     // Create vertices
     int vertex_count = (x_count + 1) * (z_count + 1);
 
-    Array_vec3 vertices = {0};
-    array_resize(vertices, vertex_count);
+    [vec.vec3]counted.Array vertices = {};
+    vertices.resize(vertex_count);
     int index = 0;
 
     float x_width = cell_width * x_count;
@@ -1979,7 +1966,7 @@ MeshData *create_grid_mesh(int x_count, int z_count, float cell_width, int mater
     for (int ix = 0; ix <= x_count; ++ix) {
         float z = -0.5f * z_width;
         for (int iz = 0; iz <= z_count; ++iz) {
-            vertices.data[index] = (vec.vec3){ x, 0.0f, z };
+            vertices.ptr[index] = (vec.vec3){ x, 0.0f, z };
             z += cell_width;
             index += 1;
         }
@@ -1990,11 +1977,11 @@ MeshData *create_grid_mesh(int x_count, int z_count, float cell_width, int mater
     // Triangles
     int triangle_count = 2 * x_count * z_count;
 
-    Array_int indices = {0};
-    array_resize(indices, 3 * triangle_count);
+    [int]counted.Array indices = {};
+    indices.resize(3 * triangle_count);
 
-    Array_uint8_t material_indices = {0};
-    array_resize(material_indices, triangle_count);
+    [uint8_t]counted.Array material_indices = {};
+    material_indices.resize(triangle_count);
 
     int material_i = 0;
     index = 0;
@@ -2010,17 +1997,17 @@ MeshData *create_grid_mesh(int x_count, int z_count, float cell_width, int mater
             assert(index3 < vertex_count);
             assert(index4 < vertex_count);
 
-            indices.data[index + 0] = index1;
-            indices.data[index + 1] = index2;
-            indices.data[index + 2] = index3;
+            indices.ptr[index + 0] = index1;
+            indices.ptr[index + 1] = index2;
+            indices.ptr[index + 2] = index3;
 
-            indices.data[index + 3] = index3;
-            indices.data[index + 4] = index4;
-            indices.data[index + 5] = index1;
+            indices.ptr[index + 3] = index3;
+            indices.ptr[index + 4] = index4;
+            indices.ptr[index + 5] = index1;
 
             if (material_count > 0) {
-                material_indices.data[2 * material_i + 0] = (uint8_t)(material_i % material_count);
-                material_indices.data[2 * material_i + 1] = (uint8_t)(material_i % material_count);
+                material_indices.ptr[2 * material_i + 0] = (uint8_t)(material_i % material_count);
+                material_indices.ptr[2 * material_i + 1] = (uint8_t)(material_i % material_count);
             }
 
             material_i += 1;
@@ -2030,19 +2017,19 @@ MeshData *create_grid_mesh(int x_count, int z_count, float cell_width, int mater
     assert(index == 3 * triangle_count);
 
     MeshDef def = {0};
-    def.vertex_count = vertices.count;
-    def.vertices = vertices.data;
-    def.triangle_count = indices.count / 3;
-    def.indices = indices.data;
-    def.material_indices = material_count > 0 ? material_indices.data : NULL;
+    def.vertex_count = (int)vertices.len;
+    def.vertices = vertices.ptr;
+    def.triangle_count = (int)indices.len / 3;
+    def.indices = indices.ptr;
+    def.material_indices = material_count > 0 ? material_indices.ptr : NULL;
     def.use_median_split = true;
     def.identify_edges = identify_edges;
 
     MeshData *mesh_data = create_mesh(&def, NULL, 0);
 
-    array_destroy(indices);
-    array_destroy(vertices);
-    array_destroy(material_indices);
+    indices.free();
+    vertices.free();
+    material_indices.free();
 
     return mesh_data;
 }
@@ -2052,8 +2039,8 @@ MeshData *create_wave_mesh(int x_count, int z_count, float cell_width, float amp
     // Create vertices
     int vertex_count = (x_count + 1) * (z_count + 1);
 
-    Array_vec3 vertices = {0};
-    array_resize(vertices, vertex_count);
+    [vec.vec3]counted.Array vertices = {};
+    vertices.resize(vertex_count);
     int index = 0;
 
     float x_width = cell_width * x_count;
@@ -2074,7 +2061,7 @@ MeshData *create_wave_mesh(int x_count, int z_count, float cell_width, float amp
             float column_height = cs.sine;
 
             float y = amplitude * row_height * column_height;
-            vertices.data[index] = (vec.vec3){ x, y, z };
+            vertices.ptr[index] = (vec.vec3){ x, y, z };
             z += cell_width;
             index += 1;
         }
@@ -2085,8 +2072,8 @@ MeshData *create_wave_mesh(int x_count, int z_count, float cell_width, float amp
     // Triangles
     int triangle_count = 2 * x_count * z_count;
 
-    Array_int indices = {0};
-    array_resize(indices, 3 * triangle_count);
+    [int]counted.Array indices = {};
+    indices.resize(3 * triangle_count);
 
     index = 0;
     for (int ix = 0; ix < x_count; ++ix) {
@@ -2101,13 +2088,13 @@ MeshData *create_wave_mesh(int x_count, int z_count, float cell_width, float amp
             assert(index3 < vertex_count);
             assert(index4 < vertex_count);
 
-            indices.data[index + 0] = index1;
-            indices.data[index + 1] = index2;
-            indices.data[index + 2] = index3;
+            indices.ptr[index + 0] = index1;
+            indices.ptr[index + 1] = index2;
+            indices.ptr[index + 2] = index3;
 
-            indices.data[index + 3] = index3;
-            indices.data[index + 4] = index4;
-            indices.data[index + 5] = index1;
+            indices.ptr[index + 3] = index3;
+            indices.ptr[index + 4] = index4;
+            indices.ptr[index + 5] = index1;
 
             index += 6;
         }
@@ -2115,24 +2102,24 @@ MeshData *create_wave_mesh(int x_count, int z_count, float cell_width, float amp
     assert(index == 3 * triangle_count);
 
     MeshDef def = {0};
-    def.vertex_count = vertices.count;
-    def.vertices = vertices.data;
-    def.triangle_count = indices.count / 3;
-    def.indices = indices.data;
+    def.vertex_count = (int)vertices.len;
+    def.vertices = vertices.ptr;
+    def.triangle_count = (int)indices.len / 3;
+    def.indices = indices.ptr;
     def.use_median_split = true;
     def.identify_edges = true;
 
     MeshData *mesh_data = create_mesh(&def, NULL, 0);
 
-    array_destroy(indices);
-    array_destroy(vertices);
+    indices.free();
+    vertices.free();
 
     return mesh_data;
 }
 
 MeshData *create_torus_mesh(int radial_resolution, int tubular_resolution, float radius, float thickness) {
     // Create vertices
-    Array_vec3 vertices = {0};
+    [vec.vec3]counted.Array vertices = {};
 
     for (int radial_index = 0; radial_index < radial_resolution; radial_index++) {
         for (int tubular_index = 0; tubular_index < tubular_resolution; tubular_index++) {
@@ -2144,12 +2131,12 @@ MeshData *create_torus_mesh(int radial_resolution, int tubular_resolution, float
             float z = thickness * sin(v);
 
             vec.vec3 vertex = { x, y, z };
-            array_push(vertices, vertex);
+            vertices.push(vertex);
         }
     }
 
     // Triangles
-    Array_int indices = {0};
+    [int]counted.Array indices = {};
     for (int radial_index1 = 0; radial_index1 < radial_resolution; radial_index1++) {
         int radial_index2 = (radial_index1 + 1) % radial_resolution;
         for (int tubular_index1 = 0; tubular_index1 < tubular_resolution; tubular_index1++) {
@@ -2159,28 +2146,28 @@ MeshData *create_torus_mesh(int radial_resolution, int tubular_resolution, float
             int index3 = radial_index2 * tubular_resolution + tubular_index2;
             int index4 = radial_index2 * tubular_resolution + tubular_index1;
 
-            array_push(indices, index1);
-            array_push(indices, index2);
-            array_push(indices, index3);
+            indices.push(index1);
+            indices.push(index2);
+            indices.push(index3);
 
-            array_push(indices, index3);
-            array_push(indices, index4);
-            array_push(indices, index1);
+            indices.push(index3);
+            indices.push(index4);
+            indices.push(index1);
         }
     }
 
     MeshDef def = {0};
-    def.vertex_count = vertices.count;
-    def.vertices = vertices.data;
-    def.triangle_count = indices.count / 3;
-    def.indices = indices.data;
+    def.vertex_count = (int)vertices.len;
+    def.vertices = vertices.ptr;
+    def.triangle_count = (int)indices.len / 3;
+    def.indices = indices.ptr;
     def.use_median_split = false;
     def.identify_edges = true;
 
     MeshData *mesh_data = create_mesh(&def, NULL, 0);
 
-    array_destroy(vertices);
-    array_destroy(indices);
+    vertices.free();
+    indices.free();
     return mesh_data;
 }
 
@@ -2322,37 +2309,37 @@ MeshData *create_mesh(const MeshDef *def, int *degenerate_triangle_indices, int 
     space.Box mesh_bounds = EMPTY_BOX;
 
     // Clone indices and vertices to support welding
-    Array_int indices;
-    array_create_n(indices, 3 * triangle_count);
+    [int]counted.Array indices;
+    indices = {}; indices.reserve(3 * triangle_count);
 
-    Array_vec3 vertices;
-    array_create_n(vertices, vertex_count);
+    [vec.vec3]counted.Array vertices;
+    vertices = {}; vertices.reserve(vertex_count);
 
     if (def.weld_vertices && def.weld_tolerance > 0.0f) {
-        array_resize(vertices, vertex_count);
-        array_resize(indices, 3 * triangle_count);
+        vertices.resize(vertex_count);
+        indices.resize(3 * triangle_count);
 
         WeldData data = {
             .src_vertices = def.vertices,
             .src_indices = def.indices,
-            .dst_vertices = vertices.data,
-            .dst_indices = indices.data,
+            .dst_vertices = vertices.ptr,
+            .dst_indices = indices.ptr,
             .vertex_count = vertex_count,
             .index_count = 3 * triangle_count,
             .stride = stride,
         };
 
-        vertices.count = weld_vertices(&data, def.weld_tolerance);
-        vertex_count = vertices.count;
+        vertices.len = weld_vertices(&data, def.weld_tolerance);
+        vertex_count = (int)vertices.len;
         assert(vertex_count <= def.vertex_count);
     } else {
-        vertices.count = vertex_count;
-        copy_vertices_with_stride(vertices.data, def.vertices, vertex_count, stride);
-        array_append(indices, def.indices, 3 * triangle_count);
+        vertices.len = vertex_count;
+        copy_vertices_with_stride(vertices.ptr, def.vertices, vertex_count, stride);
+        counted.append_n(&indices, def.indices, 3 * triangle_count);
     }
 
-    Array_Primitive primitives;
-    array_create_n(primitives, triangle_count);
+    [Primitive]counted.Array primitives;
+    primitives = {}; primitives.reserve(triangle_count);
     int degenerate_count = 0;
     float min_area = 0.01f * LINEAR_SLOP * LINEAR_SLOP;
     float surface_area = 0.0f;
@@ -2360,17 +2347,17 @@ MeshData *create_mesh(const MeshDef *def, int *degenerate_triangle_indices, int 
     bool clock_wise = def.clock_wise_winding;
 
     for (int index = 0; index < triangle_count; ++index) {
-        int index1 = indices.data[3 * index + 0];
-        int index2 = indices.data[3 * index + 1];
-        int index3 = indices.data[3 * index + 2];
+        int index1 = indices.ptr[3 * index + 0];
+        int index2 = indices.ptr[3 * index + 1];
+        int index3 = indices.ptr[3 * index + 2];
 
         assert(0 <= index1 && index1 < vertex_count);
         assert(0 <= index2 && index2 < vertex_count);
         assert(0 <= index3 && index3 < vertex_count);
 
-        vec.vec3 vertex1 = vertices.data[index1];
-        vec.vec3 vertex2 = vertices.data[index2];
-        vec.vec3 vertex3 = vertices.data[index3];
+        vec.vec3 vertex1 = vertices.ptr[index1];
+        vec.vec3 vertex2 = vertices.ptr[index2];
+        vec.vec3 vertex3 = vertices.ptr[index3];
 
         vec.vec3 normal = vec.cross(vertex2 - vertex1, vertex3 - vertex1);
         float area = 0.5f * vec.length(normal);
@@ -2403,7 +2390,7 @@ MeshData *create_mesh(const MeshDef *def, int *degenerate_triangle_indices, int 
             .center = center,
             .triangle_index = index,
         };
-        array_push(primitives, primitive);
+        primitives.push(primitive);
 
         if (def.material_indices != NULL) {
             material_count = math.max(material_count, def.material_indices[index] + 1);
@@ -2413,26 +2400,26 @@ MeshData *create_mesh(const MeshDef *def, int *degenerate_triangle_indices, int 
     }
 
     // Update triangle count due to degenerates being skipped
-    triangle_count = primitives.count;
+    triangle_count = (int)primitives.len;
 
     if (is_sane_box(mesh_bounds) == false) {
-        array_destroy(primitives);
-        array_destroy(indices);
-        array_destroy(vertices);
+        primitives.free();
+        indices.free();
+        vertices.free();
         return NULL;
     }
 
     // Build the tree (this reorders the builder triangles)
-    Array_MeshNode temp_nodes;
-    array_create_n(temp_nodes, 2 * triangle_count - 1);
+    [MeshNode]counted.Array temp_nodes;
+    temp_nodes = {}; temp_nodes.reserve(2 * triangle_count - 1);
 
     int tree_height = 0;
-    build_recursive(&temp_nodes, triangle_count, primitives.data, primitives.data, def.use_median_split, &tree_height);
+    build_recursive(&temp_nodes, triangle_count, primitives.ptr, primitives.ptr, def.use_median_split, &tree_height);
 
     // Allocate the mesh
     size_t byte_count = align_up8(sizeof(MeshData));
     int node_offset = (int)byte_count;
-    byte_count += align_up8(temp_nodes.count * sizeof(MeshNode));
+    byte_count += align_up8((int)temp_nodes.len * sizeof(MeshNode));
     int vertex_offset = (int)byte_count;
     byte_count += align_up8(vertex_count * sizeof(vec.vec3));
     int triangle_offset = (int)byte_count;
@@ -2459,7 +2446,7 @@ MeshData *create_mesh(const MeshDef *def, int *degenerate_triangle_indices, int 
     mesh.byte_count = (int)byte_count;
     mesh.bounds = mesh_bounds;
     mesh.surface_area = surface_area;
-    mesh.node_count = temp_nodes.count;
+    mesh.node_count = (int)temp_nodes.len;
     mesh.tree_height = tree_height;
     mesh.vertex_count = vertex_count;
     mesh.triangle_count = triangle_count;
@@ -2479,11 +2466,11 @@ MeshData *create_mesh(const MeshDef *def, int *degenerate_triangle_indices, int 
     uint8_t *material_indices = get_mesh_material_indices_write(mesh);
     uint8_t *flags = get_mesh_flags_write(mesh);
 
-    memcpy(nodes, temp_nodes.data, temp_nodes.count * sizeof(MeshNode));
-    memcpy(mesh_vertices, vertices.data, vertex_count * sizeof(vec.vec3));
+    memcpy(nodes, temp_nodes.ptr, (int)temp_nodes.len * sizeof(MeshNode));
+    memcpy(mesh_vertices, vertices.ptr, vertex_count * sizeof(vec.vec3));
 
     for (int index = 0; index < triangle_count; ++index) {
-        Primitive primitive = primitives.data[index];
+        Primitive primitive = primitives.ptr[index];
 
         int i1 = 3 * primitive.triangle_index + 0;
         int i2 = 3 * primitive.triangle_index + 1;
@@ -2492,9 +2479,9 @@ MeshData *create_mesh(const MeshDef *def, int *degenerate_triangle_indices, int 
             mem.swap(&i2, &i3);
         }
 
-        triangles[index].index1 = indices.data[i1];
-        triangles[index].index2 = indices.data[i2];
-        triangles[index].index3 = indices.data[i3];
+        triangles[index].index1 = indices.ptr[i1];
+        triangles[index].index2 = indices.ptr[i2];
+        triangles[index].index3 = indices.ptr[i3];
         flags[index] = 0;
 
         // Copy material indices if they exist. Otherwise the material indices are all zeroes.
@@ -2509,10 +2496,10 @@ MeshData *create_mesh(const MeshDef *def, int *degenerate_triangle_indices, int 
     // This can fail if the BVH height is too large.
     bool success = sort_mesh_triangles(mesh);
     if (success == false) {
-        array_destroy(temp_nodes);
-        array_destroy(primitives);
-        array_destroy(indices);
-        array_destroy(vertices);
+        temp_nodes.free();
+        primitives.free();
+        indices.free();
+        vertices.free();
         counted.free_bytes(mesh, byte_count);
         return NULL;
     }
@@ -2531,10 +2518,10 @@ MeshData *create_mesh(const MeshDef *def, int *degenerate_triangle_indices, int 
     VALIDATE(is_non_degenerate(mesh, min_area));
     VALIDATE(is_consistent(mesh));
 
-    array_destroy(temp_nodes);
-    array_destroy(primitives);
-    array_destroy(indices);
-    array_destroy(vertices);
+    temp_nodes.free();
+    primitives.free();
+    indices.free();
+    vertices.free();
 
     mesh.hash = 0;
     mesh.hash = hash_non_zero((uint8_t *)mesh, mesh.byte_count);

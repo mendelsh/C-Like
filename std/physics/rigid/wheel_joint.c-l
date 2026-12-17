@@ -265,12 +265,12 @@ float spin_speed(WheelJoint joint_id) {
     int id_a = base.body_id_a;
     int id_b = base.body_id_b;
 
-    BodyData *body_a = array_get(world.bodies, id_a);
-    BodyData *body_b = array_get(world.bodies, id_b);
+    BodyData *body_a = &world.bodies[id_a];
+    BodyData *body_b = &world.bodies[id_b];
 
     SolverSet *set_b = get_solver_set(world, body_b.set_index);
     int local_index_b = body_b.local_index;
-    BodySim *body_sim_b = array_get(set_b.body_sims, local_index_b);
+    BodySim *body_sim_b = &set_b.body_sims[local_index_b];
 
     vec.quat quat_b = vec.quat_mul(body_sim_b.transform.q, base.local_frame_b.q);
     vec.vec3 spin_axis = vec.quat_rotate(quat_b, (vec.vec3){0, 0, 1});
@@ -304,8 +304,8 @@ float steering_angle(WheelJoint joint_id) {
     int id_a = base.body_id_a;
     int id_b = base.body_id_b;
 
-    BodyData *body_a = array_get(world.bodies, id_a);
-    BodyData *body_b = array_get(world.bodies, id_b);
+    BodyData *body_a = &world.bodies[id_a];
+    BodyData *body_b = &world.bodies[id_b];
 
     SolverSet *set_a = get_solver_set(world, body_a.set_index);
     SolverSet *set_b = get_solver_set(world, body_b.set_index);
@@ -313,8 +313,8 @@ float steering_angle(WheelJoint joint_id) {
     int local_index_a = body_a.local_index;
     int local_index_b = body_b.local_index;
 
-    BodySim *body_sim_a = array_get(set_a.body_sims, local_index_a);
-    BodySim *body_sim_b = array_get(set_b.body_sims, local_index_b);
+    BodySim *body_sim_a = &set_a.body_sims[local_index_a];
+    BodySim *body_sim_b = &set_b.body_sims[local_index_b];
 
     vec.quat quat_a = vec.quat_mul(body_sim_a.transform.q, base.local_frame_a.q);
     vec.quat quat_b = vec.quat_mul(body_sim_b.transform.q, base.local_frame_b.q);
@@ -408,8 +408,8 @@ void prepare_wheel_joint(JointSim *base, StepContext *context) {
 
     WorldData *world = context.world;
 
-    BodyData *body_a = array_get(world.bodies, id_a);
-    BodyData *body_b = array_get(world.bodies, id_b);
+    BodyData *body_a = &world.bodies[id_a];
+    BodyData *body_b = &world.bodies[id_b];
 
     ASSERT(body_a.set_index == AWAKE_SET || body_b.set_index == AWAKE_SET);
     SolverSet *set_a = get_fixed_solver_set(world, body_a.set_index);
@@ -418,8 +418,8 @@ void prepare_wheel_joint(JointSim *base, StepContext *context) {
     int local_index_a = body_a.local_index;
     int local_index_b = body_b.local_index;
 
-    BodySim *body_sim_a = array_get(set_a.body_sims, local_index_a);
-    BodySim *body_sim_b = array_get(set_b.body_sims, local_index_b);
+    BodySim *body_sim_a = &set_a.body_sims[local_index_a];
+    BodySim *body_sim_b = &set_b.body_sims[local_index_b];
 
     base.inv_mass_a = body_sim_a.inv_mass;
     base.inv_mass_b = body_sim_b.inv_mass;

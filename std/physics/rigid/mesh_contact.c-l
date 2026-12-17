@@ -73,9 +73,9 @@ static void refresh_cache(ContactData *contact, const ShapeData *shape_a, vec.tr
     // If the dynamic body didn't move out of the cached query bounds we are done!
     if (space.contains(mesh_contact.query_bounds, *bounds)) {
         if (shape_a.type == collision.MESH_SHAPE) {
-            for (int i = 0; i < contact.mesh_contact.triangle_cache.count; ++i) {
-                ASSERT(0 <= contact.mesh_contact.triangle_cache.data[i].triangle_index &&
-                           contact.mesh_contact.triangle_cache.data[i].triangle_index <
+            for (int i = 0; i < (int)contact.mesh_contact.triangle_cache.len; ++i) {
+                ASSERT(0 <= contact.mesh_contact.triangle_cache.ptr[i].triangle_index &&
+                           contact.mesh_contact.triangle_cache.ptr[i].triangle_index <
                                shape_a.mesh.data.triangle_count);
             }
         }
@@ -121,25 +121,25 @@ static void refresh_cache(ContactData *contact, const ShapeData *shape_a, vec.tr
     for (int index1 = 0; index1 < triangle_count; ++index1) {
         contact_cache[index1] = (ContactCache){0};
 
-        while (index2 < contact.mesh_contact.triangle_cache.count &&
-                contact.mesh_contact.triangle_cache.data[index2].triangle_index < triangle_indices[index1]) {
+        while (index2 < (int)contact.mesh_contact.triangle_cache.len &&
+                contact.mesh_contact.triangle_cache.ptr[index2].triangle_index < triangle_indices[index1]) {
             index2 += 1;
         }
 
-        if (index2 < contact.mesh_contact.triangle_cache.count &&
-             contact.mesh_contact.triangle_cache.data[index2].triangle_index == triangle_indices[index1]) {
-            contact_cache[index1] = contact.mesh_contact.triangle_cache.data[index2].cache;
+        if (index2 < (int)contact.mesh_contact.triangle_cache.len &&
+             contact.mesh_contact.triangle_cache.ptr[index2].triangle_index == triangle_indices[index1]) {
+            contact_cache[index1] = contact.mesh_contact.triangle_cache.ptr[index2].cache;
         }
     }
 
     // Save new cache
-    array_resize(contact.mesh_contact.triangle_cache, triangle_count);
+    contact.mesh_contact.triangle_cache.resize(triangle_count);
     for (int i = 0; i < triangle_count; ++i) {
-        contact.mesh_contact.triangle_cache.data[i] = (TriangleCache){ triangle_indices[i], contact_cache[i] };
+        contact.mesh_contact.triangle_cache.ptr[i] = (TriangleCache){ triangle_indices[i], contact_cache[i] };
 
         if (shape_a.type == collision.MESH_SHAPE) {
-            ASSERT(0 <= contact.mesh_contact.triangle_cache.data[i].triangle_index &&
-                       contact.mesh_contact.triangle_cache.data[i].triangle_index < shape_a.mesh.data.triangle_count);
+            ASSERT(0 <= contact.mesh_contact.triangle_cache.ptr[i].triangle_index &&
+                       contact.mesh_contact.triangle_cache.ptr[i].triangle_index < shape_a.mesh.data.triangle_count);
         }
     }
 }
@@ -1584,7 +1584,7 @@ bool compute_mesh_manifolds(WorldData *world, int worker_index, ContactData *con
     Frame arena = *parent_arena;
 
     ASSERT(shape_a.type == collision.MESH_SHAPE || shape_a.type == collision.HEIGHT_SHAPE);
-    TaskContext *context = array_get(world.task_contexts, worker_index);
+    TaskContext *context = &world.task_contexts[worker_index];
 
     refresh_cache(contact, shape_a, xf_a, &shape_b.aabb, arena);
 
@@ -1595,7 +1595,7 @@ bool compute_mesh_manifolds(WorldData *world, int worker_index, ContactData *con
 
     Cluster *clusters;
     int cluster_count = collide_mesh_triangles(&clusters, shape_a, shape_b, transform_ato_b,
-                                               mesh_contact.triangle_cache.data, mesh_contact.triangle_cache.count,
+                                               mesh_contact.triangle_cache.ptr, (int)mesh_contact.triangle_cache.len,
                                                enable_speculative, handle_ghosts, is_fast, collision.MAX_MANIFOLDS, context,
                                                &arena);
 

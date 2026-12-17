@@ -158,19 +158,19 @@ void prepare_contacts_overflow(StepContext *context) {
     GraphColor *overflow = &world.constraint_graph.colors[OVERFLOW_INDEX];
     ManifoldConstraint *manifold_base = overflow.manifold_constraints;
     ContactConstraint *base = overflow.contact_constraints;
-    ContactSpec *specs = overflow.contacts.data;
-    int contact_count = overflow.contacts.count;
+    ContactSpec *specs = overflow.contacts.ptr;
+    int contact_count = (int)overflow.contacts.len;
     for (int index = 0; index < contact_count; ++index) {
         ContactConstraint *contact_constraint = &base[index];
         int contact_id = specs[index].contact_id;
-        ContactData *contact = array_get(world.contacts, contact_id);
+        ContactData *contact = &world.contacts[contact_id];
         ASSERT(contact.contact_id == contact_id);
         int index_a = decode_awake_index(contact.encoded_body_sim_a);
         int index_b = decode_awake_index(contact.encoded_body_sim_b);
         prepare_recycled_contact(contact, body_sims, context.static_sims);
 #if ENABLE_VALIDATION
-        BodyData *check_a = array_get(world.bodies, contact.edges[0].body_id);
-        BodyData *check_b = array_get(world.bodies, contact.edges[1].body_id);
+        BodyData *check_a = &world.bodies[contact.edges[0].body_id];
+        BodyData *check_b = &world.bodies[contact.edges[1].body_id];
         ASSERT(contact.encoded_body_sim_a == encode_body_sim_index(check_a));
         ASSERT(contact.encoded_body_sim_b == encode_body_sim_index(check_b));
 #endif
@@ -315,10 +315,10 @@ void warm_start_contacts_overflow(StepContext *context) {
     WorldData *world = context.world;
     GraphColor *color = &world.constraint_graph.colors[OVERFLOW_INDEX];
     SolverSet *awake_set = get_solver_set(world, AWAKE_SET);
-    BodyState *states = awake_set.body_states.data;
+    BodyState *states = awake_set.body_states.ptr;
     ContactConstraint *constraints = color.contact_constraints;
     BodyState dummy_state = IDENTITY_BODY_STATE;    // (a static body has no solver body)
-    int contact_count = color.contacts.count;
+    int contact_count = (int)color.contacts.len;
     for (int constraint_index = 0; constraint_index < contact_count; ++constraint_index) {
         const ContactConstraint *contact_constraint = &constraints[constraint_index];
         vec.vec3 linear_impulse = (vec.vec3){0, 0, 0}, angular_impulse_a = (vec.vec3){0, 0, 0}, angular_impulse_b = (vec.vec3){0, 0, 0};
@@ -371,7 +371,7 @@ void push_contacts_overflow(StepContext *context) {
     ContactConstraint *contact_constraints = color.contact_constraints;
     BodyState *states = context.states;
     BodyState dummy_state = IDENTITY_BODY_STATE;    // (a static body has no solver body)
-    int contact_count = color.contacts.count;
+    int contact_count = (int)color.contacts.len;
     float inv_h = context.inv_h;
     const float contact_speed = context.world.contact_speed;
     for (int i = 0; i < contact_count; ++i) {
@@ -440,7 +440,7 @@ void solve_contacts_overflow(StepContext *context) {
     ContactConstraint *contact_constraints = color.contact_constraints;
     BodyState *states = context.states;
     BodyState dummy_state = IDENTITY_BODY_STATE;    // (a static body has no solver body)
-    int contact_count = color.contacts.count;
+    int contact_count = (int)color.contacts.len;
     float inv_h = context.inv_h;
     for (int i = 0; i < contact_count; ++i) {
         ContactConstraint *contact_constraint = &contact_constraints[i];
@@ -564,7 +564,7 @@ void apply_restitution_overflow(StepContext *context) {
     float inv_h = context.inv_h;
     bool propagate = world.enable_restitution_propagation;
     BodyState dummy_state = IDENTITY_BODY_STATE;
-    int contact_count = color.contacts.count;
+    int contact_count = (int)color.contacts.len;
     for (int i = 0; i < contact_count; ++i) {
         ContactConstraint *contact_constraint = &contact_constraints[i];
         float restitution = contact_constraint.restitution;
@@ -636,8 +636,8 @@ void store_impulses_overflow(StepContext *context) {
     WorldData *world = context.world;
     GraphColor *overflow = &world.constraint_graph.colors[OVERFLOW_INDEX];
     ContactConstraint *base = overflow.contact_constraints;
-    int contact_count = overflow.contacts.count;
-    TaskContext *task_context = world.task_contexts.data;
+    int contact_count = (int)overflow.contacts.len;
+    TaskContext *task_context = world.task_contexts.ptr;
     BitSet *hit_event_bit_set = &task_context.hit_event_bit_set;
     bool has_hit_events = task_context.has_hit_events;
     float neg_hit_threshold = -world.hit_event_threshold;
@@ -645,7 +645,7 @@ void store_impulses_overflow(StepContext *context) {
         ContactConstraint *contact_constraint = &base[index];
         ContactData *contact = contact_constraint.contact;
         ASSERT(contact != NULL);
-        VALIDATE(contact.contact_id == overflow.contacts.data[index].contact_id);
+        VALIDATE(contact.contact_id == overflow.contacts.ptr[index].contact_id);
         int manifold_count = contact_constraint.manifold_count;
         ASSERT(manifold_count == contact.manifold_count);
         bool check_hit_events = (contact.flags & SIM_ENABLE_HIT_EVENT) != 0;

@@ -181,7 +181,7 @@ struct CandidatePair {
 
 struct PairContext {
     WorldData *world;
-    Array_uint64_t * pair_keys;
+    [uint64_t]counted.Array * pair_keys;
     CandidatePair batch[CANDIDATE_BATCH];
     int batch_count;
 
@@ -204,8 +204,8 @@ static inline void prefetch_hash(HashSet *set, uint32_t hash) {
 // The shape pair gauntlet. Everything here is a property of the pair, not of a compound child,
 // so a compound runs it once for the whole pair.
 static bool should_create_pair(WorldData *world, int shape_id_a, int shape_id_b) {
-    ShapeData *shape_a = array_get(world.shapes, shape_id_a);
-    ShapeData *shape_b = array_get(world.shapes, shape_id_b);
+    ShapeData *shape_a = &world.shapes[shape_id_a];
+    ShapeData *shape_b = &world.shapes[shape_id_b];
 
     int body_id_a = shape_a.body_id;
     int body_id_b = shape_b.body_id;
@@ -225,8 +225,8 @@ static bool should_create_pair(WorldData *world, int shape_id_a, int shape_id_b)
     }
 
     // Does a joint override collision?
-    BodyData *body_a = array_get(world.bodies, body_id_a);
-    BodyData *body_b = array_get(world.bodies, body_id_b);
+    BodyData *body_a = &world.bodies[body_id_a];
+    BodyData *body_b = &world.bodies[body_id_b];
     if (should_bodies_collide(world, body_a, body_b) == false) {
         return false;
     }
@@ -261,7 +261,7 @@ static bool compound_child_callback(int proxy_id, uint64_t user_data, void *cont
 
     uint64_t key = shape_pair_key(compound_context.compound_shape_id, compound_context.other_shape_id, child_index);
     if (contains_key(compound_context.pair_set, key) == false) {
-        array_push(*compound_context.pair_context.pair_keys, key);
+        (*compound_context.pair_context.pair_keys).push(key);
     }
 
     return true;
@@ -273,8 +273,8 @@ static bool compound_child_callback(int proxy_id, uint64_t user_data, void *cont
 static void emit_compound_pairs(PairContext *context, int compound_shape_id, int other_shape_id) {
     WorldData *world = context.world;
 
-    ShapeData *compound_shape = array_get(world.shapes, compound_shape_id);
-    ShapeData *other_shape = array_get(world.shapes, other_shape_id);
+    ShapeData *compound_shape = &world.shapes[compound_shape_id];
+    ShapeData *other_shape = &world.shapes[other_shape_id];
 
     int other_proxy_key = other_shape.proxy_key;
     ASSERT(other_proxy_key != NULL_INDEX);
@@ -293,13 +293,13 @@ static void emit_compound_pairs(PairContext *context, int compound_shape_id, int
         .other_shape_id = other_shape_id,
     };
 
-    int start_count = context.pair_keys.count;
+    int start_count = (int)context.pair_keys.len;
 
     bvh.View view = collision.get_compound_tree_view(compound_shape.compound);
     view.view_query(local_aabb, DEFAULT_MASK_BITS, false, compound_child_callback, &compound_context);
 
-    if (context.pair_keys.count > start_count && should_create_pair(world, compound_shape_id, other_shape_id) == false) {
-        array_resize(*context.pair_keys, start_count);
+    if ((int)context.pair_keys.len > start_count && should_create_pair(world, compound_shape_id, other_shape_id) == false) {
+        (*context.pair_keys).resize(start_count);
     }
 }
 
@@ -316,7 +316,7 @@ static void flush_candidate_pairs(PairContext *context) {
     if (context.check_compounds) {
         // A compound expands into one pair per child, so its key is not known yet and it cannot
         // ride the batched cull below.
-        const ShapeData *shapes = world.shapes.data;
+        const ShapeData *shapes = world.shapes.ptr;
         for (int i = 0; i < count1; ++i) {
             CandidatePair candidate = context.batch[i];
             bool compound_a = shapes[candidate.shape_id_a].type == collision.COMPOUND_SHAPE;
@@ -359,7 +359,7 @@ static void flush_candidate_pairs(PairContext *context) {
     }
 
     // Prefetch shapes.
-    const ShapeData *shapes = world.shapes.data;
+    const ShapeData *shapes = world.shapes.ptr;
     for (int i = 0; i < count2; ++i) {
         prefetch(shapes + candidates[i].shape_id_a);
         prefetch(shapes + candidates[i].shape_id_b);
@@ -369,7 +369,7 @@ static void flush_candidate_pairs(PairContext *context) {
     for (int i = 0; i < count2; ++i) {
         if (should_create_pair(world, candidates[i].shape_id_a, candidates[i].shape_id_b)) {
             // The pair passed the gauntlet. A new contact will be created.
-            array_push(*context.pair_keys, keys[i]);
+            (*context.pair_keys).push(keys[i]);
         }
     }
 }
@@ -496,7 +496,7 @@ static void self_pairs_task(int start_index, int end_index, int worker_index, vo
 
     PairContext pair_context = {
         .world = world,
-        .pair_keys = &world.task_contexts.data[worker_index].pair_keys,
+        .pair_keys = &world.task_contexts.ptr[worker_index].pair_keys,
     };
 
     for (int i = start_index; i < end_index; ++i) {
@@ -574,7 +574,7 @@ static void cross_pairs_task(int start_index, int end_index, int worker_index, v
 
     PairContext pair_context = {
         .world = world,
-        .pair_keys = &world.task_contexts.data[worker_index].pair_keys,
+        .pair_keys = &world.task_contexts.ptr[worker_index].pair_keys,
     };
 
     // Static seeds come first, so the two passes are contiguous sub-ranges. The batch is drained
@@ -619,7 +619,7 @@ bool begin_pairs(WorldData *world) {
     Stack *alloc = &world.stack;
 
     for (int i = 0; i < world.worker_count; ++i) {
-        array_clear(world.task_contexts.data[i].pair_keys);
+        world.task_contexts.ptr[i].pair_keys.clear();
     }
 
     // Generate pairs by querying the dynamic body tree against itself and against
@@ -677,16 +677,16 @@ void end_pairs(WorldData *world) {
     // tree structure.
     int pair_count = 0;
     for (int i = 0; i < world.worker_count; ++i) {
-        pair_count += world.task_contexts.data[i].pair_keys.count;
+        pair_count += (int)world.task_contexts.ptr[i].pair_keys.len;
     }
 
     uint64_t *pair_keys = alloc.push(math.max(pair_count, 1) * sizeof(uint64_t), "pair keys");
     int key_count = 0;
     for (int i = 0; i < world.worker_count; ++i) {
-        const Array_uint64_t* worker_keys = &world.task_contexts.data[i].pair_keys;
-        if (worker_keys.count > 0) {
-            memcpy(pair_keys + key_count, worker_keys.data, worker_keys.count * sizeof(uint64_t));
-            key_count += worker_keys.count;
+        const [uint64_t]counted.Array* worker_keys = &world.task_contexts.ptr[i].pair_keys;
+        if ((int)worker_keys.len > 0) {
+            memcpy(pair_keys + key_count, worker_keys.ptr, (int)worker_keys.len * sizeof(uint64_t));
+            key_count += (int)worker_keys.len;
         }
     }
 
@@ -711,8 +711,8 @@ void end_pairs(WorldData *world) {
         int shape_id_b = (int)((key >> (64 - 2 * SHAPE_POWER)) & SHAPE_MASK);
         int child_index = (int)(key & CHILD_MASK);
 
-        ShapeData *shape_a = array_get(world.shapes, shape_id_a);
-        ShapeData *shape_b = array_get(world.shapes, shape_id_b);
+        ShapeData *shape_a = &world.shapes[shape_id_a];
+        ShapeData *shape_b = &world.shapes[shape_id_b];
 
         create_contact(world, shape_a, shape_b, child_index);
     }
