@@ -1,0 +1,83 @@
+// std/physics/scene: a rigid world and articulated trees touching: a
+// platform (a slide held by a drive) carrying a rigid box sags by both
+// their weights (kp (target - q) = (M + m) g: the box's push reaches the
+// tree), a seesaw a ball lands on tips toward it, an arm swung into a box
+// pushes it along.
+#include <stdio.h>
+#import std/physics/scene
+#import std/physics/rigid
+#import std/physics/articulated
+#import std/list
+#import std/math
+#import std/vec
+
+const double G = 9.81;
+
+const char *yes(bool b) {
+    return b ? "yes" : "NO";
+}
+
+int main(void) {
+    // a 5 kg platform on a slide (a drive: kp 2000, kd 200, to 1 m), a 2 kg box on it
+    {
+        scene.Scene s = scene.new({{0, -9.81f, 0}}, 1);
+        defer s.free();
+        articulated.Tree t = articulated.tree({{0, -G, 0}});
+        defer t.free();
+        int lift = t.add(-1, articulated.PRISMATIC, {{0, 1, 0}}, articulated.at({{0, 0, 0}}),
+                         articulated.box_body(5, {{0.5, 0.05, 0.5}}));
+        t.drive(lift, {.target = 1, .kp = 2000, .kd = 200});
+        [double]list.List y = t.state();
+        defer y.free();
+        y[0] = 1;
+        int k = s.tree(&t, &y);
+        s.shape(k, lift, rigid.cuboid({{0.5f, 0.05f, 0.5f}}), {{0, 0, 0}});
+        rigid.Body box = s.rigid.add(rigid.solid(rigid.cuboid({{0.2f, 0.2f, 0.2f}}), {{0, 1.25f, 0}}, 2));
+        for (int f = 0; f < 300; f++) s.step(1 / 60.0f);
+        double want = 1 - 7 * G / 2000, alone = 1 - 5 * G / 2000;
+        printf("platform with a box: sags to %.4f m (kp (target - q) = (M + m) g: %.4f; alone %.4f; 1e-3): %s; "
+               "the box on it (1e-2): %s\n",
+               y[0], want, alone, yes(math.abs(y[0] - want) < 1e-3),
+               yes(math.abs(box.position().y - (y[0] + 0.25)) < 1e-2));
+    }
+
+    // a seesaw (4 kg plank, 2 m, on a hinge) and a 1 kg ball dropped near one end
+    {
+        scene.Scene s = scene.new({{0, -9.81f, 0}}, 1);
+        defer s.free();
+        articulated.Tree t = articulated.tree({{0, -G, 0}});
+        defer t.free();
+        int plank = t.add(-1, articulated.REVOLUTE, {{0, 0, 1}}, articulated.at({{0, 1, 0}}),
+                          articulated.box_body(4, {{1, 0.05, 0.2}}));
+        t.limit(plank, -0.5, 0.5);
+        [double]list.List y = t.state();
+        defer y.free();
+        int k = s.tree(&t, &y);
+        s.shape(k, plank, rigid.cuboid({{1, 0.05f, 0.2f}}), {{0, 0, 0}});
+        s.rigid.add(rigid.solid(rigid.ball(0.1f), {{0.8f, 1.6f, 0}}, 1));
+        for (int f = 0; f < 120; f++) s.step(1 / 60.0f);
+        printf("seesaw: tips toward the ball onto its limit (-0.5 rad): %s\n", yes(y[0] < -0.49));
+    }
+
+    // an arm (1 m, 3 kg at its end) let go level, swinging down into a 1 kg box on the floor
+    {
+        scene.Scene s = scene.new({{0, -9.81f, 0}}, 1);
+        defer s.free();
+        s.rigid.add(rigid.solid(rigid.cuboid({{5, 0.5f, 5}}), {{0, -0.5f, 0}}, 0));
+        articulated.Tree t = articulated.tree({{0, -G, 0}});
+        defer t.free();
+        int arm = t.add(-1, articulated.REVOLUTE, {{0, 0, 1}}, articulated.at({{0, 1.15, 0}}),
+                        articulated.point_mass(3, {{0, -1, 0}}));
+        [double]list.List y = t.state();
+        defer y.free();
+        y[0] = -1.5;                                     // back, nearly level
+        int k = s.tree(&t, &y);
+        s.shape(k, arm, rigid.ball(0.1f), {{0, -1, 0}});
+        rigid.Body box = s.rigid.add(rigid.solid(rigid.cuboid({{0.1f, 0.1f, 0.1f}}), {{0.2f, 0.1f, 0}}, 1));
+        double e0 = t.energy(y);
+        for (int f = 0; f < 120; f++) s.step(1 / 60.0f);
+        printf("arm into a box: the box knocked along (> 0.5 m): %s; the arm lost energy to it (> 10%%): %s\n",
+               yes(box.position().x > 0.5), yes(t.energy(y) < e0 - 0.1 * math.abs(e0 + 3 * G * 1.15)));
+    }
+    return 0;
+}

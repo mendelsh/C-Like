@@ -1,0 +1,179 @@
+// std/physics/scene: the solvers in one scene: a rigid world (the game
+// solver: boxes, balls, stacks) and articulated trees (robots, arms,
+// machines: exact joints, motors) that touch each other. A link meets the
+// rigid bodies through a shape on it: a kinematic body in the rigid
+// world that follows the link (moved to its place each step); what the
+// rigid bodies push it with goes back to the tree as forces on its joints
+// (J^T f, the next step: one step behind). So an arm pushes a box and
+// feels it, a platform lifts a box and sags under it.
+//
+//     #import std/physics/scene
+//
+//     scene.Scene s = scene.new({{0, -9.81f, 0}});
+//     defer s.free();
+//     s.rigid.add(rigid.solid(rigid.cuboid({{0.2f, 0.2f, 0.2f}}), {{1, 1, 0}}, 2));   // s.rigid: a rigid.World
+//     articulated.Tree arm = articulated.tree({{0, -9.81, 0}});   // (yours: free it after the scene)
+//     int link = arm.add(...);
+//     [double]list.List y = arm.state();
+//     int k = s.tree(&arm, &y);                     // in the scene (its state: y, yours)
+//     s.shape(k, link, rigid.cuboid({{0.5f, 0.05f, 0.05f}}), {{0.5f, 0, 0}});   // on the link (its frame)
+//     for (int f = 0; f < 600; f++) s.step(1 / 60.0f);
+//
+// Each step: the trees first (rk4, s.substeps steps; their joints' forces
+// t.tau yours, the rigid bodies' pushes added for the step), the shapes
+// sent to their links' places, then the rigid world (s.substeps
+// substeps). The trees' own walls (t.wall) are theirs; a rigid static
+// ground is the rigid world's.
+#module scene
+
+#import std/vec
+#import std/list
+#import std/physics/rigid
+#import std/physics/collision
+#import std/physics/articulated
+
+typedef [double]vec.vec3 D3;
+
+struct Part {
+    articulated.Tree *tree;
+    [double]list.List *y;
+    [double]list.List push;      // the rigid bodies' pushes on its speeds (the last step's)
+};
+
+struct Proxy {
+    int part, link;
+    vec.vec3 at;                 // in the link's frame
+    rigid.Body body;
+};
+
+struct Scene {
+    rigid.World rigid;
+    [Part]list.List parts;
+    [Proxy]list.List proxies;
+    int substeps;                // 4
+    double time;
+    [rigid.ContactInfo]list.List infos;
+};
+
+// A scene: a rigid world with this gravity (threads: rigid.new_world's).
+Scene new(vec.vec3 gravity, int threads = 0) {
+    Scene s = {};
+    s.rigid = rigid.new_world(gravity, threads);
+    s.substeps = 4;
+    return s;
+}
+
+void free(Scene *s) {
+    for (size_t i = 0; i < s.parts.len; i++) s.parts[i].push.free();
+    s.parts.free();
+    s.proxies.free();
+    s.infos.free();
+    s.rigid.destroy();
+}
+
+// Tree t, its state y (both yours: kept until the scene is freed), in the
+// scene. Its index.
+int tree(Scene *s, articulated.Tree *t, [double]list.List *y) {
+    Part p = {};
+    p.tree = t;
+    p.y = y;
+    p.push.resize((size_t)t.v_count());
+    for (size_t i = 0; i < p.push.len; i++) p.push[i] = 0;
+    s.parts.push(p);
+    return (int)s.parts.len - 1;
+}
+
+static {
+
+    inline vec.vec3 f3(D3 v) {
+        return (vec.vec3){{(float)v.x, (float)v.y, (float)v.z}};
+    }
+
+    inline D3 d3(vec.vec3 v) {
+        return (D3){{v.x, v.y, v.z}};
+    }
+
+    // where a shape's link puts it
+    vec.transform place_of(Scene *s, const Proxy *x) {
+        Part *p = &s.parts[x.part];
+        articulated.Frame f = p.tree.place(*p.y, x.link);
+        D3 at = f.p + vec.quat_rotate(f.q, d3(x.at));
+        vec.quat q = {{(float)f.q.x, (float)f.q.y, (float)f.q.z, (float)f.q.w}};
+        return (vec.transform){f3(at), q};
+    }
+
+}
+
+// A shape on link `link` of tree `part`, at `at` (the link's frame),
+// turning with it: what the rigid bodies meet (rigid.ball(r),
+// rigid.cuboid(half), rigid.pill(half_length, r), rigid.convex(hull);
+// friction 0.6). Its body in s.rigid (kinematic).
+rigid.Body shape(Scene *s, int part, int link, rigid.Geometry g, vec.vec3 at, float friction = 0.6f) {
+    Proxy x = {};
+    x.part = part;
+    x.link = link;
+    x.at = at;
+    vec.transform xf = place_of(s, &x);
+    rigid.Solid so = rigid.solid(g, xf.p, 1);
+    so.rot = xf.q;
+    so.friction = friction;
+    x.body = s.rigid.add(so);
+    x.body.set_type(rigid.KINEMATIC_BODY);
+    s.proxies.push(x);
+    return x.body;
+}
+
+// One step of dt: the trees (with the rigid bodies' last pushes), the
+// shapes to their links, the rigid world; then what the rigid bodies
+// pushed the shapes with, for the next.
+void step(Scene *s, float dt) {
+    int n = s.substeps > 0 ? s.substeps : 1;
+    for (size_t k = 0; k < s.parts.len; k++) {
+        Part *p = &s.parts[k];
+        for (size_t j = 0; j < p.push.len; j++) p.tree.tau[j] += p.push[j];
+        for (int i = 0; i < n; i++) p.tree.step(*p.y, (double)dt / n);
+        for (size_t j = 0; j < p.push.len; j++) p.tree.tau[j] -= p.push[j];
+    }
+    for (size_t i = 0; i < s.proxies.len; i++) {
+        Proxy *x = &s.proxies[i];
+        x.body.set_target_transform(place_of(s, x), dt, true);
+    }
+    s.rigid.step(dt, n);
+    s.time += dt;
+    // the pushes on the shapes: impulses over the step, as forces
+    for (size_t k = 0; k < s.parts.len; k++) {
+        Part *p = &s.parts[k];
+        for (size_t j = 0; j < p.push.len; j++) p.push[j] = 0;
+    }
+    for (size_t i = 0; i < s.proxies.len; i++) {
+        Proxy *x = &s.proxies[i];
+        Part *p = &s.parts[x.part];
+        int cap = x.body.contact_capacity();
+        if (cap <= 0) continue;
+        s.infos.resize((size_t)cap);
+        int got = x.body.contact_data(s.infos.ptr, cap);
+        vec.vec3 center = x.body.world_center();
+        for (int c = 0; c < got; c++) {
+            const rigid.ContactInfo *info = &s.infos[c];
+            rigid.Body a = info.shape_id_a.body();
+            bool is_a = a.index1 == x.body.index1 && a.world0 == x.body.world0 && a.generation == x.body.generation;
+            float sign = is_a ? -1 : 1;              // (impulses push b along the normal, a against it)
+            for (int m = 0; m < info.manifold_count; m++) {
+                const collision.Manifold *mf = &info.manifolds[m];
+                vec.vec3 mid = {{0, 0, 0}};
+                for (int q = 0; q < mf.point_count; q++) {
+                    const collision.ManifoldPoint *mp = &mf.points[q];
+                    vec.vec3 at = center + (is_a ? mp.anchor_a : mp.anchor_b);
+                    mid = mid + at;
+                    D3 f = d3(mf.normal * (sign * mp.total_normal_impulse / dt));
+                    p.tree.push_at(*p.y, x.link, d3(at), f, p.push);
+                }
+                if (mf.point_count > 0) {
+                    mid = mid * (1.0f / mf.point_count);
+                    D3 f = d3(mf.friction_impulse * (sign * n / dt));   // (the last substep's: one of n)
+                    p.tree.push_at(*p.y, x.link, d3(mid), f, p.push);
+                }
+            }
+        }
+    }
+}

@@ -35,6 +35,7 @@ All examples build and run (`docs/check.sh`).
 | [`physics/exact`](#physicsexact) | balls, boxes and walls where each contact matters (billiards, Newton's cradle, bounces, rolling, a box sliding, landing, stacked): double, hard contacts, each impact at its time, Newton's law, the exact friction cone, solved to a tolerance |
 | [`physics/particles`](#physicsparticles) | forces on point masses for your force function: N-body gravity (exact, threads), uniform gravity, drag, springs; energy and momentum |
 | [`physics/rigid`](#physicsrigid) | rigid bodies in 3D on Box3D: a `World` you step, bodies and shapes that stack, rest, roll, slide and bounce, joints, queries, events; Box3D's API in c-like names |
+| [`physics/scene`](#physicsscene) | the solvers in one scene: a rigid world and articulated trees touching (a link's shape is a body in the rigid world that follows it; what rigid bodies push it with goes back to the tree's joints) |
 | [`physics/space`](#physicsspace) | which points are near which: a grid (spatial hash) built in O(n), `near` and `pairs` within a radius; boxes, rays, and `physics/space/bvh`: a dynamic tree of boxes (query, ray and box casts) |
 | [`gpu`, `window`, `gfx`, `gltf`](#gpu-window-graphics) | Vulkan compute and drawing, windows, 3D, glTF |
 | [`audio`](#audio) | sound: play files (WAV, FLAC, MP3), mix, loop, fade, pitch, 3D; your own samples (`fill`); files read into floats; from miniaudio |
@@ -1096,6 +1097,54 @@ int main(void) {
 ```
 ```output
 on the ground: yes, rolling: yes
+```
+
+## physics/scene
+
+The solvers in one scene: a rigid world (`s.rigid`, std/physics/rigid:
+boxes, balls, stacks) and articulated trees (robots, arms, machines)
+that touch. A shape on a link is a kinematic body in the rigid world
+that follows the link (sent to its place each step); what the rigid
+bodies push it with goes back to the tree as forces on its joints
+(`J^T f`, one step behind). An arm pushes a box and feels it; a platform
+lifts a box and sags under both weights.
+
+| | |
+|---|---|
+| `scene.Scene s = scene.new(gravity, threads);` | `s.free()`; `s.rigid`: its rigid.World (add bodies to it); `s.substeps` (4) |
+| `int k = s.tree(&t, &y)` | articulated tree `t` and its state `y` (yours, kept) in the scene |
+| `s.shape(k, link, geometry, at, friction)` | a shape on the link (`rigid.ball(r)`, `cuboid(half)`, `pill`, `convex`; `at` in the link's frame): its rigid.Body |
+| `s.step(dt)` | the trees (rk4, `s.substeps` steps, with the last pushes), the shapes to their links, the rigid world |
+
+```c
+#include <stdio.h>
+#import std/physics/scene
+#import std/physics/rigid
+#import std/physics/articulated
+#import std/list
+
+int main(void) {
+    scene.Scene s = scene.new({{0, -9.81f, 0}}, 1);
+    defer s.free();
+    // a 5 kg platform on a slide, a drive holding it at 1 m; a 2 kg box on it
+    articulated.Tree t = articulated.tree({{0, -9.81, 0}});
+    defer t.free();
+    int lift = t.add(-1, articulated.PRISMATIC, {{0, 1, 0}}, articulated.at({{0, 0, 0}}),
+                     articulated.box_body(5, {{0.5, 0.05, 0.5}}));
+    t.drive(lift, {.target = 1, .kp = 2000, .kd = 200});
+    [double]list.List y = t.state();
+    defer y.free();
+    y[0] = 1;
+    int k = s.tree(&t, &y);
+    s.shape(k, lift, rigid.cuboid({{0.5f, 0.05f, 0.5f}}), {{0, 0, 0}});
+    s.rigid.add(rigid.solid(rigid.cuboid({{0.2f, 0.2f, 0.2f}}), {{0, 1.25f, 0}}, 2));
+    for (int f = 0; f < 300; f++) s.step(1 / 60.0f);
+    printf("the platform at %.4f m (kp (1 - q) = 7 kg x g)\n", y[0]);
+    return 0;
+}
+```
+```output
+the platform at 0.9657 m (kp (1 - q) = 7 kg x g)
 ```
 
 ## physics/space

@@ -50,6 +50,8 @@
 //     t.advance(y, time, time_to, rtol)   rk45: to time_to, its error held
 //     t.energy(y), t.momentum(y, &linear, &angular)   (world, about 0)
 //     t.place(y, i)                 link i's frame in the world
+//     t.push_at(y, i, p, f, tau)    a force f at point p (world) on link
+//                                   i as forces on the speeds: tau += J^T f
 //
 // On a REVOLUTE or PRISMATIC joint (its one q):
 //     t.spring(i, stiffness, rest)  the force -stiffness (q - rest)
@@ -1671,6 +1673,16 @@ Frame place(Tree *t, const T y[..], int i) {
         q = vec.quat_normalize(vec.quat_mul(q, turn));
     }
     return {p, q};
+}
+
+// A force f (world) at point p (world) on link i, as the forces and
+// torques on the speeds it makes: added into tau (v numbers): J^T f.
+void push_at(Tree *t, const T y[..], int i, [T]vec.vec3 p, [T]vec.vec3 f, T tau[..]) {
+    frames(t, y.ptr);
+    jc_zero(t);
+    point_jac(t, i, p, 1);
+    int nv = t.nv;
+    for (int k = 0; k < nv; k++) tau[k] += t.jc[k] * f.x + t.jc[nv + k] * f.y + t.jc[2 * nv + k] * f.z;
 }
 
 // Kinetic plus potential energy (gravity's, 0 at the world's origin).
