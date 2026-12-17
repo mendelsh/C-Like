@@ -1,0 +1,15 @@
+#module ogen
+#generic T = float
+
+// two types of a #generic module, a version of each function for each
+struct Cup { T water; };
+struct Jug { T water, more; };
+
+void fill(Cup *c, T x) { c.water = x; }
+void fill(Jug *j, T x) { j.water = x; j.more = 2 * x; }
+
+T held(Cup c) { return c.water; }
+T held(Jug j) { return j.water + j.more; }
+
+// inside the module: a version calling another
+T both(Jug j) { return j.held() + 1; }

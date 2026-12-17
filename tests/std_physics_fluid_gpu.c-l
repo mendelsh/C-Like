@@ -1,0 +1,97 @@
+// needs: gpu
+// std/physics/fluid on the GPU (fluid.Gpu): the same SPH as the CPU's,
+// gathered from a hashed grid built there. Not the same bits (sums in
+// another order, fused multiply-adds), the same results: a dam break's
+// front with the CPU's (1 cm), water at rest (its density, 2%; its
+// pressure rising as rho g d, 15%), a stirred blob's momentum (float:
+// 1e-5), no bucket overfull.
+#include <stdio.h>
+#import std/physics/fluid
+#import std/gpu
+#import std/math
+#import std/vec
+#import std/random
+
+const char *yes(bool b) {
+    return b ? "yes" : "NO";
+}
+
+float front(fluid.Fluid *f, int first) {
+    float m = 0;
+    for (size_t i = (size_t)first; i < f.particles.len; i++) m = math.max(m, f.particles[i].x.x);
+    return m;
+}
+
+int main(void) {
+    defer gpu.close();
+    // a dam breaking, on the CPU and on the GPU
+    {
+        fluid.Fluid c = fluid.new({{0, -9.81f, 0}}, 0.04f), g = fluid.new({{0, -9.81f, 0}}, 0.04f);
+        defer c.free();
+        defer g.free();
+        c.box({{0, 0, 0}}, {{1, 0.6f, 0.12f}});
+        int first = c.block({{0, 0, 0}}, {{0.2f, 0.4f, 0.12f}});
+        g.box({{0, 0, 0}}, {{1, 0.6f, 0.12f}});
+        g.block({{0, 0, 0}}, {{0.2f, 0.4f, 0.12f}});
+        fluid.Gpu k = {};
+        defer k.free();
+        if (!k.start(&g)) {
+            printf("no GPU: %s\n", gpu.why());
+            return 1;
+        }
+        for (int s = 0; s < 18; s++) c.step(1 / 60.0f);
+        bool ran = k.steps(18, 1 / 60.0f) && k.load();
+        printf("dam break, 0.3 s: ran: %s; its front where the CPU's is (1 cm): %s; no bucket overfull: %s\n", yes(ran),
+               yes(math.abs(front(&c, first) - front(&g, first)) < 0.01f), yes(k.overflow <= k.cap));
+    }
+
+    // water at rest in a tank (as the CPU test's)
+    {
+        fluid.Fluid f = fluid.new({{0, -9.81f, 0}}, 0.04f);
+        defer f.free();
+        f.viscosity = 0.3f;
+        f.box({{0, 0, 0}}, {{0.4f, 0.4f, 0.2f}}, 2);
+        int first = f.block({{0, 0, 0}}, {{0.4f, 0.32f, 0.2f}});
+        int n = (int)f.particles.len - first;
+        fluid.Gpu k = {};
+        defer k.free();
+        bool ran = k.start(&f) && k.steps(90, 1 / 60.0f) && k.load();
+        double dens = 0, sy = 0, sp = 0, syy = 0, syp = 0, top = 0;
+        int m = 0;
+        for (int i = first; i < first + n; i++) top = math.max(top, (double)f.particles[i].x.y);
+        for (int i = first; i < first + n; i++) {
+            fluid.Particle *p = &f.particles[i];
+            dens += p.density;
+            if (p.x.y > top - 0.1) continue;
+            sy += p.x.y;
+            sp += p.pressure;
+            syy += p.x.y * p.x.y;
+            syp += p.x.y * p.pressure;
+            m++;
+        }
+        dens /= n;
+        double slope = (m * syp - sy * sp) / (m * syy - sy * sy);
+        printf("water at rest: ran: %s; density (1000, 2%%): %s; pressure rising as rho g (15%%): %s\n", yes(ran),
+               yes(math.abs(dens - 1000) < 20), yes(math.abs(-slope - 9810) < 0.15 * 9810));
+    }
+
+    // a blob stirred in free space: momentum kept
+    {
+        fluid.Fluid f = fluid.new({{0, 0, 0}}, 0.04f);
+        defer f.free();
+        int first = f.block({{0, 0, 0}}, {{0.24f, 0.24f, 0.24f}});
+        random.Rand r = random.seeded(7);
+        double size = 0;
+        for (size_t i = (size_t)first; i < f.particles.len; i++) {
+            f.particles[i].v = (vec.vec3){{r.f32() * 0.2f - 0.1f, r.f32() * 0.2f - 0.1f, r.f32() * 0.2f - 0.1f}};
+            size += vec.length(f.particles[i].v) * f.mass;
+        }
+        vec.vec3 p0 = f.momentum();
+        fluid.Gpu k = {};
+        defer k.free();
+        bool ran = k.start(&f) && k.steps(12, 1 / 60.0f) && k.load();
+        printf("a blob stirred, 0.2 s: ran: %s; momentum kept (1e-5): %s\n", yes(ran),
+               yes(vec.length(f.momentum() - p0) < 1e-5 * size));
+    }
+    return 0;
+}

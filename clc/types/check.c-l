@@ -389,6 +389,11 @@ static {
                 if (module_find_item(m, str.from_c(buf), item, &tok, owner) && (*item).kind == ast.FUNC) {
                     return true;
                 }
+                ast.Node *def = generic_in(m, str.from_c(buf), false, owner);
+                if (def && def.module_generic) {             // (a #generic module's)
+                    *item = def;
+                    return true;
+                }
             }
             t = typedef_step(t);
         }
@@ -411,6 +416,10 @@ static {
             Type *u = typedef_step(*xt);             // the typedef's type
             while (u && !is_module_type(u)) u = typedef_step(u);
             if (names.is_overloaded(m, name) && overload_for(m, name, *xt, &item, owner)) {
+                if (item.kind == ast.GENERIC_DEF) {  // (a #generic module's version)
+                    *gdef = item;
+                    return item.kids[0];
+                }
                 return item;                         // position(Body b): b.position()
             } else if (module_find_item(m, name, &item, &tok, owner) && item.kind == ast.FUNC) {
                 // (a typedef of another module's type: a function of the

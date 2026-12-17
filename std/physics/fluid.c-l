@@ -20,6 +20,7 @@
 // f.density (1000 kg/m^3), f.sound (the speed of sound: 10 x the fastest
 // flow keeps density within ~1%; 25 m/s), f.viscosity (Monaghan's alpha,
 // 0.05), f.h (the kernel's width: 1.2 x spacing; it reaches 2h).
+// On the GPU: fluid.Gpu (below).
 #module fluid
 
 #generic T = float
@@ -28,6 +29,8 @@
 #import std/list
 #import std/math
 #import std/physics/space
+#import std/gpu
+#import std/atomic
 
 struct Particle {
     [T]vec.vec3 x, v;
@@ -228,4 +231,286 @@ T energy(const Fluid *f) {
         if (!p.fixed) e += f.mass * ((p.v @ p.v) / 2 - (f.gravity @ p.x));
     }
     return e;
+}
+
+// --- on the GPU ---
+//
+//     [float]fluid.Gpu g = {};
+//     defer g.free();
+//     if (!g.start(&f)) ...                    // f's particles kept on the GPU (gpu.why())
+//     g.steps(60, 1 / 60.0f);                  // 60 steps there
+//     g.load();                                // back into f.particles
+//
+// The same SPH as step's, gathered: each particle reads its neighbours
+// from a hashed grid built there each substep (a bucket of g.cap slots a
+// cell, filled with atomic.add; g.overflow: the most a bucket was asked
+// to hold, over g.cap: some neighbours missed). Each step's substeps are
+// fixed when made (for f.sound, and flow up to 1/5 of it). Its numbers
+// aren't the CPU's bit for bit (the sums' order, fused multiply-adds),
+// the same within a tolerance.
+
+struct Gpu {
+    Fluid *f;
+    [[T]vec.vec3]list.List x, v, acc;
+    [T]list.List density, pressure;
+    [int]list.List fixed;
+    [uint32_t]list.List count, items;
+    uint32_t mask, cap;
+    uint32_t overflow;           // (after load)
+    gpu.Batch batch, tail;       // g.per substeps; the rest of a step's
+    T dt, h;
+    int substeps, per, tail_count;
+    bool kept;
+};
+
+static {
+
+    inline uint32_t hash_cell(int cx, int cy, int cz, uint32_t mask) {
+        uint32_t h = ((uint32_t)cx * 73856093u) ^ ((uint32_t)cy * 19349663u) ^ ((uint32_t)cz * 83492791u);
+        h ^= h >> 16;                    // (the high bits mixed down: neighbouring cells apart)
+        h *= 0x45d9f3bu;
+        h ^= h >> 16;
+        return h & mask;
+    }
+
+    // a coordinate's cell (cells from -4096 up: |x| under 4096 cells)
+    inline int cell_at(T x, T inv) {
+        return (int)(x * inv + (T)4096);
+    }
+
+    void gpu_clear(size_t i, uint32_t count[..]) {
+        count[i] = 0;
+    }
+
+    void gpu_bin(size_t i, const [T]vec.vec3 x[..], uint32_t count[..], uint32_t items[..], T inv, uint32_t mask,
+                 uint32_t cap) {
+        [T]vec.vec3 p = x[i];
+        uint32_t c = hash_cell(cell_at(p.x, inv), cell_at(p.y, inv), cell_at(p.z, inv), mask);
+        uint32_t slot = atomic.add(&count[c], 1u);
+        if (slot < cap) items[c * cap + slot] = (uint32_t)i;
+    }
+
+    void gpu_density(size_t i, const [T]vec.vec3 x[..], const uint32_t count[..], const uint32_t items[..],
+                     T density[..], T pressure[..], T inv, uint32_t mask, uint32_t cap, T h, T m, T rho0, T stiff) {
+        [T]vec.vec3 p = x[i];
+        int cx = cell_at(p.x, inv), cy = cell_at(p.y, inv), cz = cell_at(p.z, inv);
+        uint32_t seen[27];
+        int ns = 0;
+        T sum = m * kernel((T)0, h);
+        for (int dz = -1; dz <= 1; dz++) {
+            for (int dy = -1; dy <= 1; dy++) {
+                for (int dx = -1; dx <= 1; dx++) {
+                    uint32_t c = hash_cell(cx + dx, cy + dy, cz + dz, mask);
+                    bool again = false;
+                    for (int k = 0; k < ns; k++) again = again || seen[k] == c;
+                    if (again) continue;
+                    seen[ns] = c;
+                    ns++;
+                    uint32_t n = count[c] < cap ? count[c] : cap;
+                    for (uint32_t k = 0; k < n; k++) {
+                        uint32_t j = items[c * cap + k];
+                        if (j == (uint32_t)i) continue;
+                        T r = vec.length(p - x[j]);
+                        if (r < 2 * h) sum += m * kernel(r, h);
+                    }
+                }
+            }
+        }
+        density[i] = sum;
+        T q = sum / rho0, q7 = q * q * q * q * q * q * q;
+        T pr = stiff * (q7 - 1);
+        pressure[i] = pr > 0 ? pr : (T)0;
+    }
+
+    void gpu_force(size_t i, const [T]vec.vec3 x[..], const [T]vec.vec3 v[..], const T density[..],
+                   const T pressure[..], const int fixed[..], const uint32_t count[..], const uint32_t items[..],
+                   [T]vec.vec3 acc[..], T inv, uint32_t mask, uint32_t cap, T h, T m, T c, T alpha, [T]vec.vec3 g) {
+        if (fixed[i] != 0) {
+            acc[i] = g * (T)0;
+            return;
+        }
+        [T]vec.vec3 p = x[i], vi = v[i], a = g;
+        T pi = pressure[i] / (density[i] * density[i]);
+        int cx = cell_at(p.x, inv), cy = cell_at(p.y, inv), cz = cell_at(p.z, inv);
+        uint32_t seen[27];
+        int ns = 0;
+        for (int dz = -1; dz <= 1; dz++) {
+            for (int dy = -1; dy <= 1; dy++) {
+                for (int dx = -1; dx <= 1; dx++) {
+                    uint32_t cc = hash_cell(cx + dx, cy + dy, cz + dz, mask);
+                    bool again = false;
+                    for (int k = 0; k < ns; k++) again = again || seen[k] == cc;
+                    if (again) continue;
+                    seen[ns] = cc;
+                    ns++;
+                    uint32_t n = count[cc] < cap ? count[cc] : cap;
+                    for (uint32_t k = 0; k < n; k++) {
+                        uint32_t j = items[cc * cap + k];
+                        if (j == (uint32_t)i) continue;
+                        [T]vec.vec3 d = p - x[j];
+                        T r = vec.length(d);
+                        if (r >= 2 * h || r <= 0) continue;
+                        T term = pi + pressure[j] / (density[j] * density[j]);
+                        T vr = (vi - v[j]) @ d;
+                        if (vr < 0) {
+                            T rho = (density[i] + density[j]) / 2;
+                            term += -alpha * c * h * vr / (rho * (r * r + (T)0.01 * h * h));
+                        }
+                        a += d * (slope(r, h) / r * -m * term);
+                    }
+                }
+            }
+        }
+        acc[i] = a;
+    }
+
+    void gpu_move(size_t i, [T]vec.vec3 x[..], [T]vec.vec3 v[..], const [T]vec.vec3 acc[..], const int fixed[..],
+                  T dt) {
+        if (fixed[i] != 0) return;
+        v[i] += acc[i] * dt;
+        x[i] += v[i] * dt;
+    }
+
+}
+
+// Frees the GPU's copies (f.particles as the last load left them).
+void free(Gpu *g) {
+    if (g.kept) {
+        gpu.drop(g.x);
+        gpu.drop(g.v);
+        gpu.drop(g.acc);
+        gpu.drop(g.density);
+        gpu.drop(g.pressure);
+        gpu.drop(g.fixed);
+        gpu.drop(g.count);
+        gpu.drop(g.items);
+        g.kept = false;
+    }
+    g.batch.free();
+    g.tail.free();
+    g.tail_count = 0;
+    g.x.free();
+    g.v.free();
+    g.acc.free();
+    g.density.free();
+    g.pressure.free();
+    g.fixed.free();
+    g.count.free();
+    g.items.free();
+    g.dt = 0;
+}
+
+// f's particles kept on the GPU (f: kept too, for load). false if it
+// can't (gpu.why()).
+bool start(Gpu *g, Fluid *f) {
+    g.free();
+    size_t n = f.particles.len;
+    if (!n) return false;
+    g.f = f;
+    g.x.resize(n);
+    g.v.resize(n);
+    g.acc.resize(n);
+    g.density.resize(n);
+    g.pressure.resize(n);
+    g.fixed.resize(n);
+    for (size_t i = 0; i < n; i++) {
+        const Particle *p = &f.particles[i];
+        g.x[i] = p.x;
+        g.v[i] = p.v;
+        g.acc[i] = v3(0, 0, 0);
+        g.density[i] = p.density;
+        g.pressure[i] = p.pressure;
+        g.fixed[i] = p.fixed ? 1 : 0;
+    }
+    uint32_t buckets = 1024;
+    while (buckets < 2 * n) buckets *= 2;
+    g.mask = buckets - 1;
+    g.cap = 64;
+    g.count.resize(buckets);
+    g.items.resize((size_t)buckets * g.cap);
+    for (size_t i = 0; i < g.count.len; i++) g.count[i] = 0;
+    if (!gpu.store(g.x) || !gpu.store(g.v) || !gpu.store(g.acc) || !gpu.store(g.density) ||
+        !gpu.store(g.pressure) || !gpu.store(g.fixed) || !gpu.store(g.count) || !gpu.store(g.items)) {
+        g.kept = true;                       // (dropped: what was stored)
+        g.free();
+        return false;
+    }
+    g.kept = true;
+    return true;
+}
+
+static {
+
+    // count substeps (of g.h) into batch b
+    void add_substeps(Gpu *g, gpu.Batch *b, int count) {
+        Fluid *f = g.f;
+        size_t n = g.x.len;
+        T inv = 1 / (2 * f.h), stiff = f.density * f.sound * f.sound / 7;
+        for (int k = 0; k < count; k++) {
+            b.add(g.count.len, [T]gpu_clear, {gpu.INDEX, g.count});
+            b.add(n, [T]gpu_bin, {gpu.INDEX, g.x, g.count, g.items, inv, g.mask, g.cap});
+            b.add(n, [T]gpu_density, {gpu.INDEX, g.x, g.count, g.items, g.density, g.pressure, inv, g.mask, g.cap,
+                                      f.h, f.mass, f.density, stiff});
+            b.add(n, [T]gpu_force, {gpu.INDEX, g.x, g.v, g.density, g.pressure, g.fixed, g.count, g.items, g.acc,
+                                    inv, g.mask, g.cap, f.h, f.mass, f.sound, f.viscosity, f.gravity});
+            b.add(n, [T]gpu_move, {gpu.INDEX, g.x, g.v, g.acc, g.fixed, g.h});
+        }
+    }
+
+}
+
+// count steps of dt on the GPU. false if it can't (gpu.why()).
+bool steps(Gpu *g, int count, T dt) {
+    if (!g.kept) return false;
+    Fluid *f = g.f;
+    size_t n = g.x.len;
+    if (dt != g.dt) {                        // (a batch's values are taken when made)
+        g.batch.free();
+        g.tail.free();
+        g.tail_count = 0;
+        g.dt = dt;
+        T most = (T)0.4 * f.h / (f.sound * (T)1.2);
+        int sub = (int)math.ceil(dt / most);
+        if (sub < 1) sub = 1;
+        g.substeps = sub;
+        g.h = dt / sub;
+        // a batch: a few substeps (each submission short: a GPU that
+        // also draws the screen resets one that runs for seconds)
+        g.per = (int)(1000000 / (n + 1));
+        if (g.per < 1) g.per = 1;
+        if (g.per > sub) g.per = sub;
+        add_substeps(g, &g.batch, g.per);
+        if (sub % g.per) {
+            g.tail_count = sub % g.per;
+            add_substeps(g, &g.tail, g.tail_count);
+        }
+    }
+    for (int s = 0; s < count; s++) {
+        for (int k = 0; k + g.per <= g.substeps; k += g.per) {
+            if (!g.batch.submit() || !g.batch.wait()) return false;
+        }
+        if (g.tail_count && (!g.tail.submit() || !g.tail.wait())) return false;
+    }
+    f.time += dt * count;
+    f.substeps = g.substeps;
+    return true;
+}
+
+// The particles back into f.particles (x, v, density, pressure); g.overflow.
+bool load(Gpu *g) {
+    if (!g.kept || !gpu.load(g.x) || !gpu.load(g.v) || !gpu.load(g.density) || !gpu.load(g.pressure) ||
+        !gpu.load(g.count)) {
+        return false;
+    }
+    Fluid *f = g.f;
+    for (size_t i = 0; i < g.x.len; i++) {
+        Particle *p = &f.particles[i];
+        p.x = g.x[i];
+        p.v = g.v[i];
+        p.density = g.density[i];
+        p.pressure = g.pressure[i];
+    }
+    g.overflow = 0;
+    for (size_t i = 0; i < g.count.len; i++) g.overflow = g.count[i] > g.overflow ? g.count[i] : g.overflow;
+    return true;
 }

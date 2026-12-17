@@ -97,11 +97,12 @@ static {
     }
 
     // g's top-level functions (definitions and prototypes; not generic
-    // ones), into x.
+    // ones: [T] f; a #generic module's are its own), into x.
     void gather(program.File *g, Gather *x) {
         text.Token toks[..] = g.tokens;
         for (size_t i = 0; i < g.tree.kids.len; i++) {
             ast.Node *n = g.tree.kids[i];
+            if (n.kind == ast.GENERIC_DEF && n.module_generic && n.kids.len) n = n.kids[0];
             size_t names[64];
             size_t count = 0;
             if (n.kind == ast.FUNC && n.name != ast.NO_TOKEN) {

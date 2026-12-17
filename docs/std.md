@@ -33,7 +33,7 @@ All examples build and run (`docs/check.sh`).
 | [`physics/collision`](#physicscollision) | shapes and how they meet (Box3D's, for any solver): sphere, capsule, convex hull, mesh, height field, compound; mass, bounds, ray and shape casts, GJK distance, time of impact, contact points |
 | [`physics/articulated`](#physicsarticulated) | bodies joined in a tree, in reduced coordinates (no drift): pendulums, chains, robots, a top, a free body; springs, motors, hard limits; balls and points against walls, with friction, each met at its time; closed loops; Featherstone's ABA, RNEA, CRBA; double (or float), stepped by std/ode |
 | [`physics/exact`](#physicsexact) | balls, boxes and walls where each contact matters (billiards, Newton's cradle, bounces, rolling, a box sliding, landing, stacked): double, hard contacts, each impact at its time, Newton's law, the exact friction cone, solved to a tolerance |
-| [`physics/fluid`](#physicsfluid) | liquids by SPH (weakly compressible): particles, a tank's walls, pressure and viscosity between neighbours (momentum kept), steps cut for the speed of sound |
+| [`physics/fluid`](#physicsfluid) | liquids by SPH (weakly compressible): particles, a tank's walls, pressure and viscosity between neighbours (momentum kept), steps cut for the speed of sound; on the GPU too |
 | [`physics/particles`](#physicsparticles) | forces on point masses for your force function: N-body gravity (exact, threads), uniform gravity, drag, springs; energy and momentum |
 | [`physics/rigid`](#physicsrigid) | rigid bodies in 3D on Box3D: a `World` you step, bodies and shapes that stack, rest, roll, slide and bounce, joints, queries, events; Box3D's API in c-like names |
 | [`physics/scene`](#physicsscene) | the solvers in one scene: a rigid world and articulated trees touching (a link's shape is a body in the rigid world that follows it; what rigid bodies push it with goes back to the tree's joints) |
@@ -985,6 +985,12 @@ closer.
 | `f.box(lo, hi, layers)` | a tank (floor and four sides, open top) of fixed particles |
 | `f.step(dt)` | substeps (`f.substeps`: how many it took) |
 | `f.particles[i]`: `x`, `v`, `density`, `pressure`, `fixed`; `f.momentum()`, `f.energy()` | |
+| `fluid.Gpu g = {}; g.start(&f)` | on the GPU (false: `gpu.why()`); `g.steps(count, dt)`, `g.load()` (back into `f.particles`), `g.free()`; `g.overflow` (a grid bucket's most, over `g.cap`: neighbours missed) |
+
+On the GPU the same SPH is gathered from a hashed grid built there each
+substep (buckets of 64, filled with `atomic.add`): within 1 cm of the
+CPU's on a dam break, not the same bits. On an integrated GPU (Vega 8),
+4.5 to 7 times one CPU thread (24k to 122k particles).
 
 ```c
 #include <stdio.h>

@@ -1,8 +1,10 @@
 // Functions of one name in a module, chosen by the receiver's type: a
-// value, a pointer, a typedef of the type, a call inside the module.
+// value, a pointer, a typedef of the type, a call inside the module; a
+// #generic module's (its default type and another).
 // strict
 #include <stdio.h>
 #import oshapes
+#import ogen
 
 int main(void) {
     oshapes.Circle c = {1};
@@ -12,5 +14,10 @@ int main(void) {
     c.grow(1);
     s.grow(1);
     printf("%g %g %g %g %g\n", c.area(), s.area(), r.area(), p.area(), oshapes.twice_area(s));
+    ogen.Cup cup = {};
+    [double]ogen.Jug jug = {};
+    cup.fill(1.5f);
+    jug.fill(2);
+    printf("%g %g %g\n", cup.held(), jug.held(), jug.both());
     return 0;
 }

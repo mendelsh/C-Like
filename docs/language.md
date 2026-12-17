@@ -463,7 +463,9 @@ parameters' types differ: a receiver's type chooses (`b.position()`,
 `s.position()`). Call them on a value: `mod.position(b)` and, inside the
 module, `position(b)` are errors that say so. In C names each is
 `NAME__TYPE` (`cl_module_world_position__Body`). One function written
-in `#if` branches (an SSE2 and a plain C one) is one, not versions.
+in `#if` branches (an SSE2 and a plain C one) is one, not versions. A
+`#generic` module's functions have versions too (`g.free()` and
+`f.free()` for its two types); a `[T]` generic function has none.
 
 ```c
 // file: versions/world.c-l
