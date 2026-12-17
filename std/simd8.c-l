@@ -1,4 +1,5 @@
-// std/simd8: eight floats at once (AVX2 on x64; plain C elsewhere), and
+// std/simd8: eight floats at once (AVX2 on x64: gcc, clang, MSVC; plain C
+// elsewhere), and
 // 3D vectors built on them: std/simd's operations, twice as wide (each
 // lane the same arithmetic as std/simd's: the same bits). std/physics/
 // rigid's 8-wide contact solver runs on it where the CPU has AVX2 (asked
@@ -17,10 +18,10 @@
 // splat_vec, dot, cross.
 //
 // The functions using AVX2 are marked for it (__attribute__((target(
-// "avx2"))), gcc and clang): a program built without -mavx2 has them, and
-// calls them only where the CPU has AVX2 (yours to check:
-// collision.is_avx2_available()); a function calling them inline is
-// marked too. Elsewhere (other CPUs, MSVC for now, -DSTD_SIMD_SCALAR,
+// "avx2"))), gcc and clang; MSVC needs none): a program built without
+// -mavx2 has them, and calls them only where the CPU has AVX2 (yours to
+// check: collision.is_avx2_available()); a function calling them inline
+// is marked too. Elsewhere (other CPUs, -DSTD_SIMD_SCALAR,
 // -DSTD_SIMD_NO_AVX2): plain C, the same results.
 #module simd8
 
@@ -30,8 +31,12 @@
 #include <string.h>
 
 // (gcc and clang: each function marked __attribute__((target("avx2")));
-// MSVC: plain C for now, plan.c-l's Fixes)
-#if !defined(STD_SIMD_SCALAR) && !defined(STD_SIMD_NO_AVX2) && defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+// MSVC needs no mark for AVX2's intrinsics: __attribute__ is nothing there)
+#if defined(_MSC_VER) && !defined(__clang__)
+#define __attribute__(x)
+#endif
+#if !defined(STD_SIMD_SCALAR) && !defined(STD_SIMD_NO_AVX2) && \
+    ((defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))) || (defined(_M_X64) && defined(_MSC_VER)))
 #define AVX2
 #include <immintrin.h>
 #else

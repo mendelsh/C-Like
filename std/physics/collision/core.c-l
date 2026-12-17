@@ -40,7 +40,8 @@
 // std/simd8; not with -DSTD_SIMD_SCALAR or -DSTD_SIMD_NO_AVX2). The hull
 // tests here stay 4-wide at any width (SIMD_HAS_WIDTH_8 undefined: the
 // same results).
-#if !defined(STD_SIMD_SCALAR) && !defined(STD_SIMD_NO_AVX2) && defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#if !defined(STD_SIMD_SCALAR) && !defined(STD_SIMD_NO_AVX2) && \
+    ((defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))) || (defined(_M_X64) && defined(_MSC_VER)))
 #define DETECT_AVX2
 #endif
 #define WIDE_ALIGNMENT (4 * SIMD_WIDTH)

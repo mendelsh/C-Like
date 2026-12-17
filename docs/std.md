@@ -690,11 +690,11 @@ int main(void) {
 ```
 
 `std/simd8`: the same operations eight wide (`f32x8`, `vec3x8`; `set`
-takes 8, `transpose` is 8 x 8), the same bits. AVX2 with gcc and clang
-on x64: each function is `__attribute__((target("avx2")))`, so a program
-built without `-mavx2` has them; call them only from a function marked
-the same way, and only where the CPU has AVX2
-(`collision.is_avx2_available()`). Elsewhere (MSVC for now, other CPUs,
+takes 8, `transpose` is 8 x 8), the same bits. AVX2 on x64 (gcc, clang,
+MSVC): each function is `__attribute__((target("avx2")))` (nothing on
+MSVC), so a program built without `-mavx2` has them; call them only from
+a function marked the same way, and only where the CPU has AVX2
+(`collision.is_avx2_available()`). Elsewhere (other CPUs,
 `-DSTD_SIMD_NO_AVX2`): plain C. std/physics/rigid's contact solver runs
 8-wide on it where it can (the same results, ~4% faster).
 
