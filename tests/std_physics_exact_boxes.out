@@ -1,0 +1,8 @@
+box sliding to a stop: half its speed at half the time (1e-9): yes; stops at v0^2 / (2 mu g) = 1.529052 m (1e-8): yes; flat, still (1e-12): yes
+box sliding down 0.3 rad (mu 0.1): 1/2 g (sin a - mu cos a) t^2 (1e-9): yes; not turning (1e-9): yes
+box dropped flat (restitution 1/2): lands flat, bounces to 0.25 m (1e-9): yes; rests at 1.3547 s (t1 (1 + e) / (1 - e) = 1.3546, 1e-4): yes
+then resting 2 s: no creep (1e-12): yes; no turn (1e-12): yes
+box sliding on a box: stops at v0^2 / (2 mu g) (1e-8): yes; on it (1e-12): yes
+a box turned 45 degrees on another, 2 s: stays (1e-12): yes; not turning (1e-12): yes
+tumbling free, 4 s: it flips (its spin about its middle axis goes past -4.9): yes; angular momentum kept (1e-9): yes; energy kept (1e-9): yes
+a ball off a turned box's face (restitution 1): reflected (1e-12): yes

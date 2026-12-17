@@ -1,0 +1,160 @@
+// strict
+// std/physics/exact's boxes against answers known exactly: a box sliding
+// to a stop on the floor (v0^2 / (2 mu g), at v0 / (mu g)), sliding down a
+// slope (g (sin a - mu cos a)), resting (no creep, no turn), dropped flat
+// (restitution 1/2: it lands flat, bounces to h/4, rests at
+// t1 (1 + e) / (1 - e)), sliding on a box (the face they share), resting
+// turned 45 degrees on another (their octagon), tumbling free (angular
+// momentum and energy kept: the middle axis flips), and a ball bouncing off
+// a box's face (restitution 1: reflected). (A box's slide: its corners'
+// friction turns it a hair in each step's solve: ~1e-9 m at 1/240 s
+// steps, ~1e-12 at 1/2400.)
+#include <stdio.h>
+#import std/physics/exact
+#import std/math
+#import std/vec
+
+const double G = 9.81;
+
+typedef [double]vec.vec3 V;
+
+const char *yes(bool b) {
+    return b ? "yes" : "NO";
+}
+
+V v3(double x, double y, double z) {
+    return (V){{x, y, z}};
+}
+
+int main(void) {
+    // sliding to a stop: 1 kg, 3 m/s, friction 0.3
+    {
+        exact.World w = exact.world(v3(0, -G, 0));
+        defer w.free();
+        int f = w.wall(v3(0, 0, 0), v3(0, 1, 0));
+        int b = w.box(v3(0, 0.1, 0), v3(0.2, 0.1, 0.3), 1);
+        w.walls[f].friction = 0.3;
+        w.bodies[b].friction = 0.3;
+        w.bodies[b].v = v3(3, 0, 0);
+        double stop = 3 / (0.3 * G);
+        w.advance(stop / 2);
+        bool half = math.abs(w.bodies[b].v.x - 1.5) < 1e-9;
+        w.advance(2);
+        double d = 9 / (2 * 0.3 * G);
+        printf("box sliding to a stop: half its speed at half the time (1e-9): %s; stops at v0^2 / (2 mu g) = %.6f m "
+               "(1e-8): %s; flat, still (1e-12): %s\n",
+               yes(half), d, yes(math.abs(w.bodies[b].p.x - d) < 1e-8),
+               yes(vec.length(w.bodies[b].v) < 1e-12 && vec.length(w.bodies[b].w) < 1e-12 && math.abs(w.bodies[b].p.y - 0.1) < 1e-12));
+    }
+
+    // sliding down 0.3 rad, friction 0.1
+    {
+        double a = 0.3, mu = 0.1;
+        exact.World w = exact.world(v3(0, -G, 0));
+        defer w.free();
+        V n = v3(math.sin(a), math.cos(a), 0), down = v3(math.cos(a), -math.sin(a), 0);
+        int f = w.wall(v3(0, 0, 0), n);
+        int b = w.box(n * 0.1, v3(0.2, 0.1, 0.3), 1);
+        w.bodies[b].q = vec.quat_axis(v3(0, 0, 1), -a);
+        w.walls[f].friction = mu;
+        w.bodies[b].friction = mu;
+        w.advance(1);
+        double s = w.bodies[b].p @ down;
+        printf("box sliding down 0.3 rad (mu 0.1): 1/2 g (sin a - mu cos a) t^2 (1e-9): %s; not turning (1e-9): %s\n",
+               yes(math.abs(s - 0.5 * G * (math.sin(a) - mu * math.cos(a))) < 1e-9), yes(vec.length(w.bodies[b].w) < 1e-9));
+    }
+
+    // dropped flat from 1 m (its bottom), restitution 1/2
+    {
+        exact.World w = exact.world(v3(0, -G, 0));
+        defer w.free();
+        w.wall(v3(0, 0, 0), v3(0, 1, 0));
+        int b = w.box(v3(0, 1.1, 0), v3(0.2, 0.1, 0.3), 2);
+        w.bodies[b].restitution = 0.5;
+        double t1 = math.sqrt(2 / G), apex = t1 + 0.5 * G * t1 / G;
+        w.advance(apex);
+        bool first = math.abs(w.bodies[b].p.y - 0.35) < 1e-9 && vec.length(w.bodies[b].w) < 1e-12;
+        double rest = -1;
+        while (w.time < 2 && rest < 0) {
+            w.advance(w.time + 1e-4);
+            if (vec.length(w.bodies[b].v) < 1e-12 && w.bodies[b].p.y - 0.1 < 1e-9) rest = w.time;
+        }
+        double want = t1 * 1.5 / 0.5;
+        printf("box dropped flat (restitution 1/2): lands flat, bounces to 0.25 m (1e-9): %s; rests at %.4f s "
+               "(t1 (1 + e) / (1 - e) = %.4f, 1e-4): %s\n",
+               yes(first), rest, want, yes(math.abs(rest - want) < 1.5e-4));
+        V p = w.bodies[b].p;
+        w.advance(w.time + 2);
+        printf("then resting 2 s: no creep (1e-12): %s; no turn (1e-12): %s\n",
+               yes(vec.length(w.bodies[b].p - p) < 1e-12), yes(vec.length(w.bodies[b].w) < 1e-12));
+    }
+
+    // sliding on a box (a fixed one 2 x 0.5 x 2), friction 0.4, 2 m/s
+    {
+        exact.World w = exact.world(v3(0, -G, 0));
+        defer w.free();
+        int base = w.box(v3(0, 0, 0), v3(2, 0.5, 2), 0);
+        int b = w.box(v3(-1, 0.6, 0), v3(0.2, 0.1, 0.2), 1);
+        w.bodies[base].friction = 0.4;
+        w.bodies[b].friction = 0.4;
+        w.bodies[b].v = v3(2, 0, 0);
+        w.advance(2);
+        double d = 4 / (2 * 0.4 * G);
+        printf("box sliding on a box: stops at v0^2 / (2 mu g) (1e-8): %s; on it (1e-12): %s\n",
+               yes(math.abs(w.bodies[b].p.x + 1 - d) < 1e-8), yes(math.abs(w.bodies[b].p.y - 0.6) < 1e-12));
+    }
+
+    // a box turned 45 degrees resting on another (they share an octagon)
+    {
+        exact.World w = exact.world(v3(0, -G, 0));
+        defer w.free();
+        w.wall(v3(0, 0, 0), v3(0, 1, 0));
+        int low = w.box(v3(0, 0.2, 0), v3(0.2, 0.2, 0.2), 1);
+        int top = w.box(v3(0, 0.6, 0), v3(0.2, 0.2, 0.2), 1);
+        w.bodies[top].q = vec.quat_axis(v3(0, 1, 0), 3.14159265358979 / 4);
+        w.bodies[low].friction = w.bodies[top].friction = 0.5;
+        w.advance(2);
+        printf("a box turned 45 degrees on another, 2 s: stays (1e-12): %s; not turning (1e-12): %s\n",
+               yes(math.abs(w.bodies[top].p.y - 0.6) < 1e-12 && math.abs(w.bodies[low].p.y - 0.2) < 1e-12),
+               yes(vec.length(w.bodies[top].w) < 1e-12));
+    }
+
+    // tumbling free about its middle axis (a 0.1 x 0.3 x 0.6 box, no gravity)
+    {
+        exact.World w = exact.world(v3(0, 0, 0));
+        defer w.free();
+        int b = w.box(v3(0, 0, 0), v3(0.05, 0.15, 0.3), 1);
+        w.bodies[b].w = v3(0.01, 5, 0.01);
+        V i = v3((0.15 * 0.15 + 0.3 * 0.3) / 3, (0.05 * 0.05 + 0.3 * 0.3) / 3, (0.05 * 0.05 + 0.15 * 0.15) / 3);
+        V l0 = vec.quat_rotate(w.bodies[b].q, v3(i.x * 0.01, i.y * 5, i.z * 0.01));
+        double e0 = w.energy(), lowest = 5;
+        for (int k = 0; k < 400; k++) {
+            w.advance(w.time + 0.01);
+            V body = vec.quat_inv_rotate(w.bodies[b].q, w.bodies[b].w);
+            lowest = math.min(lowest, body.y);
+        }
+        V body = vec.quat_inv_rotate(w.bodies[b].q, w.bodies[b].w);
+        V l = vec.quat_rotate(w.bodies[b].q, v3(i.x * body.x, i.y * body.y, i.z * body.z));
+        printf("tumbling free, 4 s: it flips (its spin about its middle axis goes past -4.9): %s; angular momentum kept "
+               "(1e-9): %s; energy kept (1e-9): %s\n",
+               yes(lowest < -4.9), yes(vec.length(l - l0) < 1e-9 * vec.length(l0)), yes(math.abs(w.energy() - e0) < 1e-9 * e0));
+    }
+
+    // a ball bouncing off a fixed box's face (restitution 1, no friction)
+    {
+        exact.World w = exact.world(v3(0, 0, 0));
+        defer w.free();
+        int k = w.box(v3(0, 0, 0), v3(0.5, 0.5, 0.5), 0);
+        w.bodies[k].q = vec.quat_axis(v3(0, 0, 1), 0.4);
+        V n = vec.quat_rotate(w.bodies[k].q, v3(-1, 0, 0)), along = vec.quat_rotate(w.bodies[k].q, v3(0, 1, 0));
+        int b = w.ball(n * 1.5 + v3(0, 0, 0.1), 0.1, 1);   // 1 m out from its -x face's middle
+        w.bodies[b].restitution = 1;
+        V v = n * -3 + along * 0.5 + v3(0, 0, -0.2);
+        w.bodies[b].v = v;
+        w.advance(1);
+        V want = v - n * (2 * (v @ n));
+        printf("a ball off a turned box's face (restitution 1): reflected (1e-12): %s\n",
+               yes(vec.length(w.bodies[b].v - want) < 1e-12));
+    }
+    return 0;
+}

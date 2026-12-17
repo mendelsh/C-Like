@@ -24,15 +24,15 @@ int main(void) {
     exact.World w = exact.world({{0, -G, 0}});
     w.wall({{0, 0, 0}}, {{0, 1, 0}});
     int b = w.ball({{0, 1.1, 0}}, 0.1, 1);
-    w.balls[b].restitution = 0.8;
+    w.bodies[b].restitution = 0.8;
     double v1 = math.sqrt(2 * G), t1 = math.sqrt(2 / G), t2 = t1 + 2 * 0.8 * v1 / G, t3 = t2 + 2 * 0.64 * v1 / G;
     double lands[3];
     int k = 0;
     double last_vy = 0;
     while (k < 3 && w.time < 5) {
         w.step(5);
-        double vy = w.balls[b].v.y;
-        if (last_vy < 0 && math.abs(w.balls[b].p.y - 0.1) < 1e-9) lands[k++] = w.time;
+        double vy = w.bodies[b].v.y;
+        if (last_vy < 0 && math.abs(w.bodies[b].p.y - 0.1) < 1e-9) lands[k++] = w.time;
         last_vy = vy;
     }
     printf("bounce: lands at %.6f, %.6f, %.6f s (1e-9): %s\n", t1, t2, t3,
@@ -45,12 +45,12 @@ int main(void) {
         int balls[5];
         for (int i = 0; i < 5; i++) {
             balls[i] = w.ball({{0.2 * i, 0, 0}}, 0.1, 1);
-            w.balls[balls[i]].restitution = 1;
+            w.bodies[balls[i]].restitution = 1;
         }
-        for (int i = 0; i < in; i++) w.balls[balls[i]].v = ([double]vec.vec3){{1, 0, 0}};
+        for (int i = 0; i < in; i++) w.bodies[balls[i]].v = ([double]vec.vec3){{1, 0, 0}};
         w.advance(0.5);
         bool right = true;
-        for (int i = 0; i < 5; i++) right = right && near(w.balls[balls[i]].v.x, i >= 5 - in ? 1 : 0, 1e-12);
+        for (int i = 0; i < 5; i++) right = right && near(w.bodies[balls[i]].v.x, i >= 5 - in ? 1 : 0, 1e-12);
         printf("cradle: %d in, %d out: %s\n", in, in, right ? "yes" : "no");
         w.free();
     }
@@ -58,11 +58,11 @@ int main(void) {
     // billiards: a ball hits a still one off center (e = 1, no friction)
     w = exact.world({{0, 0, 0}});
     int cue = w.ball({{-1, 0.07, 0}}, 0.1, 1), other = w.ball({{0, 0, 0}}, 0.1, 1);
-    w.balls[cue].restitution = w.balls[other].restitution = 1;
-    w.balls[cue].v = ([double]vec.vec3){{2, 0, 0}};
+    w.bodies[cue].restitution = w.bodies[other].restitution = 1;
+    w.bodies[cue].v = ([double]vec.vec3){{2, 0, 0}};
     double e0 = w.energy();
     w.advance(1);
-    double dot = w.balls[cue].v @ w.balls[other].v;
+    double dot = w.bodies[cue].v @ w.bodies[other].v;
     printf("billiards: they part at a right angle: %s, energy kept: %s, momentum kept: %s\n",
            near(dot, 0, 1e-12) ? "yes" : "no", near(w.energy(), e0, 1e-12) ? "yes" : "no",
            vec.length(w.momentum() - ([double]vec.vec3){{2, 0, 0}}) < 1e-12 ? "yes" : "no");
@@ -73,19 +73,19 @@ int main(void) {
     int floor = w.wall({{0, 0, 0}}, {{0, 1, 0}});
     w.walls[floor].friction = 0.2;
     b = w.ball({{0, 0.1, 0}}, 0.1, 1);
-    w.balls[b].friction = 0.2;
-    w.balls[b].v = ([double]vec.vec3){{3, 0, 0}};
+    w.bodies[b].friction = 0.2;
+    w.bodies[b].v = ([double]vec.vec3){{3, 0, 0}};
     double stuck = -1;
     while (w.time < 2) {
         w.step(2);
-        exact.Ball *x = &w.balls[b];
+        exact.Body *x = &w.bodies[b];
         double slip = x.v.x + x.w.z * 0.1;             // (the contact point's speed)
         if (stuck < 0 && math.abs(slip) < 1e-9) stuck = w.time;
     }
     double ts = 2 * 3 / (7 * 0.2 * G);
     printf("slide to roll: at 15/7 m/s: %s, from %.6f s: %s, still on the floor: %s\n",
-           near(w.balls[b].v.x, 15.0 / 7, 1e-12) ? "yes" : "no", ts, near(stuck, ts, 1e-9) ? "yes" : "no",
-           near(w.balls[b].p.y, 0.1, 1e-12) ? "yes" : "no");
+           near(w.bodies[b].v.x, 15.0 / 7, 1e-12) ? "yes" : "no", ts, near(stuck, ts, 1e-9) ? "yes" : "no",
+           near(w.bodies[b].p.y, 0.1, 1e-12) ? "yes" : "no");
     w.free();
 
     // down a 20 degree slope from rest: friction 0.5 rolls it (5/7 g sin),
@@ -98,9 +98,9 @@ int main(void) {
         int slope = w.wall({{0, 0, 0}}, n);
         w.walls[slope].friction = mu;
         b = w.ball(n * 0.1, 0.1, 1);
-        w.balls[b].friction = mu;
+        w.bodies[b].friction = mu;
         w.advance(1);
-        double went = vec.length(w.balls[b].p - n * 0.1);
+        double went = vec.length(w.bodies[b].p - n * 0.1);
         double want = kind == 0 ? 0.5 * 5.0 / 7 * G * math.sin(a20) : 0.5 * G * (math.sin(a20) - mu * math.cos(a20));
         printf("slope, friction %.2f: %s %.6f m in 1 s: %s\n", mu, kind == 0 ? "rolls" : "slides", want,
                near(went, want, 1e-9 * want) ? "yes" : "no");
@@ -114,15 +114,15 @@ int main(void) {
     floor = w.wall({{0, 0, 0}}, {{0, 1, 0}});
     w.walls[floor].friction = 0.3;
     b = w.ball({{0, 0.1, 0}}, 0.1, 1);
-    w.balls[b].friction = 0.3;
+    w.bodies[b].friction = 0.3;
     [double]vec.vec3 v0 = {{2, 0, 1}}, w0 = {{0, 0, 5}}, up = {{0, 1, 0}};
-    w.balls[b].v = v0;
-    w.balls[b].w = w0;
+    w.bodies[b].v = v0;
+    w.bodies[b].w = w0;
     [double]vec.vec3 slip0 = v0 + vec.cross(w0, up * -0.1);
     double most_turn = 0;
     for (int i = 0; i < 400; i++) {
         w.step(10);
-        exact.Ball *x = &w.balls[b];
+        exact.Body *x = &w.bodies[b];
         [double]vec.vec3 s = x.v + vec.cross(x.w, up * -0.1);
         if (vec.length(s) > 1e-6) most_turn = math.max(most_turn, vec.length(vec.cross(vec.normalize(s), vec.normalize(slip0))));
     }
@@ -130,7 +130,7 @@ int main(void) {
     wt = wt - up * (wt @ up);
     [double]vec.vec3 vf = vec.cross(wt, up) * 0.1;
     printf("exact cone: the slip keeps its direction (1e-9): %s; rolls at (%.4f, 0, %.4f): %s\n",
-           most_turn < 1e-9 ? "yes" : "no", vf.x, vf.z, vec.length(w.balls[b].v - vf) < 1e-12 ? "yes" : "no");
+           most_turn < 1e-9 ? "yes" : "no", vf.x, vf.z, vec.length(w.bodies[b].v - vf) < 1e-12 ? "yes" : "no");
     w.free();
 
     // at rest on the floor: stays (10 s)
@@ -138,8 +138,8 @@ int main(void) {
     w.wall({{0, 0, 0}}, {{0, 1, 0}});
     b = w.ball({{1, 0.25, 2}}, 0.25, 3);
     w.advance(10);
-    printf("at rest: stays put: %s\n", vec.length(w.balls[b].p - ([double]vec.vec3){{1, 0.25, 2}}) == 0 &&
-           vec.length(w.balls[b].v) == 0 ? "yes" : "no");
+    printf("at rest: stays put: %s\n", vec.length(w.bodies[b].p - ([double]vec.vec3){{1, 0.25, 2}}) == 0 &&
+           vec.length(w.bodies[b].v) == 0 ? "yes" : "no");
     w.free();
 
     // the float version: the bounce's first landing

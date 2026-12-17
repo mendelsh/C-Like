@@ -32,7 +32,7 @@ All examples build and run (`docs/check.sh`).
 | [`ode`](#ode) | stepping a system through time: motion (Euler, Verlet, Yoshida 4) and any `y' = f(t, y)` (RK4, RK45 with error control) |
 | [`physics/collision`](#physicscollision) | shapes and how they meet (Box3D's, for any solver): sphere, capsule, convex hull, mesh, height field, compound; mass, bounds, ray and shape casts, GJK distance, time of impact, contact points |
 | [`physics/articulated`](#physicsarticulated) | bodies joined in a tree, in reduced coordinates (no drift): pendulums, chains, robots, a top, a free body; springs, motors, hard limits; balls and points against walls, with friction, each met at its time; closed loops; Featherstone's ABA, RNEA, CRBA; double (or float), stepped by std/ode |
-| [`physics/exact`](#physicsexact) | balls and walls where each contact matters (billiards, Newton's cradle, bounces, rolling): double, hard contacts, each impact at its time, Newton's law, the exact friction cone, solved to a tolerance |
+| [`physics/exact`](#physicsexact) | balls, boxes and walls where each contact matters (billiards, Newton's cradle, bounces, rolling, a box sliding, landing, stacked): double, hard contacts, each impact at its time, Newton's law, the exact friction cone, solved to a tolerance |
 | [`physics/particles`](#physicsparticles) | forces on point masses for your force function: N-body gravity (exact, threads), uniform gravity, drag, springs; energy and momentum |
 | [`physics/rigid`](#physicsrigid) | rigid bodies in 3D on Box3D: a `World` you step, bodies and shapes that stack, rest, roll, slide and bounce, joints, queries, events; Box3D's API in c-like names |
 | [`physics/space`](#physicsspace) | which points are near which: a grid (spatial hash) built in O(n), `near` and `pairs` within a radius; boxes, rays, and `physics/space/bvh`: a dynamic tree of boxes (query, ray and box casts) |
@@ -909,19 +909,28 @@ the box from x 2.0 to 4.0
 
 ## physics/exact
 
-Balls and walls (planes) where each contact matters, accurately: double
-(or float), hard contacts (no springs, no overlap), flight between
-contacts exact, each new contact at its time (the step is cut there),
-Newton's impact law (pairs one after another, the fastest-closing first:
-a row of touching balls passes a hit along), Coulomb friction with its
-exact cone (a disk, not a pyramid), resting and rolling contacts solved
-to `w.tolerance` (projected Gauss-Seidel), sliding-to-sticking at its
-time. Few bodies; std/physics/rigid is the fast one.
+Balls, boxes and walls (planes) where each contact matters, accurately:
+double (or float), hard contacts (no springs, no overlap), flight
+between contacts exact for balls (a box's tumbling: its angular momentum
+kept, its turn stepped finely), each new contact at its time (the step
+is cut there; a box's corner reaching a wall too), Newton's impact law
+(pairs one after another, the fastest-closing first, all of a pair's
+points at once: a row of touching balls passes a hit along, a box
+landing flat lands flat), Coulomb friction with its exact cone (a disk,
+not a pyramid), resting and rolling contacts solved to `w.tolerance`
+(projected Gauss-Seidel), sliding-to-sticking at its time. A box's
+contacts: its corners on a wall, the face it rests on clipped by the
+other box's (their shared polygon), or two crossing edges; a ball on a
+box: its nearest point. (A box's slide is held to ~1e-9 m at the
+default step: its corners' friction turns it a hair in each step's
+solve; a smaller `w.max_step` for closer.) Few bodies; std/physics/rigid
+is the fast one.
 
 | | |
 |---|---|
 | `exact.World w = exact.world(gravity);` | `w.free()`; `w.max_step` (1/240 s), `w.tolerance` (1e-12) |
-| `int b = w.ball(at, radius, mass)` | `w.balls[b]`: `p`, `v`, `w` (spin), `q` (turn), `restitution`, `friction` |
+| `int b = w.ball(at, radius, mass)` | `w.bodies[b]`: `p`, `v`, `w` (spin), `q` (turn), `restitution`, `friction` |
+| `int k = w.box(at, half, mass)` | a box, half sizes along its own axes (turn it by `w.bodies[k].q`); mass 0: fixed |
 | `int k = w.wall(point, normal)` | a plane (the solid side behind it): `w.walls[k].restitution`, `friction` |
 | `w.advance(to_time)`, `w.step(to_time)` | to a time; one step (cut at contacts) |
 | `w.energy()`, `w.momentum()`, `w.impacts` | |
@@ -940,11 +949,11 @@ int main(void) {
     defer w.free();
     for (int i = 0; i < 5; i++) {
         int b = w.ball({{0.2 * i, 0, 0}}, 0.1, 1);
-        w.balls[b].restitution = 1;
+        w.bodies[b].restitution = 1;
     }
-    w.balls[0].v = ([double]vec.vec3){{1, 0, 0}};
+    w.bodies[0].v = ([double]vec.vec3){{1, 0, 0}};
     w.advance(1);
-    for (int i = 0; i < 5; i++) printf("%g ", w.balls[i].v.x);
+    for (int i = 0; i < 5; i++) printf("%g ", w.bodies[i].v.x);
     printf("\n");
     return 0;
 }
