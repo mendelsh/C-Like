@@ -1,0 +1,231 @@
+// std/physics/fluid: liquids by SPH (smoothed particle hydrodynamics,
+// weakly compressible: Becker and Teschner 2007): the liquid as particles,
+// each one's density the sum of its neighbours' masses through a smooth
+// kernel (Monaghan's cubic spline), its pressure from how much denser it
+// is than at rest (Tait's equation: stiff, so the liquid hardly squeezes),
+// the forces between neighbours (pressure, Monaghan's viscosity) equal and
+// opposite (momentum kept). Walls are fixed particles (f.box: a tank). The
+// step is cut into substeps the speed of sound allows (CFL). Neighbours:
+// std/physics/space's grid. T: float, or double ([double]fluid.Fluid).
+//
+//     #import std/physics/fluid
+//
+//     fluid.Fluid f = fluid.new({{0, -9.81f, 0}}, 0.04f);   // gravity, particle spacing
+//     defer f.free();
+//     f.box({{0, 0, 0}}, {{1, 0.6f, 0.2f}});               // a tank (open top), its walls
+//     f.block({{0, 0, 0}}, {{0.3f, 0.5f, 0.2f}});          // water in it
+//     for (int s = 0; s < 120; s++) f.step(1 / 60.0f);
+//     f.particles[i].x, .v, .density, .pressure, .fixed
+//
+// f.density (1000 kg/m^3), f.sound (the speed of sound: 10 x the fastest
+// flow keeps density within ~1%; 25 m/s), f.viscosity (Monaghan's alpha,
+// 0.05), f.h (the kernel's width: 1.2 x spacing; it reaches 2h).
+#module fluid
+
+#generic T = float
+
+#import std/vec
+#import std/list
+#import std/math
+#import std/physics/space
+
+struct Particle {
+    [T]vec.vec3 x, v;
+    T density, pressure;
+    bool fixed;                  // a wall's
+};
+
+struct Fluid {
+    [Particle]list.List particles;
+    [T]vec.vec3 gravity;
+    T spacing, h, mass;
+    T density, sound, viscosity;
+    T time;
+    int substeps;                // the last step's
+    // scratch
+    [[T]vec.vec3]list.List xs, acc;
+    [[T]vec.vec3]space.Grid grid;
+    [space.Pair]list.List pairs;
+};
+
+static {
+
+    inline [T]vec.vec3 v3(T x, T y, T z) {
+        return ([T]vec.vec3){{x, y, z}};
+    }
+
+    // the cubic spline (support 2h), and its slope dW/dr
+    inline T kernel(T r, T h) {
+        T q = r / h, s = (T)(1 / 3.14159265358979323846) / (h * h * h);
+        if (q < 1) return s * (1 - (T)1.5 * q * q + (T)0.75 * q * q * q);
+        if (q < 2) return s * (T)0.25 * (2 - q) * (2 - q) * (2 - q);
+        return 0;
+    }
+
+    inline T slope(T r, T h) {
+        T q = r / h, s = (T)(1 / 3.14159265358979323846) / (h * h * h * h);
+        if (q < 1) return s * (-3 * q + (T)2.25 * q * q);
+        if (q < 2) return s * (T)-0.75 * (2 - q) * (2 - q);
+        return 0;
+    }
+
+}
+
+// A fluid: gravity, the particles' spacing (their size).
+Fluid new([T]vec.vec3 gravity, T spacing) {
+    Fluid f = {};
+    f.gravity = gravity;
+    f.spacing = spacing;
+    f.h = (T)1.2 * spacing;
+    f.density = 1000;
+    f.sound = 25;
+    f.viscosity = (T)0.05;
+    // each particle's mass: a full lattice's sum at the rest density
+    T sum = 0;
+    for (int a = -3; a <= 3; a++) {
+        for (int b = -3; b <= 3; b++) {
+            for (int c = -3; c <= 3; c++) {
+                sum += kernel(spacing * math.sqrt((T)(a * a + b * b + c * c)), f.h);
+            }
+        }
+    }
+    f.mass = f.density / sum;
+    return f;
+}
+
+void free(Fluid *f) {
+    f.particles.free();
+    f.xs.free();
+    f.acc.free();
+    f.grid.free();
+    f.pairs.free();
+}
+
+// A particle at x (fixed: a wall's). Its index.
+int particle(Fluid *f, [T]vec.vec3 x, bool fixed = false) {
+    Particle p = {};
+    p.x = x;
+    p.density = f.density;
+    p.fixed = fixed;
+    f.particles.push(p);
+    return (int)f.particles.len - 1;
+}
+
+// Liquid filling the box lo .. hi (a particle every spacing, half one in
+// from its sides). The first's index.
+int block(Fluid *f, [T]vec.vec3 lo, [T]vec.vec3 hi) {
+    int first = (int)f.particles.len;
+    T s = f.spacing;
+    for (T z = lo.z + s / 2; z < hi.z; z += s) {
+        for (T y = lo.y + s / 2; y < hi.y; y += s) {
+            for (T x = lo.x + s / 2; x < hi.x; x += s) particle(f, v3(x, y, z));
+        }
+    }
+    return first;
+}
+
+// A tank lo .. hi (inside): its floor and four sides as fixed particles,
+// layers deep (3), open at the top.
+void box(Fluid *f, [T]vec.vec3 lo, [T]vec.vec3 hi, int layers = 3) {
+    T s = f.spacing;
+    int nx = (int)math.round((hi.x - lo.x) / s), ny = (int)math.round((hi.y - lo.y) / s);
+    int nz = (int)math.round((hi.z - lo.z) / s);
+    for (int k = -layers; k < nz + layers; k++) {
+        for (int j = -layers; j < ny; j++) {
+            for (int i = -layers; i < nx + layers; i++) {
+                bool inside = i >= 0 && i < nx && j >= 0 && k >= 0 && k < nz;
+                if (inside) continue;
+                particle(f, v3(lo.x + (i + (T)0.5) * s, lo.y + (j + (T)0.5) * s, lo.z + (k + (T)0.5) * s), true);
+            }
+        }
+    }
+}
+
+static {
+
+    // one substep of dt
+    void substep(Fluid *f, T dt) {
+        size_t n = f.particles.len;
+        T h = f.h, m = f.mass, rho0 = f.density, c = f.sound;
+        T stiff = rho0 * c * c / 7;
+        f.xs.resize(n);
+        f.acc.resize(n);
+        for (size_t i = 0; i < n; i++) f.xs[i] = f.particles[i].x;
+        f.grid.build(f.xs, (double)(2 * h));
+        f.pairs.clear();
+        f.grid.pairs((double)(2 * h), &f.pairs);
+        // densities (each its own share too), pressures
+        T self = m * kernel(0, h);
+        for (size_t i = 0; i < n; i++) f.particles[i].density = self;
+        for (size_t k = 0; k < f.pairs.len; k++) {
+            Particle *a = &f.particles[f.pairs[k].a], *b = &f.particles[f.pairs[k].b];
+            T w = m * kernel(vec.length(a.x - b.x), h);
+            a.density += w;
+            b.density += w;
+        }
+        for (size_t i = 0; i < n; i++) {
+            Particle *p = &f.particles[i];
+            T r = p.density / rho0, r7 = r * r * r * r * r * r * r;
+            p.pressure = math.max(stiff * (r7 - 1), (T)0);
+        }
+        // forces: pressure and viscosity, equal and opposite
+        for (size_t i = 0; i < n; i++) f.acc[i] = f.particles[i].fixed ? v3(0, 0, 0) : f.gravity;
+        for (size_t k = 0; k < f.pairs.len; k++) {
+            uint32_t ia = f.pairs[k].a, ib = f.pairs[k].b;
+            Particle *a = &f.particles[ia], *b = &f.particles[ib];
+            if (a.fixed && b.fixed) continue;
+            [T]vec.vec3 d = a.x - b.x;
+            T r = vec.length(d);
+            if (r <= 0) continue;
+            T term = a.pressure / (a.density * a.density) + b.pressure / (b.density * b.density);
+            T vr = (a.v - b.v) @ d;
+            if (vr < 0) {
+                T rho = (a.density + b.density) / 2;
+                term += -f.viscosity * c * h * vr / (rho * (r * r + (T)0.01 * h * h));
+            }
+            [T]vec.vec3 g = d * (slope(r, h) / r);           // grad_a W
+            [T]vec.vec3 push = g * (-m * term);
+            if (!a.fixed) f.acc[ia] = f.acc[ia] + push;
+            if (!b.fixed) f.acc[ib] = f.acc[ib] - push;
+        }
+        for (size_t i = 0; i < n; i++) {
+            Particle *p = &f.particles[i];
+            if (p.fixed) continue;
+            p.v = p.v + f.acc[i] * dt;
+            p.x = p.x + p.v * dt;
+        }
+    }
+
+}
+
+// One step of dt, in substeps short enough for the speed of sound (and
+// the fastest particle): 0.4 h / (sound + fastest) each.
+void step(Fluid *f, T dt) {
+    T fastest = 0;
+    for (size_t i = 0; i < f.particles.len; i++) fastest = math.max(fastest, vec.length(f.particles[i].v));
+    T most = (T)0.4 * f.h / (f.sound + fastest);
+    int n = (int)math.ceil(dt / most);
+    if (n < 1) n = 1;
+    f.substeps = n;
+    for (int k = 0; k < n; k++) substep(f, dt / n);
+    f.time += dt;
+}
+
+// The liquid's (not the walls') momentum, and its kinetic plus gravity's
+// energy (0 at the origin).
+[T]vec.vec3 momentum(const Fluid *f) {
+    [T]vec.vec3 p = v3(0, 0, 0);
+    for (size_t i = 0; i < f.particles.len; i++) {
+        if (!f.particles[i].fixed) p = p + f.particles[i].v * f.mass;
+    }
+    return p;
+}
+
+T energy(const Fluid *f) {
+    T e = 0;
+    for (size_t i = 0; i < f.particles.len; i++) {
+        const Particle *p = &f.particles[i];
+        if (!p.fixed) e += f.mass * ((p.v @ p.v) / 2 - (f.gravity @ p.x));
+    }
+    return e;
+}

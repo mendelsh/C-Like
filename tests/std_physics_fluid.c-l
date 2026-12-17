@@ -1,0 +1,75 @@
+// std/physics/fluid (SPH) against answers known: water at rest in a tank
+// (its density the rest density, 2%; its pressure rising as rho g d with
+// depth, 15%: SPH's resolution, 8 particles deep: 12% under; at 2.5 cm
+// spacing 5%), a blob in free space (momentum kept: the pair forces equal
+// and opposite, 1e-12), a dam breaking (its front by 0.3 s where Martin
+// and Moyce's 1952 measurements put it, z / a ~ 2.9: 0.58 m, +-25%).
+#include <stdio.h>
+#import std/physics/fluid
+#import std/math
+#import std/vec
+#import std/random
+
+const char *yes(bool b) {
+    return b ? "yes" : "NO";
+}
+
+int main(void) {
+    // a tank 0.4 x 0.2 m, water 0.32 m deep (spacing 4 cm), settled 2 s
+    {
+        fluid.Fluid f = fluid.new({{0, -9.81f, 0}}, 0.04f);
+        defer f.free();
+        f.viscosity = 0.3f;                              // (settles sooner)
+        f.box({{0, 0, 0}}, {{0.4f, 0.4f, 0.2f}}, 2);
+        int first = f.block({{0, 0, 0}}, {{0.4f, 0.32f, 0.2f}});
+        int n = (int)f.particles.len - first;
+        for (int s = 0; s < 90; s++) f.step(1 / 60.0f);
+        double dens = 0, sy = 0, sp = 0, syy = 0, syp = 0, top = 0;
+        int k = 0;
+        for (int i = first; i < first + n; i++) top = math.max(top, (double)f.particles[i].x.y);
+        for (int i = first; i < first + n; i++) {
+            fluid.Particle *p = &f.particles[i];
+            dens += p.density;
+            if (p.x.y > top - 0.1) continue;                // (the surface's particles: short of neighbours)
+            sy += p.x.y;
+            sp += p.pressure;
+            syy += p.x.y * p.x.y;
+            syp += p.x.y * p.pressure;
+            k++;
+        }
+        dens /= n;
+        double slope = (k * syp - sy * sp) / (k * syy - sy * sy);
+        printf("water at rest: density (1000, 2%%): %s; pressure rising with depth as rho g = 9810 Pa/m (15%%): %s\n",
+               yes(math.abs(dens - 1000) < 20), yes(math.abs(-slope - 9810) < 0.15 * 9810));
+    }
+
+    // a blob (6 x 6 x 6) in free space, stirred: its momentum kept
+    {
+        [double]fluid.Fluid f = [double]fluid.new({{0, 0, 0}}, 0.04);
+        defer f.free();
+        int first = f.block({{0, 0, 0}}, {{0.24, 0.24, 0.24}});
+        random.Rand r = random.seeded(7);
+        double size = 0;
+        for (size_t i = (size_t)first; i < f.particles.len; i++) {
+            f.particles[i].v = ([double]vec.vec3){{r.f64() * 0.2 - 0.1, r.f64() * 0.2 - 0.1, r.f64() * 0.2 - 0.1}};
+            size += vec.length(f.particles[i].v) * f.mass;
+        }
+        [double]vec.vec3 p0 = f.momentum();
+        for (int s = 0; s < 12; s++) f.step(1 / 60.0);
+        printf("a blob stirred, 0.2 s: momentum kept (1e-12): %s\n", yes(vec.length(f.momentum() - p0) < 1e-12 * size));
+    }
+
+    // a dam breaking: a column 0.2 wide, 0.4 high, let go in a tank 1 m long
+    {
+        fluid.Fluid f = fluid.new({{0, -9.81f, 0}}, 0.04f);
+        defer f.free();
+        f.box({{0, 0, 0}}, {{1, 0.6f, 0.12f}});
+        int first = f.block({{0, 0, 0}}, {{0.2f, 0.4f, 0.12f}});
+        for (int s = 0; s < 18; s++) f.step(1 / 60.0f);
+        double front = 0;
+        for (size_t i = (size_t)first; i < f.particles.len; i++) front = math.max(front, (double)f.particles[i].x.x);
+        printf("dam break: its front after 0.3 s where Martin and Moyce measured it (~0.58 m, +-25%%): %s\n",
+               yes(front > 0.58 * 0.75 && front < 0.58 * 1.25));
+    }
+    return 0;
+}

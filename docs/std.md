@@ -33,6 +33,7 @@ All examples build and run (`docs/check.sh`).
 | [`physics/collision`](#physicscollision) | shapes and how they meet (Box3D's, for any solver): sphere, capsule, convex hull, mesh, height field, compound; mass, bounds, ray and shape casts, GJK distance, time of impact, contact points |
 | [`physics/articulated`](#physicsarticulated) | bodies joined in a tree, in reduced coordinates (no drift): pendulums, chains, robots, a top, a free body; springs, motors, hard limits; balls and points against walls, with friction, each met at its time; closed loops; Featherstone's ABA, RNEA, CRBA; double (or float), stepped by std/ode |
 | [`physics/exact`](#physicsexact) | balls, boxes and walls where each contact matters (billiards, Newton's cradle, bounces, rolling, a box sliding, landing, stacked): double, hard contacts, each impact at its time, Newton's law, the exact friction cone, solved to a tolerance |
+| [`physics/fluid`](#physicsfluid) | liquids by SPH (weakly compressible): particles, a tank's walls, pressure and viscosity between neighbours (momentum kept), steps cut for the speed of sound |
 | [`physics/particles`](#physicsparticles) | forces on point masses for your force function: N-body gravity (exact, threads), uniform gravity, drag, springs; energy and momentum |
 | [`physics/rigid`](#physicsrigid) | rigid bodies in 3D on Box3D: a `World` you step, bodies and shapes that stack, rest, roll, slide and bounce, joints, queries, events; Box3D's API in c-like names |
 | [`physics/scene`](#physicsscene) | the solvers in one scene: a rigid world and articulated trees touching (a link's shape is a body in the rigid world that follows it; what rigid bodies push it with goes back to the tree's joints) |
@@ -962,6 +963,47 @@ int main(void) {
 ```
 ```output
 0 0 0 0 1 
+```
+
+## physics/fluid
+
+Liquids by SPH (smoothed particle hydrodynamics, weakly compressible:
+Becker and Teschner): the liquid as particles, each one's density summed
+from its neighbours through Monaghan's cubic spline, its pressure from
+Tait's equation (stiff: it hardly squeezes), pressure and Monaghan's
+viscosity between neighbours, equal and opposite (momentum kept). Walls
+are fixed particles. Each step is cut into substeps the speed of sound
+allows (CFL); neighbours from physics/space's grid. Float
+(`[double]fluid.Fluid` for double). Its pressure is SPH's: at 8
+particles deep, 12% under rho g d (5% at 2.5 cm spacing): finer is
+closer.
+
+| | |
+|---|---|
+| `fluid.Fluid f = fluid.new(gravity, spacing);` | `f.free()`; `f.density` (1000), `f.sound` (25 m/s: 10 x the fastest flow), `f.viscosity` (0.05), `f.h` (1.2 x spacing) |
+| `f.block(lo, hi)`, `f.particle(x, fixed)` | liquid filling a box (a particle every spacing); one particle |
+| `f.box(lo, hi, layers)` | a tank (floor and four sides, open top) of fixed particles |
+| `f.step(dt)` | substeps (`f.substeps`: how many it took) |
+| `f.particles[i]`: `x`, `v`, `density`, `pressure`, `fixed`; `f.momentum()`, `f.energy()` | |
+
+```c
+#include <stdio.h>
+#import std/physics/fluid
+
+int main(void) {
+    fluid.Fluid f = fluid.new({{0, -9.81f, 0}}, 0.04f);   // gravity, spacing
+    defer f.free();
+    f.box({{0, 0, 0}}, {{1, 0.6f, 0.12f}});              // a tank 1 m long
+    int first = f.block({{0, 0, 0}}, {{0.2f, 0.4f, 0.12f}});   // a column of water: a dam
+    for (int s = 0; s < 18; s++) f.step(1 / 60.0f);      // 0.3 s
+    float front = 0;
+    for (size_t i = (size_t)first; i < f.particles.len; i++) front = f.particles[i].x.x > front ? f.particles[i].x.x : front;
+    printf("its front past half a meter: %s\n", front > 0.5f ? "yes" : "no");
+    return 0;
+}
+```
+```output
+its front past half a meter: yes
 ```
 
 ## physics/particles
