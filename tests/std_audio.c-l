@@ -1,0 +1,331 @@
+// std/audio's tests: no sound card needed (the silent device), nothing heard.
+//     clc -M . -run tests/audio_test.c-l       (from the folder above tests/)
+// tests/data/tone.*: 0.25 s at 44100 Hz, stereo: left a 440 Hz sine
+// (16000 / 32768 high), right a ramp (i % 200 - 100) / 32768; the WAV
+// 16-bit, the FLAC from it (lossless: the same samples), the MP3 128 kb/s.
+#include <stdio.h>
+#include <math.h>
+#include <string.h>
+#import std/audio
+#import std/atomic
+#import std/thread
+#import std/file
+#import std/mem
+#import std/vec
+
+static int failed = 0;
+
+static void check(bool ok, const char *what) {
+    if (!ok) {
+        printf("FAIL: %s %s\n", what, audio.why());
+        failed++;
+    }
+}
+
+static float left_at(size_t i) {
+    return (float)lround(16000 * sin(2 * 3.14159265358979 * 440 * (double)i / 44100)) / 32768;
+}
+
+static float right_at(size_t i) {
+    return (float)((int)(i % 200) - 100) / 32768;
+}
+
+// The exact samples (WAV, FLAC).
+static void exact(const char path[..]) {
+    audio.Clip c = audio.load(path);
+    defer mem.free(c.pcm.ptr);
+    check(c.pcm.ptr != NULL, "exact: loads");
+    check(c.rate == 44100 && c.channels == 2 && c.frames() == 11025, "exact: rate, channels, frames");
+    size_t bad = 0;
+    for (size_t i = 0; i < c.frames(); i++)
+        if (c.pcm[2 * i] != left_at(i) || c.pcm[2 * i + 1] != right_at(i)) bad++;
+    check(bad == 0, "exact: samples");
+}
+
+// MP3: close (lossy), the same length.
+static void mp3(void) {
+    audio.Clip c = audio.load("tests/data/tone.mp3");
+    defer mem.free(c.pcm.ptr);
+    check(c.pcm.ptr != NULL, "mp3: loads");
+    check(c.rate == 44100 && c.channels == 2 && c.frames() == 11025, "mp3: rate, channels, frames");
+    double err = 0, sig = 0;
+    for (size_t i = 0; i < c.frames(); i++) {
+        double d = c.pcm[2 * i] - left_at(i);
+        err += d * d;
+        sig += (double)left_at(i) * left_at(i);
+    }
+    check(sig > 0 && err / sig < 0.01, "mp3: within 1% of the sine's power");
+}
+
+// Converted: another rate, mono.
+static void converted(void) {
+    audio.Clip c = audio.load("tests/data/tone.flac", 48000, 1);
+    defer mem.free(c.pcm.ptr);
+    check(c.pcm.ptr != NULL, "converted: loads");
+    check(c.rate == 48000 && c.channels == 1, "converted: rate, channels");
+    check(c.frames() >= 11990 && c.frames() <= 12010, "converted: 0.25 s at 48000");
+    float top = 0;
+    for (size_t i = 0; i < c.pcm.len; i++) top = fmaxf(top, fabsf(c.pcm[i]));
+    check(top > 0.2f && top < 0.3f, "converted: mono is the mix (half the sine)");
+}
+
+// From bytes: the same as from the file; junk: NULL and why.
+static void from_bytes(void) {
+    char bytes[..] = file.read_all("tests/data/tone.wav");
+    defer mem.free(bytes.ptr);
+    check(bytes.ptr != NULL, "bytes: read the file");
+    audio.Clip a = audio.read((const uint8_t[..]){(const uint8_t *)bytes.ptr, bytes.len});
+    defer mem.free(a.pcm.ptr);
+    audio.Clip b = audio.load("tests/data/tone.wav");
+    defer mem.free(b.pcm.ptr);
+    check(a.pcm.len == b.pcm.len && mem.same(a.pcm.ptr, b.pcm.ptr, a.pcm.len), "bytes: same as load");
+    uint8_t junk[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+    audio.Clip j = audio.read(junk);
+    check(j.pcm.ptr == NULL && audio.why()[0] != 0, "junk: fails, says why");
+    audio.Clip m = audio.load("tests/data/missing.wav");
+    check(m.pcm.ptr == NULL && audio.why()[0] != 0, "missing: fails, says why");
+}
+
+struct Count {
+    size_t floats;               // fill's, read by main: atomic
+};
+
+static void count(audio.Device *dev, float out[..]) {
+    Count *n = dev.user;
+    for (size_t i = 0; i < out.len; i++) out[i] = 0;
+    atomic.add(&n.floats, out.len);
+}
+
+// The silent device: fill called in time; pause stops it; close ends it.
+static void device(void) {
+    audio.silent_devices(true);
+    defer audio.silent_devices(false);
+    Count n = {};
+    audio.Device *dev = audio.open(count, &n, 48000, 2);
+    check(dev != NULL, "device: opens");
+    if (!dev) return;
+    check(dev.rate == 48000 && dev.channels == 2, "device: rate, channels");
+    check(dev.backend()[0] == 'N', "device: the Null backend");
+    thread.sleep(0.5);
+    size_t got = atomic.load(&n.floats);
+    check(got > 48000 * 2 * 0.3 && got < 48000 * 2 * 0.8, "device: about 0.5 s of floats");
+    dev.pause(true);
+    thread.sleep(0.1);                  // a call already running may finish
+    size_t paused = atomic.load(&n.floats);
+    thread.sleep(0.3);
+    check(atomic.load(&n.floats) == paused, "device: paused, fill not called");
+    dev.pause(false);
+    thread.sleep(0.3);
+    check(atomic.load(&n.floats) > paused, "device: on again");
+    dev.close();
+    size_t closed = atomic.load(&n.floats);
+    thread.sleep(0.2);
+    check(atomic.load(&n.floats) == closed, "device: closed, fill not called");
+}
+
+// --- the mixer (no speakers: exact, in our time) ---
+
+// The same floats, bit for bit (a mix of one sound at volume 1: its own).
+static bool same(const float out[..], const float pcm[..]) {
+    return out.len == pcm.len && mem.same(out.ptr, pcm.ptr, out.len);
+}
+
+static float most(const float v[..], size_t from, size_t step) {
+    float m = 0;
+    for (size_t i = from; i < v.len; i += step) m = fmaxf(m, fabsf(v[i]));
+    return m;
+}
+
+// A clip played through a mixer: its own samples; volume, pan, loop, end.
+static void mixer_clip(void) {
+    audio.Clip c = audio.load("tests/data/tone.wav");
+    defer mem.free(c.pcm.ptr);
+    audio.Device *m = audio.mixer(44100, 2);
+    check(m != NULL, "mixer: opens");
+    if (!m) return;
+    defer m.close();
+    check(!strcmp(m.backend(), "none"), "mixer: no backend");
+    audio.Sound *s = m.clip_sound(&c);
+    check(s != NULL, "mixer: clip_sound");
+    if (!s) return;
+    check(!s.playing(), "mixer: a new sound is stopped");
+    check(fabsf(s.length() - 0.25f) < 0.001f, "mixer: length 0.25 s");
+    float out[11025 * 2];
+    m.mix(out);
+    check(most(out, 0, 1) == 0, "mixer: silence before start");
+    s.start();
+    check(s.playing(), "mixer: playing after start");
+    m.mix(out);
+    check(same(out, c.pcm), "mixer: the clip's own samples, its last frame too");
+    check(!s.playing(), "mixer: at its end, not playing");
+    m.mix(out);
+    check(!s.playing() && most(out, 0, 1) == 0, "mixer: at its end, silence");
+
+    s.volume(0.5f);
+    s.start();                           // at its end: from its start
+    m.mix(out);
+    check(fabsf(most(out, 0, 2) - most(c.pcm, 0, 2) / 2) < 1e-4f, "mixer: volume 0.5 halves it");
+
+    s.volume(1);
+    s.pan(-1);
+    s.start();
+    m.mix(out);
+    check(most(out, 1, 2) < 1e-6f && most(out, 0, 2) > 0.4f, "mixer: pan -1: left only");
+    s.pan(0);
+
+    s.loop(true);
+    s.start();
+    m.mix(out);
+    m.mix(out);
+    check(s.playing() && same(out, c.pcm), "mixer: looped: the clip again");
+    s.loop(false);
+
+    s.seek(0.1f);
+    check(fabsf(s.time() - 0.1f) < 0.001f, "mixer: seek, time");
+    s.stop();
+    check(!s.playing(), "mixer: stopped");
+    s.free();
+}
+
+// A file sound (whole and streamed): the same samples as the clip.
+static void mixer_file(bool stream) {
+    audio.Clip c = audio.load("tests/data/tone.flac");
+    defer mem.free(c.pcm.ptr);
+    audio.Device *m = audio.mixer(44100, 2);
+    if (!m) return;
+    defer m.close();
+    audio.Sound *s = m.sound("tests/data/tone.flac", stream);
+    check(s != NULL, stream ? "file sound (stream): opens" : "file sound: opens");
+    if (!s) return;
+    s.start();
+    float out[11025 * 2];
+    m.mix(out);
+    check(same(out, c.pcm), stream ? "file sound (stream): its samples" : "file sound: its samples");
+    check(m.sound("tests/data/missing.wav") == NULL && audio.why()[0], "file sound: missing: NULL, why");
+    // left open: close frees it
+}
+
+static void add_quarter(audio.Device *dev, float out[..]) {
+    for (size_t i = 0; i < out.len; i++) out[i] += 0.25f;
+    atomic.add((int *)dev.user, 1);
+}
+
+// fill gets the mix, adds to it; master volume.
+static void mixer_fill(void) {
+    int calls = 0;
+    audio.Device *m = audio.mixer(48000, 2, add_quarter, &calls);
+    if (!m) return;
+    defer m.close();
+    float out[1024];
+    m.mix(out);
+    check(calls > 0 && most(out, 0, 1) == 0.25f && out[0] == 0.25f, "mixer: fill adds to the mix");
+}
+
+// 3D: a sound to the right of the listener (looking along -z) is louder right.
+static void mixer_3d(void) {
+    audio.Clip c = audio.load("tests/data/tone.wav", 48000, 1);
+    defer mem.free(c.pcm.ptr);
+    audio.Device *m = audio.mixer(48000, 2);
+    if (!m) return;
+    defer m.close();
+    audio.Sound *s = m.clip_sound(&c);
+    if (!s) return;
+    m.listener((vec.vec3){0, 0, 0}, (vec.vec3){0, 0, -1});
+    s.at((vec.vec3){5, 0, 0});
+    s.start();
+    float out[4800 * 2];
+    m.mix(out);
+    float left = most(out, 0, 2), right = most(out, 1, 2);
+    check(right > 2 * left, "3d: right of the listener: louder right");
+    s.flat();
+    s.seek(0);
+    m.mix(out);
+    check(fabsf(most(out, 0, 2) - most(out, 1, 2)) < 1e-3f, "3d: flat again: both the same");
+    s.at((vec.vec3){0, 0, -2});
+    s.range(1, 1000);
+    s.seek(0);
+    m.mix(out);
+    float near_l = most(out, 0, 2);
+    s.at((vec.vec3){0, 0, -20});
+    s.seek(0);
+    m.mix(out);
+    m.mix(out);                          // (volume changes are smoothed)
+    check(most(out, 0, 2) < near_l / 2, "3d: farther: quieter");
+}
+
+// dev.play: a missing file still starts (read on another thread), silence.
+static void mixer_play(void) {
+    audio.Device *m = audio.mixer(44100, 2);
+    if (!m) return;
+    defer m.close();
+    check(m.play("tests/data/tone.wav"), "play: starts");
+    float out[11025 * 2];
+    for (int i = 0; i < 20 && most(out, 0, 1) == 0; i++) {
+        thread.sleep(0.01);
+        m.mix(out);
+    }
+    check(most(out, 0, 1) > 0.4f, "play: heard");
+}
+
+// pitch 2: twice as fast (the 0.25 s clip over in about 0.125 s); a clip of
+// another rate than the mixer's: resampled (0.25 s still).
+static void mixer_pitch(void) {
+    audio.Clip c = audio.load("tests/data/tone.wav");
+    defer mem.free(c.pcm.ptr);
+    audio.Device *m = audio.mixer(44100, 2);
+    if (!m) return;
+    defer m.close();
+    audio.Sound *s = m.clip_sound(&c);
+    if (!s) return;
+    s.pitch(2);
+    s.start();
+    float out[441 * 2];                  // 10 ms a mix
+    int mixes = 0;
+    while (s.playing() && mixes < 100) {
+        m.mix(out);
+        mixes++;
+    }
+    check(mixes >= 12 && mixes <= 14, "pitch 2: twice as fast");
+    s.pitch(1);                          // the resampler stays on: still plays
+    s.start();
+    mixes = 0;
+    while (s.playing() && mixes < 100) {
+        m.mix(out);
+        mixes++;
+    }
+    check(mixes >= 25 && mixes <= 26, "pitch 1 again: its own length");
+
+    audio.Device *m48 = audio.mixer(48000, 2);
+    if (!m48) return;
+    defer m48.close();
+    audio.Sound *r = m48.clip_sound(&c);
+    if (!r) return;
+    r.start();
+    float out48[480 * 2];
+    mixes = 0;
+    float top = 0;
+    while (r.playing() && mixes < 100) {
+        m48.mix(out48);
+        top = fmaxf(top, most(out48, 0, 2));
+        mixes++;
+    }
+    check(mixes >= 25 && mixes <= 26 && top > 0.45f, "another rate: resampled, its length");
+}
+
+int main(void) {
+    exact("tests/data/tone.wav");
+    exact("tests/data/tone.flac");
+    mp3();
+    converted();
+    from_bytes();
+    device();
+    mixer_clip();
+    mixer_file(false);
+    mixer_file(true);
+    mixer_fill();
+    mixer_3d();
+    mixer_play();
+    mixer_pitch();
+    printf(failed ? "%d failed\n" : "all passed\n", failed);
+    return failed != 0;
+}

@@ -1,0 +1,103 @@
+// A ball that hums, circling you: std/audio's 3D sound with std/window
+// and std/gfx. You're at the middle looking along -z; the ball goes
+// around (left of you: heard on the left). Left / right arrows: around
+// faster or slower (space: stop / go); up / down: nearer / farther
+// (quieter); P: a sound file once (tests/data/tone.wav); Escape: end.
+//     clc -o sound3d sound3d.c-l && ./sound3d          (./sound3d 5: ends after 5 s)
+#import std/window
+#import std/gfx
+#import std/vec
+#import std/time
+#import std/mem
+#import std/audio
+#include <stdio.h>
+#include <stdlib.h>
+#include <math.h>
+
+// A hum, made here: 1 s of a low note and its octave, mono (loops without a click: whole cycles).
+audio.Clip hum(uint32_t rate) {
+    audio.Clip c = {};
+    c.rate = rate;
+    c.channels = 1;
+    c.pcm.len = rate;
+    c.pcm.ptr = mem.alloc(rate);
+    if (!c.pcm.ptr) return {};
+    for (size_t i = 0; i < c.pcm.len; i++) {
+        double t = (double)i / rate;
+        c.pcm[i] = (float)(0.3 * sin(2 * M_PI * 110 * t) + 0.15 * sin(2 * M_PI * 220 * t));
+    }
+    return c;
+}
+
+int main(int argc, char **argv) {
+    double end = argc > 1 ? atof(argv[1]) : 0;          // (seconds; 0: until closed)
+    audio.Device *dev = audio.open();
+    if (!dev) {
+        printf("no sound: %s\n", audio.why());
+        return 1;
+    }
+    defer dev.close();
+    audio.Clip c = hum(dev.rate);
+    if (!c.pcm.ptr) return 1;
+    defer mem.free(c.pcm.ptr);
+    audio.Sound *ball_sound = dev.clip_sound(&c);
+    if (!ball_sound) {
+        printf("%s\n", audio.why());
+        return 1;
+    }
+    defer ball_sound.free();                             // (before c's floats go: it reads them)
+    ball_sound.loop(true);
+    ball_sound.range(1, 100);
+    ball_sound.start(0.5f);
+
+    defer gfx.close();
+    window.Window *win = window.open("c-like: 3D sound (arrows, space, P, Escape)", 800, 600);
+    if (!win) {
+        printf("no window: %s\n", window.why());
+        return 1;
+    }
+    defer win.close();
+    gfx.Target screen = gfx.window(win);
+    gfx.Mesh ball = gfx.sphere(24);
+    defer ball.free();
+    gfx.Mesh floor = gfx.plane();
+    defer floor.free();
+    gfx.Transform under = {.pos = {0, -1, 0}, .scale = {30, 1, 30}};
+
+    // seen from above and behind; heard from the middle, looking along -z
+    gfx.Camera cam = {.pos = {0, 6, 9}, .target = {0, 0, -1}};
+    dev.listener((vec.vec3){0, 0, 0}, (vec.vec3){0, 0, -1});
+    gfx.Mesh you = gfx.cube();
+    defer you.free();
+    gfx.Transform you_at = {.pos = {0, -0.5f, 0}, .scale = {0.4f, 0.4f, 0.4f}};
+
+    float angle = 0, speed = 0.01f, dist = 4;
+    bool going = true;
+    uint64_t t0 = time.now_ns();
+    printf("playing on %s, %u Hz\n", dev.backend(), dev.rate);
+    while (win.next() && !win.key(window.KEY_ESCAPE)) {
+        if (end > 0 && time.since(t0) > end) break;
+        if (win.pressed(' ')) going = !going;
+        if (win.pressed('P')) dev.play("tests/data/tone.wav");
+        if (win.key(window.KEY_RIGHT)) speed = fminf(speed + 0.0005f, 0.08f);
+        if (win.key(window.KEY_LEFT)) speed = fmaxf(speed - 0.0005f, -0.08f);
+        if (win.key(window.KEY_UP)) dist = fmaxf(dist - 0.05f, 1);
+        if (win.key(window.KEY_DOWN)) dist = fminf(dist + 0.05f, 40);
+        if (going) angle += speed;
+        vec.vec3 at = {dist * sinf(angle), 0, -dist * cosf(angle)};  // starts in front
+        ball_sound.at(at);
+        gfx.Transform t = {.pos = at, .scale = {0.8f, 0.8f, 0.8f}};
+        if (!gfx.clear(screen, 0xff281e1e) ||
+            !gfx.draw_mesh(screen, &floor, &cam, under, {0.25f, 0.27f, 0.3f, 1}) ||
+            !gfx.draw_mesh(screen, &you, &cam, you_at, {0.3f, 0.6f, 1, 1}) ||
+            !gfx.draw_mesh(screen, &ball, &cam, t, {1, 0.55f, 0.2f, 1})) {
+            printf("no GPU drawing: %s\n", gfx.why());
+            break;
+        }
+        if (!win.show()) {
+            printf("not shown: %s\n", window.why());
+            break;
+        }
+    }
+    return 0;
+}

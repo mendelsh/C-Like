@@ -1339,12 +1339,14 @@ void rec_dispatch_create_motion_lock_joint(const RecArgsCreateMotionLockJoint *a
 
 void rec_dispatch_motion_lock_joint_enable_linear_lock(const RecArgsMotionLockJointEnableLinearLock *a,
                                                              RecReader *rdr) {
-    ((MotionLockJoint)rdr.rec_make_joint_id(a.joint)).enable_linear_lock(a.axis, a.flag);
+    MotionLockJoint j = rdr.rec_make_joint_id(a.joint);
+    j.enable_linear_lock(a.axis, a.flag);
 }
 
 void rec_dispatch_motion_lock_joint_enable_angular_lock(const RecArgsMotionLockJointEnableAngularLock *a,
                                                                RecReader *rdr) {
-    ((MotionLockJoint)rdr.rec_make_joint_id(a.joint)).enable_angular_lock(a.flag);
+    MotionLockJoint j = rdr.rec_make_joint_id(a.joint);
+    j.enable_angular_lock(a.flag);
 }
 
 void rec_dispatch_create_distance_joint(const RecArgsCreateDistanceJoint *a, RecReader *rdr) {
@@ -1468,350 +1470,432 @@ void rec_dispatch_joint_set_torque_threshold(const RecArgsJointSetTorqueThreshol
 }
 
 void rec_dispatch_parallel_joint_set_spring_hertz(const RecArgsParallelJointSetSpringHertz *a, RecReader *rdr) {
-    ((ParallelJoint)rdr.rec_make_joint_id(a.joint)).set_spring_hertz(a.hertz);
+    ParallelJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_spring_hertz(a.hertz);
 }
 
 void rec_dispatch_parallel_joint_set_spring_damping_ratio(const RecArgsParallelJointSetSpringDampingRatio *a,
                                                               RecReader *rdr) {
-    ((ParallelJoint)rdr.rec_make_joint_id(a.joint)).set_spring_damping_ratio(a.damping_ratio);
+    ParallelJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_spring_damping_ratio(a.damping_ratio);
 }
 
 void rec_dispatch_parallel_joint_set_max_torque(const RecArgsParallelJointSetMaxTorque *a, RecReader *rdr) {
-    ((ParallelJoint)rdr.rec_make_joint_id(a.joint)).set_max_torque(a.max_torque);
+    ParallelJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_max_torque(a.max_torque);
 }
 
 void rec_dispatch_distance_joint_set_length(const RecArgsDistanceJointSetLength *a, RecReader *rdr) {
-    ((DistanceJoint)rdr.rec_make_joint_id(a.joint)).set_length(a.length);
+    DistanceJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_length(a.length);
 }
 
 void rec_dispatch_distance_joint_enable_spring(const RecArgsDistanceJointEnableSpring *a, RecReader *rdr) {
-    ((DistanceJoint)rdr.rec_make_joint_id(a.joint)).enable_spring(a.enable_spring);
+    DistanceJoint j = rdr.rec_make_joint_id(a.joint);
+    j.enable_spring(a.enable_spring);
 }
 
 void rec_dispatch_distance_joint_set_spring_force_range(const RecArgsDistanceJointSetSpringForceRange *a,
                                                             RecReader *rdr) {
-    ((DistanceJoint)rdr.rec_make_joint_id(a.joint)).set_spring_force_range(a.lower_force, a.upper_force);
+    DistanceJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_spring_force_range(a.lower_force, a.upper_force);
 }
 
 void rec_dispatch_distance_joint_set_spring_hertz(const RecArgsDistanceJointSetSpringHertz *a, RecReader *rdr) {
-    ((DistanceJoint)rdr.rec_make_joint_id(a.joint)).set_spring_hertz(a.hertz);
+    DistanceJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_spring_hertz(a.hertz);
 }
 
 void rec_dispatch_distance_joint_set_spring_damping_ratio(const RecArgsDistanceJointSetSpringDampingRatio *a,
                                                               RecReader *rdr) {
-    ((DistanceJoint)rdr.rec_make_joint_id(a.joint)).set_spring_damping_ratio(a.damping_ratio);
+    DistanceJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_spring_damping_ratio(a.damping_ratio);
 }
 
 void rec_dispatch_distance_joint_enable_limit(const RecArgsDistanceJointEnableLimit *a, RecReader *rdr) {
-    ((DistanceJoint)rdr.rec_make_joint_id(a.joint)).enable_limit(a.enable_limit);
+    DistanceJoint j = rdr.rec_make_joint_id(a.joint);
+    j.enable_limit(a.enable_limit);
 }
 
 void rec_dispatch_distance_joint_set_length_range(const RecArgsDistanceJointSetLengthRange *a, RecReader *rdr) {
-    ((DistanceJoint)rdr.rec_make_joint_id(a.joint)).set_length_range(a.min_length, a.max_length);
+    DistanceJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_length_range(a.min_length, a.max_length);
 }
 
 void rec_dispatch_distance_joint_enable_motor(const RecArgsDistanceJointEnableMotor *a, RecReader *rdr) {
-    ((DistanceJoint)rdr.rec_make_joint_id(a.joint)).enable_motor(a.enable_motor);
+    DistanceJoint j = rdr.rec_make_joint_id(a.joint);
+    j.enable_motor(a.enable_motor);
 }
 
 void rec_dispatch_distance_joint_set_motor_speed(const RecArgsDistanceJointSetMotorSpeed *a, RecReader *rdr) {
-    ((DistanceJoint)rdr.rec_make_joint_id(a.joint)).set_motor_speed(a.motor_speed);
+    DistanceJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_motor_speed(a.motor_speed);
 }
 
 void rec_dispatch_distance_joint_set_max_motor_force(const RecArgsDistanceJointSetMaxMotorForce *a, RecReader *rdr) {
-    ((DistanceJoint)rdr.rec_make_joint_id(a.joint)).set_max_motor_force(a.force);
+    DistanceJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_max_motor_force(a.force);
 }
 
 void rec_dispatch_motor_joint_set_linear_velocity(const RecArgsMotorJointSetLinearVelocity *a, RecReader *rdr) {
-    ((MotorJoint)rdr.rec_make_joint_id(a.joint)).set_linear_velocity(a.velocity);
+    MotorJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_linear_velocity(a.velocity);
 }
 
 void rec_dispatch_motor_joint_set_angular_velocity(const RecArgsMotorJointSetAngularVelocity *a, RecReader *rdr) {
-    ((MotorJoint)rdr.rec_make_joint_id(a.joint)).set_angular_velocity(a.velocity);
+    MotorJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_angular_velocity(a.velocity);
 }
 
 void rec_dispatch_motor_joint_set_max_velocity_force(const RecArgsMotorJointSetMaxVelocityForce *a, RecReader *rdr) {
-    ((MotorJoint)rdr.rec_make_joint_id(a.joint)).set_max_velocity_force(a.max_force);
+    MotorJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_max_velocity_force(a.max_force);
 }
 
 void rec_dispatch_motor_joint_set_max_velocity_torque(const RecArgsMotorJointSetMaxVelocityTorque *a, RecReader *rdr) {
-    ((MotorJoint)rdr.rec_make_joint_id(a.joint)).set_max_velocity_torque(a.max_torque);
+    MotorJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_max_velocity_torque(a.max_torque);
 }
 
 void rec_dispatch_motor_joint_set_linear_hertz(const RecArgsMotorJointSetLinearHertz *a, RecReader *rdr) {
-    ((MotorJoint)rdr.rec_make_joint_id(a.joint)).set_linear_hertz(a.hertz);
+    MotorJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_linear_hertz(a.hertz);
 }
 
 void rec_dispatch_motor_joint_set_linear_damping_ratio(const RecArgsMotorJointSetLinearDampingRatio *a, RecReader *rdr) {
-    ((MotorJoint)rdr.rec_make_joint_id(a.joint)).set_linear_damping_ratio(a.damping);
+    MotorJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_linear_damping_ratio(a.damping);
 }
 
 void rec_dispatch_motor_joint_set_angular_hertz(const RecArgsMotorJointSetAngularHertz *a, RecReader *rdr) {
-    ((MotorJoint)rdr.rec_make_joint_id(a.joint)).set_angular_hertz(a.hertz);
+    MotorJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_angular_hertz(a.hertz);
 }
 
 void rec_dispatch_motor_joint_set_angular_damping_ratio(const RecArgsMotorJointSetAngularDampingRatio *a,
                                                             RecReader *rdr) {
-    ((MotorJoint)rdr.rec_make_joint_id(a.joint)).set_angular_damping_ratio(a.damping);
+    MotorJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_angular_damping_ratio(a.damping);
 }
 
 void rec_dispatch_motor_joint_set_max_spring_force(const RecArgsMotorJointSetMaxSpringForce *a, RecReader *rdr) {
-    ((MotorJoint)rdr.rec_make_joint_id(a.joint)).set_max_spring_force(a.max_force);
+    MotorJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_max_spring_force(a.max_force);
 }
 
 void rec_dispatch_motor_joint_set_max_spring_torque(const RecArgsMotorJointSetMaxSpringTorque *a, RecReader *rdr) {
-    ((MotorJoint)rdr.rec_make_joint_id(a.joint)).set_max_spring_torque(a.max_torque);
+    MotorJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_max_spring_torque(a.max_torque);
 }
 
 void rec_dispatch_prismatic_joint_enable_spring(const RecArgsPrismaticJointEnableSpring *a, RecReader *rdr) {
-    ((PrismaticJoint)rdr.rec_make_joint_id(a.joint)).enable_spring(a.enable_spring);
+    PrismaticJoint j = rdr.rec_make_joint_id(a.joint);
+    j.enable_spring(a.enable_spring);
 }
 
 void rec_dispatch_prismatic_joint_set_spring_hertz(const RecArgsPrismaticJointSetSpringHertz *a, RecReader *rdr) {
-    ((PrismaticJoint)rdr.rec_make_joint_id(a.joint)).set_spring_hertz(a.hertz);
+    PrismaticJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_spring_hertz(a.hertz);
 }
 
 void rec_dispatch_prismatic_joint_set_spring_damping_ratio(const RecArgsPrismaticJointSetSpringDampingRatio *a,
                                                                RecReader *rdr) {
-    ((PrismaticJoint)rdr.rec_make_joint_id(a.joint)).set_spring_damping_ratio(a.damping_ratio);
+    PrismaticJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_spring_damping_ratio(a.damping_ratio);
 }
 
 void rec_dispatch_prismatic_joint_set_target_translation(const RecArgsPrismaticJointSetTargetTranslation *a,
                                                               RecReader *rdr) {
-    ((PrismaticJoint)rdr.rec_make_joint_id(a.joint)).set_target_translation(a.translation);
+    PrismaticJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_target_translation(a.translation);
 }
 
 void rec_dispatch_prismatic_joint_enable_limit(const RecArgsPrismaticJointEnableLimit *a, RecReader *rdr) {
-    ((PrismaticJoint)rdr.rec_make_joint_id(a.joint)).enable_limit(a.enable_limit);
+    PrismaticJoint j = rdr.rec_make_joint_id(a.joint);
+    j.enable_limit(a.enable_limit);
 }
 
 void rec_dispatch_prismatic_joint_set_limits(const RecArgsPrismaticJointSetLimits *a, RecReader *rdr) {
-    ((PrismaticJoint)rdr.rec_make_joint_id(a.joint)).set_limits(a.lower, a.upper);
+    PrismaticJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_limits(a.lower, a.upper);
 }
 
 void rec_dispatch_prismatic_joint_enable_motor(const RecArgsPrismaticJointEnableMotor *a, RecReader *rdr) {
-    ((PrismaticJoint)rdr.rec_make_joint_id(a.joint)).enable_motor(a.enable_motor);
+    PrismaticJoint j = rdr.rec_make_joint_id(a.joint);
+    j.enable_motor(a.enable_motor);
 }
 
 void rec_dispatch_prismatic_joint_set_motor_speed(const RecArgsPrismaticJointSetMotorSpeed *a, RecReader *rdr) {
-    ((PrismaticJoint)rdr.rec_make_joint_id(a.joint)).set_motor_speed(a.motor_speed);
+    PrismaticJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_motor_speed(a.motor_speed);
 }
 
 void rec_dispatch_prismatic_joint_set_max_motor_force(const RecArgsPrismaticJointSetMaxMotorForce *a, RecReader *rdr) {
-    ((PrismaticJoint)rdr.rec_make_joint_id(a.joint)).set_max_motor_force(a.force);
+    PrismaticJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_max_motor_force(a.force);
 }
 
 void rec_dispatch_revolute_joint_enable_spring(const RecArgsRevoluteJointEnableSpring *a, RecReader *rdr) {
-    ((RevoluteJoint)rdr.rec_make_joint_id(a.joint)).enable_spring(a.enable_spring);
+    RevoluteJoint j = rdr.rec_make_joint_id(a.joint);
+    j.enable_spring(a.enable_spring);
 }
 
 void rec_dispatch_revolute_joint_set_spring_hertz(const RecArgsRevoluteJointSetSpringHertz *a, RecReader *rdr) {
-    ((RevoluteJoint)rdr.rec_make_joint_id(a.joint)).set_spring_hertz(a.hertz);
+    RevoluteJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_spring_hertz(a.hertz);
 }
 
 void rec_dispatch_revolute_joint_set_spring_damping_ratio(const RecArgsRevoluteJointSetSpringDampingRatio *a,
                                                               RecReader *rdr) {
-    ((RevoluteJoint)rdr.rec_make_joint_id(a.joint)).set_spring_damping_ratio(a.damping_ratio);
+    RevoluteJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_spring_damping_ratio(a.damping_ratio);
 }
 
 void rec_dispatch_revolute_joint_set_target_angle(const RecArgsRevoluteJointSetTargetAngle *a, RecReader *rdr) {
-    ((RevoluteJoint)rdr.rec_make_joint_id(a.joint)).set_target_angle(a.angle);
+    RevoluteJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_target_angle(a.angle);
 }
 
 void rec_dispatch_revolute_joint_enable_limit(const RecArgsRevoluteJointEnableLimit *a, RecReader *rdr) {
-    ((RevoluteJoint)rdr.rec_make_joint_id(a.joint)).enable_limit(a.enable_limit);
+    RevoluteJoint j = rdr.rec_make_joint_id(a.joint);
+    j.enable_limit(a.enable_limit);
 }
 
 void rec_dispatch_revolute_joint_set_limits(const RecArgsRevoluteJointSetLimits *a, RecReader *rdr) {
-    ((RevoluteJoint)rdr.rec_make_joint_id(a.joint)).set_limits(a.lower, a.upper);
+    RevoluteJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_limits(a.lower, a.upper);
 }
 
 void rec_dispatch_revolute_joint_enable_motor(const RecArgsRevoluteJointEnableMotor *a, RecReader *rdr) {
-    ((RevoluteJoint)rdr.rec_make_joint_id(a.joint)).enable_motor(a.enable_motor);
+    RevoluteJoint j = rdr.rec_make_joint_id(a.joint);
+    j.enable_motor(a.enable_motor);
 }
 
 void rec_dispatch_revolute_joint_set_motor_speed(const RecArgsRevoluteJointSetMotorSpeed *a, RecReader *rdr) {
-    ((RevoluteJoint)rdr.rec_make_joint_id(a.joint)).set_motor_speed(a.motor_speed);
+    RevoluteJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_motor_speed(a.motor_speed);
 }
 
 void rec_dispatch_revolute_joint_set_max_motor_torque(const RecArgsRevoluteJointSetMaxMotorTorque *a, RecReader *rdr) {
-    ((RevoluteJoint)rdr.rec_make_joint_id(a.joint)).set_max_motor_torque(a.torque);
+    RevoluteJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_max_motor_torque(a.torque);
 }
 
 void rec_dispatch_revolute_joint_set_max_spring_torque(const RecArgsRevoluteJointSetMaxSpringTorque *a,
                                                            RecReader *rdr) {
-    ((RevoluteJoint)rdr.rec_make_joint_id(a.joint)).set_max_spring_torque(a.torque);
+    RevoluteJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_max_spring_torque(a.torque);
 }
 
 void rec_dispatch_spherical_joint_enable_cone_limit(const RecArgsSphericalJointEnableConeLimit *a, RecReader *rdr) {
-    ((SphericalJoint)rdr.rec_make_joint_id(a.joint)).enable_cone_limit(a.enable_limit);
+    SphericalJoint j = rdr.rec_make_joint_id(a.joint);
+    j.enable_cone_limit(a.enable_limit);
 }
 
 void rec_dispatch_spherical_joint_set_cone_limit(const RecArgsSphericalJointSetConeLimit *a, RecReader *rdr) {
-    ((SphericalJoint)rdr.rec_make_joint_id(a.joint)).set_cone_limit(a.angle_radians);
+    SphericalJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_cone_limit(a.angle_radians);
 }
 
 void rec_dispatch_spherical_joint_enable_twist_limit(const RecArgsSphericalJointEnableTwistLimit *a, RecReader *rdr) {
-    ((SphericalJoint)rdr.rec_make_joint_id(a.joint)).enable_twist_limit(a.enable_limit);
+    SphericalJoint j = rdr.rec_make_joint_id(a.joint);
+    j.enable_twist_limit(a.enable_limit);
 }
 
 void rec_dispatch_spherical_joint_set_twist_limits(const RecArgsSphericalJointSetTwistLimits *a, RecReader *rdr) {
-    ((SphericalJoint)rdr.rec_make_joint_id(a.joint)).set_twist_limits(a.lower, a.upper);
+    SphericalJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_twist_limits(a.lower, a.upper);
 }
 
 void rec_dispatch_spherical_joint_enable_spring(const RecArgsSphericalJointEnableSpring *a, RecReader *rdr) {
-    ((SphericalJoint)rdr.rec_make_joint_id(a.joint)).enable_spring(a.enable_spring);
+    SphericalJoint j = rdr.rec_make_joint_id(a.joint);
+    j.enable_spring(a.enable_spring);
 }
 
 void rec_dispatch_spherical_joint_set_spring_hertz(const RecArgsSphericalJointSetSpringHertz *a, RecReader *rdr) {
-    ((SphericalJoint)rdr.rec_make_joint_id(a.joint)).set_spring_hertz(a.hertz);
+    SphericalJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_spring_hertz(a.hertz);
 }
 
 void rec_dispatch_spherical_joint_set_spring_damping_ratio(const RecArgsSphericalJointSetSpringDampingRatio *a,
                                                                RecReader *rdr) {
-    ((SphericalJoint)rdr.rec_make_joint_id(a.joint)).set_spring_damping_ratio(a.damping_ratio);
+    SphericalJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_spring_damping_ratio(a.damping_ratio);
 }
 
 void rec_dispatch_spherical_joint_set_target_rotation(const RecArgsSphericalJointSetTargetRotation *a, RecReader *rdr) {
-    ((SphericalJoint)rdr.rec_make_joint_id(a.joint)).set_target_rotation(a.target_rotation);
+    SphericalJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_target_rotation(a.target_rotation);
 }
 
 void rec_dispatch_spherical_joint_enable_motor(const RecArgsSphericalJointEnableMotor *a, RecReader *rdr) {
-    ((SphericalJoint)rdr.rec_make_joint_id(a.joint)).enable_motor(a.enable_motor);
+    SphericalJoint j = rdr.rec_make_joint_id(a.joint);
+    j.enable_motor(a.enable_motor);
 }
 
 void rec_dispatch_spherical_joint_set_motor_velocity(const RecArgsSphericalJointSetMotorVelocity *a, RecReader *rdr) {
-    ((SphericalJoint)rdr.rec_make_joint_id(a.joint)).set_motor_velocity(a.motor_velocity);
+    SphericalJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_motor_velocity(a.motor_velocity);
 }
 
 void rec_dispatch_spherical_joint_set_max_motor_torque(const RecArgsSphericalJointSetMaxMotorTorque *a, RecReader *rdr) {
-    ((SphericalJoint)rdr.rec_make_joint_id(a.joint)).set_max_motor_torque(a.torque);
+    SphericalJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_max_motor_torque(a.torque);
 }
 
 void rec_dispatch_weld_joint_set_linear_hertz(const RecArgsWeldJointSetLinearHertz *a, RecReader *rdr) {
-    ((WeldJoint)rdr.rec_make_joint_id(a.joint)).set_linear_hertz(a.hertz);
+    WeldJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_linear_hertz(a.hertz);
 }
 
 void rec_dispatch_weld_joint_set_linear_damping_ratio(const RecArgsWeldJointSetLinearDampingRatio *a, RecReader *rdr) {
-    ((WeldJoint)rdr.rec_make_joint_id(a.joint)).set_linear_damping_ratio(a.damping_ratio);
+    WeldJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_linear_damping_ratio(a.damping_ratio);
 }
 
 void rec_dispatch_weld_joint_set_angular_hertz(const RecArgsWeldJointSetAngularHertz *a, RecReader *rdr) {
-    ((WeldJoint)rdr.rec_make_joint_id(a.joint)).set_angular_hertz(a.hertz);
+    WeldJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_angular_hertz(a.hertz);
 }
 
 void rec_dispatch_weld_joint_set_angular_damping_ratio(const RecArgsWeldJointSetAngularDampingRatio *a, RecReader *rdr) {
-    ((WeldJoint)rdr.rec_make_joint_id(a.joint)).set_angular_damping_ratio(a.damping_ratio);
+    WeldJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_angular_damping_ratio(a.damping_ratio);
 }
 
 void rec_dispatch_wheel_joint_enable_suspension(const RecArgsWheelJointEnableSuspension *a, RecReader *rdr) {
-    ((WheelJoint)rdr.rec_make_joint_id(a.joint)).enable_suspension(a.flag);
+    WheelJoint j = rdr.rec_make_joint_id(a.joint);
+    j.enable_suspension(a.flag);
 }
 
 void rec_dispatch_wheel_joint_set_suspension_hertz(const RecArgsWheelJointSetSuspensionHertz *a, RecReader *rdr) {
-    ((WheelJoint)rdr.rec_make_joint_id(a.joint)).set_suspension_hertz(a.hertz);
+    WheelJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_suspension_hertz(a.hertz);
 }
 
 void rec_dispatch_wheel_joint_set_suspension_damping_ratio(const RecArgsWheelJointSetSuspensionDampingRatio *a,
                                                                RecReader *rdr) {
-    ((WheelJoint)rdr.rec_make_joint_id(a.joint)).set_suspension_damping_ratio(a.damping_ratio);
+    WheelJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_suspension_damping_ratio(a.damping_ratio);
 }
 
 void rec_dispatch_wheel_joint_enable_suspension_limit(const RecArgsWheelJointEnableSuspensionLimit *a, RecReader *rdr) {
-    ((WheelJoint)rdr.rec_make_joint_id(a.joint)).enable_suspension_limit(a.flag);
+    WheelJoint j = rdr.rec_make_joint_id(a.joint);
+    j.enable_suspension_limit(a.flag);
 }
 
 void rec_dispatch_wheel_joint_set_suspension_limits(const RecArgsWheelJointSetSuspensionLimits *a, RecReader *rdr) {
-    ((WheelJoint)rdr.rec_make_joint_id(a.joint)).set_suspension_limits(a.lower, a.upper);
+    WheelJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_suspension_limits(a.lower, a.upper);
 }
 
 void rec_dispatch_wheel_joint_enable_spin_motor(const RecArgsWheelJointEnableSpinMotor *a, RecReader *rdr) {
-    ((WheelJoint)rdr.rec_make_joint_id(a.joint)).enable_spin_motor(a.flag);
+    WheelJoint j = rdr.rec_make_joint_id(a.joint);
+    j.enable_spin_motor(a.flag);
 }
 
 void rec_dispatch_wheel_joint_set_spin_motor_speed(const RecArgsWheelJointSetSpinMotorSpeed *a, RecReader *rdr) {
-    ((WheelJoint)rdr.rec_make_joint_id(a.joint)).set_spin_motor_speed(a.speed);
+    WheelJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_spin_motor_speed(a.speed);
 }
 
 void rec_dispatch_wheel_joint_set_max_spin_torque(const RecArgsWheelJointSetMaxSpinTorque *a, RecReader *rdr) {
-    ((WheelJoint)rdr.rec_make_joint_id(a.joint)).set_max_spin_torque(a.torque);
+    WheelJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_max_spin_torque(a.torque);
 }
 
 void rec_dispatch_wheel_joint_enable_steering(const RecArgsWheelJointEnableSteering *a, RecReader *rdr) {
-    ((WheelJoint)rdr.rec_make_joint_id(a.joint)).enable_steering(a.flag);
+    WheelJoint j = rdr.rec_make_joint_id(a.joint);
+    j.enable_steering(a.flag);
 }
 
 void rec_dispatch_wheel_joint_set_steering_hertz(const RecArgsWheelJointSetSteeringHertz *a, RecReader *rdr) {
-    ((WheelJoint)rdr.rec_make_joint_id(a.joint)).set_steering_hertz(a.hertz);
+    WheelJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_steering_hertz(a.hertz);
 }
 
 void rec_dispatch_wheel_joint_set_steering_damping_ratio(const RecArgsWheelJointSetSteeringDampingRatio *a,
                                                              RecReader *rdr) {
-    ((WheelJoint)rdr.rec_make_joint_id(a.joint)).set_steering_damping_ratio(a.damping_ratio);
+    WheelJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_steering_damping_ratio(a.damping_ratio);
 }
 
 void rec_dispatch_wheel_joint_set_max_steering_torque(const RecArgsWheelJointSetMaxSteeringTorque *a, RecReader *rdr) {
-    ((WheelJoint)rdr.rec_make_joint_id(a.joint)).set_max_steering_torque(a.torque);
+    WheelJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_max_steering_torque(a.torque);
 }
 
 void rec_dispatch_wheel_joint_enable_steering_limit(const RecArgsWheelJointEnableSteeringLimit *a, RecReader *rdr) {
-    ((WheelJoint)rdr.rec_make_joint_id(a.joint)).enable_steering_limit(a.flag);
+    WheelJoint j = rdr.rec_make_joint_id(a.joint);
+    j.enable_steering_limit(a.flag);
 }
 
 void rec_dispatch_wheel_joint_set_steering_limits(const RecArgsWheelJointSetSteeringLimits *a, RecReader *rdr) {
-    ((WheelJoint)rdr.rec_make_joint_id(a.joint)).set_steering_limits(a.lower, a.upper);
+    WheelJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_steering_limits(a.lower, a.upper);
 }
 
 void rec_dispatch_wheel_joint_set_target_steering_angle(const RecArgsWheelJointSetTargetSteeringAngle *a,
                                                             RecReader *rdr) {
-    ((WheelJoint)rdr.rec_make_joint_id(a.joint)).set_target_steering_angle(a.radians);
+    WheelJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_target_steering_angle(a.radians);
 }
 
 void rec_dispatch_mover_joint_set_linear_velocity(
     const RecArgsMoverJointSetLinearVelocity *a, RecReader *rdr) {
-    ((MoverJoint)rdr.rec_make_joint_id(a.joint)).set_linear_velocity(a.velocity);
+    MoverJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_linear_velocity(a.velocity);
 }
 
 void rec_dispatch_mover_joint_set_max_velocity_force(
     const RecArgsMoverJointSetMaxVelocityForce *a, RecReader *rdr) {
-    ((MoverJoint)rdr.rec_make_joint_id(a.joint)).set_max_velocity_force(a.max_force);
+    MoverJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_max_velocity_force(a.max_force);
 }
 
 void rec_dispatch_pogo_joint_set_rest_length(const RecArgsPogoJointSetRestLength *a,
                                                   RecReader *rdr) {
-    ((PogoJoint)rdr.rec_make_joint_id(a.joint)).set_rest_length(a.length);
+    PogoJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_rest_length(a.length);
 }
 
 void rec_dispatch_pogo_joint_set_spring_hertz(const RecArgsPogoJointSetSpringHertz *a,
                                                    RecReader *rdr) {
-    ((PogoJoint)rdr.rec_make_joint_id(a.joint)).set_spring_hertz(a.hertz);
+    PogoJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_spring_hertz(a.hertz);
 }
 
 void rec_dispatch_pogo_joint_set_spring_damping_ratio(
     const RecArgsPogoJointSetSpringDampingRatio *a, RecReader *rdr) {
-    ((PogoJoint)rdr.rec_make_joint_id(a.joint)).set_spring_damping_ratio(a.damping_ratio);
+    PogoJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_spring_damping_ratio(a.damping_ratio);
 }
 
 void rec_dispatch_pogo_joint_set_max_tension_force(
     const RecArgsPogoJointSetMaxTensionForce *a, RecReader *rdr) {
-    ((PogoJoint)rdr.rec_make_joint_id(a.joint)).set_max_tension_force(a.force);
+    PogoJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_max_tension_force(a.force);
 }
 
 void rec_dispatch_pogo_joint_set_max_compression_force(
     const RecArgsPogoJointSetMaxCompressionForce *a, RecReader *rdr) {
-    ((PogoJoint)rdr.rec_make_joint_id(a.joint)).set_max_compression_force(a.force);
+    PogoJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_max_compression_force(a.force);
 }
 
 void rec_dispatch_pogo_joint_set_normal(const RecArgsPogoJointSetNormal *a, RecReader *rdr) {
-    ((PogoJoint)rdr.rec_make_joint_id(a.joint)).set_normal(a.normal);
+    PogoJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_normal(a.normal);
 }
 
 void rec_dispatch_tire_joint_set_contact(const RecArgsTireJointSetContact *a, RecReader *rdr) {
-    ((TireJoint)rdr.rec_make_joint_id(a.joint)).set_contact(a.local_point, a.normal);
+    TireJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_contact(a.local_point, a.normal);
 }
 
 void rec_dispatch_tire_joint_set_brake_force(const RecArgsTireJointSetBrakeForce *a, RecReader *rdr) {
-    ((TireJoint)rdr.rec_make_joint_id(a.joint)).set_brake_force(a.force);
+    TireJoint j = rdr.rec_make_joint_id(a.joint);
+    j.set_brake_force(a.force);
 }
 
 void rec_dispatch_state_hash(const RecArgsStateHash *a, RecReader *rdr) {

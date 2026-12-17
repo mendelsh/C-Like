@@ -37,6 +37,7 @@ All examples build and run (`docs/check.sh`).
 | [`physics/rigid`](#physicsrigid) | rigid bodies in 3D on Box3D: a `World` you step, bodies and shapes that stack, rest, roll, slide and bounce, joints, queries, events; Box3D's API in c-like names |
 | [`physics/space`](#physicsspace) | which points are near which: a grid (spatial hash) built in O(n), `near` and `pairs` within a radius; boxes, rays, and `physics/space/bvh`: a dynamic tree of boxes (query, ray and box casts) |
 | [`gpu`, `window`, `gfx`, `gltf`](#gpu-window-graphics) | Vulkan compute and drawing, windows, 3D, glTF |
+| [`audio`](#audio) | sound: play files (WAV, FLAC, MP3), mix, loop, fade, pitch, 3D; your own samples (`fill`); files read into floats; from miniaudio |
 
 ## list
 
@@ -1200,3 +1201,128 @@ int main(void) {
 ```output
 11 44
 ```
+
+## audio
+
+Sound out of the speakers: files played and mixed, looped, faded,
+pitched and placed in 3D, plus sound your own code makes. Under it is
+miniaudio 0.11.26, vendored unchanged (`std/audio/native/SOURCE.md`). The
+system's sound layer is loaded when a device opens, so builds need no flags:
+PulseAudio / PipeWire / ALSA on Linux, WASAPI on Windows, Core Audio on
+macOS.
+
+```c
+#import std/audio
+#import std/vec
+
+int main(void) {
+    audio.Device *dev = audio.open();                 // the speakers; NULL: audio.why()
+    if (!dev) return 1;
+    defer dev.close();                                // stops it, frees its sounds
+
+    dev.play("click.wav");                            // once, then forgotten
+
+    audio.Sound *music = dev.sound("theme.mp3", true);   // true: streamed; NULL: audio.why()
+    if (music) {
+        music.loop(true);
+        music.volume(0.5f);
+        music.start(2.0f);                            // fading in over 2 s
+        // later: music.stop(1.0f) (fading out), music.playing(), music.seek(30),
+        // music.time(), music.length()
+    }
+
+    audio.Sound *hum = dev.sound("engine.wav");       // read whole now (short sounds)
+    if (hum) {
+        hum.at((vec.vec3){4, 0, -2});                 // 3D from now on; s.flat(): not
+        hum.range(1, 50);                             // full volume nearer than 1, quieter to 50
+        hum.pitch(1.5f);                              // higher and faster (2: an octave)
+        hum.start();
+    }
+    dev.listener((vec.vec3){0, 0, 0}, (vec.vec3){0, 0, -1});   // the ears: place, looking along; +y up
+    dev.master(0.8f);                                 // all of it
+    dev.pause(true);                                  // silence (false: on again)
+    return 0;
+}
+```
+
+A `Sound` is stopped until `s.start()`. `s.free()` frees it; the ones still
+there are freed by `dev.close()`. `dev.play`'s sounds are flat, can't be
+changed, and free themselves at their end. A file `dev.play` can't read
+is silence, because it's read on another thread.
+
+**Your own samples.** `fill` is called on the system's audio thread for
+the next frames. They are interleaved floats, -1 .. 1, `dev.channels` a
+frame, and already hold the sounds' mix: add yours, or write over it.
+
+```c
+#import std/audio
+#import std/atomic
+#import std/thread
+#include <math.h>
+
+struct Synth { float phase; uint32_t hz; };           // hz: set by main (atomic)
+
+void fill(audio.Device *dev, float out[..]) {
+    Synth *s = dev.user;
+    float step = 6.2831853f * (float)atomic.load(&s.hz) / dev.rate;
+    for (size_t i = 0; i < out.len; i += dev.channels) {
+        float v = 0.2f * sinf(s.phase);
+        for (uint32_t c = 0; c < dev.channels; c++) out[i + c] += v;
+        s.phase = fmodf(s.phase + step, 6.2831853f);
+    }
+}
+
+int main(void) {
+    Synth synth = {0, 440};
+    audio.Device *dev = audio.open(fill, &synth);     // (fill, user, rate = 0, channels = 0)
+    if (!dev) return 1;
+    defer dev.close();
+    thread.sleep(0.2);
+    atomic.store(&synth.hz, 660);                     // from main: atomic
+    thread.sleep(0.2);
+    return 0;
+}
+```
+
+`fill` runs while your code goes on. It must be quick and never wait: no
+`mem.alloc`, locks, files or `printf`, because each can stall it and you'd
+hear a click or a gap. Share data with it through std/atomic. Rate and
+channels 0 take the device's own; others are converted.
+
+**Files as floats.**
+
+```c
+#import std/audio
+#import std/mem
+
+int main(void) {
+    audio.Clip c = audio.load("boom.wav");            // WAV, FLAC, MP3 (by their bytes)
+    defer mem.free(c.pcm.ptr);                        // c.pcm.ptr NULL: audio.why()
+    // c.pcm: frames * channels floats, interleaved; c.rate, c.channels, c.frames()
+    audio.Clip m = audio.load("song.mp3", 48000, 1);  // converted to 48 kHz mono
+    defer mem.free(m.pcm.ptr);
+    // audio.read(bytes): the same from a file's bytes
+
+    audio.Device *dev = audio.mixer(48000, 2);        // (no speakers: below)
+    defer dev.close();
+    if (c.pcm.ptr) {
+        audio.Sound *s = dev.clip_sound(&c);          // a Clip as a Sound (reads c: free s first)
+        s.start();
+        float out[2 * 1024];
+        dev.mix(out);                                 // the next 1024 frames
+        s.free();
+    }
+    return 0;
+}
+```
+
+**No speakers.** `audio.mixer(rate, channels)` gives a Device whose frames
+you ask for with `dev.mix(out)`: the sounds and fill, as the speakers would
+get them. Use it for tests, for writing sound to a file, or inside another
+audio system. A sound at volume 1 and pitch 1 comes out bit for bit as it
+went in. `audio.silent_devices(true)` makes later `open`s use a silent
+device: time goes on and `fill` is called, but nothing is heard. With no
+sound card at all, `open` does that by itself, and `dev.backend()` is
+`"Null"`.
+
+One thread uses a device and its sounds: your main loop, not `fill`.

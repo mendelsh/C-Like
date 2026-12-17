@@ -38,7 +38,7 @@ int main(void) {
     show("  normal", hit.normal);
 
     // turned 90 degrees about z: its bounds 1 wide in x, 2 in y
-    vec.quat q = {0, 0, sinf(0.25f * (float)M_PI), cosf(0.25f * (float)M_PI)};
+    vec.quat q = {0, 0, sinf(0.25f * 3.14159265f), cosf(0.25f * 3.14159265f)};
     vec.transform xf = {{3, 0, 0}, q};
     space.Box b = collision.compute_hull_box(&box.base, xf);
     show("turned box lo", b.lo);

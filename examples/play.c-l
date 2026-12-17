@@ -1,0 +1,29 @@
+// Plays a sound file (WAV, FLAC, MP3), streamed from the file.
+//     clc -o play play.c-l && ./play song.mp3
+#include <stdio.h>
+#import std/audio
+#import std/thread
+#import std/str
+
+int main(int argc, char **argv) {
+    if (argc != 2) {
+        printf("usage: play FILE\n");
+        return 2;
+    }
+    audio.Device *dev = audio.open();
+    if (!dev) {
+        printf("no sound: %s\n", audio.why());
+        return 1;
+    }
+    defer dev.close();
+    audio.Sound *s = dev.sound(str.from_c(argv[1]), true);
+    if (!s) {
+        printf("%s\n", audio.why());
+        return 1;
+    }
+    printf("%s: %.2f s on %s (%u Hz, %u channels)\n", argv[1], s.length(), dev.backend(), dev.rate,
+           dev.channels);
+    s.start();
+    while (s.playing()) thread.sleep(0.05);
+    return 0;
+}

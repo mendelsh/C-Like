@@ -535,8 +535,9 @@ void edit(Scene *s, int f) {
         break;
     case 360:
         ed.body[1].set_type(rigid.DYNAMIC_BODY);
-        ((rigid.RevoluteJoint)ed.joint[0]).enable_motor(true);
-        ((rigid.RevoluteJoint)ed.joint[0]).set_motor_speed(2);
+        rigid.RevoluteJoint hinge = ed.joint[0];
+        hinge.enable_motor(true);
+        hinge.set_motor_speed(2);
         break;
     }
 }

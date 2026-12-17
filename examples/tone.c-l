@@ -1,0 +1,38 @@
+// A 440 Hz tone for a second (then 660 Hz for one): std/audio's device.
+//     clc -run tone.c-l
+#include <stdio.h>
+#include <math.h>
+#import std/audio
+#import std/atomic
+#import std/thread
+
+struct Tone {
+    float phase;                 // fill's own (only the audio thread touches it)
+    uint32_t hz;                 // set by main, read by fill: atomic
+};
+
+void fill(audio.Device *dev, float out[..]) {
+    Tone *t = dev.user;
+    float step = 2 * 3.14159265f * (float)atomic.load(&t.hz) / dev.rate;
+    for (size_t i = 0; i < out.len; i += dev.channels) {
+        float v = 0.2f * sinf(t.phase);
+        for (uint32_t c = 0; c < dev.channels; c++) out[i + c] = v;
+        t.phase += step;
+        if (t.phase > 2 * 3.14159265f) t.phase -= 2 * 3.14159265f;
+    }
+}
+
+int main(void) {
+    Tone t = {0, 440};
+    audio.Device *dev = audio.open(fill, &t);
+    if (!dev) {
+        printf("no sound: %s\n", audio.why());
+        return 1;
+    }
+    defer dev.close();
+    printf("%s, %u Hz, %u channels\n", dev.backend(), dev.rate, dev.channels);
+    thread.sleep(1);
+    atomic.store(&t.hz, 660);
+    thread.sleep(1);
+    return 0;
+}
