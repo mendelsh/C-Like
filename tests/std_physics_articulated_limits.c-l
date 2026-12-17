@@ -1,0 +1,204 @@
+// strict
+// std/physics/articulated's springs, drives and limits against answers
+// known exactly: a mass on a spring (a cos(w t)), a drive's resting angle
+// (kp (target - q) = m g l sin q; held to max: m g l sin q = max), a
+// speed motor's speed, a pendulum bouncing on a limit (restitution 1:
+// energy kept), a slider dropped on one (restitution 1/2: its bounces'
+// heights and the time it comes to rest, h e^2k and t1 (1 + e) / (1 - e)),
+// a double pendulum's elbow on limits (its impacts through the whole
+// chain: energy kept at restitution 1, lost at 0), a limit holding an arm
+// (its push m g l), and fixed rk4 steps.
+#include <stdio.h>
+#import std/physics/articulated
+#import std/list
+#import std/math
+
+const double G = 9.81;
+
+const char *yes(bool b) {
+    return b ? "yes" : "NO";
+}
+
+articulated.Tree pendulum(double length) {
+    articulated.Tree t = articulated.tree({{0, -G, 0}});
+    t.add(-1, articulated.REVOLUTE, {{0, 0, 1}}, articulated.at({{0, 0, 0}}),
+          articulated.point_mass(1, {{0, -length, 0}}));
+    return t;
+}
+
+int main(void) {
+    // a 2 kg mass on a spring of 8 N/m (w = 2), from 0.5 m: 0.5 cos(2 t)
+    {
+        articulated.Tree t = articulated.tree({{0, 0, 0}});
+        defer t.free();
+        int m = t.add(-1, articulated.PRISMATIC, {{1, 0, 0}}, articulated.at({{0, 0, 0}}),
+                      articulated.point_mass(2, {{0, 0, 0}}));
+        t.spring(m, 8);
+        [double]list.List y = t.state();
+        defer y.free();
+        y[t.q_of(m)] = 0.5;
+        double e0 = t.energy(y);
+        t.advance(y, 0, 3, 1e-11);
+        printf("spring: 0.5 cos(2 t) at 3 s (1e-8): %s; energy kept (1e-9): %s\n",
+               yes(math.abs(y[t.q_of(m)] - 0.5 * math.cos(6.0)) < 1e-8),
+               yes(math.abs(t.energy(y) - e0) < 1e-9 * e0));
+    }
+
+    // a drive holding a pendulum (1 kg, 1 m) out at its angle
+    {
+        articulated.Tree t = pendulum(1);
+        defer t.free();
+        t.drive(0, {.target = 0.5, .kp = 50, .kd = 10});
+        [double]list.List y = t.state();
+        defer y.free();
+        t.advance(y, 0, 20, 1e-10);
+        double q = 0.4;                                  // 50 (0.5 - q) = g sin q, Newton
+        for (int i = 0; i < 50; i++) q -= (50 * (0.5 - q) - G * math.sin(q)) / (-50 - G * math.cos(q));
+        printf("drive: rests where kp (target - q) = m g l sin q (%.6f rad, 1e-7): %s\n", q,
+               yes(math.abs(y[0] - q) < 1e-7 && math.abs(y[1]) < 1e-7));
+        t.drive(0, {.target = 1.5, .kp = 50, .kd = 10, .max = 2});    // too weak for it
+        t.damping[0] = 5;                                // (held to max, kd damps nothing)
+        t.advance(y, 20, 40, 1e-10);
+        printf("drive held to max 2 N m: rests where m g l sin q = 2 (1e-7): %s\n",
+               yes(math.abs(y[0] - math.asin(2 / G)) < 1e-7));
+    }
+
+    // a speed motor (kd only) turning a wheel, no gravity
+    {
+        articulated.Tree t = articulated.tree({{0, 0, 0}});
+        defer t.free();
+        t.add(-1, articulated.REVOLUTE, {{0, 0, 1}}, articulated.at({{0, 0, 0}}),
+              articulated.sphere_body(2, 0.5));
+        t.drive(0, {.speed = 3, .kd = 5});
+        [double]list.List y = t.state();
+        defer y.free();
+        t.advance(y, 0, 5, 1e-10);
+        printf("speed motor: turns at 3 rad/s (1e-9): %s\n", yes(math.abs(y[1] - 3) < 1e-9));
+    }
+
+    // a pendulum bouncing on a limit at -0.5 rad (restitution 1)
+    {
+        articulated.Tree t = pendulum(1);
+        defer t.free();
+        t.limit(0, -0.5, 10, 1);
+        [double]list.List y = t.state();
+        defer y.free();
+        y[0] = 1;
+        double e0 = t.energy(y), low = 0;
+        for (int i = 0; i < 1000; i++) {
+            t.advance(y, i * 0.01, (i + 1) * 0.01, 1e-12);
+            low = math.min(low, y[0]);
+        }
+        printf("pendulum on a limit (restitution 1), 10 s: energy kept (1e-9): %s; never past it: %s\n",
+               yes(math.abs(t.energy(y) - e0) < 1e-9 * math.abs(e0)), yes(low >= -0.5));
+    }
+
+    // a 1 kg slider dropped from 1 m on a limit (restitution 1/2)
+    {
+        articulated.Tree t = articulated.tree({{0, -G, 0}});
+        defer t.free();
+        t.add(-1, articulated.PRISMATIC, {{0, 1, 0}}, articulated.at({{0, 0, 0}}),
+              articulated.point_mass(1, {{0, 0, 0}}));
+        t.limit(0, 0, 100, 0.5);
+        [double]list.List y = t.state();
+        defer y.free();
+        y[0] = 1;
+        double t1 = math.sqrt(2 / G), v1 = G * t1;
+        double apex = t1 + 0.5 * v1 / G;               // the first bounce's top: 0.25 m
+        t.advance(y, 0, apex, 1e-12);
+        bool first = math.abs(y[0] - 0.25) < 1e-9;
+        double at = apex, rest = -1;
+        while (at < 2 && rest < 0) {
+            t.advance(y, at, at + 1e-4, 1e-12);
+            at += 1e-4;
+            if (y[0] == 0 && y[1] == 0) rest = at;
+        }
+        double want = t1 * (1 + 0.5) / (1 - 0.5);
+        printf("slider on a limit (restitution 1/2): bounces to 0.25 m (1e-9): %s; rests at %.4f s "
+               "(t1 (1 + e) / (1 - e) = %.4f, 1e-4): %s; the limit holds m g (1e-9): %s\n",
+               yes(first), rest, want, yes(math.abs(rest - want) < 1.5e-4),
+               yes(math.abs(t.limit_push(0) - G) < 1e-9));
+    }
+
+    // a double pendulum, its elbow on limits of +-0.3 rad
+    for (int bounce = 1; bounce >= 0; bounce--) {
+        articulated.Tree t = articulated.tree({{0, -G, 0}});
+        defer t.free();
+        int s = t.add(-1, articulated.REVOLUTE, {{0, 0, 1}}, articulated.at({{0, 0, 0}}),
+                      articulated.point_mass(1, {{0, -1, 0}}));
+        int e = t.add(s, articulated.REVOLUTE, {{0, 0, 1}}, articulated.at({{0, -1, 0}}),
+                      articulated.point_mass(1, {{0, -1, 0}}));
+        t.limit(e, -0.3, 0.3, (double)bounce);
+        [double]list.List y = t.state();
+        defer y.free();
+        y[t.q_of(s)] = 1.2;
+        double e0 = t.energy(y), worst = 0, last = e0;
+        bool falls = true;
+        for (int i = 0; i < 500; i++) {
+            t.advance(y, i * 0.01, (i + 1) * 0.01, 1e-12);
+            worst = math.max(worst, math.abs(y[t.q_of(e)]));
+            double en = t.energy(y);
+            if (en > last + 1e-9) falls = false;
+            last = en;
+        }
+        if (bounce) {
+            printf("double pendulum, elbow on limits (restitution 1), 5 s: energy kept (1e-8): %s; "
+                   "within them: %s\n",
+                   yes(math.abs(t.energy(y) - e0) < 1e-8 * math.abs(e0)), yes(worst <= 0.3));
+        } else {
+            printf("the same, restitution 0: energy never grows: %s; lost some: %s; within them: %s\n",
+                   yes(falls), yes(t.energy(y) < e0 - 1e-3), yes(worst <= 0.3));
+        }
+    }
+
+    // an arm held level by a limit: it pushes m g l, and stays
+    {
+        articulated.Tree t = articulated.tree({{0, -G, 0}});
+        defer t.free();
+        t.add(-1, articulated.REVOLUTE, {{0, 0, 1}}, articulated.at({{0, 0, 0}}),
+              articulated.point_mass(2, {{1.5, 0, 0}}));
+        t.limit(0, 0, 1);
+        [double]list.List y = t.state();
+        defer y.free();
+        for (int i = 0; i < 100; i++) t.step(y, 0.01);
+        printf("arm on a limit: stays (exactly): %s; pushes m g l = %.3f N m (1e-9): %s\n",
+               yes(y[0] == 0 && y[1] == 0), 2 * G * 1.5, yes(math.abs(t.limit_push(0) - 2 * G * 1.5) < 1e-9));
+    }
+
+    // fixed rk4 steps (1 ms): the pendulum on its limit again
+    {
+        articulated.Tree t = pendulum(1);
+        defer t.free();
+        t.limit(0, -0.5, 10, 1);
+        [double]list.List y = t.state();
+        defer y.free();
+        y[0] = 1;
+        double e0 = t.energy(y), low = 0;
+        for (int i = 0; i < 5000; i++) {
+            t.step(y, 0.001);
+            low = math.min(low, y[0]);
+        }
+        printf("rk4 steps of 1 ms, 5 s: energy kept (1e-6): %s; never past the limit: %s\n",
+               yes(math.abs(t.energy(y) - e0) < 1e-6 * math.abs(e0)), yes(low >= -0.5));
+    }
+
+    // float
+    {
+        [float]articulated.Tree t = [float]articulated.tree({{0, -9.81f, 0}});
+        defer t.free();
+        t.add(-1, articulated.REVOLUTE, {{0, 0, 1}}, [float]articulated.at({{0, 0, 0}}),
+              [float]articulated.point_mass(1, {{0, -1, 0}}));
+        t.limit(0, -0.5f, 10, 1);
+        [float]list.List y = t.state();
+        defer y.free();
+        y[0] = 1;
+        float e0 = t.energy(y), low = 0;
+        for (int i = 0; i < 2000; i++) {
+            t.step(y, 0.001f);
+            low = math.min(low, y[0]);
+        }
+        printf("float: the pendulum on its limit, 2 s: energy kept (1e-4): %s; never past it: %s\n",
+               yes(math.abs(t.energy(y) - e0) < 1e-4f * math.abs(e0)), yes(low >= -0.5f));
+    }
+    return 0;
+}

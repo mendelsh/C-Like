@@ -31,7 +31,7 @@ All examples build and run (`docs/check.sh`).
 | [`simd`](#simd), `simd8` | four floats at once (SSE2, NEON, plain C: the same numbers), 3D vectors in registers and four at a time; eight at once (AVX2) |
 | [`ode`](#ode) | stepping a system through time: motion (Euler, Verlet, Yoshida 4) and any `y' = f(t, y)` (RK4, RK45 with error control) |
 | [`physics/collision`](#physicscollision) | shapes and how they meet (Box3D's, for any solver): sphere, capsule, convex hull, mesh, height field, compound; mass, bounds, ray and shape casts, GJK distance, time of impact, contact points |
-| [`physics/articulated`](#physicsarticulated) | bodies joined in a tree, in reduced coordinates (no drift): pendulums, chains, robots, a top, a free body; Featherstone's ABA, RNEA, CRBA; double (or float), stepped by std/ode |
+| [`physics/articulated`](#physicsarticulated) | bodies joined in a tree, in reduced coordinates (no drift): pendulums, chains, robots, a top, a free body; springs, motors, hard limits met at their times; Featherstone's ABA, RNEA, CRBA; double (or float), stepped by std/ode |
 | [`physics/exact`](#physicsexact) | balls and walls where each contact matters (billiards, Newton's cradle, bounces, rolling): double, hard contacts, each impact at its time, Newton's law, the exact friction cone, solved to a tolerance |
 | [`physics/particles`](#physicsparticles) | forces on point masses for your force function: N-body gravity (exact, threads), uniform gravity, drag, springs; energy and momentum |
 | [`physics/rigid`](#physicsrigid) | rigid bodies in 3D on Box3D: a `World` you step, bodies and shapes that stack, rest, roll, slide and bounce, joints, queries, events; Box3D's API in c-like names |
@@ -754,7 +754,10 @@ angles and positions, so joints hold exactly (nothing to drift apart).
 Featherstone's algorithms: ABA (accelerations from forces, O(n)), RNEA
 (forces from accelerations), CRBA (the mass matrix). Double by default
 (`[float]articulated.Tree` for float); stepped by std/ode (`t.step(y, dt)`:
-rk4; `t.advance(y, t0, t1, rtol)`: rk45, its error held). No contact.
+rk4; `t.advance(y, t0, t1, rtol)`: rk45, its error held). Springs,
+drives (motors with their controller) and hard limits on the joints;
+a limit is met at its time (found to `t.tolerance`), bounces by Newton's
+law, and pushes as much as is needed while resting. No contact yet.
 
 | | |
 |---|---|
@@ -764,6 +767,9 @@ rk4; `t.advance(y, t0, t1, rtol)`: rk45, its error held). No contact.
 | `articulated.body(m, center, inertia)` | also `point_mass(m, center)`, `box_body(m, half)`, `sphere_body(m, r)` |
 | `[double]list.List y = t.state();` | positions (`t.q_count()`), then speeds (`t.v_count()`); `t.q_of(i)`, `t.v_of(i)` |
 | `t.tau[k]`, `t.damping[k]` | forces on the speeds (yours) |
+| `t.spring(i, stiffness, rest)` | `-stiffness (q - rest)` on a `REVOLUTE` or `PRISMATIC` joint (its energy in `t.energy`) |
+| `t.drive(i, {.target, .speed, .kp, .kd, .max})` | a motor: `kp (target - q) + kd (speed - qd)`, held to `max` (0: none); `kp` 0: a speed motor; `{}`: off |
+| `t.limit(i, lo, hi, restitution)` | `lo <= q <= hi`, hard; restitution 0 (stays) .. 1 (all back); `t.limit_push(i)`: its force (torque) now; closing slower than `t.rest_speed`: it rests |
 | `t.accelerations(q, qd, qdd)`, `t.inverse(q, qd, qdd, tau)`, `t.mass_matrix(q, h)` | ABA, RNEA, CRBA |
 | `t.energy(y)`, `t.momentum(y, &lin, &ang)`, `t.place(y, i)` | kept quantities; a link's frame in the world |
 
@@ -791,6 +797,31 @@ int main(void) {
 ```
 ```output
 energy kept: yes
+```
+
+A joint with a motor and limits: an arm driven to 1 rad, stopped at 0.8.
+
+```c
+#include <stdio.h>
+#import std/physics/articulated
+#import std/list
+
+int main(void) {
+    articulated.Tree t = articulated.tree({{0, -9.81, 0}});
+    defer t.free();
+    int arm = t.add(-1, articulated.REVOLUTE, {{0, 0, 1}}, articulated.at({{0, 0, 0}}),
+                    articulated.point_mass(2, {{1, 0, 0}}));        // level at q = 0
+    t.drive(arm, {.target = 1, .kp = 200, .kd = 20, .max = 100});
+    t.limit(arm, -1, 0.8);                   // restitution 0: it stays where it hits
+    [double]list.List y = t.state();
+    defer y.free();
+    t.advance(y, 0, 3, 1e-10);
+    printf("at %.2f rad, the limit pushing %.1f N m\n", y[0], t.limit_push(arm));
+    return 0;
+}
+```
+```output
+at 0.80 rad, the limit pushing -26.3 N m
 ```
 
 ## physics/collision

@@ -1,0 +1,11 @@
+spring: 0.5 cos(2 t) at 3 s (1e-8): yes; energy kept (1e-9): yes
+drive: rests where kp (target - q) = m g l sin q (0.419998 rad, 1e-7): yes
+drive held to max 2 N m: rests where m g l sin q = 2 (1e-7): yes
+speed motor: turns at 3 rad/s (1e-9): yes
+pendulum on a limit (restitution 1), 10 s: energy kept (1e-9): yes; never past it: yes
+slider on a limit (restitution 1/2): bounces to 0.25 m (1e-9): yes; rests at 1.3546 s (t1 (1 + e) / (1 - e) = 1.3546, 1e-4): yes; the limit holds m g (1e-9): yes
+double pendulum, elbow on limits (restitution 1), 5 s: energy kept (1e-8): yes; within them: yes
+the same, restitution 0: energy never grows: yes; lost some: yes; within them: yes
+arm on a limit: stays (exactly): yes; pushes m g l = 29.430 N m (1e-9): yes
+rk4 steps of 1 ms, 5 s: energy kept (1e-6): yes; never past the limit: yes
+float: the pendulum on its limit, 2 s: energy kept (1e-4): yes; never past it: yes

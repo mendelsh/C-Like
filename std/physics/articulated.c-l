@@ -5,8 +5,9 @@
 // Algorithms, 2008): the articulated-body algorithm (ABA: accelerations
 // from forces, O(n)), the recursive Newton-Euler one (RNEA: forces from
 // accelerations) and the composite-rigid-body one (CRBA: the mass
-// matrix). Stepped by std/ode (rk4; rk45 to a tolerance you give). No
-// contact (std/physics/rigid has it). T: double, or float
+// matrix). Stepped by std/ode (rk4; rk45 to a tolerance you give).
+// Springs, drives (motors) and hard limits on the joints. No contact yet
+// (std/physics/rigid has it). T: double, or float
 // ([float]articulated.Tree).
 //
 //     #import std/physics/articulated
@@ -48,6 +49,25 @@
 //     t.advance(y, time, time_to, rtol)   rk45: to time_to, its error held
 //     t.energy(y), t.momentum(y, &linear, &angular)   (world, about 0)
 //     t.place(y, i)                 link i's frame in the world
+//
+// On a REVOLUTE or PRISMATIC joint (its one q):
+//     t.spring(i, stiffness, rest)  the force -stiffness (q - rest)
+//     t.drive(i, {.target, .speed, .kp, .kd, .max})   a motor and its
+//                                   controller: kp (target - q) +
+//                                   kd (speed - qd), held to max (0: no
+//                                   bound); kp 0: a speed motor; {}: off
+//     t.limit(i, lo, hi, restitution)   lo <= q <= hi, hard: met at its
+//                                   time (step and advance cut there, to
+//                                   t.tolerance), bouncing by Newton's law
+//                                   (restitution 0: stays .. 1: all back;
+//                                   closing slower than t.rest_speed: it
+//                                   rests), resting with the push needed
+//                                   (an LCP of the touching limits through
+//                                   the mass matrix: a hit passes along
+//                                   the chain)
+//     t.limit_push(i)               that push now (+: up from lo)
+// advance looks for limits met every t.max_step (0.01 s): one met and
+// left again in less is missed.
 #module articulated
 
 #generic T = double
@@ -75,6 +95,15 @@ struct Frame {
     [T]vec.quat q;
 };
 
+// A drive on a joint (a motor with its controller): the force (torque)
+// kp (target - q) + kd (speed - qd), no more than max either way (max 0:
+// no bound). kp 0: a speed motor; kd alone: a brake.
+struct Drive {
+    T target, speed;
+    T kp, kd;
+    T max;
+};
+
 struct Link {
     int parent;                  // -1: the base
     int type;
@@ -82,6 +111,24 @@ struct Link {
     Frame at;                    // the joint in the parent's frame (q = 0)
     Body body;
     int q, v;                    // its first position and speed in the state
+    T stiffness, rest;           // its spring (t.spring)
+    Drive drive;                 // (t.drive)
+    bool driven;
+};
+
+// A joint's limits, lo <= q <= hi (t.limit).
+struct Limit {
+    int link;
+    T lo, hi;
+    T restitution;
+};
+
+// A one-sided constraint g(q) >= 0 (a limit's side): touching ones are
+// solved (pushes only), the others watched for when they meet.
+struct Row {
+    int limit, side;             // side 0: q >= lo; 1: q <= hi
+    bool active;                 // touching (solved in the step)
+    T push;                      // its force (torque), last solved
 };
 
 // A spatial vector: motion (angular, linear) or force (moment, force).
@@ -117,6 +164,15 @@ struct Tree {
     [T]list.List uu;             // [6 * link]: u
     [T]list.List qd_scratch, qdd_scratch;
     [T]ode.Work work;
+    // limits (t.limit): exact one-sided constraints
+    [Limit]list.List limits;
+    [Row]list.List rows;
+    T tolerance;                 // a row touches within this (q's units)
+    T rest_speed;                // closing slower than this: no bounce, it rests
+    T max_step;                  // advance: crossings looked for this often (s)
+    // scratch for them
+    [int]list.List idx;
+    [T]list.List h, xs, mm, rb, rc, lam, y0, ylo;
 };
 
 // --- bodies and frames ---
@@ -397,6 +453,18 @@ static {
         return s;
     }
 
+    // A one-number joint's spring and drive force.
+    T joint_force(const Link *l, T x, T xd) {
+        T f = -l.stiffness * (x - l.rest);
+        if (l.driven) {
+            const Drive *d = &l.drive;
+            T g = d.kp * (d.target - x) + d.kd * (d.speed - xd);
+            if (d.max > 0) g = math.min(math.max(g, -d.max), d.max);
+            f += g;
+        }
+        return f;
+    }
+
     void make_room(Tree *t) {
         size_t n = t.links.len;
         t.xup.resize(n);
@@ -416,6 +484,9 @@ static {
 Tree tree([T]vec.vec3 gravity) {
     Tree t = {};
     t.gravity = gravity;
+    t.tolerance = sizeof(T) < sizeof(double) ? (T)1e-5 : (T)1e-10;
+    t.rest_speed = sizeof(T) < sizeof(double) ? (T)1e-3 : (T)1e-7;
+    t.max_step = (T)0.01;
     return t;
 }
 
@@ -435,6 +506,17 @@ void free(Tree *t) {
     t.qd_scratch.free();
     t.qdd_scratch.free();
     t.work.free();
+    t.limits.free();
+    t.rows.free();
+    t.idx.free();
+    t.h.free();
+    t.xs.free();
+    t.mm.free();
+    t.rb.free();
+    t.rc.free();
+    t.lam.free();
+    t.y0.free();
+    t.ylo.free();
 }
 
 // A link on parent (-1: the base) by a joint of type, about or along axis
@@ -523,6 +605,7 @@ void accelerations(Tree *t, const T q[..], const T qd[..], T qdd[..]) {
         for (int r = 0; r < nd; r++) {
             for (int c = 0; c < nd; c++) dinv[r * nd + c] = sv_dot(s_col(l, r), uc[c]);
             T tau = t.tau[l.v + r] - t.damping[l.v + r] * qd[l.v + r];
+            if (nd == 1) tau += joint_force(l, q[l.q], qd[l.v]);
             u[r] = tau - sv_dot(s_col(l, r), t.pa[ii]);
         }
         bool ok = invert(dinv, nd);
@@ -648,6 +731,310 @@ void mass_matrix(Tree *t, const T q[..], T h[..]) {
     }
 }
 
+// --- springs, drives, limits ---
+
+// A spring on link i's joint (REVOLUTE or PRISMATIC): the force (torque)
+// -stiffness (q - rest). Its energy is in t.energy.
+void spring(Tree *t, int i, T stiffness, T rest = 0) {
+    Link *l = &t.links[i];
+    assert(l.type == REVOLUTE || l.type == PRISMATIC);
+    l.stiffness = stiffness;
+    l.rest = rest;
+}
+
+// A drive on link i's joint (REVOLUTE or PRISMATIC): see Drive. {} takes
+// it off.
+void drive(Tree *t, int i, Drive d) {
+    Link *l = &t.links[i];
+    assert(l.type == REVOLUTE || l.type == PRISMATIC);
+    l.drive = d;
+    l.driven = d.kp != 0 || d.kd != 0;
+}
+
+// Limits on link i's joint (REVOLUTE or PRISMATIC): lo <= q <= hi, hard
+// (no give, no drift). A joint that reaches one stops there at its time
+// (step and advance find it), leaving at restitution times its speed
+// (0: it stays; 1: all of it back); resting on it, the limit pushes as
+// much as is needed (t.limit_push). Again for the same link: changed.
+void limit(Tree *t, int i, T lo, T hi, T restitution = 0) {
+    const Link *l = &t.links[i];
+    assert(l.type == REVOLUTE || l.type == PRISMATIC);
+    assert(lo <= hi);
+    for (size_t k = 0; k < t.limits.len; k++) {
+        if (t.limits[k].link == i) {
+            t.limits[k] = (Limit){i, lo, hi, restitution};
+            return;
+        }
+    }
+    t.limits.push((Limit){i, lo, hi, restitution});
+    t.rows.push((Row){(int)t.limits.len - 1, 0, false, 0});
+    t.rows.push((Row){(int)t.limits.len - 1, 1, false, 0});
+}
+
+// The force (torque) link i's limit pushes with, at the last step's end
+// (+: up from lo, -: down from hi; 0: not touching).
+T limit_push(const Tree *t, int i) {
+    T f = 0;
+    for (size_t r = 0; r < t.rows.len; r++) {
+        const Row *w = &t.rows[r];
+        if (t.limits[w.limit].link == i) f += w.side == 0 ? w.push : -w.push;
+    }
+    return f;
+}
+
+static {
+
+    inline T row_sign(const Row *w) {
+        return w.side == 0 ? (T)1 : (T)-1;
+    }
+
+    // a row's g (>= 0: apart or touching) and its rate, at q, qd
+    T row_g(const Tree *t, const Row *w, const T *q) {
+        const Limit *m = &t.limits[w.limit];
+        T x = q[t.links[m.link].q];
+        return w.side == 0 ? x - m.lo : m.hi - x;
+    }
+
+    T row_gd(const Tree *t, const Row *w, const T *qd) {
+        return row_dot(t, w, qd);
+    }
+
+    // its J (dg/dq on the speeds) times x (v numbers)
+    T row_dot(const Tree *t, const Row *w, const T *x) {
+        return row_sign(w) * x[t.links[t.limits[w.limit].link].v];
+    }
+
+    // J as v numbers into j
+    void row_j(const Tree *t, const Row *w, T *j) {
+        for (int k = 0; k < t.nv; k++) j[k] = 0;
+        j[t.links[t.limits[w.limit].link].v] = row_sign(w);
+    }
+
+    // a (symmetric, positive) n x n: its Cholesky factor L, in place (the
+    // lower half); false if it isn't positive
+    bool chol(T *a, int n) {
+        for (int j = 0; j < n; j++) {
+            T s = a[j * n + j];
+            for (int k = 0; k < j; k++) s -= a[j * n + k] * a[j * n + k];
+            if (!(s > 0)) return false;
+            T d = math.sqrt(s);
+            a[j * n + j] = d;
+            for (int i = j + 1; i < n; i++) {
+                T x = a[i * n + j];
+                for (int k = 0; k < j; k++) x -= a[i * n + k] * a[j * n + k];
+                a[i * n + j] = x / d;
+            }
+        }
+        return true;
+    }
+
+    // x = (L L^T)^-1 x
+    void chol_solve(const T *l, int n, T *x) {
+        for (int i = 0; i < n; i++) {
+            T s = x[i];
+            for (int k = 0; k < i; k++) s -= l[i * n + k] * x[k];
+            x[i] = s / l[i * n + i];
+        }
+        for (int i = n; i-- > 0;) {
+            T s = x[i];
+            for (int k = i + 1; k < n; k++) s -= l[k * n + i] * x[k];
+            x[i] = s / l[i * n + i];
+        }
+    }
+
+    // the m rows in t.idx at q: X_a = H^-1 J_a^T (t.xs), and
+    // J H^-1 J^T (t.mm, m x m)
+    void prepare(Tree *t, const T q[..], int m) {
+        int nv = t.nv;
+        t.h.resize((size_t)nv * nv);
+        t.xs.resize((size_t)m * nv);
+        t.mm.resize((size_t)m * m);
+        t.rb.resize((size_t)m);
+        t.rc.resize((size_t)m);
+        t.lam.resize((size_t)m);
+        mass_matrix(t, q, t.h);
+        bool ok = chol(t.h.ptr, nv);
+        assert(ok);
+        (void)ok;
+        for (int a = 0; a < m; a++) {
+            T *x = &t.xs[(size_t)a * nv];
+            row_j(t, &t.rows[t.idx[a]], x);
+            chol_solve(t.h.ptr, nv, x);
+        }
+        for (int a = 0; a < m; a++) {
+            for (int b = 0; b < m; b++) t.mm[a * m + b] = row_dot(t, &t.rows[t.idx[a]], &t.xs[(size_t)b * nv]);
+        }
+    }
+
+    // pushes lam >= 0 so w = rb + mm lam >= rc, and lam (w - rc) = 0:
+    // projected Gauss-Seidel until they change by no more than a hair
+    void pgs(Tree *t, int m) {
+        T eps = sizeof(T) < sizeof(double) ? (T)1e-7 : (T)1e-15;
+        for (int a = 0; a < m; a++) t.lam[a] = 0;
+        for (int it = 0; it < 100000; it++) {
+            T change = 0, size = 0;
+            for (int a = 0; a < m; a++) {
+                T w = t.rb[a];
+                for (int b = 0; b < m; b++) w += t.mm[a * m + b] * t.lam[b];
+                T nl = math.max(t.lam[a] + (t.rc[a] - w) / t.mm[a * m + a], (T)0);
+                change = math.max(change, math.abs(nl - t.lam[a]));
+                size = math.max(size, nl);
+                t.lam[a] = nl;
+            }
+            if (change <= eps * (1 + size)) break;
+        }
+    }
+
+    // ABA's qdd with the touching rows' pushes: none of them goes
+    // through, each pushes only
+    void constrain(Tree *t, const T q[..], T qdd[..]) {
+        t.idx.len = 0;
+        for (size_t r = 0; r < t.rows.len; r++) {
+            t.rows[r].push = 0;
+            if (t.rows[r].active) t.idx.push((int)r);
+        }
+        int m = (int)t.idx.len;
+        if (m == 0) return;
+        prepare(t, q, m);
+        for (int a = 0; a < m; a++) {
+            t.rb[a] = row_dot(t, &t.rows[t.idx[a]], qdd.ptr);   // (J' qd: 0 for limits)
+            t.rc[a] = 0;
+        }
+        pgs(t, m);
+        int nv = t.nv;
+        for (int a = 0; a < m; a++) {
+            const T *x = &t.xs[(size_t)a * nv];
+            for (int k = 0; k < nv; k++) qdd[k] += t.lam[a] * x[k];
+            t.rows[t.idx[a]].push = t.lam[a];
+        }
+    }
+
+    // At a moment: rows through put back on (q), the touching ones'
+    // impacts (Newton's law: closing at s, leaving at restitution s;
+    // slower than rest_speed: resting), the touching set for the step.
+    void settle(Tree *t, T y[..]) {
+        T *q = y.ptr, *qd = y.ptr + t.nq;
+        t.idx.len = 0;
+        for (size_t r = 0; r < t.rows.len; r++) {
+            Row *w = &t.rows[r];
+            w.active = false;
+            T g = row_g(t, w, q);
+            if (g < 0) {
+                const Limit *m = &t.limits[w.limit];
+                q[t.links[m.link].q] = w.side == 0 ? m.lo : m.hi;
+                g = 0;
+            }
+            if (g <= t.tolerance) t.idx.push((int)r);
+        }
+        int m = (int)t.idx.len;
+        if (m == 0) return;
+        prepare(t, y[0..(size_t)t.nq], m);
+        bool closing = false;
+        for (int a = 0; a < m; a++) {
+            const Row *w = &t.rows[t.idx[a]];
+            T gd = row_gd(t, w, qd);
+            t.rb[a] = gd;
+            t.rc[a] = gd < -t.rest_speed ? -t.limits[w.limit].restitution * gd : 0;
+            if (gd < 0) closing = true;
+        }
+        if (closing) {
+            pgs(t, m);
+            int nv = t.nv;
+            for (int a = 0; a < m; a++) {
+                const T *x = &t.xs[(size_t)a * nv];
+                for (int k = 0; k < nv; k++) qd[k] += t.lam[a] * x[k];
+            }
+        }
+        for (int a = 0; a < m; a++) {
+            Row *w = &t.rows[t.idx[a]];
+            w.active = row_gd(t, w, qd) <= t.rest_speed;
+            if (w.active) {              // resting: on it exactly
+                const Limit *l = &t.limits[w.limit];
+                q[t.links[l.link].q] = w.side == 0 ? l.lo : l.hi;
+            }
+        }
+    }
+
+    // the lowest g of the rows not touching (and which; -1: none)
+    T lowest(const Tree *t, const T y[..], int *which) {
+        T low = 0;
+        *which = -1;
+        for (size_t r = 0; r < t.rows.len; r++) {
+            if (t.rows[r].active) continue;
+            T g = row_g(t, &t.rows[r], y.ptr);
+            if (*which < 0 || g < low) {
+                low = g;
+                *which = (int)r;
+            }
+        }
+        return low;
+    }
+
+    bool integrate(Tree *t, T y[..], T time, T dt, bool adaptive, T rtol) {
+        bool ok = true;
+        if (adaptive) ok = ode.rk45(&t.work, t, [T]rates, y, time, time + dt, rtol, rtol / 1000);
+        else ode.rk4(&t.work, t, [T]rates, y, time, dt);
+        normalize(t, y);
+        return ok;
+    }
+
+    // y from time over dt, rows met at their times: each crossing's
+    // moment found (bisection, to t.tolerance), its impact, on from there
+    bool evolve(Tree *t, T y[..], T time, T dt, bool adaptive, T rtol) {
+        if (t.rows.len == 0) return integrate(t, y, time, dt, adaptive, rtol);
+        size_t n = y.len;
+        t.y0.resize(n);
+        t.ylo.resize(n);
+        settle(t, y);
+        bool ok = true;
+        T done = 0;
+        for (int guard = 0; done < dt && guard < 1000000; guard++) {
+            T span = dt - done;
+            if (adaptive && t.max_step > 0 && span > t.max_step) span = t.max_step;
+            memcpy(t.y0.ptr, y.ptr, n * sizeof(T));
+            ok = integrate(t, y, time + done, span, adaptive, rtol) && ok;
+            int hit;
+            if (lowest(t, y, &hit) >= 0) {
+                done = span == dt - done ? dt : done + span;
+                settle(t, y);
+                continue;
+            }
+            // between lo (none through) and hi (one through)
+            T lo = 0, hi = span;
+            bool found = false;
+            memcpy(t.ylo.ptr, t.y0.ptr, n * sizeof(T));
+            for (int it = 0; it < 200 && hi - lo > 0; it++) {
+                T mid = lo + (hi - lo) / 2;
+                if (!(mid > lo && mid < hi)) break;
+                memcpy(y.ptr, t.y0.ptr, n * sizeof(T));
+                ok = integrate(t, y, time + done, mid, adaptive, rtol) && ok;
+                T g = lowest(t, y, &hit);
+                if (g < 0) {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                    memcpy(t.ylo.ptr, y.ptr, n * sizeof(T));
+                    if (g <= t.tolerance) {
+                        found = true;
+                        break;
+                    }
+                }
+            }
+            if (found) {
+                memcpy(y.ptr, t.ylo.ptr, n * sizeof(T));
+                done += lo;
+            } else {                     // (to the last hair: hi's, put back on)
+                memcpy(y.ptr, t.y0.ptr, n * sizeof(T));
+                ok = integrate(t, y, time + done, hi, adaptive, rtol) && ok;
+                done += hi;
+            }
+            settle(t, y);
+        }
+        return ok;
+    }
+
+}
+
 // --- stepping (std/ode) ---
 
 // y' = f(y): positions' rates from the speeds, speeds' from ABA.
@@ -678,6 +1065,7 @@ void rates(Tree *t, T time, const T y[..], T dy[..]) {
         }
     }
     accelerations(t, q, qd, qdd);
+    if (t.rows.len) constrain(t, q, qdd);
 }
 
 // The quaternions in y made unit again (after a step).
@@ -693,17 +1081,14 @@ void normalize(const Tree *t, T y[..]) {
 
 // One rk4 step of dt.
 void step(Tree *t, T y[..], T dt) {
-    ode.rk4(&t.work, t, [T]rates, y, (T)0, dt);
-    normalize(t, y);
+    evolve(t, y, 0, dt, false, 0);
 }
 
 // From time to time_to in steps rk45 picks, each one's error under rtol
 // (relative; absolute: rtol / 1000). false if it couldn't (steps too
 // small).
 bool advance(Tree *t, T y[..], T time, T time_to, T rtol = (T)1e-9) {
-    bool ok = ode.rk45(&t.work, t, [T]rates, y, time, time_to, rtol, rtol / 1000);
-    normalize(t, y);
-    return ok;
+    return evolve(t, y, time, time_to - time, true, rtol);
 }
 
 // --- where things are ---
@@ -749,6 +1134,10 @@ T energy(Tree *t, const T y[..]) {
         Frame f = place(t, y, (int)i);
         [T]vec.vec3 c = f.p + vec.quat_rotate(f.q, l.body.center);
         e -= l.body.mass * (t.gravity @ c);
+        if (l.stiffness != 0) {
+            T d = y[l.q] - l.rest;
+            e += l.stiffness * d * d / 2;
+        }
     }
     return e;
 }
