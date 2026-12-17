@@ -1,0 +1,151 @@
+// std/physics/soft (XPBD) against answers known: a stiff rod as a
+// pendulum (its period, T0 (1 + a^2/16), 1e-3; energy kept to 1%), a
+// spring (compliance 1/k: its period 2 pi sqrt(m/k), 1%), a hanging rope
+// (its rods' stretch, XPBD's error, going as the substep squared; its
+// bottom under its top), a cloth dropped on a ball (none of it inside;
+// draped over it), a jelly
+// box dropped on the floor (its volume kept, 1e-3; on the floor), float.
+#include <stdio.h>
+#import std/physics/soft
+#import std/math
+#import std/vec
+
+const double G = 9.81;
+
+typedef [double]vec.vec3 V;
+
+const char *yes(bool b) {
+    return b ? "yes" : "NO";
+}
+
+V v3(double x, double y, double z) {
+    return (V){{x, y, z}};
+}
+
+// the time between the first two upward crossings of zero of x (fn: the
+// world's point i's coordinate k)
+double period([double]soft.World *s, int i, int k, double dt, double until) {
+    double last = s.points[i].x.at[k], t = 0, first = -1;
+    while (t < until) {
+        s.step(dt);
+        t += dt;
+        double now = s.points[i].x.at[k];
+        if (last < 0 && now >= 0) {
+            double at = t - dt * now / (now - last);
+            if (first < 0) first = at;
+            else return at - first;
+        }
+        last = now;
+    }
+    return -1;
+}
+
+int main(void) {
+    // a pendulum: a 1 kg point on a stiff rod of 1 m, swung out 0.2 rad
+    {
+        [double]soft.World s = [double]soft.world(v3(0, -G, 0));
+        defer s.free();
+        int top = s.point(v3(0, 0, 0), 0);
+        int bob = s.point(v3(math.sin(0.2), -math.cos(0.2), 0), 1);
+        s.rod(top, bob);
+        double e0 = s.energy();
+        double p = period(&s, bob, 0, 1 / 60.0, 10);
+        double want = 2 * 3.14159265358979 * math.sqrt(1 / G) * (1 + 0.04 / 16);
+        printf("pendulum (stiff rod): period %.4f s (T0 (1 + a^2/16) = %.4f, 1e-3): %s; energy kept (1%%): %s; "
+               "the rod's length (1e-6): %s\n",
+               p, want, yes(math.abs(p - want) < 1e-3 * want), yes(math.abs(s.energy() - e0) < 0.01 * math.abs(e0)),
+               yes(math.abs(vec.length(s.points[bob].x) - 1) < 1e-6));
+    }
+
+    // a spring: 1 kg on 100 N/m (compliance 0.01), no gravity, pulled 0.1 m
+    {
+        [double]soft.World s = [double]soft.world(v3(0, 0, 0));
+        defer s.free();
+        int a = s.point(v3(0, 0, 0), 0);
+        int b = s.point(v3(1, 0, 0), 1);
+        s.rod(a, b, 0.01);
+        s.points[b].x = v3(1.1, 0, 0);
+        // (its x less 1: crossing zero)
+        s.points[b].x = s.points[b].x - v3(1, 0, 0);
+        s.points[a].x = s.points[a].x - v3(1, 0, 0);
+        double p = period(&s, b, 0, 1 / 60.0, 5);
+        double want = 2 * 3.14159265358979 / 10;
+        printf("spring (compliance 1/k): period %.4f s (2 pi sqrt(m/k) = %.4f, 1%%): %s\n", p, want,
+               yes(math.abs(p - want) < 0.01 * want));
+    }
+
+    // a rope of 20 points (1 m), pinned at one end, let go level: its
+    // rods stretch by XPBD's own error, going as the substep squared
+    {
+        double stretch[3];
+        V end = {};
+        for (int k = 0; k < 3; k++) {
+            [double]soft.World s = [double]soft.world(v3(0, -G, 0));
+            defer s.free();
+            s.substeps = 20 << k;
+            s.damping = 0.5;
+            int first = s.rope(v3(0, 0, 0), v3(1, 0, 0), 20, 0.05);
+            s.points[first].inv_mass = 0;
+            for (int f = 0; f < 600; f++) s.step(1 / 60.0);
+            stretch[k] = 0;
+            for (size_t r = 0; r < s.rods.len; r++) {
+                double len = vec.length(s.points[s.rods[r].i].x - s.points[s.rods[r].j].x);
+                stretch[k] = math.max(stretch[k], math.abs(len - s.rods[r].rest) / s.rods[r].rest);
+            }
+            end = s.points[first + 19].x;
+        }
+        printf("rope, 10 s: stretched %.1e, %.1e, %.1e at 20, 40, 80 substeps: as the substep squared (x4 each, 10%%): "
+               "%s; hanging under its top (1 m down, 2 cm): %s\n",
+               stretch[0], stretch[1], stretch[2],
+               yes(math.abs(stretch[0] / stretch[1] - 4) < 0.4 && math.abs(stretch[1] / stretch[2] - 4) < 0.4),
+               yes(math.abs(end.x) < 0.02 && math.abs(end.y + 1) < 0.02));
+    }
+
+    // a cloth (15 x 15, 1.4 m) dropped on a ball (radius 0.5)
+    {
+        [double]soft.World s = [double]soft.world(v3(0, -G, 0));
+        defer s.free();
+        s.ball(v3(0, 0, 0), 0.5, 0.8);
+        int first = s.cloth(v3(-0.7, 0.8, -0.7), 15, 15, 0.1, 0.01);
+        double inside = 0;
+        for (int f = 0; f < 300; f++) {
+            s.step(1 / 60.0);
+            for (int i = 0; i < 225; i++) inside = math.max(inside, 0.5 - vec.length(s.points[first + i].x));
+        }
+        double top = s.points[first + 7 * 15 + 7].x.y, corners = -1;
+        for (int c = 0; c < 4; c++) corners = math.max(corners, s.points[first + (c & 1 ? 14 : 0) + (c & 2 ? 14 * 15 : 0)].x.y);
+        printf("cloth on a ball, 5 s: never inside it (1e-9): %s; its middle on top (0.5 m, 1 mm): %s; its corners "
+               "draped down past the ball's middle: %s\n",
+               yes(inside < 1e-9), yes(math.abs(top - 0.5) < 1e-3), yes(corners < 0));
+    }
+
+    // a jelly box (3 x 3 x 3 points, 0.4 m) dropped on the floor
+    {
+        [double]soft.World s = [double]soft.world(v3(0, -G, 0));
+        defer s.free();
+        s.wall(v3(0, 0, 0), v3(0, 1, 0), 0.5);
+        int first = s.jelly(v3(-0.2, 0.5, -0.2), v3(0.2, 0.9, 0.2), 3, 0.1, 1e-3);
+        double v0 = s.volume(), worst = 0, low = 1;
+        for (int f = 0; f < 180; f++) {
+            s.step(1 / 60.0);
+            worst = math.max(worst, math.abs(s.volume() - v0) / v0);
+            for (int i = 0; i < 27; i++) low = math.min(low, s.points[first + i].x.y);
+        }
+        printf("jelly box dropped: its volume kept (1e-3): %s; never through the floor (1e-9): %s; landed (its bottom "
+               "on it, 1 mm): %s\n",
+               yes(worst < 1e-3), yes(low > -1e-9), yes(math.abs(s.points[first].x.y) < 1e-3));
+    }
+
+    // float: the pendulum
+    {
+        soft.World s = soft.world({{0, -9.81f, 0}});
+        defer s.free();
+        int top = s.point({{0, 0, 0}}, 0);
+        int bob = s.point({{0, -1, 0}}, 1);
+        s.rod(top, bob);
+        s.points[bob].v = (vec.vec3){{0.5f, 0, 0}};
+        for (int f = 0; f < 600; f++) s.step(1 / 60.0f);
+        printf("float: the pendulum's rod kept (1e-4): %s\n", yes(math.abs(vec.length(s.points[bob].x) - 1) < 1e-4f));
+    }
+    return 0;
+}

@@ -1,0 +1,6 @@
+pendulum (stiff rod): period 2.0110 s (T0 (1 + a^2/16) = 2.0111, 1e-3): yes; energy kept (1%): yes; the rod's length (1e-6): yes
+spring (compliance 1/k): period 0.6283 s (2 pi sqrt(m/k) = 0.6283, 1%): yes
+rope, 10 s: stretched 2.3e-03, 5.9e-04, 1.5e-04 at 20, 40, 80 substeps: as the substep squared (x4 each, 10%): yes; hanging under its top (1 m down, 2 cm): yes
+cloth on a ball, 5 s: never inside it (1e-9): yes; its middle on top (0.5 m, 1 mm): yes; its corners draped down past the ball's middle: yes
+jelly box dropped: its volume kept (1e-3): yes; never through the floor (1e-9): yes; landed (its bottom on it, 1 mm): yes
+float: the pendulum's rod kept (1e-4): yes

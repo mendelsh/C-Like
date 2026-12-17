@@ -1,0 +1,334 @@
+// std/physics/soft: soft bodies by XPBD (extended position-based
+// dynamics, Macklin, Mueller, Chentanez 2016; small steps, Macklin et al.
+// 2019): points with masses, rods between them (a distance kept, stiff or
+// stretchy: compliance, 1 / stiffness), tetrahedra keeping their volume;
+// walls and balls they can't pass, with friction. Ropes, cloth, jelly,
+// soft boxes. Each step is cut into substeps (s.substeps, 20), each
+// constraint solved once a substep: stiffness that doesn't depend on the
+// step, little damping. T: float (games), or double ([double]soft.World).
+//
+//     #import std/physics/soft
+//
+//     soft.World s = soft.world({{0, -9.81f, 0}});
+//     defer s.free();
+//     s.wall({{0, 0, 0}}, {{0, 1, 0}}, 0.5f);             // the floor, its friction
+//     int first = s.cloth({{-1, 2, -1}}, 20, 20, 0.1f, 1, 0);   // corner, n x m points, spacing, mass, compliance
+//     s.points[first].inv_mass = 0;                       // pinned
+//     for (int f = 0; f < 600; f++) s.step(1 / 60.0f);
+//     s.points[i].x, .v
+//
+//     s.point(x, mass)            a point (mass 0: pinned): its index
+//     s.rod(i, j, compliance)     i and j kept their distance now apart
+//                                 (compliance 0: stiff; m/N: stretchy)
+//     s.tet(i, j, k, l, compliance)   the four keep their volume
+//     s.wall(point, normal, friction), s.ball(center, radius, friction)
+//     s.rope(a, b, n, mass, compliance)   n points from a to b, rods
+//     s.cloth(corner, n, m, spacing, mass, compliance)   a sheet (x, z):
+//                                 rods along, across and on the diagonals
+//     s.jelly(lo, hi, n, mass, compliance)   a box of n x n x n points: its
+//                                 cells' tetrahedra (5 a cell), rods on
+//                                 their edges
+//     s.step(dt)                  one step (s.substeps substeps)
+//     s.energy()                  kinetic + gravity's + the rods' (C^2 / 2a)
+#module soft
+
+#generic T = float
+
+#import std/vec
+#import std/list
+#import std/math
+
+struct Point {
+    [T]vec.vec3 x, v;
+    T inv_mass;                  // 0: pinned (or moved by you)
+    [T]vec.vec3 prev;            // (a substep's start)
+};
+
+struct Rod {
+    int i, j;
+    T rest, compliance;
+};
+
+struct Tet {
+    int i, j, k, l;
+    T rest, compliance;          // rest: its volume (6 x, signed)
+};
+
+// A wall: the half-space behind a plane (n . x >= d is outside it).
+struct Wall {
+    [T]vec.vec3 n;
+    T d, friction;
+};
+
+// A ball the points can't get into.
+struct Ball {
+    [T]vec.vec3 center;
+    T radius, friction;
+};
+
+struct World {
+    [Point]list.List points;
+    [Rod]list.List rods;
+    [Tet]list.List tets;
+    [Wall]list.List walls;
+    [Ball]list.List balls;
+    [T]vec.vec3 gravity;
+    int substeps;                // 20
+    T damping;                   // velocities lose this much a second (0)
+};
+
+World world([T]vec.vec3 gravity) {
+    World s = {};
+    s.gravity = gravity;
+    s.substeps = 20;
+    return s;
+}
+
+void free(World *s) {
+    s.points.free();
+    s.rods.free();
+    s.tets.free();
+    s.walls.free();
+    s.balls.free();
+}
+
+static {
+
+    inline [T]vec.vec3 v3(T x, T y, T z) {
+        return ([T]vec.vec3){{x, y, z}};
+    }
+
+    // six times the signed volume of tetrahedron a b c d
+    inline T volume6([T]vec.vec3 a, [T]vec.vec3 b, [T]vec.vec3 c, [T]vec.vec3 d) {
+        return vec.cross(b - a, c - a) @ (d - a);
+    }
+
+}
+
+// A point at x with this mass (0: pinned). Its index.
+int point(World *s, [T]vec.vec3 x, T mass) {
+    Point p = {};
+    p.x = x;
+    p.prev = x;
+    p.inv_mass = mass > 0 ? 1 / mass : 0;
+    s.points.push(p);
+    return (int)s.points.len - 1;
+}
+
+// Points i and j kept as far apart as they are now (compliance 0: a stiff
+// rod; else 1 / its stiffness, m/N: a spring).
+void rod(World *s, int i, int j, T compliance = 0) {
+    s.rods.push((Rod){i, j, vec.length(s.points[i].x - s.points[j].x), compliance});
+}
+
+// Points i j k l keeping their tetrahedron's volume.
+void tet(World *s, int i, int j, int k, int l, T compliance = 0) {
+    const Point *p = s.points.ptr;
+    s.tets.push((Tet){i, j, k, l, volume6(p[i].x, p[j].x, p[k].x, p[l].x), compliance});
+}
+
+// A wall through point, normal out of it.
+void wall(World *s, [T]vec.vec3 point_at, [T]vec.vec3 normal, T friction = 0) {
+    [T]vec.vec3 n = vec.normalize(normal);
+    s.walls.push((Wall){n, n @ point_at, friction});
+}
+
+// A fixed ball the points stay out of.
+void ball(World *s, [T]vec.vec3 center, T radius, T friction = 0) {
+    s.balls.push((Ball){center, radius, friction});
+}
+
+// A rope: n points from a to b (mass each), rods between. The first's
+// index.
+int rope(World *s, [T]vec.vec3 a, [T]vec.vec3 b, int n, T mass, T compliance = 0) {
+    int first = (int)s.points.len;
+    for (int k = 0; k < n; k++) point(s, a + (b - a) * ((T)k / (T)(n > 1 ? n - 1 : 1)), mass);
+    for (int k = 0; k + 1 < n; k++) rod(s, first + k, first + k + 1, compliance);
+    return first;
+}
+
+// A cloth: n x m points from corner along x and z, spacing apart (mass
+// each), rods along, across and on both diagonals (shear). Point (a, b)
+// is first + b * n + a. The first's index.
+int cloth(World *s, [T]vec.vec3 corner, int n, int m, T spacing, T mass, T compliance = 0) {
+    int first = (int)s.points.len;
+    for (int b = 0; b < m; b++) {
+        for (int a = 0; a < n; a++) point(s, corner + v3(a * spacing, 0, b * spacing), mass);
+    }
+    for (int b = 0; b < m; b++) {
+        for (int a = 0; a < n; a++) {
+            int i = first + b * n + a;
+            if (a + 1 < n) rod(s, i, i + 1, compliance);
+            if (b + 1 < m) rod(s, i, i + n, compliance);
+            if (a + 1 < n && b + 1 < m) {
+                rod(s, i, i + n + 1, compliance);
+                rod(s, i + 1, i + n, compliance);
+            }
+        }
+    }
+    return first;
+}
+
+// A jelly box from lo to hi: n x n x n points (mass each), each cell five
+// tetrahedra keeping their volume, rods on their edges. Point (a, b, c)
+// is first + (c * n + b) * n + a. The first's index.
+int jelly(World *s, [T]vec.vec3 lo, [T]vec.vec3 hi, int n, T mass, T compliance = 0) {
+    int first = (int)s.points.len;
+    [T]vec.vec3 d = (hi - lo) * (1 / (T)(n - 1));
+    for (int c = 0; c < n; c++) {
+        for (int b = 0; b < n; b++) {
+            for (int a = 0; a < n; a++) point(s, lo + v3(a * d.x, b * d.y, c * d.z), mass);
+        }
+    }
+    for (int c = 0; c + 1 < n; c++) {
+        for (int b = 0; b + 1 < n; b++) {
+            for (int a = 0; a + 1 < n; a++) {
+                int k[8];
+                for (int q = 0; q < 8; q++) k[q] = first + ((c + (q >> 2 & 1)) * n + b + (q >> 1 & 1)) * n + a + (q & 1);
+                // five tetrahedra, alternating so neighbours' faces match
+                bool odd = (a + b + c) & 1;
+                int t[5][4] = {{0, 1, 2, 4}, {1, 3, 2, 7}, {1, 4, 5, 7}, {2, 6, 4, 7}, {1, 2, 4, 7}};
+                int u[5][4] = {{0, 1, 3, 5}, {0, 3, 2, 6}, {0, 5, 4, 6}, {3, 7, 5, 6}, {0, 3, 5, 6}};
+                for (int e = 0; e < 5; e++) {
+                    int *f = odd ? u[e] : t[e];
+                    int i = k[f[0]], j = k[f[1]], kk = k[f[2]], l = k[f[3]];
+                    if (volume6(s.points[i].x, s.points[j].x, s.points[kk].x, s.points[l].x) < 0) {
+                        int x = j;
+                        j = kk;
+                        kk = x;
+                    }
+                    tet(s, i, j, kk, l, 0);
+                    rod(s, i, j, compliance);
+                    rod(s, i, kk, compliance);
+                    rod(s, i, l, compliance);
+                    rod(s, j, kk, compliance);
+                    rod(s, j, l, compliance);
+                    rod(s, kk, l, compliance);
+                }
+            }
+        }
+    }
+    return first;
+}
+
+static {
+
+    void solve_rod(World *s, const Rod *r, T h2) {
+        Point *a = &s.points[r.i], *b = &s.points[r.j];
+        T w = a.inv_mass + b.inv_mass;
+        if (w == 0) return;
+        [T]vec.vec3 d = a.x - b.x;
+        T len = vec.length(d);
+        if (len == 0) return;
+        [T]vec.vec3 n = d * (1 / len);
+        T c = len - r.rest;
+        T dl = -c / (w + r.compliance / h2);
+        a.x = a.x + n * (dl * a.inv_mass);
+        b.x = b.x - n * (dl * b.inv_mass);
+    }
+
+    void solve_tet(World *s, const Tet *t, T h2) {
+        Point *p0 = &s.points[t.i], *p1 = &s.points[t.j], *p2 = &s.points[t.k], *p3 = &s.points[t.l];
+        [T]vec.vec3 g1 = vec.cross(p2.x - p0.x, p3.x - p0.x);
+        [T]vec.vec3 g2 = vec.cross(p3.x - p0.x, p1.x - p0.x);
+        [T]vec.vec3 g3 = vec.cross(p1.x - p0.x, p2.x - p0.x);
+        [T]vec.vec3 g0 = (g1 + g2 + g3) * (T)-1;
+        T w = p0.inv_mass * (g0 @ g0) + p1.inv_mass * (g1 @ g1) + p2.inv_mass * (g2 @ g2) + p3.inv_mass * (g3 @ g3);
+        if (w == 0) return;
+        T c = volume6(p0.x, p1.x, p2.x, p3.x) - t.rest;
+        T dl = -c / (w + t.compliance / h2);
+        p0.x = p0.x + g0 * (dl * p0.inv_mass);
+        p1.x = p1.x + g1 * (dl * p1.inv_mass);
+        p2.x = p2.x + g2 * (dl * p2.inv_mass);
+        p3.x = p3.x + g3 * (dl * p3.inv_mass);
+    }
+
+    // out of the walls and balls; friction: the slide this substep held
+    // back by up to friction x how far it was pushed out
+    void collide(World *s, Point *p) {
+        for (size_t k = 0; k < s.walls.len; k++) {
+            const Wall *w = &s.walls[k];
+            T depth = w.d - (p.x @ w.n);
+            if (depth <= 0) continue;
+            p.x = p.x + w.n * depth;
+            [T]vec.vec3 slide = p.x - p.prev;
+            slide = slide - w.n * (slide @ w.n);
+            T len = vec.length(slide), hold = w.friction * depth;
+            if (len > hold) slide = slide * (hold / len);
+            p.x = p.x - slide;
+        }
+        for (size_t k = 0; k < s.balls.len; k++) {
+            const Ball *b = &s.balls[k];
+            [T]vec.vec3 d = p.x - b.center;
+            T len = vec.length(d), depth = b.radius - len;
+            if (depth <= 0 || len == 0) continue;
+            [T]vec.vec3 n = d * (1 / len);
+            p.x = p.x + n * depth;
+            [T]vec.vec3 slide = p.x - p.prev;
+            slide = slide - n * (slide @ n);
+            T sl = vec.length(slide), hold = b.friction * depth;
+            if (sl > hold) slide = slide * (hold / sl);
+            p.x = p.x - slide;
+        }
+    }
+
+}
+
+// One step of dt: s.substeps substeps, each: gravity, the constraints
+// once each (in order), the walls and balls, the velocities from the
+// moves.
+void step(World *s, T dt) {
+    int n = s.substeps > 0 ? s.substeps : 1;
+    T h = dt / n, h2 = h * h;
+    T keep = s.damping > 0 ? math.exp(-s.damping * h) : 1;
+    for (int sub = 0; sub < n; sub++) {
+        for (size_t i = 0; i < s.points.len; i++) {
+            Point *p = &s.points[i];
+            p.prev = p.x;
+            if (p.inv_mass == 0) continue;
+            p.v = (p.v + s.gravity * h) * keep;
+            p.x = p.x + p.v * h;
+        }
+        for (size_t i = 0; i < s.rods.len; i++) solve_rod(s, &s.rods[i], h2);
+        for (size_t i = 0; i < s.tets.len; i++) solve_tet(s, &s.tets[i], h2);
+        if (s.walls.len || s.balls.len) {
+            for (size_t i = 0; i < s.points.len; i++) {
+                if (s.points[i].inv_mass > 0) collide(s, &s.points[i]);
+            }
+        }
+        for (size_t i = 0; i < s.points.len; i++) {
+            Point *p = &s.points[i];
+            if (p.inv_mass > 0) p.v = (p.x - p.prev) * (1 / h);
+        }
+    }
+}
+
+// Kinetic plus gravity's (0 at the origin) plus the rods' (C^2 / 2
+// compliance; stiff ones: none).
+T energy(const World *s) {
+    T e = 0;
+    for (size_t i = 0; i < s.points.len; i++) {
+        const Point *p = &s.points[i];
+        if (p.inv_mass == 0) continue;
+        T m = 1 / p.inv_mass;
+        e += m * (p.v @ p.v) / 2 - m * (s.gravity @ p.x);
+    }
+    for (size_t i = 0; i < s.rods.len; i++) {
+        const Rod *r = &s.rods[i];
+        if (r.compliance <= 0) continue;
+        T c = vec.length(s.points[r.i].x - s.points[r.j].x) - r.rest;
+        e += c * c / (2 * r.compliance);
+    }
+    return e;
+}
+
+// The tetrahedra's total volume now (each's, as it turns: signed).
+T volume(const World *s) {
+    T v = 0;
+    for (size_t i = 0; i < s.tets.len; i++) {
+        const Tet *t = &s.tets[i];
+        const Point *p = s.points.ptr;
+        v += volume6(p[t.i].x, p[t.j].x, p[t.k].x, p[t.l].x) / 6;
+    }
+    return v;
+}

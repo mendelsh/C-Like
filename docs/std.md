@@ -36,6 +36,7 @@ All examples build and run (`docs/check.sh`).
 | [`physics/particles`](#physicsparticles) | forces on point masses for your force function: N-body gravity (exact, threads), uniform gravity, drag, springs; energy and momentum |
 | [`physics/rigid`](#physicsrigid) | rigid bodies in 3D on Box3D: a `World` you step, bodies and shapes that stack, rest, roll, slide and bounce, joints, queries, events; Box3D's API in c-like names |
 | [`physics/scene`](#physicsscene) | the solvers in one scene: a rigid world and articulated trees touching (a link's shape is a body in the rigid world that follows it; what rigid bodies push it with goes back to the tree's joints) |
+| [`physics/soft`](#physicssoft) | soft bodies by XPBD: points, rods (stiff or springy), tetrahedra keeping their volume, walls and balls with friction; ropes, cloth, jelly |
 | [`physics/space`](#physicsspace) | which points are near which: a grid (spatial hash) built in O(n), `near` and `pairs` within a radius; boxes, rays, and `physics/space/bvh`: a dynamic tree of boxes (query, ray and box casts) |
 | [`gpu`, `window`, `gfx`, `gltf`](#gpu-window-graphics) | Vulkan compute and drawing, windows, 3D, glTF |
 | [`audio`](#audio) | sound: play files (WAV, FLAC, MP3), mix, loop, fade, pitch, 3D; your own samples (`fill`); files read into floats; from miniaudio |
@@ -1145,6 +1146,44 @@ int main(void) {
 ```
 ```output
 the platform at 0.9657 m (kp (1 - q) = 7 kg x g)
+```
+
+## physics/soft
+
+Soft bodies by XPBD (extended position-based dynamics, small steps):
+points with masses, rods between them that keep a distance (compliance 0:
+stiff; else 1 / stiffness: a spring), tetrahedra that keep their volume,
+walls and balls the points stay out of, with friction. Each step is cut
+into `s.substeps` (20), each constraint solved once a substep: its
+stiffness doesn't depend on the step, and it barely damps. Float
+(`[double]soft.World` for double).
+
+| | |
+|---|---|
+| `soft.World s = soft.world(gravity);` | `s.free()`; `s.substeps` (20), `s.damping` (per second, 0) |
+| `int i = s.point(x, mass)` | mass 0: pinned; `s.points[i]`: `x`, `v`, `inv_mass` |
+| `s.rod(i, j, compliance)`, `s.tet(i, j, k, l, compliance)` | a distance kept; a volume kept |
+| `s.wall(point, normal, friction)`, `s.ball(center, r, friction)` | what the points can't get into |
+| `s.rope(a, b, n, mass, c)`, `s.cloth(corner, n, m, spacing, mass, c)`, `s.jelly(lo, hi, n, mass, c)` | made of points, rods (cloth: along, across, diagonal), tetrahedra (jelly: 5 a cell): the first point's index |
+| `s.step(dt)`, `s.energy()`, `s.volume()` | |
+
+```c
+#include <stdio.h>
+#import std/physics/soft
+#import std/vec
+
+int main(void) {
+    soft.World s = soft.world({{0, -9.81f, 0}});
+    defer s.free();
+    s.ball({{0, 0, 0}}, 0.5f, 0.8f);                       // a ball, its friction
+    int first = s.cloth({{-0.7f, 0.8f, -0.7f}}, 15, 15, 0.1f, 0.01f);   // 1.4 m, 10 g a point
+    for (int f = 0; f < 300; f++) s.step(1 / 60.0f);
+    printf("the cloth's middle at %.2f m: on the ball\n", s.points[first + 7 * 15 + 7].x.y);
+    return 0;
+}
+```
+```output
+the cloth's middle at 0.50 m: on the ball
 ```
 
 ## physics/space
