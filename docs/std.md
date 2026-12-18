@@ -1226,12 +1226,24 @@ into `s.substeps` (20), each constraint solved once a substep: its
 stiffness doesn't depend on the step, and it barely damps. Float
 (`[double]soft.World` for double).
 
+Compliance α (m/N) is 1 / stiffness: a rod stretches α times the force
+on it (a mass m hanging: α m g). It acts as that spring (point masses m
+swinging at 1 / sqrt(α m) rad/s, whatever the substeps) while α is well
+over h² / m, h the substep (dt / `s.substeps`: at 1/60 s and 12
+substeps, h² is 1.9e-6); under that, a rod is as stiff as the substeps
+make it, and more substeps make it stiffer. A collider moved by you
+(`s.move`) pushes with whatever force it takes: soft rods let it press
+points far into a body.
+
 | | |
 |---|---|
-| `soft.World s = soft.world(gravity);` | `s.free()`; `s.substeps` (20), `s.damping` (per second, 0) |
-| `int i = s.point(x, mass)` | mass 0: pinned; `s.points[i]`: `x`, `v`, `inv_mass` |
+| `soft.World s = soft.world(gravity);` | `s.free()`; `s.substeps` (20), `s.damping` (per second, 0), `s.thickness` (the points kept this far out of walls and colliders, 0), `s.max_speed` (0: any) |
+| `int i = s.point(x, mass)` | mass 0: pinned; `s.points[i]`: `x`, `v`, `inv_mass`, `damping` (its own, per second; 0: the world's: a cloth's air drag beside a jelly) |
 | `s.rod(i, j, compliance)`, `s.tet(i, j, k, l, compliance)` | a distance kept; a volume kept |
-| `s.wall(point, normal, friction)`, `s.ball(center, r, friction)` | what the points can't get into |
+| `s.wall(point, normal, friction)` | a floor, a side: the half-space behind it |
+| `int k = s.ball(center, r, friction)`, `s.capsule(center, half_length, r, friction)` (along its y), `s.box(center, half, friction)` | colliders, met in every substep; friction against their surface's own move |
+| `s.move(k, at, rot, vel, spin)` | a collider moved: through each step it goes on at its speeds (call it each step for a rigid body or a character) |
+| `s.colliders[k].force`, `.torque` | the points' push on it over the last step (torque about its center): a character slowed by a curtain, a box carrying a jelly's weight |
 | `s.rope(a, b, n, mass, c)`, `s.cloth(corner, n, m, spacing, mass, c)`, `s.jelly(lo, hi, n, mass, c)` | made of points, rods (cloth: along, across, diagonal), tetrahedra (jelly: 5 a cell): the first point's index |
 | `s.step(dt)`, `s.energy()`, `s.volume()` | |
 

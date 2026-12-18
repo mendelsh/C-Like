@@ -2,10 +2,13 @@
 // dynamics, Macklin, Mueller, Chentanez 2016; small steps, Macklin et al.
 // 2019): points with masses, rods between them (a distance kept, stiff or
 // stretchy: compliance, 1 / stiffness), tetrahedra keeping their volume;
-// walls and balls they can't pass, with friction. Ropes, cloth, jelly,
-// soft boxes. Each step is cut into substeps (s.substeps, 20), each
-// constraint solved once a substep: stiffness that doesn't depend on the
-// step, little damping. T: float (games), or double ([double]soft.World).
+// walls and colliders (balls, capsules, boxes, moving) they can't pass,
+// with friction. Ropes, cloth, jelly, soft boxes. Each step is cut into
+// substeps (s.substeps, 20), each constraint solved once a substep:
+// little damping, and a spring's stiffness that doesn't depend on the
+// step while its compliance is well over h^2 / m (h the substep, m its
+// points' mass; under that, as stiff as the substeps make it). T: float
+// (games), or double ([double]soft.World).
 //
 //     #import std/physics/soft
 //
@@ -21,7 +24,13 @@
 //     s.rod(i, j, compliance)     i and j kept their distance now apart
 //                                 (compliance 0: stiff; m/N: stretchy)
 //     s.tet(i, j, k, l, compliance)   the four keep their volume
-//     s.wall(point, normal, friction), s.ball(center, radius, friction)
+//     s.wall(point, normal, friction)
+//     s.ball(center, radius, friction), s.capsule(center, half_length,
+//                                 radius, friction), s.box(center, half,
+//                                 friction): colliders (their number k)
+//     s.move(k, at, rot, vel, spin)   a collider moved (on at its speeds
+//                                 through the step); s.colliders[k].force,
+//                                 .torque: the points' push on it
 //     s.rope(a, b, n, mass, compliance)   n points from a to b, rods
 //     s.cloth(corner, n, m, spacing, mass, compliance)   a sheet (x, z):
 //                                 rods along, across and on the diagonals
@@ -41,6 +50,7 @@
 struct Point {
     [T]vec.vec3 x, v;
     T inv_mass;                  // 0: pinned (or moved by you)
+    T damping;                   // its own (per second; 0: the world's)
     [T]vec.vec3 prev;            // (a substep's start)
 };
 
@@ -60,10 +70,18 @@ struct Wall {
     T d, friction;
 };
 
-// A ball the points can't get into.
-struct Ball {
-    [T]vec.vec3 center;
-    T radius, friction;
+enum { BALL, CAPSULE, BOX };
+
+// A shape the points can't get into: a ball, a capsule (its segment along
+// its own y, half long each way), a box (half sizes); it can move
+// (s.move: carried on at its speeds through the substeps).
+struct Collider {
+    int shape;                   // BALL, CAPSULE, BOX
+    [T]vec.vec3 at, vel, spin;   // its center, velocity, turning (rad/s about at)
+    [T]vec.quat rot;
+    [T]vec.vec3 half;            // BOX: half sizes; CAPSULE: half.y, its segment's half length
+    T radius, friction;          // BALL, CAPSULE: radius
+    [T]vec.vec3 force, torque;   // the points' push on it over the last step (torque about at)
 };
 
 struct World {
@@ -71,10 +89,12 @@ struct World {
     [Rod]list.List rods;
     [Tet]list.List tets;
     [Wall]list.List walls;
-    [Ball]list.List balls;
+    [Collider]list.List colliders;
     [T]vec.vec3 gravity;
     int substeps;                // 20
-    T damping;                   // velocities lose this much a second (0)
+    T damping;                   // velocities lose this much a second (0; a point's own: p.damping)
+    T thickness;                 // the points kept this far out of walls and colliders (0)
+    T max_speed;                 // a point's speed at most (0: any)
 };
 
 World world([T]vec.vec3 gravity) {
@@ -89,7 +109,7 @@ void free(World *s) {
     s.rods.free();
     s.tets.free();
     s.walls.free();
-    s.balls.free();
+    s.colliders.free();
 }
 
 static {
@@ -99,6 +119,10 @@ static {
     }
 
     // six times the signed volume of tetrahedron a b c d
+    inline T clamp(T x, T lo, T hi) {
+        return x < lo ? lo : x > hi ? hi : x;
+    }
+
     inline T volume6([T]vec.vec3 a, [T]vec.vec3 b, [T]vec.vec3 c, [T]vec.vec3 d) {
         return vec.cross(b - a, c - a) @ (d - a);
     }
@@ -133,9 +157,48 @@ void wall(World *s, [T]vec.vec3 point_at, [T]vec.vec3 normal, T friction = 0) {
     s.walls.push((Wall){n, n @ point_at, friction});
 }
 
-// A fixed ball the points stay out of.
-void ball(World *s, [T]vec.vec3 center, T radius, T friction = 0) {
-    s.balls.push((Ball){center, radius, friction});
+static {
+
+    int add_collider(World *s, int shape, [T]vec.vec3 at, [T]vec.vec3 half, T radius, T friction) {
+        Collider c = {};
+        c.shape = shape;
+        c.at = at;
+        c.rot = vec.quat_identity();
+        c.half = half;
+        c.radius = radius;
+        c.friction = friction;
+        s.colliders.push(c);
+        return (int)s.colliders.len - 1;
+    }
+
+}
+
+// A ball the points stay out of (still until s.move). Its number.
+int ball(World *s, [T]vec.vec3 center, T radius, T friction = 0) {
+    return add_collider(s, BALL, center, v3(0, 0, 0), radius, friction);
+}
+
+// A capsule: a segment along y from center - half_length to + half_length,
+// radius round it (turned by s.move: a person standing, an arm). Its
+// number.
+int capsule(World *s, [T]vec.vec3 center, T half_length, T radius, T friction = 0) {
+    return add_collider(s, CAPSULE, center, v3(0, half_length, 0), radius, friction);
+}
+
+// A box of half sizes half (turned by s.move). Its number.
+int box(World *s, [T]vec.vec3 center, [T]vec.vec3 half, T friction = 0) {
+    return add_collider(s, BOX, center, half, 0, friction);
+}
+
+// Collider k to at, turned by rot, moving at vel and turning at spin
+// (rad/s, about at): through each step's substeps it moves on at those
+// (call it each step for a body of your own: a rigid body, a character).
+void move(World *s, int k, [T]vec.vec3 at, [T]vec.quat rot, [T]vec.vec3 vel, [T]vec.vec3 spin) {
+    Collider *c = &s.colliders[k];
+    c.at = at;
+    c.rot = rot;
+    c.vel = vel;
+    c.spin = spin;
 }
 
 // A rope: n points from a to b (mass each), rods between. The first's
@@ -243,12 +306,78 @@ static {
         p3.x = p3.x + g3 * (dl * p3.inv_mass);
     }
 
-    // out of the walls and balls; friction: the slide this substep held
-    // back by up to friction x how far it was pushed out
-    void collide(World *s, Point *p) {
+    // a collider where it is a moment into the step
+    struct Pose {
+        [T]vec.vec3 at, vel, spin;
+        [T]vec.quat rot;
+    };
+
+    // how deep x is in collider c (at pose q), and the way out (n): false
+    // if it isn't (th: the points' thickness)
+    bool inside(const Collider *c, const Pose *q, [T]vec.vec3 x, T th, T *depth, [T]vec.vec3 *n) {
+        if (c.shape == BALL || c.shape == CAPSULE) {
+            [T]vec.vec3 near = q.at;
+            if (c.shape == CAPSULE) {
+                [T]vec.vec3 axis = vec.quat_rotate(q.rot, v3(0, 1, 0));
+                T along = (x - q.at) @ axis, hl = c.half.y, lo = -hl;
+                along = clamp(along, lo, hl);
+                near = q.at + axis * along;
+            }
+            [T]vec.vec3 d = x - near;
+            T len = vec.length(d);
+            *depth = c.radius + th - len;
+            if (*depth <= 0 || len == 0) return false;
+            *n = d * (1 / len);
+            return true;
+        }
+        // a box: in its own frame
+        [T]vec.vec3 p = vec.quat_inv_rotate(q.rot, x - q.at);
+        [T]vec.vec3 e = c.half;
+        bool in = math.abs(p.x) < e.x && math.abs(p.y) < e.y && math.abs(p.z) < e.z;
+        if (in) {                                // out through the nearest face
+            T dx = e.x - math.abs(p.x), dy = e.y - math.abs(p.y), dz = e.z - math.abs(p.z);
+            [T]vec.vec3 local;
+            if (dx <= dy && dx <= dz) {
+                local = v3(p.x < 0 ? (T)-1 : (T)1, 0, 0);
+                *depth = dx + th;
+            } else if (dy <= dz) {
+                local = v3(0, p.y < 0 ? (T)-1 : (T)1, 0);
+                *depth = dy + th;
+            } else {
+                local = v3(0, 0, p.z < 0 ? (T)-1 : (T)1);
+                *depth = dz + th;
+            }
+            *n = vec.quat_rotate(q.rot, local);
+            return true;
+        }
+        if (th <= 0) return false;
+        T nx = clamp(p.x, e.x * -1, e.x), ny = clamp(p.y, e.y * -1, e.y), nz = clamp(p.z, e.z * -1, e.z);
+        [T]vec.vec3 near = v3(nx, ny, nz);
+        [T]vec.vec3 d = p - near;
+        T len = vec.length(d);
+        *depth = th - len;
+        if (*depth <= 0 || len == 0) return false;
+        *n = vec.quat_rotate(q.rot, d * (1 / len));
+        return true;
+    }
+
+    // out of the walls and colliders; friction: the slide this substep
+    // (against the surface's own move) held back by up to friction x how
+    // far it was pushed out. A collider's push back: what the point gained
+    // (its mass x move / h), the other way, into c.force and c.torque
+    // (share: 1 / the step's time).
+    Pose pose_at(const Collider *c, T t) {
+        Pose q = {c.at + c.vel * t, c.vel, c.spin, c.rot};
+        T w = vec.length(c.spin);
+        if (w > 0) q.rot = vec.quat_normalize(vec.quat_mul(vec.quat_axis(c.spin / w, w * t), c.rot));
+        return q;
+    }
+
+    void collide(World *s, Point *p, const Pose *poses, T h, T share) {
+        T th = s.thickness;
         for (size_t k = 0; k < s.walls.len; k++) {
             const Wall *w = &s.walls[k];
-            T depth = w.d - (p.x @ w.n);
+            T depth = w.d + th - (p.x @ w.n);
             if (depth <= 0) continue;
             p.x = p.x + w.n * depth;
             [T]vec.vec3 slide = p.x - p.prev;
@@ -257,49 +386,76 @@ static {
             if (len > hold) slide = slide * (hold / len);
             p.x = p.x - slide;
         }
-        for (size_t k = 0; k < s.balls.len; k++) {
-            const Ball *b = &s.balls[k];
-            [T]vec.vec3 d = p.x - b.center;
-            T len = vec.length(d), depth = b.radius - len;
-            if (depth <= 0 || len == 0) continue;
-            [T]vec.vec3 n = d * (1 / len);
+        for (size_t k = 0; k < s.colliders.len; k++) {
+            Collider *c = &s.colliders[k];
+            const Pose *q = &poses[k];
+            T depth;
+            [T]vec.vec3 n;
+            if (!inside(c, q, p.x, th, &depth, &n)) continue;
+            [T]vec.vec3 before = p.x;
             p.x = p.x + n * depth;
-            [T]vec.vec3 slide = p.x - p.prev;
+            [T]vec.vec3 r = p.x - q.at;
+            [T]vec.vec3 surface = (q.vel + vec.cross(q.spin, r)) * h;     // (how far its surface moved)
+            [T]vec.vec3 slide = p.x - p.prev - surface;
             slide = slide - n * (slide @ n);
-            T sl = vec.length(slide), hold = b.friction * depth;
+            T sl = vec.length(slide), hold = c.friction * depth;
             if (sl > hold) slide = slide * (hold / sl);
             p.x = p.x - slide;
+            [T]vec.vec3 push = (p.x - before) * (share / (p.inv_mass * h));   // (the point's gain, as a force)
+            c.force = c.force - push;
+            c.torque = c.torque - vec.cross(r, push);
         }
     }
 
 }
 
 // One step of dt: s.substeps substeps, each: gravity, the constraints
-// once each (in order), the walls and balls, the velocities from the
-// moves.
+// once each (in order), the walls and colliders, the velocities from the
+// moves. The colliders move on at their speeds (as at the step's end).
 void step(World *s, T dt) {
     int n = s.substeps > 0 ? s.substeps : 1;
     T h = dt / n, h2 = h * h;
     T keep = s.damping > 0 ? math.exp(-s.damping * h) : 1;
+    [Pose]list.List poses = {};
+    defer poses.free();
+    poses.resize(s.colliders.len);
+    for (size_t k = 0; k < s.colliders.len; k++) {
+        s.colliders[k].force = v3(0, 0, 0);
+        s.colliders[k].torque = v3(0, 0, 0);
+    }
     for (int sub = 0; sub < n; sub++) {
+        T t = h * (sub + 1);                     // (where the colliders are at this substep's end)
+        for (size_t k = 0; k < s.colliders.len; k++) poses[k] = pose_at(&s.colliders[k], t);
         for (size_t i = 0; i < s.points.len; i++) {
             Point *p = &s.points[i];
             p.prev = p.x;
             if (p.inv_mass == 0) continue;
-            p.v = (p.v + s.gravity * h) * keep;
+            T own = p.damping > 0 ? math.exp(-p.damping * h) : keep;
+            p.v = (p.v + s.gravity * h) * own;
             p.x = p.x + p.v * h;
         }
         for (size_t i = 0; i < s.rods.len; i++) solve_rod(s, &s.rods[i], h2);
         for (size_t i = 0; i < s.tets.len; i++) solve_tet(s, &s.tets[i], h2);
-        if (s.walls.len || s.balls.len) {
+        if (s.walls.len || s.colliders.len) {
             for (size_t i = 0; i < s.points.len; i++) {
-                if (s.points[i].inv_mass > 0) collide(s, &s.points[i]);
+                if (s.points[i].inv_mass > 0) collide(s, &s.points[i], poses.ptr, h, 1 / dt);
             }
         }
         for (size_t i = 0; i < s.points.len; i++) {
             Point *p = &s.points[i];
-            if (p.inv_mass > 0) p.v = (p.x - p.prev) * (1 / h);
+            if (p.inv_mass == 0) continue;
+            p.v = (p.x - p.prev) * (1 / h);
+            if (s.max_speed > 0) {
+                T sp = vec.length(p.v);
+                if (sp > s.max_speed) p.v = p.v * (s.max_speed / sp);
+            }
         }
+    }
+    for (size_t k = 0; k < s.colliders.len; k++) {        // carried on
+        Collider *c = &s.colliders[k];
+        Pose q = pose_at(c, dt);
+        c.at = q.at;
+        c.rot = q.rot;
     }
 }
 

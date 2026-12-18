@@ -1,0 +1,131 @@
+// std/physics/soft: colliders that move (balls, capsules, boxes: s.move),
+// met in every substep, and their push back. A capsule walking through a
+// doorway's curtain (two panels, frictionless): it never gets in, pushes
+// the panels aside, doesn't carry them over itself. A jelly on a turned box: it rests on
+// it, the box carries its weight (1%). A moving ball hitting a free point:
+// the point's momentum is what the ball lost (1e-3). A point's own
+// damping; the speed limit; the points' thickness.
+#include <stdio.h>
+#import std/physics/soft
+#import std/vec
+#import std/math
+
+const char *yes(bool b) {
+    return b ? "yes" : "NO";
+}
+
+vec.vec3 v3(float x, float y, float z) {
+    return (vec.vec3){{x, y, z}};
+}
+
+int main(void) {
+    // a doorway's curtain (two panels 0.9 m wide, 2 m tall, pinned along
+    // their tops) and a person (a capsule) walking through it
+    {
+        soft.World s = soft.world(v3(0, -9.81f, 0));
+        defer s.free();
+        s.damping = 0.5f;
+        int n = 10, m = 21, panel[2];
+        for (int k = 0; k < 2; k++) {
+            float left = k == 0 ? -0.95f : 0.05f;
+            panel[k] = s.cloth(v3(left, 2.2f, 0), n, m, 0.1f, 0.02f, 1e-6f);
+            // stood up: row b at height 2.2 - 0.1 b, in the plane z = 0 (the rods' lengths the same)
+            for (int b = 0; b < m; b++) {
+                for (int a = 0; a < n; a++) {
+                    soft.Point *p = &s.points[panel[k] + b * n + a];
+                    p.x = v3(left + 0.1f * a, 2.2f - 0.1f * b, 0);
+                    p.prev = p.x;
+                }
+            }
+            for (int a = 0; a < n; a++) s.points[panel[k] + a].inv_mass = 0;   // the top row pinned
+        }
+        int body = s.capsule(v3(0, 0.9f, -1), 0.6f, 0.25f, 0);
+        vec.vec3 walk = v3(0, 0, 1.5f);
+        float deepest = 0, highest = -10, aside = 0;
+        for (int f = 0; f < 90; f++) {                 // 1.5 s: from z = -1 to 1.25
+            vec.vec3 at = v3(0, 0.9f, -1 + 1.5f * f / 60.0f);
+            s.move(body, at, vec.quat_identity(), walk, v3(0, 0, 0));
+            s.step(1 / 60.0f);
+            for (int k = 0; k < 2; k++) {
+                for (int i = 0; i < n * m; i++) {
+                    vec.vec3 x = s.points[panel[k] + i].x, c = s.colliders[body].at;
+                    float along = math.max(-0.6f, math.min(0.6f, x.y - c.y));
+                    vec.vec3 d = x - v3(c.x, c.y + along, c.z);
+                    deepest = math.max(deepest, 0.25f - vec.length(d));
+                    highest = math.max(highest, x.y - (2.2f - 0.1f * (float)(i / n)));
+                    if (i % n == (k == 0 ? n - 1 : 0)) aside = math.max(aside, math.abs(x.x));
+                }
+            }
+        }
+        printf("a capsule through a curtain: never in it (1e-6): %s; the panels pushed aside (their inner edges past "
+               "its radius): %s; not carried over it (no point half a meter over its place; one sheet: 1.2 m): %s\n",
+               yes(deepest < 1e-6f), yes(aside > 0.25f), yes(highest < 0.5f));
+    }
+
+    // a jelly on a box turned 30 degrees about y (a floor 1 m wide)
+    {
+        soft.World s = soft.world(v3(0, -9.81f, 0));
+        defer s.free();
+        s.damping = 2;
+        int crate = s.box(v3(0, -0.25f, 0), v3(1, 0.25f, 1), 0.8f);
+        s.move(crate, v3(0, -0.25f, 0), vec.quat_axis(v3(0, 1, 0), 0.5236f), v3(0, 0, 0), v3(0, 0, 0));
+        int first = s.jelly(v3(-0.2f, 0.1f, -0.2f), v3(0.2f, 0.5f, 0.2f), 4, 0.01f, 1e-6f);
+        float lowest = 10;
+        for (int f = 0; f < 180; f++) {
+            s.step(1 / 60.0f);
+            for (int i = first; i < first + 64; i++) lowest = math.min(lowest, s.points[i].x.y);
+        }
+        float weight = 64 * 0.01f * 9.81f;
+        printf("a jelly on a turned box: never in it (1e-6): %s; resting on it (1 mm): %s; the box carries its weight "
+               "(1%%): %s; nothing sideways: %s\n",
+               yes(lowest > -1e-6f), yes(lowest < 1e-3f), yes(math.abs(s.colliders[crate].force.y + weight) < 0.01f * weight),
+               yes(math.abs(s.colliders[crate].force.x) < 1e-3f * weight && math.abs(s.colliders[crate].force.z) < 1e-3f * weight));
+    }
+
+    // a ball moving at 2 m/s into a free point (no gravity): what the point
+    // gains, the ball's push back took
+    {
+        soft.World s = soft.world(v3(0, 0, 0));
+        defer s.free();
+        int p = s.point(v3(0.3f, 0.05f, 0), 0.5f);
+        int ball = s.ball(v3(0, 0, 0), 0.2f, 0);
+        s.move(ball, v3(0, 0, 0), vec.quat_identity(), v3(2, 0, 0), v3(0, 0, 0));
+        vec.vec3 given = v3(0, 0, 0);
+        for (int f = 0; f < 30; f++) {
+            s.step(1 / 60.0f);
+            given = given - s.colliders[ball].force * (1 / 60.0f);
+        }
+        vec.vec3 gained = s.points[p].v * 0.5f;
+        printf("a ball moving into a point: pushed: %s; its momentum the ball's push (1e-3): %s; the ball carried on "
+               "(1 s at 2 m/s): %s\n",
+               yes(gained.x > 0.5f), yes(vec.length(gained - given) < 1e-3f * vec.length(gained)),
+               yes(math.abs(s.colliders[ball].at.x - 1.0f) < 1e-5f));
+    }
+
+    // a point's own damping, the speed limit, the points' thickness
+    {
+        soft.World s = soft.world(v3(0, 0, 0));
+        defer s.free();
+        int a = s.point(v3(0, 0, 0), 1), b = s.point(v3(0, 1, 0), 1);
+        s.points[a].v = v3(1, 0, 0);
+        s.points[b].v = v3(1, 0, 0);
+        s.points[b].damping = 2;
+        for (int f = 0; f < 60; f++) s.step(1 / 60.0f);
+        soft.World g = soft.world(v3(0, -9.81f, 0));
+        defer g.free();
+        g.max_speed = 5;
+        int c = g.point(v3(0, 0, 0), 1);
+        for (int f = 0; f < 120; f++) g.step(1 / 60.0f);
+        soft.World t = soft.world(v3(0, -9.81f, 0));
+        defer t.free();
+        t.thickness = 0.02f;
+        t.wall(v3(0, 0, 0), v3(0, 1, 0), 0.5f);
+        int d = t.point(v3(0, 0.5f, 0), 1);
+        for (int f = 0; f < 120; f++) t.step(1 / 60.0f);
+        printf("its own damping (e^-2, 1e-3): %s, the world's none: %s; at most 5 m/s: %s; kept 2 cm off the floor "
+               "(1e-6): %s\n",
+               yes(math.abs(s.points[b].v.x - math.exp(-2.0f)) < 1e-3f), yes(math.abs(s.points[a].v.x - 1) < 1e-3f),
+               yes(math.abs(vec.length(g.points[c].v) - 5) < 1e-4f), yes(math.abs(t.points[d].x.y - 0.02f) < 1e-6f));
+    }
+    return 0;
+}

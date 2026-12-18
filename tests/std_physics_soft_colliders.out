@@ -1,0 +1,4 @@
+a capsule through a curtain: never in it (1e-6): yes; the panels pushed aside (their inner edges past its radius): yes; not carried over it (no point half a meter over its place; one sheet: 1.2 m): yes
+a jelly on a turned box: never in it (1e-6): yes; resting on it (1 mm): yes; the box carries its weight (1%): yes; nothing sideways: yes
+a ball moving into a point: pushed: yes; its momentum the ball's push (1e-3): yes; the ball carried on (1 s at 2 m/s): yes
+its own damping (e^-2, 1e-3): yes, the world's none: yes; at most 5 m/s: yes; kept 2 cm off the floor (1e-6): yes
