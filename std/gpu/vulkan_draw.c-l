@@ -426,6 +426,11 @@ static {
     #define TOPOLOGY_TRIANGLES 3
     #define DYNAMIC_VIEWPORT 0
     #define DYNAMIC_SCISSOR 1
+    #define DYNAMIC_DEPTH_BIAS 3
+    #define CULL_MODE_FRONT 1u
+    #define CULL_MODE_BACK 2u
+    #define FRONT_FACE_CCW 0                 // (y up: the viewport's negative height keeps GL's)
+    #define INDEX_TYPE_UINT32 1
     #define STAGE_VERTEX 0x1u
     #define STAGE_FRAGMENT 0x10u
     #define PIPE_STAGE_VERTEX 0x8u
@@ -488,6 +493,9 @@ static {
     typedef void (*PfnCmdSetViewport)(VkCommandBuffer, uint32_t, uint32_t, const VkViewport *);
     typedef void (*PfnCmdSetScissor)(VkCommandBuffer, uint32_t, uint32_t, const VkRect2D *);
     typedef void (*PfnCmdDraw)(VkCommandBuffer, uint32_t, uint32_t, uint32_t, uint32_t);
+    typedef void (*PfnCmdDrawIndexed)(VkCommandBuffer, uint32_t, uint32_t, uint32_t, int32_t, uint32_t);
+    typedef void (*PfnCmdBindIndexBuffer)(VkCommandBuffer, VkBuffer, VkDeviceSize, int);
+    typedef void (*PfnCmdSetDepthBias)(VkCommandBuffer, float, float, float);
     typedef void (*PfnCmdCopyImageToBuffer)(VkCommandBuffer, VkImage, int, VkBuffer, uint32_t,
                                             const VkBufferImageCopy *);
     typedef void (*PfnCmdCopyBufferToImage)(VkCommandBuffer, VkBuffer, VkImage, int, uint32_t,
@@ -518,6 +526,9 @@ static {
         PfnCmdSetViewport CmdSetViewport;
         PfnCmdSetScissor CmdSetScissor;
         PfnCmdDraw CmdDraw;
+        PfnCmdDrawIndexed CmdDrawIndexed;
+        PfnCmdBindIndexBuffer CmdBindIndexBuffer;
+        PfnCmdSetDepthBias CmdSetDepthBias;
         PfnCmdCopyImageToBuffer CmdCopyImageToBuffer;
         PfnCmdCopyBufferToImage CmdCopyBufferToImage;
         PfnCmdBlitImage CmdBlitImage;

@@ -202,11 +202,13 @@ Prepared prepared;
     p.uv = m.uv.len ? m.uv : none2;
     p.uv2 = m.uv2.len ? m.uv2 : none2;
     p.color = m.color.len ? m.color : none4;
-    p.index = m.index.len ? m.index : none_index;
+    p.index = none_index;                        // (the index list is the draw's own: how.index)
     p.parts = (m.normal.len ? HAS_NORMAL : 0) | (m.uv.len ? HAS_UV : 0) | (m.uv2.len ? HAS_UV2 : 0) |
-              (m.color.len ? HAS_COLOR : 0) | (m.index.len ? HAS_INDEX : 0);
+              (m.color.len ? HAS_COLOR : 0);
     p.one_color = one_color;
     p.how = (gpu.Draw){.keep = true, .depth = true};
+    p.how.index = m.index;                       // (the corner function gets each index: a corner
+                                                 // shared by its triangles runs about once)
     if (t.blend) {                               // (see-through: gfx.blended)
         p.how.blend = gpu.BLEND_ALPHA;
         p.how.see_through = true;

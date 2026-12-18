@@ -32,6 +32,7 @@ static {
     bool has_float64, has_int64;     // the GPU has double, 64-bit integers (turned on)
     bool has_aniso;                  // ... anisotropic filtering (turned on: mipmapped textures)
     bool has_bc;                     // ... BCn compressed textures (turned on)
+    bool has_depth_clamp;            // ... depth clamped, not clipped (gpu.Draw.depth_clamp)
     // its largest group: items in all, and per axis (VkPhysicalDeviceLimits'
     // maxComputeWorkGroupInvocations and maxComputeWorkGroupSize: bytes 528
     // and 532 of VkPhysicalDeviceProperties on 64-bit, from vulkan_core.h)
@@ -305,6 +306,8 @@ static {
         on[FEATURE_ANISOTROPY] = has[FEATURE_ANISOTROPY];
         has_aniso = has[FEATURE_ANISOTROPY] != 0;
         on[FEATURE_BC] = has[FEATURE_BC];
+        on[FEATURE_DEPTH_CLAMP] = has[FEATURE_DEPTH_CLAMP];
+        has_depth_clamp = has[FEATURE_DEPTH_CLAMP] != 0;
         char no_bc[8];
         has_bc = has[FEATURE_BC] != 0 && !env_var("CLC_GPU_NO_BC", no_bc);   // (tests: as a GPU without)
         has_float64 = has[FEATURE_FLOAT64] != 0;
@@ -401,6 +404,9 @@ static {
         DRAW_FN(CmdSetViewport);
         DRAW_FN(CmdSetScissor);
         DRAW_FN(CmdDraw);
+        DRAW_FN(CmdDrawIndexed);
+        DRAW_FN(CmdBindIndexBuffer);
+        DRAW_FN(CmdSetDepthBias);
         DRAW_FN(CmdCopyImageToBuffer);
         DRAW_FN(CmdCopyBufferToImage);
         DRAW_FN(CmdBlitImage);

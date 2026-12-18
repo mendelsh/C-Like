@@ -34,7 +34,14 @@
 //     .blend   gpu.BLEND_ALPHA (over it by alpha), gpu.BLEND_ADD
 //     .shape   gpu.TRIANGLES, gpu.LINES (2 corners each), gpu.POINTS (a pixel each)
 //     .see_through  with .depth: hidden by what's nearer, its depth not written
-// No index list: the corner function reads pos[idx[i]] itself.
+//     .cull    gpu.CULL_BACK: triangles seen from behind skipped (front:
+//              counterclockwise as drawn, y up), gpu.CULL_FRONT
+//     .depth_bias, .slope_bias   added to each pixel's depth (shadow maps)
+//     .depth_clamp  depth past 0 .. 1 clamped, not clipped
+//     .index   n indices: the corner function's gpu.INDEX is index[k] (a
+//              corner shared by triangles runs about once: the GPU keeps it)
+//     .instances    the draw this many times; gpu.INSTANCE in the corner
+//              function's { } says which
 //
 // In a batch (gpu.c-l's batches): b.draw({w, h}, img, ...) or gpu.draw(&b,
 // {w, h}, img, ...), with b.add's runs: slices stay there between them
@@ -154,10 +161,16 @@ static {
 
     // A draw's pipeline settings in one number: depth (1), blend (2, 4),
     // shape (8, 16); into a window (32), a target (64); depth not written
-    // (128: see_through); its samples << 8 (a target's MSAA; 0: 1).
+    // (128: see_through); its samples << 8 (a target's MSAA; 0: 1; 4 bits);
+    // cull << 12 (2 bits); depth clamped (16384); a depth bias (32768).
     int draw_mode(const Draw *d) {
-        return !d ? 0 : (d.depth ? 1 : 0) | d.blend << 1 | d.shape << 3 | (d.see_through ? 128 : 0);
+        if (!d) return 0;
+        return (d.depth ? 1 : 0) | d.blend << 1 | d.shape << 3 | (d.see_through ? 128 : 0) |
+               d.cull << 12 | (d.depth_clamp && has_depth_clamp ? 16384 : 0) |
+               (d.depth_bias != 0 || d.slope_bias != 0 ? 32768 : 0);
     }
+
+    #define MODE_SAMPLES(mode) ((mode) >> 8 & 15)
 
     #define MODE_WINDOW 32
     #define MODE_TEXTURE 64
@@ -175,7 +188,7 @@ static {
         }
         // (keep or not: the same to a pipeline)
         VkRenderPass pass = pass_for((mode & 1) | (mode & MODE_WINDOW ? 4 : 0) |
-                                     (mode & MODE_TEXTURE ? 16 : 0) | (mode >> 8) << 8, format);
+                                     (mode & MODE_TEXTURE ? 16 : 0) | MODE_SAMPLES(mode) << 8, format);
         if (!pass) return NULL;
         Pipe p = {};
         p.mode = mode;
@@ -257,10 +270,15 @@ static {
         vps.scissorCount = 1;
         VkPipelineRasterizationStateCreateInfo ras = {};
         ras.sType = ST_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-        ras.lineWidth = 1;                                      // (fill, both sides)
+        ras.lineWidth = 1;                                      // (fill)
+        int cull = mode >> 12 & 3;
+        ras.cullMode = cull == CULL_BACK ? CULL_MODE_BACK : cull == CULL_FRONT ? CULL_MODE_FRONT : 0;
+        ras.frontFace = FRONT_FACE_CCW;
+        ras.depthClampEnable = mode & 16384 ? 1 : 0;
+        ras.depthBiasEnable = mode & 32768 ? 1 : 0;             // (its values: set at the draw)
         VkPipelineMultisampleStateCreateInfo ms = {};
         ms.sType = ST_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-        ms.rasterizationSamples = mode >> 8 > 1 ? (uint32_t)mode >> 8 : SAMPLES_1;
+        ms.rasterizationSamples = MODE_SAMPLES(mode) > 1 ? (uint32_t)MODE_SAMPLES(mode) : SAMPLES_1;
         // blending: over what is there by the alpha (its own alpha: added
         // over), or added
         VkPipelineColorBlendAttachmentState bl = {};
@@ -282,10 +300,10 @@ static {
         dss.depthWriteEnable = mode & 128 ? 0 : 1;   // (see_through: tested, not written)
         dss.depthCompareOp = COMPARE_LESS;
         dss.maxDepthBounds = 1;
-        int dyn[2] = {DYNAMIC_VIEWPORT, DYNAMIC_SCISSOR};
+        int dyn[3] = {DYNAMIC_VIEWPORT, DYNAMIC_SCISSOR, DYNAMIC_DEPTH_BIAS};
         VkPipelineDynamicStateCreateInfo ds = {};
         ds.sType = ST_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-        ds.dynamicStateCount = 2;
+        ds.dynamicStateCount = mode & 32768 ? 3 : 2;
         ds.pDynamicStates = dyn;
         VkGraphicsPipelineCreateInfo gi = {};
         gi.sType = ST_GRAPHICS_PIPELINE_CREATE_INFO;
@@ -539,7 +557,7 @@ static {
 
     // run's draw, in the render pass open (its own, or the one it
     // continues).
-    void picture_body(VkCommandBuffer cmd, Run *run, VkDescriptorSet set) {
+    void picture_body(VkCommandBuffer cmd, State *st, Run *run, VkDescriptorSet set) {
         if (run.pipe == NO_PIPE) return;         // (a window's clear: show with no draws)
         Pipe *p = &pipes[run.pipe];
         vk.CmdBindPipeline(cmd, BIND_POINT_GRAPHICS, p.pipeline);
@@ -552,7 +570,14 @@ static {
         if (run.nb) vk.CmdBindDescriptorSets(cmd, BIND_POINT_GRAPHICS, p.layout, 0, 1, &set, 0, NULL);
         vk.CmdPushConstants(cmd, p.layout, STAGE_VERTEX | STAGE_FRAGMENT, 0, (run.push_size + 3) & ~3u,
                             run.push);
-        vkd.CmdDraw(cmd, run.n[0], 1, 0, 0);
+        if (p.mode & 32768) vkd.CmdSetDepthBias(cmd, run.bias[0], 0, run.bias[1]);
+        uint32_t copies = run.instances ? run.instances : 1;
+        if (run.indexed) {
+            vkd.CmdBindIndexBuffer(cmd, st.slots[run.index_slot].on.buf, 0, INDEX_TYPE_UINT32);
+            vkd.CmdDrawIndexed(cmd, run.n[0], copies, 0, 0, 0);
+        } else {
+            vkd.CmdDraw(cmd, run.n[0], copies, 0, 0);
+        }
     }
 
     // The render pass run began ended (a picture's: copied into its slot's
@@ -605,9 +630,10 @@ static {
             return batch_fail(st);
         }
         Draw d = settings ? *settings : (Draw){};
-        if (d.blend < 0 || d.blend > BLEND_ADD || d.shape < 0 || d.shape > POINTS) {
-            fail("gpu.draw: its settings' blend or shape isn't one of std/gpu's (gpu.BLEND_ALPHA, "
-                 "gpu.LINES, ...)");
+        if (d.blend < 0 || d.blend > BLEND_ADD || d.shape < 0 || d.shape > POINTS || d.cull < 0 ||
+            d.cull > CULL_FRONT) {
+            fail("gpu.draw: its settings' blend, shape or cull isn't one of std/gpu's (gpu.BLEND_ALPHA, "
+                 "gpu.LINES, gpu.CULL_BACK, ...)");
             return batch_fail(st);
         }
         size_t each = d.shape == TRIANGLES ? 3 : d.shape == LINES ? 2 : 1;
@@ -643,10 +669,27 @@ static {
         run.clear = d.clear;
         run.keep = d.keep;
         run.depth = d.depth;
+        run.bias[0] = d.depth_bias;
+        run.bias[1] = d.slope_bias;
+        run.instances = d.instances;
         run.push_size = kv.push_size > kf.push_size ? kv.push_size : kf.push_size;
         mem.store(run.push, run.n[0]);           // n (the corners)
         if (!record_params(st, &run, kv, args) || !record_params(st, &run, kf, args)) {
             return batch_fail(st);
+        }
+        if (d.index.len) {                       // (n of them: the corners drawn)
+            if (d.index.len != n) {
+                snprintf(why_text, sizeof why_text, "gpu.draw: %zu corners, but its settings' index has "
+                         "%zu (n is how many indices)", n, d.index.len);
+                return batch_fail(st);
+            }
+            Param ip = {2, 4, 0, 0, 0, 0, 0, NULL, 0, 0};    // read, uint32_t
+            AnySlice is = {(void *)d.index.ptr, d.index.len};
+            int at = slot_for(st, &is, &ip);
+            if (at < 0) return batch_fail(st);
+            st.slots[(size_t)at].read = true;
+            run.indexed = true;
+            run.index_slot = (uint32_t)at;
         }
         if (tex) {                               // a gpu.target: kept there between draws
             run.target_tex = tex;

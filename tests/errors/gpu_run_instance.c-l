@@ -1,0 +1,7 @@
+#import std/gpu
+void f(size_t i, uint32_t k, float out[..]) { out[i] = (float)k; }
+int main() {
+    float out[4];
+    gpu.run(4, f, {gpu.INDEX, gpu.INSTANCE, out});
+    return 0;
+}

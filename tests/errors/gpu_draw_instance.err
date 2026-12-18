@@ -1,0 +1,1 @@
+tests/errors/gpu_draw_instance.c-l:8:62: error: gpu.draw: the pixel function's { } takes gpu.CORNER, gpu.X, gpu.Y (the pixel's column, row) and values, slices

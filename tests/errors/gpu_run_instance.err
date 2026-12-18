@@ -1,0 +1,1 @@
+tests/errors/gpu_run_instance.c-l:5:31: error: gpu.INSTANCE goes in gpu.draw's corner function's { } (which copy, with gpu.Draw.instances), not gpu.run's

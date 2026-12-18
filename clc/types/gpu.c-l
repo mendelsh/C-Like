@@ -73,6 +73,7 @@ static {
         if (gpu_name(f, n.first, "GROUP_MEM")) return 6;     // (not a place: the group's memory)
         if (gpu_name(f, n.first, "ALONE")) return 7;         // (a plain CPU call's)
         if (gpu_name(f, n.first, "CORNER")) return 8;        // (gpu.draw's pixel function's)
+        if (gpu_name(f, n.first, "INSTANCE")) return 9;      // (gpu.draw's corner function's)
         return -1;
     }
 
@@ -1311,10 +1312,11 @@ static bool gpu_draw_items(Typer *w, ast.Node *items, program.File *m, ast.Node 
             continue;
         }
         if (axis >= 0) {
-            bool fits = corner ? axis == 0 : axis == 0 || axis == 1;
+            bool fits = corner ? axis == 0 || axis == 9 : axis == 0 || axis == 1;
             if (!fits) {
                 error_w(w, a.first, corner ? "gpu.draw: the corner function's { } takes gpu.INDEX "
-                        "(the corner's index) and values, slices" :
+                        "(the corner's index), gpu.INSTANCE (which copy: gpu.Draw.instances) and "
+                        "values, slices" :
                         "gpu.draw: the pixel function's { } takes gpu.CORNER, gpu.X, gpu.Y (the "
                         "pixel's column, row) and values, slices");
                 return false;
@@ -1746,6 +1748,11 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
         if (axis == 8) {
             error_w(w, a.first, "gpu.CORNER goes in gpu.draw's pixel function's { } (the "
                     "corners' values, blended), not gpu.run's");
+            return true;
+        }
+        if (axis == 9) {
+            error_w(w, a.first, "gpu.INSTANCE goes in gpu.draw's corner function's { } (which "
+                    "copy, with gpu.Draw.instances), not gpu.run's");
             return true;
         }
         if (axis == 6) {                         // gpu.GROUP_MEM: on a slice parameter

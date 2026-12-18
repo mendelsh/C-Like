@@ -1,0 +1,6 @@
+cull back: counterclockwise drawn yes, clockwise skipped yes; cull front: the other way yes yes
+one depth twice: the first stays yes; biased nearer, the second yes
+in front of the near plane: clipped yes; clamped, drawn yes
+4 corners, 6 indices, 3 copies = 18 corners drawn flat: yes (432 pixels)
+all drawn: yes
+6 corners, 3 indices: 0 (gpu.draw: 6 corners, but its settings' index has 3 (n is how many indices))

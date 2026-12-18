@@ -327,6 +327,10 @@ gpu.draw({w, h}, img, n, corner, {gpu.INDEX, p, c}, paint, {gpu.CORNER});  // n 
 gpu.draw(..., (gpu.Draw){.clear = 0xff000000, .depth = true, .keep = false,   // .keep: over what's
                                                                               // there, its depth too
                          .blend = gpu.BLEND_ALPHA, .shape = gpu.LINES});      // settings (0: default)
+gpu.Draw how = {.cull = gpu.CULL_BACK,             // front: counterclockwise as drawn (y up); CULL_FRONT
+                .depth_bias = 2, .slope_bias = 1.5f, .depth_clamp = true,   // shadow maps' casters
+                .index = idx, .instances = 100};   // n indices (gpu.INDEX: idx[k]), 100 copies:
+gpu.draw(t, 6, corner, {gpu.INDEX, gpu.INSTANCE, pos, places}, paint, {gpu.CORNER}, how);   // which copy
 
 gpu.Texture t = gpu.texture(px, w, h);             // a picture on the GPU (id 0: gpu.why())
 vec.vec4 paint(Point p, gpu.Texture t) { return gpu.sample(t, p.uv); }   // (u, v): 0 .. 1

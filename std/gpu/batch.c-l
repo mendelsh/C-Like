@@ -70,7 +70,8 @@ static {
         VkBufferCreateInfo bci = {};
         bci.sType = ST_BUFFER_CREATE_INFO;
         bci.size = m.cap;
-        bci.usage = BUFFER_USAGE_STORAGE | BUFFER_USAGE_TRANSFER_SRC | BUFFER_USAGE_TRANSFER_DST;
+        bci.usage = BUFFER_USAGE_STORAGE | BUFFER_USAGE_TRANSFER_SRC | BUFFER_USAGE_TRANSFER_DST |
+                    BUFFER_USAGE_INDEX;              // (a slice is also a draw's index list)
         VkResult r = vk.CreateBuffer(dev, &bci, NULL, &m.buf);
         if (r) return fail_vk("the GPU: no buffer", r);
         VkMemoryRequirements req = {};
@@ -206,6 +207,10 @@ static {
         uint32_t pic, w, h;
         uint32_t clear;              // (gpu.Draw's settings)
         bool keep, depth;
+        float bias[2];               // its depth bias: constant, slope (gpu.Draw's)
+        uint32_t instances;          // (0, 1: one)
+        bool indexed;                // n indices from slot index_slot (gpu.Draw.index)
+        uint32_t index_slot;
         bool depth_load;             // the depth as the draws before it left it (keep):
                                      // loaded, not cleared
         bool depth_cached;           // dimage is pic_depth's (kept for the next draw there)
@@ -584,7 +589,7 @@ static {
             if (open && run.draw && continues(open, run)) {   // in its pass: no barrier
                 VkDescriptorSet set = 0;
                 if (run.nb) set = set_of[si++];
-                picture_body(cmd, run, set);
+                picture_body(cmd, st, run, set);
                 continue;
             }
             if (open) {
@@ -609,7 +614,7 @@ static {
                 VkDescriptorSet set = 0;
                 if (run.nb) set = set_of[si++];
                 picture_begin(cmd, st, run);
-                picture_body(cmd, run, set);
+                picture_body(cmd, st, run, set);
                 open = run;
                 continue;
             }

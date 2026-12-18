@@ -330,6 +330,7 @@ static {
     #define ACCESS_TRANSFER_READ 0x800u
     #define ACCESS_TRANSFER_WRITE 0x1000u
     #define BUFFER_USAGE_STORAGE 0x20u
+    #define BUFFER_USAGE_INDEX 0x40u
     #define DESCRIPTOR_STORAGE_BUFFER 7
     #define STAGE_COMPUTE 0x20u
     #define BIND_POINT_COMPUTE 1
@@ -363,6 +364,7 @@ static {
     #define FEATURE_INT64 40
     #define FEATURE_ANISOTROPY 19            // samplerAnisotropy
     #define FEATURE_BC 22                    // textureCompressionBC
+    #define FEATURE_DEPTH_CLAMP 11           // depthClamp
     typedef void (*PfnGetPhysicalDeviceFeatures)(VkPhysicalDevice, uint32_t *);
     typedef VkResult (*PfnCreateDevice)(VkPhysicalDevice, const VkDeviceCreateInfo *, const void *,
                                         VkDevice *);

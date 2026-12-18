@@ -3617,6 +3617,13 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
             args.add("cl_c");
             continue;
         }
+        if (axis[k] == 9) {                      // gpu.INSTANCE: which copy
+            args_out.push(info);                 // (kind 0)
+            if (args.len) args.add(", ");
+            bool is_int = gl_scalar(pt) && str.eq(str.from_c(gl_scalar(pt)), "int");
+            args.add(is_int ? "gl_InstanceIndex" : "uint(gl_InstanceIndex)");
+            continue;
+        }
         if (axis[k] >= 0) {
             args_out.push(info);                 // (kind 0)
             if (args.len) args.add(", ");
