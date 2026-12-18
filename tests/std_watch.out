@@ -1,0 +1,13 @@
+notices: at first: none
+  a file made: added new.txt
+  written again: changed new.txt
+  renamed, deleted: added renamed.txt, removed doomed.txt, removed old.txt
+  a folder and a file in it: added sub/, added sub/inner.txt
+  that file written: changed sub/inner.txt
+polling: at first: none
+  a file made: added new.txt
+  written again: changed new.txt
+  renamed, deleted: added renamed.txt, removed doomed.txt, removed old.txt
+  a folder and a file in it: added sub/, added sub/inner.txt
+  that file written: changed sub/inner.txt
+a folder that isn't there: NULL (watch.open: no such folder)

@@ -1,0 +1,141 @@
+// std/watch (step 299): a folder watched by the system's notices and
+// by polling: a file made and written, one renamed, one deleted, a folder
+// made with a file in it (and one written in it after), each reported once
+// it's done, with its path under the folder; nothing when nothing changed.
+#import std/watch
+#import std/file
+#import std/time
+#import std/str
+#import std/thread
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#if defined(_WIN32)
+#include <direct.h>
+#define MAKE_DIR(p) _mkdir(p)
+#else
+#include <sys/stat.h>
+#define MAKE_DIR(p) mkdir(p, 0755)
+#endif
+
+const char *kind_name(int k) {
+    return k == watch.ADDED ? "added" : k == watch.CHANGED ? "changed" : k == watch.REMOVED ? "removed" : "lost";
+}
+
+// the changes w has within a second (sorted lines, so the order the
+// system gives them in doesn't matter), into out
+void changes(watch.Watch *w, char *out, size_t size) {
+    char lines[64][160];
+    int n = 0;
+    uint64_t start = time.now_ns();
+    while (time.since(start) < 1.0) {
+        watch.Change c;
+        while (n < 64 && w.next(&c)) {
+            snprintf(lines[n++], 160, "%s %.*s%s", kind_name(c.kind), (int)c.path.len, c.path.ptr,
+                     c.folder ? "/" : "");
+        }
+        thread.sleep(0.02);
+    }
+    for (int i = 1; i < n; i++) {                // (sorted: insertion)
+        for (int j = i; j > 0 && strcmp(lines[j - 1], lines[j]) > 0; j--) {
+            char t[160];
+            strcpy(t, lines[j]);
+            strcpy(lines[j], lines[j - 1]);
+            strcpy(lines[j - 1], t);
+        }
+    }
+    out[0] = '\0';
+    for (int i = 0; i < n; i++) {
+        // (twice, or changed as well as added: some systems say both for a
+        // new file, some one)
+        if (i && strcmp(lines[i], lines[i - 1]) == 0) continue;
+        if (strncmp(lines[i], "changed ", 8) == 0) {
+            bool added = false;
+            for (int k = 0; k < n; k++) {
+                added = added || (strncmp(lines[k], "added ", 6) == 0 && strcmp(lines[k] + 6, lines[i] + 8) == 0);
+            }
+            if (added) continue;
+        }
+        snprintf(out + strlen(out), size - strlen(out), "%s%s", strlen(out) ? ", " : "", lines[i]);
+    }
+    if (!n) snprintf(out, size, "none");
+}
+
+// (a char buffer's text: its slice up to the '\0')
+void put(const char *path, const char *text) {
+    file.write_all(path[0..strlen(path)], text[0..strlen(text)]);
+}
+
+// the folder and what's in it, deleted (best effort)
+void remove_tree(const char *root) {
+    char cmd[400];
+#if defined(_WIN32)
+    snprintf(cmd, sizeof cmd, "rmdir /s /q \"%s\" 2>nul", root);
+    for (char *p = cmd; *p; p++) if (*p == '/') *p = '\\';
+#else
+    snprintf(cmd, sizeof cmd, "rm -rf '%s'", root);
+#endif
+    if (system(cmd)) {}
+}
+
+void run(bool poll) {
+    // a new folder each run (Windows may keep a just-deleted one a moment)
+    char root[256];
+    snprintf(root, sizeof root, "build/watch_test_%llu_%d", (unsigned long long)(time.now_ns() % 1000000007ull),
+             poll ? 1 : 0);
+    MAKE_DIR("build");
+    MAKE_DIR(root);
+    defer remove_tree(root);
+    char p[300];
+    snprintf(p, sizeof p, "%s/old.txt", root);
+    put(p, "old");
+    snprintf(p, sizeof p, "%s/doomed.txt", root);
+    put(p, "x");
+
+    watch.Watch *w = watch.open(root[0..strlen(root)], poll);
+    if (!w) {
+        printf("no watch: %s\n", watch.why());
+        return;
+    }
+    defer w.close();
+    char got[2048];
+    changes(w, got, sizeof got);
+    printf("%s: at first: %s\n", poll ? "polling" : "notices", got);
+
+    snprintf(p, sizeof p, "%s/new.txt", root);
+    put(p, "hello");
+    changes(w, got, sizeof got);
+    printf("  a file made: %s\n", got);
+
+    put(p, "hello again");
+    changes(w, got, sizeof got);
+    printf("  written again: %s\n", got);
+
+    char a[300], b[300];
+    snprintf(a, sizeof a, "%s/old.txt", root);
+    snprintf(b, sizeof b, "%s/renamed.txt", root);
+    rename(a, b);
+    snprintf(a, sizeof a, "%s/doomed.txt", root);
+    remove(a);
+    changes(w, got, sizeof got);
+    printf("  renamed, deleted: %s\n", got);
+
+    snprintf(a, sizeof a, "%s/sub", root);
+    MAKE_DIR(a);
+    snprintf(b, sizeof b, "%s/sub/inner.txt", root);
+    put(b, "in");
+    changes(w, got, sizeof got);
+    printf("  a folder and a file in it: %s\n", got);
+
+    put(b, "in, again");
+    changes(w, got, sizeof got);
+    printf("  that file written: %s\n", got);
+}
+
+int main(void) {
+    run(false);
+    run(true);
+    printf("a folder that isn't there: %s (%s)\n", watch.open("build/no_such_folder") ? "watched" : "NULL",
+           watch.why());
+    return 0;
+}

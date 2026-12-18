@@ -12,6 +12,7 @@ All examples build and run (`docs/check.sh`).
 | [`map`](#map) | hash map, any key type |
 | [`str`](#str) | string views (`Str`) and builders (`Buf`) |
 | [`file`](#file) | read / write files, lines |
+| [`watch`](#watch) | a folder's changes as they happen (files added, written, removed) |
 | [`mem`](#mem) | typed malloc / copy / load / store |
 | [`sort`](#sort-and-hash), [`hash`](#sort-and-hash) | sort, search, hash and `==` for any type |
 | [`math`](#math-bits-time-random) , `bits`, `time`, `random` | numbers, bit tricks, a clock, random numbers |
@@ -219,6 +220,39 @@ Print a `Str` with C: `printf("%.*s", (int)s.len, s.ptr)`.
 | `f.write(s)`, `f.close()` | |
 | `f.line(&buf)` | next line into a `str.Buf`, no `'\n'` / `'\r'`; false at the end |
 | `f.line_into(buf, &part)` | next line into your memory |
+
+## watch
+
+`std/watch`: a folder and every folder in it watched; its changes asked for
+when the program likes (once a frame), never waited for.
+
+| call | |
+|---|---|
+| `watch.Watch *w = watch.open(path)` | NULL if it can't (`watch.why()`); `defer w.close();` |
+| `watch.open(path, true)` | the files' sizes and times compared every quarter second instead of the system's notices (a network drive; not on Windows, where it's ignored) |
+| `w.next(&c)` | the next change into a `watch.Change` (false: none now): `c.kind` `watch.ADDED` (made or moved in), `CHANGED` (written: once a save, or a few), `REMOVED` (deleted or moved out; a rename is both), `LOST` (too many at once: look again); `c.path` under the folder (`"game/player.c-l"`, `/` between names; until the next `w.next`); `c.folder` |
+
+Linux: inotify (each folder watched, new ones too). 64-bit Windows:
+ReadDirectoryChangesW. macOS and other systems: the polling one. A new file
+may come as ADDED alone or ADDED then CHANGED, by system.
+
+```c
+#include <stdio.h>
+#import std/watch
+
+int main(void) {
+    watch.Watch *w = watch.open(".");
+    if (!w) return 1;
+    defer w.close();
+    watch.Change c;
+    while (w.next(&c)) printf("%.*s\n", (int)c.path.len, c.path.ptr);   // (nothing yet)
+    printf("watching\n");
+    return 0;
+}
+```
+```output
+watching
+```
 
 ```c
 #include <stdio.h>
