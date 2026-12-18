@@ -545,7 +545,8 @@ static {
     // picture's draws aren't: each is copied out after.
     bool continues(const Run *a, const Run *b) {
         if (!a.draw || !b.draw || !b.keep || b.pipe == NO_PIPE) return false;
-        bool same = (a.target_tex && a.target_tex == b.target_tex) || (a.screen && a.screen == b.screen);
+        bool same = (a.target_tex && a.target_tex == b.target_tex && a.target_part == b.target_part) ||
+                    (a.screen && a.screen == b.screen);
         return same && a.depth == b.depth && a.w == b.w && a.h == b.h;
     }
 
@@ -681,7 +682,7 @@ static {
     // A draw into st: into the picture pic (w x h) or a window's (screen:
     // screen.c-l, its size w x h). See add_draw.
     bool add_draw_to(State *st, const Kernel *kv, const Kernel *kf, size_t w, size_t h, AnySlice *pic,
-                     void *screen, void *tex, size_t n, void **args, const Draw *settings) {
+                     void *screen, void *tex, uint32_t part, size_t n, void **args, const Draw *settings) {
         why_text[0] = '\0';
         if (!st) return fail("no memory");
         if (st.failed) {
@@ -785,8 +786,9 @@ static {
         mark_run(&run);                          // (gpu.mark's section, if one is open)
         if (tex) {                               // a gpu.target: kept there between draws
             run.target_tex = tex;
-            run.depth_load = run.depth && d.keep && tex_depth_drawn(tex);
-            if (run.depth) tex_note_depth(tex);
+            run.target_part = part;
+            run.depth_load = run.depth && d.keep && tex_depth_drawn(tex, part);
+            if (run.depth) tex_note_depth(tex, part);
             st.runs.push(run);
             return true;
         }
@@ -819,7 +821,7 @@ static {
 // (NULL: none).
 bool add_draw(Batch *b, const Kernel *kv, const Kernel *kf, size_t w, size_t h, void *picture, size_t n,
               void **args, const Draw *settings) {
-    return add_draw_to(state_of(b), kv, kf, w, h, picture, NULL, NULL, n, args, settings);
+    return add_draw_to(state_of(b), kv, kf, w, h, picture, NULL, NULL, 0, n, args, settings);
 }
 
 // gpu.draw alone (a batch of one: add, submit, wait).

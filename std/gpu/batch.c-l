@@ -212,6 +212,8 @@ static {
         uint32_t nb;                 // its bindings: slots slot[0 .. nb - 1], or a texture
         uint32_t slot[32];           // (TEX_SLOT: texs[tex[b]] with samplers[mode[b]])
         uint32_t tex[32];
+        uint16_t tex_view[32];       // (a texture's view: 0 the whole; PART_VIEW + i part i; LEVEL_VIEW + k
+                                     // a cube's level k)
         unsigned char mode[32];
         bool draw;                   // a gpu.draw: into the picture (slot pic), w x h
         uint32_t pic, w, h;
@@ -236,6 +238,7 @@ static {
         void *screen;                // a window's draw (screen.c-l's Screen: its picture);
                                      // pipe NO_PIPE: only its clear
         void *target_tex;            // a texture's draw (texture.c-l's Tex; gpu.target)
+        uint32_t target_part;        // ... into its part (level * layers + face) + 1 (0: a plain target)
         VkImage dimage;              // its depth (depth only)
         VkDeviceMemory dimage_mem;
         VkImageView dview;
@@ -441,15 +444,18 @@ static {
                 }
                 continue;
             }
-            if (pa.kind == 5 || pa.kind == 6) {  // a texture: its picture and sampler (6: a gpu.Shadow)
-                if (run.nb >= 32) return fail("more than 32 slices and textures in one gpu.run");
-                const Texture *t = args[pa.arg];
-                if (!tex_of(t)) {
+            if (pa.kind == 5 || pa.kind == 6 || pa.kind == 7) {   // a texture: its picture and sampler
+                if (run.nb >= 32) return fail("more than 32 slices and textures in one gpu.run");   // (6: a
+                const Texture *t = args[pa.arg];                                                    // gpu.Shadow; 7:
+                if (!tex_of(t)) {                                                                   // a gpu.Cube)
                     return fail("a gpu.Texture that isn't there (gpu.texture failed, or it was "
                                 "dropped, or made before gpu.close)");
                 }
+                int view = tex_view_for(t, pa.kind);
+                if (view < 0) return false;
                 run.slot[run.nb] = TEX_SLOT;
                 run.tex[run.nb] = t.id - 1;
+                run.tex_view[run.nb] = (uint16_t)view;
                 run.mode[run.nb] = (unsigned char)(pa.kind == 6 ? SAMPLER_COMPARE : mode_of(t, texs[t.id - 1].levels));
                 if (pa.kind == 6 && !texs[t.id - 1].depth_only) {
                     return fail("a gpu.Shadow parameter takes a gpu.DEPTH target (gpu.target(w, h, gpu.DEPTH))");
@@ -590,7 +596,8 @@ static {
             for (uint32_t b = 0; b < run.nb; b++) {
                 if (run.slot[b] == TEX_SLOT) {   // a texture: its view, its sampler
                     image_infos[b] = (VkDescriptorImageInfo){samplers[run.mode[b]],
-                                                             texs[run.tex[b]].view, LAYOUT_SHADER_READ};
+                                                             tex_view(&texs[run.tex[b]], run.tex_view[b]),
+                                                             LAYOUT_SHADER_READ};
                     VkWriteDescriptorSet w = {};
                     w.sType = ST_WRITE_DESCRIPTOR_SET;
                     w.dstSet = set_of[si];

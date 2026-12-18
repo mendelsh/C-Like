@@ -1,0 +1,11 @@
+a cube, its faces drawn: along +x -x +y -y +z -z each face's color: 6 of 6; at level 1: 6 of 6; its level 1 alone: 6 of 6
++x's (u, v) looking along (1, -0.5, 0.5): (0.25, 0.75)
+64 x 64, all its levels: level 3 is 8 x 8; level k read is 1/2^k: 7 of 7
+a depth cube, +z drawn at 0.5: +z's depth 0.50, +x's (cleared) 1.00
+level 2 drawn reading level 2: refused (gpu.draw: it reads the texture (or the part of it) it draws into (read another part: t.level(k), t.face(f); or another texture))
+drawn reading all of it: refused (gpu.draw: it reads the texture (or the part of it) it draws into (read another part: t.level(k), t.face(f); or another texture))
+a cube drawn whole: refused (gpu.draw into a cube: into one face of it, c.face(f) (or c.level(k).face(f)))
+a cube as a texture: refused (a cube (gpu.cube) is read by a gpu.Cube parameter (gpu.sample_dir), or a face of it by a gpu.Texture one (c.face(f)))
+a texture as a cube: refused (a gpu.Cube parameter takes a cube (gpu.cube), or one level of it (c.level(k)))
+level 9 of 7: refused (gpu.draw: a texture's part (t.level(k), t.face(f)) past its levels or faces)
+8 levels for 64 x 64: id 0 (gpu.target_levels: 8 levels (a 64 x 64 one has 7 at most))

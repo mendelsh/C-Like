@@ -1,0 +1,2 @@
+tests/errors/gpu_sample_dir_texture.c-l:4:40: error: can't run on the GPU: gpu.sample_dir reads a gpu.Cube parameter (a cube: gpu.cube); a gpu.Texture is read by gpu.sample(t, uv)
+tests/errors/gpu_sample_dir_texture.c-l:9:5: note: on the GPU because of this gpu.draw: paint

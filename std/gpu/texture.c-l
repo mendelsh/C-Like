@@ -14,6 +14,11 @@
 //     gpu.draw(map, n, corner, { ... }, depth_of, {gpu.CORNER}, how);   // into it, on the GPU
 //     gpu.draw(win, ..., paint, {gpu.CORNER, map});  // read by the next draws (gpu.sample)
 //
+//     gpu.Texture b = gpu.target_levels(w, h, gpu.HALF, 0);   // mip levels: each drawn alone,
+//     gpu.draw(b.level(1), ..., down, {gpu.CORNER, b.level(0)});   // reading another
+//     gpu.Texture env = gpu.cube(256, gpu.HALF);     // six faces: env.face(f) drawn into, read
+//     vec.vec4 sky(Point p, gpu.Cube c) { return gpu.sample_dir(c, p.dir); }   // along a direction
+//
 // px is w x h pixels, each 0xAABBGGRR (std/image's, gpu.draw's), row 0
 // the top. A target (gpu.target) is drawn into by gpu.draw (it stays on
 // the GPU, nothing copied back; .keep: over what it has, its depth too);
@@ -79,10 +84,44 @@ static {
         VkImage msimage;
         VkDeviceMemory msmem;
         VkImageView msview;
+        // a target with levels or faces (gpu.target_levels, gpu.cube): each
+        // part (level k, face f: k * layers + f) a view alone, drawn into or
+        // read alone; a cube's levels each a cube view; framebuffers made at
+        // its first draw ([part * 2 + depth]); a depth a level (its size),
+        // the part it holds (+ 1)
+        uint32_t layers;             // (a cube's 6; else 1)
+        bool cube;
+        VkImageView *part_views;     // (NULL: a plain target)
+        VkImageView *level_views;    // (a cube's)
+        VkFramebuffer *part_fbs;
+        VkImage pdimages[16];
+        VkDeviceMemory pdmems[16];
+        VkImageView pdviews[16];
+        uint32_t pdepth_at[16];
     };
+
+    #define PART_VIEW 1                  // (Run.view: a part's view, PART_VIEW + its index)
+    #define LEVEL_VIEW 0x8000            // (a cube's level k: LEVEL_VIEW + k)
 
     // x's GPU parts, freed.
     void tex_free(Tex *x) {
+        uint32_t parts = x.levels * x.layers;
+        for (uint32_t i = 0; x.part_views && i < parts; i++) {
+            if (x.part_fbs && x.part_fbs[2 * i]) vkd.DestroyFramebuffer(dev, x.part_fbs[2 * i], NULL);
+            if (x.part_fbs && x.part_fbs[2 * i + 1]) vkd.DestroyFramebuffer(dev, x.part_fbs[2 * i + 1], NULL);
+            if (x.part_views[i]) vkd.DestroyImageView(dev, x.part_views[i], NULL);
+        }
+        for (uint32_t k = 0; x.level_views && k < x.levels; k++) {
+            if (x.level_views[k]) vkd.DestroyImageView(dev, x.level_views[k], NULL);
+        }
+        for (int k = 0; k < 16; k++) {
+            if (x.pdviews[k]) vkd.DestroyImageView(dev, x.pdviews[k], NULL);
+            if (x.pdimages[k]) vkd.DestroyImage(dev, x.pdimages[k], NULL);
+            if (x.pdmems[k]) vk.FreeMemory(dev, x.pdmems[k], NULL);
+        }
+        mem.free(x.part_views);
+        mem.free(x.level_views);
+        mem.free(x.part_fbs);
         for (int d = 0; d < 2; d++) {
             if (x.fbs[d]) vkd.DestroyFramebuffer(dev, x.fbs[d], NULL);
         }
@@ -112,18 +151,132 @@ static {
         return ((Tex *)tex).depth_only;
     }
 
-    bool tex_depth_drawn(void *tex) {
-        return ((Tex *)tex).depth_drawn;
+    // Has a draw left its depth for part (a .keep draw with one loads it)?
+    bool tex_depth_drawn(void *tex, uint32_t part) {
+        Tex *x = tex;
+        if (!part || x.depth_only) return x.depth_drawn;
+        return x.pdepth_at[(part - 1) / x.layers] == part;
     }
 
-    void tex_note_depth(void *tex) {
-        ((Tex *)tex).depth_drawn = true;
+    void tex_note_depth(void *tex, uint32_t part) {
+        Tex *x = tex;
+        if (!part || x.depth_only) x.depth_drawn = true;
+        else x.pdepth_at[(part - 1) / x.layers] = part;
+    }
+
+    // a view of image: levels from level, layers from layer; kind 2D or a cube
+    bool view_make(VkImage image, int format, VkFlags aspect, int kind, uint32_t level, uint32_t levels,
+                   uint32_t layer, uint32_t layers, VkImageView *view) {
+        VkImageViewCreateInfo vci = {};
+        vci.sType = ST_IMAGE_VIEW_CREATE_INFO;
+        vci.image = image;
+        vci.viewType = kind;
+        vci.format = format;
+        vci.subresourceRange = (VkImageSubresourceRange){aspect, level, levels, layer, layers};
+        VkResult r = vkd.CreateImageView(dev, &vci, NULL, view);
+        if (r) {
+            *view = 0;
+            return fail_vk("the GPU: no view of a texture's part", r);
+        }
+        return true;
+    }
+
+    #define VIEW_CUBE 3
+
+    // The view a draw or run reads t through (a parameter of kind: 5 a
+    // texture, 6 a gpu.Shadow, 7 a gpu.Cube): 0 the whole, a part's, a
+    // cube level's; -1 (why_text) if it can't be read so.
+    int tex_view_for(const Texture *t, int kind) {
+        Tex *x = &texs[t.id - 1];
+        int level = (int)t.part_level - 1, face = (int)t.part_face - 1;
+        if (level >= (int)(x.levels ? x.levels : 1) || face >= (int)(x.layers ? x.layers : 1)) {
+            fail("a texture's part (t.level(k), t.face(f)) past its levels or faces");
+            return -1;
+        }
+        if (kind == 7) {
+            if (!x.cube) {
+                fail("a gpu.Cube parameter takes a cube (gpu.cube), or one level of it (c.level(k))");
+                return -1;
+            }
+            if (face >= 0) {
+                fail("a gpu.Cube parameter takes the whole cube or one level of it (c.level(k)), not a "
+                     "face (a gpu.Texture parameter reads one: c.face(f))");
+                return -1;
+            }
+            return level >= 0 ? LEVEL_VIEW + level : 0;
+        }
+        if (x.cube && face < 0) {
+            fail("a cube (gpu.cube) is read by a gpu.Cube parameter (gpu.sample_dir), or a face of it "
+                 "by a gpu.Texture one (c.face(f))");
+            return -1;
+        }
+        if (level < 0 && face < 0) return 0;
+        if (!x.part_views) {
+            fail("a texture's part (t.level(k), t.face(f)) of one that has no levels or faces "
+                 "(gpu.target_levels, gpu.cube)");
+            return -1;
+        }
+        return PART_VIEW + (level < 0 ? 0 : level) * (int)x.layers + (face < 0 ? 0 : face);
+    }
+
+    VkImageView tex_view(const Tex *x, uint16_t view) {
+        if (!view) return x.view;
+        if (view >= LEVEL_VIEW) return x.level_views[view - LEVEL_VIEW];
+        return x.part_views[view - PART_VIEW];
+    }
+
+    // A draw into part (+ 1) of a target with parts: its framebuffer (its
+    // level's depth made the first time).
+    bool tex_part_target(Run *run, Tex *x) {
+        uint32_t i = run.target_part - 1, level = i / x.layers;
+        uint32_t w = x.w >> level ? x.w >> level : 1, h = x.h >> level ? x.h >> level : 1;
+        int d = x.depth_only || run.depth ? 1 : 0;
+        VkFramebuffer *fb = &x.part_fbs[2 * i + (uint32_t)d];
+        if (!*fb) {
+            VkImageView views[2] = {x.part_views[i], 0};
+            if (!x.depth_only && d) {
+                if (!x.pdimages[level]) {
+                    VkImageCreateInfo ici = {};
+                    ici.sType = ST_IMAGE_CREATE_INFO;
+                    ici.imageType = IMAGE_2D;
+                    ici.format = depth_format;
+                    ici.extent = (VkExtent3D){w, h, 1};
+                    ici.mipLevels = 1;
+                    ici.arrayLayers = 1;
+                    ici.samples = SAMPLES_1;
+                    ici.tiling = TILING_OPTIMAL;
+                    ici.usage = IMAGE_USAGE_DEPTH_ATTACHMENT;
+                    ici.initialLayout = LAYOUT_UNDEFINED;
+                    if (!image_make(&ici, ASPECT_DEPTH, &x.pdimages[level], &x.pdmems[level], &x.pdviews[level])) {
+                        return false;
+                    }
+                }
+                views[1] = x.pdviews[level];
+            }
+            VkFramebufferCreateInfo fci = {};
+            fci.sType = ST_FRAMEBUFFER_CREATE_INFO;
+            fci.renderPass = x.depth_only ? pass_for(1 | 16 | 32, x.format) : pass_for(d | 16, x.format);
+            if (!fci.renderPass) return false;
+            fci.attachmentCount = x.depth_only ? 1 : 1 + (uint32_t)d;
+            fci.pAttachments = views;
+            fci.width = w;
+            fci.height = h;
+            fci.layers = 1;
+            VkResult r = vkd.CreateFramebuffer(dev, &fci, NULL, fb);
+            if (r) {
+                *fb = 0;
+                return fail_vk("the GPU: no framebuffer for a texture's part", r);
+            }
+        }
+        run.fb = *fb;
+        return true;
     }
 
     // A draw into a target: its framebuffer (and its depth, made the first
     // time).
     bool tex_target(Run *run) {
         Tex *x = run.target_tex;
+        if (run.target_part) return tex_part_target(run, x);
         if (x.depth_only) {                      // (its image is the depth)
             if (!x.fbs[1]) {
                 VkFramebufferCreateInfo fci = {};
@@ -669,6 +822,157 @@ bool update(Texture t, const uint32_t px[..], size_t x, size_t y, size_t w, size
     return once_end();
 }
 
+static {
+
+    // A target: w x h, format, samples; levels (0: all, down to 1 x 1) and
+    // a cube's 6 faces (cube) make one with parts. who: the call (errors).
+    Texture target_make(size_t w, size_t h, int format, int samples, uint32_t levels, bool cube, const char *who) {
+        Texture t = {};
+        why_text[0] = '\0';
+        bool known = (format >= RGBA && format <= HALF) || format == DEPTH || format == R11G11B10F ||
+                     format == RG16F || format == R16F;
+        if (!w || !h || w > 16384 || h > 16384 || !known) {
+            snprintf(why_text, sizeof why_text, "%s: %zu x %zu (1 to 16384 each side), "
+                     "gpu.RGBA, FLOAT, SRGB, HALF, DEPTH, R11G11B10F, RG16F or R16F", who, w, h);
+            return t;
+        }
+        uint32_t most = 1, side = (uint32_t)(w > h ? w : h);
+        while (side > 1) {
+            side /= 2;
+            most++;
+        }
+        if (!levels) levels = most;
+        if (levels > most || levels > 16) {
+            snprintf(why_text, sizeof why_text, "%s: %u levels (a %zu x %zu one has %u at most)", who, levels, w, h,
+                     most);
+            return t;
+        }
+        if (format == DEPTH && samples != 1) {
+            snprintf(why_text, sizeof why_text, "%s: a gpu.DEPTH target has one sample a pixel (no MSAA)", who);
+            return t;
+        }
+        if (!start()) return t;
+        if (!can_draw) {
+            fail("this GPU's Vulkan only computes (no queue that draws)");
+            return t;
+        }
+        if (samples < 1 || samples > 64 || (samples & (samples - 1)) || !(sample_counts & (uint32_t)samples)) {
+            char has[64] = "";
+            for (uint32_t s = 1; s <= 64; s *= 2) {
+                if (sample_counts & s) snprintf(has + strlen(has), sizeof has - strlen(has), "%s%u", s > 1 ? ", " : "", s);
+            }
+            snprintf(why_text, sizeof why_text, "%s: %d samples (MSAA): this GPU has %s", who, samples, has);
+            return t;
+        }
+        Tex x = {};
+        x.w = (uint32_t)w;
+        x.h = (uint32_t)h;
+        x.target = true;
+        x.levels = levels;
+        x.layers = cube ? 6 : 1;
+        x.cube = cube;
+        x.format = format == FLOAT ? FORMAT_R32F : format == SRGB ? FORMAT_SRGB8 :
+                   format == HALF ? FORMAT_RGBA16F : format == DEPTH ? depth_format :
+                   format == R11G11B10F ? FORMAT_B10G11R11F : format == RG16F ? FORMAT_RG16F :
+                   format == R16F ? FORMAT_R16F : FORMAT_RGBA8;
+        x.depth_only = format == DEPTH;
+        if (format >= R11G11B10F && vkd.GetPhysicalDeviceFormatProperties) {   // (not every GPU draws into them)
+            VkFormatProperties fp = {};
+            vkd.GetPhysicalDeviceFormatProperties(phys, x.format, &fp);
+            if (!(fp.optimalTilingFeatures & FEATURE_COLOR_ATTACHMENT)) {
+                snprintf(why_text, sizeof why_text, "%s: this GPU can't draw into that format", who);
+                return t;
+            }
+        }
+        bool parts = levels > 1 || cube;
+        VkFlags aspect = x.depth_only ? ASPECT_DEPTH : ASPECT_COLOR;
+        VkImageCreateInfo ici = {};
+        ici.sType = ST_IMAGE_CREATE_INFO;
+        ici.flags = cube ? 0x10u : 0;            // (CUBE_COMPATIBLE)
+        ici.imageType = IMAGE_2D;
+        ici.format = x.format;
+        ici.extent = (VkExtent3D){x.w, x.h, 1};
+        ici.mipLevels = levels;
+        ici.arrayLayers = x.layers;
+        ici.samples = SAMPLES_1;
+        ici.tiling = TILING_OPTIMAL;
+        ici.usage = IMAGE_USAGE_SAMPLED | (x.depth_only ? IMAGE_USAGE_DEPTH_ATTACHMENT : IMAGE_USAGE_COLOR_ATTACHMENT);
+        ici.initialLayout = LAYOUT_UNDEFINED;
+        if (!image_make(&ici, aspect, &x.image, &x.mem, &x.view)) return t;
+        if (cube) {                              // (its whole view: a cube's, all its levels)
+            vkd.DestroyImageView(dev, x.view, NULL);
+            if (!view_make(x.image, x.format, aspect, VIEW_CUBE, 0, levels, 0, 6, &x.view)) {
+                x.view = 0;
+                tex_free(&x);
+                return t;
+            }
+        }
+        if (parts) {                             // each part's view (and a cube's levels')
+            uint32_t n = levels * x.layers;
+            x.part_views = [VkImageView]mem.zero(n);
+            x.part_fbs = [VkFramebuffer]mem.zero(2 * n);
+            if (cube) x.level_views = [VkImageView]mem.zero(levels);
+            bool ok = x.part_views && x.part_fbs && (!cube || x.level_views);
+            if (!ok) fail("no memory");
+            for (uint32_t i = 0; ok && i < n; i++) {
+                ok = view_make(x.image, x.format, aspect, IMAGE_2D, i / x.layers, 1, i % x.layers, 1, &x.part_views[i]);
+            }
+            for (uint32_t k = 0; ok && cube && k < levels; k++) {
+                ok = view_make(x.image, x.format, aspect, VIEW_CUBE, k, 1, 0, 6, &x.level_views[k]);
+            }
+            if (!ok) {
+                tex_free(&x);
+                return t;
+            }
+        }
+        if (samples > 1) {                       // (its multisampled picture)
+            if (parts) {
+                tex_free(&x);
+                snprintf(why_text, sizeof why_text, "%s: no MSAA with levels or faces", who);
+                return t;
+            }
+            x.samples = (uint32_t)samples;
+            ici.samples = (uint32_t)samples;
+            ici.usage = IMAGE_USAGE_COLOR_ATTACHMENT;
+            if (!image_make(&ici, ASPECT_COLOR, &x.msimage, &x.msmem, &x.msview)) {
+                tex_free(&x);
+                return t;
+            }
+        }
+        x.used = true;
+        uint32_t id = tex_add(&x);
+        Tex *in = &texs[id - 1];
+        State *st = one_fresh();                 // cleared: a draw of nothing (each part)
+        uint32_t n = parts ? levels * x.layers : 1;
+        if (!st.runs.len) st.rec_gen = gen;
+        for (uint32_t i = 0; i < n; i++) {
+            Run run = {};
+            run.draw = true;
+            run.pipe = NO_PIPE;
+            run.target_tex = in;
+            run.target_part = parts ? i + 1 : 0;
+            uint32_t level = i / x.layers;
+            run.w = x.w >> level ? x.w >> level : 1;
+            run.h = x.h >> level ? x.h >> level : 1;
+            run.depth = x.depth_only;            // (a depth target: cleared to 1, the farthest)
+            st.runs.push(run);
+        }
+        if (x.depth_only) in.depth_drawn = true;
+        if (!submit(&one) || !wait(&one)) {
+            vk.QueueWaitIdle(queue);
+            tex_free(in);
+            *in = (Tex){};
+            return t;
+        }
+        t.id = id;
+        t.w = x.w;
+        t.h = x.h;
+        t.nearest = format == FLOAT || format == DEPTH;
+        return t;
+    }
+
+}
+
 // A texture to draw into (gpu.draw(t, ...)), w x h, cleared (0: black,
 // see-through; a FLOAT's 0): format gpu.RGBA or gpu.FLOAT (then .nearest:
 // read nearest), SRGB, HALF. samples: MSAA (smooth edges), 1 none; 2, 4,
@@ -677,95 +981,60 @@ bool update(Texture t, const uint32_t px[..], size_t x, size_t y, size_t w, size
 // depth), then averaged into the texture. Its id is 0 if it can't be
 // (gpu.why() says why).
 Texture target(size_t w, size_t h, int format = RGBA, int samples = 1) {
-    Texture t = {};
-    why_text[0] = '\0';
-    bool known = (format >= RGBA && format <= HALF) || format == DEPTH || format == R11G11B10F ||
-                 format == RG16F || format == R16F;
-    if (!w || !h || w > 16384 || h > 16384 || !known) {
-        snprintf(why_text, sizeof why_text, "gpu.target: %zu x %zu (1 to 16384 each side), "
-                 "gpu.RGBA, FLOAT, SRGB, HALF, DEPTH, R11G11B10F, RG16F or R16F", w, h);
-        return t;
+    return target_make(w, h, format, samples, 1, false, "gpu.target");
+}
+
+// A target with mip levels: level 0 w x h, level k (w >> k) x (h >> k) (at
+// least 1); levels 0: all of them, down to 1 x 1. Each drawn into alone,
+// gpu.draw(t.level(k), ...) (t itself: level 0), and read alone through
+// t.level(k) (a draw into level k + 1 reading level k: a bloom chain, a
+// depth pyramid) or all together through t (gpu.sample_level(t, uv, lod);
+// gpu.sample in a pixel function picks the level by the pixel's rate).
+// Each level starts cleared. No MSAA.
+Texture target_levels(size_t w, size_t h, int format, int levels) {
+    if (levels < 0) {
+        fail("gpu.target_levels: levels 0 (all) or more");
+        return (Texture){};
     }
-    if (format == DEPTH && samples != 1) {
-        fail("gpu.target: a gpu.DEPTH target has one sample a pixel (no MSAA)");
-        return t;
+    return target_make(w, h, format, 1, (uint32_t)levels, false, "gpu.target_levels");
+}
+
+// A cube: six size x size faces (+x, -x, +y, -y, +z, -z: Vulkan's order),
+// each with levels mip levels (0: all), drawn into one face at a time,
+// gpu.draw(c.face(f), ...) or c.level(k).face(f); read by a gpu.Cube
+// parameter (gpu.sample_dir(c, dir): the color looking along dir from its
+// middle; c.level(k): that level alone), a face by a gpu.Texture one
+// (c.face(f)). Face f's (u, v), looking along its axis: +x (-z, -y) ...
+// as Vulkan's cube maps (u to the right, v down, seen from inside). Each
+// part starts cleared; format gpu.DEPTH too (a point light's shadow).
+Texture cube(size_t size, int format = RGBA, int levels = 1) {
+    if (levels < 0) {
+        fail("gpu.cube: levels 0 (all) or more");
+        return (Texture){};
     }
-    if (!start()) return t;
-    if (!can_draw) {
-        fail("this GPU's Vulkan only computes (no queue that draws)");
-        return t;
-    }
-    if (samples < 1 || samples > 64 || (samples & (samples - 1)) || !(sample_counts & (uint32_t)samples)) {
-        char has[64] = "";
-        for (uint32_t s = 1; s <= 64; s *= 2) {
-            if (sample_counts & s) snprintf(has + strlen(has), sizeof has - strlen(has), "%s%u", s > 1 ? ", " : "", s);
-        }
-        snprintf(why_text, sizeof why_text, "gpu.target: %d samples (MSAA): this GPU has %s", samples, has);
-        return t;
-    }
-    Tex x = {};
-    x.w = (uint32_t)w;
-    x.h = (uint32_t)h;
-    x.target = true;
-    x.format = format == FLOAT ? FORMAT_R32F : format == SRGB ? FORMAT_SRGB8 :
-               format == HALF ? FORMAT_RGBA16F : format == DEPTH ? depth_format :
-               format == R11G11B10F ? FORMAT_B10G11R11F : format == RG16F ? FORMAT_RG16F :
-               format == R16F ? FORMAT_R16F : FORMAT_RGBA8;
-    x.depth_only = format == DEPTH;
-    if (format >= R11G11B10F && vkd.GetPhysicalDeviceFormatProperties) {   // (not every GPU draws into them)
-        VkFormatProperties fp = {};
-        vkd.GetPhysicalDeviceFormatProperties(phys, x.format, &fp);
-        if (!(fp.optimalTilingFeatures & FEATURE_COLOR_ATTACHMENT)) {
-            fail("gpu.target: this GPU can't draw into that format");
-            return t;
-        }
-    }
-    VkImageCreateInfo ici = {};
-    ici.sType = ST_IMAGE_CREATE_INFO;
-    ici.imageType = IMAGE_2D;
-    ici.format = x.format;
-    ici.extent = (VkExtent3D){x.w, x.h, 1};
-    ici.mipLevels = 1;
-    ici.arrayLayers = 1;
-    ici.samples = SAMPLES_1;
-    ici.tiling = TILING_OPTIMAL;
-    ici.usage = IMAGE_USAGE_SAMPLED | (x.depth_only ? IMAGE_USAGE_DEPTH_ATTACHMENT : IMAGE_USAGE_COLOR_ATTACHMENT);
-    ici.initialLayout = LAYOUT_UNDEFINED;
-    if (!image_make(&ici, x.depth_only ? ASPECT_DEPTH : ASPECT_COLOR, &x.image, &x.mem, &x.view)) return t;
-    if (samples > 1) {                           // (its multisampled picture)
-        x.samples = (uint32_t)samples;
-        ici.samples = (uint32_t)samples;
-        ici.usage = IMAGE_USAGE_COLOR_ATTACHMENT;
-        if (!image_make(&ici, ASPECT_COLOR, &x.msimage, &x.msmem, &x.msview)) {
-            tex_free(&x);
-            return t;
+    return target_make(size, size, format, 1, (uint32_t)levels, true, "gpu.cube");
+}
+
+// Level k of t (gpu.target_levels, gpu.cube): drawn into or read alone; its
+// .w, .h that level's. (Checked when it's used: past t's levels, an
+// error.)
+Texture level(Texture t, int k) {
+    t.part_level = (uint8_t)(k >= 0 && k < 255 ? k + 1 : 255);
+    if (k >= 0 && k < 32) {
+        Tex *x = tex_of(&t);
+        if (x) {
+            t.w = x.w >> k ? x.w >> k : 1;
+            t.h = x.h >> k ? x.h >> k : 1;
         }
     }
-    x.used = true;
-    uint32_t id = tex_add(&x);
-    Tex *in = &texs[id - 1];
-    State *st = one_fresh();                     // cleared: a draw of nothing
-    Run run = {};
-    run.draw = true;
-    run.pipe = NO_PIPE;
-    run.target_tex = in;
-    run.w = x.w;
-    run.h = x.h;
-    run.depth = x.depth_only;                    // (a depth target: cleared to 1, the farthest)
-    if (x.depth_only) in.depth_drawn = true;
-    if (!st.runs.len) st.rec_gen = gen;
-    st.runs.push(run);
-    if (!submit(&one) || !wait(&one)) {
-        vk.QueueWaitIdle(queue);
-        tex_free(in);
-        *in = (Tex){};
-        return t;
-    }
-    t.id = id;
-    t.w = x.w;
-    t.h = x.h;
-    t.nearest = format == FLOAT || format == DEPTH;
     return t;
+}
+
+// Face f (0 .. 5: +x, -x, +y, -y, +z, -z) of a cube (of its level 0, or
+// of c.level(k)): drawn into, or read by a gpu.Texture parameter.
+Texture face(Texture cube, int f) {
+    cube.part_face = (uint8_t)(f >= 0 && f < 255 ? f + 1 : 255);
+    return cube;
 }
 
 // t with mipmaps (its picture at every half size, made on the GPU from
@@ -882,10 +1151,42 @@ bool draw_texture(Texture t, const Kernel *kv, const Kernel *kf, size_t n, void 
     why_text[0] = '\0';
     Tex *x = tex_of(&t);
     if (!x || !x.target) return fail("gpu.draw: this texture isn't one to draw into (gpu.target)");
+    uint32_t part = 0, w = x.w, h = x.h;
+    int level = (int)t.part_level - 1, face_ = (int)t.part_face - 1;
+    if (x.part_views) {                          // (one part: level 0 face 0 if none picked)
+        if (x.cube && face_ < 0) {
+            return fail("gpu.draw into a cube: into one face of it, c.face(f) (or c.level(k).face(f))");
+        }
+        if (level < 0) level = 0;
+        if (face_ < 0) face_ = 0;
+        if (level >= (int)x.levels || face_ >= (int)x.layers) {
+            return fail("gpu.draw: a texture's part (t.level(k), t.face(f)) past its levels or faces");
+        }
+        part = (uint32_t)(level * (int)x.layers + face_) + 1;
+        w = x.w >> level ? x.w >> level : 1;
+        h = x.h >> level ? x.h >> level : 1;
+    } else if (level > 0 || face_ >= 0) {
+        return fail("gpu.draw: a part (t.level(k), t.face(f)) of a target with no levels or faces");
+    }
     bool before_ok;
     State *st = tex_recording(&before_ok);
     if (!before_ok || !st) return false;
-    if (!add_draw_to(st, kv, kf, x.w, x.h, NULL, NULL, x, n, args, settings)) {
+    bool ok = add_draw_to(st, kv, kf, w, h, NULL, NULL, x, part, n, args, settings);
+    if (ok) {                                    // (not reading what it draws into)
+        const Run *run = &st.runs[st.runs.len - 1];
+        uint32_t me = (uint32_t)(x - &texs[0]);
+        for (uint32_t b = 0; b < run.nb && ok; b++) {
+            if (run.slot[b] != TEX_SLOT || run.tex[b] != me) continue;
+            uint16_t v = run.tex_view[b];
+            bool same = !v || !part || (v < LEVEL_VIEW && (uint32_t)(v - PART_VIEW) + 1 == part) ||
+                        (v >= LEVEL_VIEW && (uint32_t)(v - LEVEL_VIEW) == (part - 1) / x.layers);
+            if (same) {
+                ok = fail("gpu.draw: it reads the texture (or the part of it) it draws into (read another "
+                          "part: t.level(k), t.face(f); or another texture)");
+            }
+        }
+    }
+    if (!ok) {
         tex_pending = NULL;                      // (this one failed: the ones before it lost too)
         st.runs.len = 0;
         slots_clear(st);
@@ -1088,6 +1389,32 @@ vec.vec4 sample(Texture t, vec.vec2 uv) {
     vec.vec4 c2 = texel(x, x0, y0 + 1, t.repeat), d = texel(x, x0 + 1, y0 + 1, t.repeat);
     vec.vec4 top = a + (b - a) * ax, bottom = c2 + (d - c2) * ax;
     return top + (bottom - top) * ay;
+}
+
+// t's color at (u, v) from its level lod (0: the largest; between two:
+// both blended), as GPU code reads it (GLSL's textureLod). On the CPU:
+// gpu.sample's (level 0).
+vec.vec4 sample_level(Texture t, vec.vec2 uv, float lod) {
+    (void)lod;
+    return sample(t, uv);
+}
+
+// The color of cube c looking along dir from its middle (any length; a
+// pixel function's: its level by the pixel's rate, else level 0). In GPU
+// code, a gpu.Cube parameter's. On the CPU a cube (a target) is all 0.
+vec.vec4 sample_dir(Cube cube, vec.vec3 dir) {
+    (void)cube;
+    (void)dir;
+    return (vec.vec4){0, 0, 0, 0};
+}
+
+// As sample_dir, from its level lod (prefiltered light: rougher, a higher
+// level). On the CPU: all 0.
+vec.vec4 sample_dir_level(Cube cube, vec.vec3 dir, float lod) {
+    (void)cube;
+    (void)dir;
+    (void)lod;
+    return (vec.vec4){0, 0, 0, 0};
 }
 
 /// In a gpu.draw's pixel function: how much v changes from this pixel to

@@ -170,6 +170,9 @@ struct Texture {
     // a surface seen from the side (0, 1: none, plain trilinear; 2, 4, 8,
     // 16; at most the GPU's most). gpu.mipmap sets 4.
     int aniso;
+    // a part of it (t.level(k), t.face(f)): level + 1, face + 1 (0: not
+    // picked: the whole, to read; level 0 face 0, to draw into)
+    uint8_t part_level, part_face;
 };
 
 // A gpu.DEPTH target as GPU code compares with it: a parameter of this type
@@ -177,6 +180,13 @@ struct Texture {
 // around (u, v) each tested, the results blended: soft-edged shadows for
 // one read). Give it a gpu.Texture (a DEPTH target).
 typedef Texture Shadow;
+
+// A cube (gpu.cube: six square faces, +x, -x, +y, -y, +z, -z) as GPU code
+// reads it: a parameter of this type is read by gpu.sample_dir(c, dir)
+// (the color seen looking along dir from its middle) and
+// gpu.sample_dir_level(c, dir, lod). Give it a gpu.Texture (a cube, or one
+// level of it: c.level(k)).
+typedef Texture Cube;
 
 // --- what clc writes a gpu.run call as (not used by hand) ---
 

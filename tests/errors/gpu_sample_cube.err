@@ -1,0 +1,2 @@
+tests/errors/gpu_sample_cube.c-l:4:37: error: can't run on the GPU: a gpu.Cube is read by gpu.sample_dir(c, dir) (or gpu.sample_dir_level(c, dir, lod))
+tests/errors/gpu_sample_cube.c-l:9:5: note: on the GPU because of this gpu.draw: paint

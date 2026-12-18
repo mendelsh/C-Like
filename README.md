@@ -357,6 +357,11 @@ gpu.Texture sun = gpu.target(2048, 2048, gpu.DEPTH);  // a depth alone (a shadow
 float lit(Point p, gpu.Shadow map) { return gpu.shadow(map, p.uv, p.z); }   // 1 lit, 0 shadowed, blended 2 x 2
 gpu.draw(atlas, ..., (gpu.Draw){.area = {0, 0, 1024, 1024}, .keep = true});  // into a part of it (x, y, w, h)
 // gpu.Draw's .see_through (with .depth): hidden by what's nearer, its depth not written
+gpu.Texture b = gpu.target_levels(w, h, gpu.HALF, 0); // mip levels (0: all), each drawn alone: b.level(k)
+gpu.draw(b.level(k), ..., down, {gpu.CORNER, b.level(k - 1)});   // reading the level before (not its own)
+gpu.sample_level(b, uv, 2.5f);                     // from level 2.5 (blended); b.level(k).w: its size
+gpu.Texture env = gpu.cube(256, gpu.HALF, 0);       // six faces (+x -x +y -y +z -z), levels: draw env.face(f),
+vec.vec4 sky(Point p, gpu.Cube c) { return gpu.sample_dir(c, p.dir); }   // env.level(k).face(f); read along dir
 
 window.Window *win = window.open("cube", 800, 600); // std/window (NULL: window.why())
 gpu.present(win, gpu.MAILBOX);                     // its pace: VSYNC (default), VSYNC_RELAXED, MAILBOX, IMMEDIATE

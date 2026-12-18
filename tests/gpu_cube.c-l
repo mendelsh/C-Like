@@ -1,0 +1,165 @@
+// Cubes and target levels (step 310): a cube's six faces drawn each its
+// color (level 0, and level 1 another), read by gpu.sample_dir_level along
+// each axis at 0 and 1, and through c.level(1); a face drawn with its (u, v) as
+// color, read along a slanted direction: where (u, v) are on a face. A
+// target with all its levels: level 0 drawn, each next one drawn from the
+// one before (t.level(k - 1) read while t.level(k) is drawn: halved), read
+// by gpu.sample_level at each level; t.level(k).w. A gpu.DEPTH cube's face
+// drawn, its depth read (gpu.sample_dir). What can't be: a draw reading what it draws
+// into, a cube drawn whole, a cube read as a texture, a texture as a
+// cube, a level past the last.
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+#include <string.h>
+#include <math.h>
+
+struct Corner {
+    vec.vec2 uv;
+    gpu.Place at;
+};
+
+vec.vec2 quad[6] = {{0, 0}, {1, 0}, {1, 1}, {0, 0}, {1, 1}, {0, 1}};
+
+// a quad over all of the picture: uv (0, 0) its top left
+Corner whole(size_t i, const vec.vec2 q[..]) {
+    Corner c = {};
+    c.uv = q[i];
+    c.at = (gpu.Place){q[i].x * 2 - 1, 1 - q[i].y * 2, 0.5f, 1};
+    return c;
+}
+
+vec.vec4 color(Corner c, vec.vec4 col) {
+    return col;
+}
+
+vec.vec4 place(Corner c) {
+    return (vec.vec4){c.uv.x, c.uv.y, 0, 1};
+}
+
+// the level before, halved
+vec.vec4 half_of(Corner c, gpu.Texture before) {
+    return gpu.sample(before, c.uv) * 0.5f;
+}
+
+// pixel i of the read-back: dirs[i] looked along in the cube (level lod;
+// lod < 0: sample_dir's)
+vec.vec4 look(Corner c, gpu.Cube cube, const vec.vec3 dirs[..], float lod) {
+    int i = (int)(c.uv.x * (float)dirs.len);
+    if (i >= (int)dirs.len) i = (int)dirs.len - 1;
+    if (lod < 0) return gpu.sample_dir(cube, dirs[i]);
+    return gpu.sample_dir_level(cube, dirs[i], lod);
+}
+
+// pixel i: t at the middle from level i
+vec.vec4 at_level(Corner c, gpu.Texture t, int n) {
+    int i = (int)(c.uv.x * (float)n);
+    return gpu.sample_level(t, (vec.vec2){0.5f, 0.5f}, (float)i);
+}
+
+vec.vec4 face_color(int f, float k) {
+    vec.vec4 cs[6] = {{1, 0, 0, 1}, {0, 1, 0, 1}, {0, 0, 1, 1}, {1, 1, 0, 1}, {0, 1, 1, 1}, {1, 0, 1, 1}};
+    vec.vec4 c = cs[f];
+    return (vec.vec4){c.x * k, c.y * k, c.z * k, 1};
+}
+
+// 0xAABBGGRR's channel near v (0 .. 1)?
+bool near(uint32_t px, int shift, float v) {
+    return fabsf((float)(px >> shift & 255) / 255 - v) < 0.02f;
+}
+
+bool is(uint32_t px, vec.vec4 c) {
+    return near(px, 0, c.x) && near(px, 8, c.y) && near(px, 16, c.z);
+}
+
+const char *yes(bool b) {
+    return b ? "yes" : "NO";
+}
+
+int main(void) {
+    defer gpu.close();
+    gpu.Texture cube = gpu.cube(16, gpu.RGBA, 2);
+    if (!cube.id) {
+        printf("no cube: %s\n", gpu.why());
+        return 1;
+    }
+    bool ok = true;
+    for (int f = 0; f < 6; f++) {
+        ok = ok && gpu.draw(cube.face(f), 6, whole, {gpu.INDEX, quad}, color, {gpu.CORNER, face_color(f, 1)});
+        ok = ok && gpu.draw(cube.level(1).face(f), 6, whole, {gpu.INDEX, quad}, color,
+                            {gpu.CORNER, face_color(f, 0.5f)});
+    }
+    if (!ok) printf("drawing the faces: %s\n", gpu.why());
+    vec.vec3 axes[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    static uint32_t px[6], px1[6], px2[6];
+    float plain = -1, zero = 0, one = 1;
+    gpu.draw({6, 1}, px, 6, whole, {gpu.INDEX, quad}, look, {gpu.CORNER, cube, axes, zero});
+    gpu.draw({6, 1}, px1, 6, whole, {gpu.INDEX, quad}, look, {gpu.CORNER, cube, axes, one});
+    gpu.draw({6, 1}, px2, 6, whole, {gpu.INDEX, quad}, look, {gpu.CORNER, cube.level(1), axes, zero});
+    int right = 0, right1 = 0, right2 = 0;
+    for (int f = 0; f < 6; f++) {
+        right += is(px[f], face_color(f, 1));
+        right1 += is(px1[f], face_color(f, 0.5f));
+        right2 += is(px2[f], face_color(f, 0.5f));
+    }
+    printf("a cube, its faces drawn: along +x -x +y -y +z -z each face's color: %d of 6; at level 1: %d of 6; "
+           "its level 1 alone: %d of 6\n", right, right1, right2);
+
+    // where (u, v) are on a face: +x drawn with its (u, v), looked into slanted
+    gpu.draw(cube.face(0), 6, whole, {gpu.INDEX, quad}, place, {gpu.CORNER});
+    vec.vec3 slant[1] = {{1, -0.5f, 0.5f}};
+    static uint32_t one_px[1];
+    gpu.draw({1, 1}, one_px, 6, whole, {gpu.INDEX, quad}, look, {gpu.CORNER, cube, slant[0..1], zero});
+    printf("+x's (u, v) looking along (1, -0.5, 0.5): (%.2f, %.2f)\n", (float)(one_px[0] & 255) / 255,
+           (float)(one_px[0] >> 8 & 255) / 255);
+
+    // a target's levels, each drawn from the one before
+    gpu.Texture t = gpu.target_levels(64, 64, gpu.RGBA, 0);
+    if (!t.id) {
+        printf("no target: %s\n", gpu.why());
+        return 1;
+    }
+    vec.vec4 white = {1, 1, 1, 1};
+    ok = gpu.draw(t, 6, whole, {gpu.INDEX, quad}, color, {gpu.CORNER, white});
+    for (int k = 1; k < 7 && ok; k++) {
+        ok = gpu.draw(t.level(k), 6, whole, {gpu.INDEX, quad}, half_of, {gpu.CORNER, t.level(k - 1)});
+    }
+    if (!ok) printf("drawing the levels: %s\n", gpu.why());
+    static uint32_t lv[7];
+    int n = 7;
+    gpu.draw({7, 1}, lv, 6, whole, {gpu.INDEX, quad}, at_level, {gpu.CORNER, t, n});
+    int halved = 0;
+    for (int k = 0; k < 7; k++) halved += near(lv[k], 0, 1.0f / (float)(1 << k));
+    printf("64 x 64, all its levels: level 3 is %u x %u; level k read is 1/2^k: %d of 7\n", t.level(3).w,
+           t.level(3).h, halved);
+
+    // a depth cube: a face drawn (at depth 0.5), its depth read
+    gpu.Texture shadow = gpu.cube(8, gpu.DEPTH);
+    ok = shadow.id && gpu.draw(shadow.face(4), 6, whole, {gpu.INDEX, quad}, color, {gpu.CORNER, white},
+                               {.depth = true});
+    vec.vec3 two[2] = {{0, 0, 1}, {1, 0, 0}};
+    static uint32_t d[2];
+    gpu.draw({2, 1}, d, 6, whole, {gpu.INDEX, quad}, look, {gpu.CORNER, shadow, two[0..2], plain});
+    printf("a depth cube, +z drawn at 0.5: +z's depth %.2f, +x's (cleared) %.2f%s%s\n", (float)(d[0] & 255) / 255,
+           (float)(d[1] & 255) / 255, ok ? "" : " - ", ok ? "" : gpu.why());
+
+    // what can't be
+    ok = gpu.draw(t.level(2), 6, whole, {gpu.INDEX, quad}, half_of, {gpu.CORNER, t.level(2)});
+    printf("level 2 drawn reading level 2: %s (%s)\n", ok ? "drawn" : "refused", gpu.why());
+    ok = gpu.draw(t, 6, whole, {gpu.INDEX, quad}, half_of, {gpu.CORNER, t});
+    printf("drawn reading all of it: %s (%s)\n", ok ? "drawn" : "refused", gpu.why());
+    ok = gpu.draw(cube, 6, whole, {gpu.INDEX, quad}, place, {gpu.CORNER});
+    printf("a cube drawn whole: %s (%s)\n", ok ? "drawn" : "refused", gpu.why());
+    ok = gpu.draw({6, 1}, px, 6, whole, {gpu.INDEX, quad}, half_of, {gpu.CORNER, cube});
+    printf("a cube as a texture: %s (%s)\n", ok ? "drawn" : "refused", gpu.why());
+    ok = gpu.draw({6, 1}, px, 6, whole, {gpu.INDEX, quad}, look, {gpu.CORNER, t, axes, plain});
+    printf("a texture as a cube: %s (%s)\n", ok ? "drawn" : "refused", gpu.why());
+    ok = gpu.draw(t.level(9), 6, whole, {gpu.INDEX, quad}, place, {gpu.CORNER});
+    printf("level 9 of 7: %s (%s)\n", ok ? "drawn" : "refused", gpu.why());
+    gpu.Texture none = gpu.target_levels(64, 64, gpu.RGBA, 8);
+    printf("8 levels for 64 x 64: id %u (%s)\n", none.id, gpu.why());
+    gpu.drop_texture(t);
+    gpu.drop_texture(cube);
+    gpu.drop_texture(shadow);
+    return 0;
+}

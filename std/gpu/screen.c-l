@@ -575,7 +575,7 @@ bool draw_window(window.Window *win, const Kernel *kv, const Kernel *kf, size_t 
     Screen *sc = screen_of(win);
     if (!sc) return false;
     if (!frame_begin(sc, win)) return why_text[0] == '\0';   // (minimized: nothing to do)
-    return add_draw_to(state_of(&sc.batches[sc.slot]), kv, kf, sc.w, sc.h, NULL, sc, NULL, n, args, settings);
+    return add_draw_to(state_of(&sc.batches[sc.slot]), kv, kf, sc.w, sc.h, NULL, sc, NULL, 0, n, args, settings);
 }
 
 // How win's frames go to the screen (see the top): gpu.VSYNC (the

@@ -314,7 +314,9 @@ static {
         if (gpu_builtin_module(m)) return;           // the GPU has these
         if (m.in_std && str.eq(m.module, "type")) return;   // type.kind: answered by clc
         if (m.in_std && str.eq(m.module, "gpu") && item.kind == ast.FUNC &&
-            (str.eq(m.tokens[item.name].text, "sample") || str.eq(m.tokens[item.name].text, "ddx") ||
+            (str.eq(m.tokens[item.name].text, "sample") || str.eq(m.tokens[item.name].text, "sample_level") ||
+             str.eq(m.tokens[item.name].text, "sample_dir") || str.eq(m.tokens[item.name].text, "sample_dir_level") ||
+             str.eq(m.tokens[item.name].text, "ddx") ||
              str.eq(m.tokens[item.name].text, "ddy") || str.eq(m.tokens[item.name].text, "discard"))) {
             return;                                  // gpu.sample: GLSL's textureLod
         }
@@ -561,7 +563,7 @@ static {
                 tt_add(head, ")");
             } else {
                 tt_add(head, "sizeof(");
-                tt_type(head, args[k].kind == 3 || args[k].kind == 5 || args[k].kind == 6 ? pt : r.elem);
+                tt_type(head, args[k].kind == 3 || args[k].kind == 5 || args[k].kind == 6 || args[k].kind == 7 ? pt : r.elem);
                 tt_add(head, ")");
             }
             tt_add(head, ", ");

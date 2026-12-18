@@ -462,7 +462,7 @@ static {
     uint32_t binding_types(const Kernel *k, int *types, uint32_t at) {
         for (int a = 0; a < k.count; a++) {
             int kind = k.params[a].kind;
-            if (kind != 1 && kind != 2 && kind != 5 && kind != 6) continue;
+            if (kind != 1 && kind != 2 && kind != 5 && kind != 6 && kind != 7) continue;
             if (at < 32) types[at] = kind >= 5 ? DESCRIPTOR_IMAGE_SAMPLER : DESCRIPTOR_STORAGE_BUFFER;
             at++;
         }
