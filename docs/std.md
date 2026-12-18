@@ -1176,14 +1176,22 @@ that touch. A shape on a link is a kinematic body in the rigid world
 that follows the link (sent to its place each step); what the rigid
 bodies push it with goes back to the tree as forces on its joints
 (`J^T f`, one step behind). An arm pushes a box and feels it; a platform
-lifts a box and sags under both weights.
+lifts a box and sags under both weights. Soft bodies (std/physics/soft
+worlds) meet the rigid bodies coupled to them: each a collider in the
+soft world, moved with its body, pushed back and turned by the points
+within the soft step (its mass and inertia shared at each contact), and
+the points' push given to the body (a force and a torque, one step
+behind). A ball thrown at a jelly is stopped and pushes it on (momentum
+kept), a crate stands on a jelly, a cloth drapes over a box.
 
 | | |
 |---|---|
 | `scene.Scene s = scene.new(gravity, threads);` | `s.free()`; `s.rigid`: its rigid.World (add bodies to it); `s.substeps` (4) |
 | `int k = s.tree(&t, &y)` | articulated tree `t` and its state `y` (yours, kept) in the scene |
 | `s.shape(k, link, geometry, at, friction)` | a shape on the link (`rigid.ball(r)`, `cuboid(half)`, `pill`, `convex`; `at` in the link's frame): its rigid.Body |
-| `s.step(dt)` | the trees (rk4, `s.substeps` steps, with the last pushes), the shapes to their links, the rigid world |
+| `int j = s.soft(&w)` | soft world `w` (yours, kept) in the scene: it steps with it (its own substeps) |
+| `s.couple(j, body, geometry, friction)` | rigid body `body` meets `w`'s points: a collider of its shape (`rigid.ball`, `cuboid`, `pill`: the geometry it was made with; a hull: -1, not yet): its number in `w` |
+| `s.step(dt)` | the trees (rk4, `s.substeps` steps, with the last pushes), the shapes to their links, the soft worlds (their colliders where their bodies are), their pushes onto the bodies, the rigid world |
 
 ```c
 #include <stdio.h>
@@ -1247,6 +1255,7 @@ self-collision, tethers) and a capsule walking through them.
 | `s.wall(point, normal, friction)` | a floor, a side: the half-space behind it |
 | `int k = s.ball(center, r, friction)`, `s.capsule(center, half_length, r, friction)` (along its y), `s.box(center, half, friction)` | colliders, met in every substep; friction against their surface's own move |
 | `s.move(k, at, rot, vel, spin)` | a collider moved: through each step it goes on at its speeds (call it each step for a rigid body or a character) |
+| `s.colliders[k].inv_mass`, `.inv_inertia` | 0 (the default): it moves as told, whatever it pushes (a character); else 1 / its mass and moment of inertia: the points push it back and turn it within the step (a body: a light crate isn't thrown off a heavy jelly; std/physics/scene sets them) |
 | `s.colliders[k].force`, `.torque` | the points' push on it over the last step (torque about its center): a character slowed by a curtain, a box carrying a jelly's weight |
 | `s.rope(a, b, n, mass, c)`, `s.cloth(corner, n, m, spacing, mass, c)`, `s.jelly(lo, hi, n, mass, c)` | made of points, rods (cloth: along, across, diagonal; and its triangles), tetrahedra (jelly: 5 a cell): the first point's index |
 | `s.bend(first, n, m, compliance)` | a cloth's bending: rods between points two apart (without: it folds sharp, like thin paper) |

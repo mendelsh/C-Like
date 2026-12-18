@@ -5,7 +5,12 @@
 // world that follows the link (moved to its place each step); what the
 // rigid bodies push it with goes back to the tree as forces on its joints
 // (J^T f, the next step: one step behind). So an arm pushes a box and
-// feels it, a platform lifts a box and sags under it.
+// feels it, a platform lifts a box and sags under it. Soft bodies
+// (std/physics/soft worlds) meet the rigid bodies coupled to them: each
+// such body a collider in the soft world, moved with it; the soft
+// points' push on it back to it as a force and torque (one step behind
+// too). So a thrown ball sinks into a jelly and is stopped by it, a crate
+// stands on it, a cloth drapes over a box.
 //
 //     #import std/physics/scene
 //
@@ -17,12 +22,17 @@
 //     [double]list.List y = arm.state();
 //     int k = s.tree(&arm, &y);                     // in the scene (its state: y, yours)
 //     s.shape(k, link, rigid.cuboid({{0.5f, 0.05f, 0.05f}}), {{0.5f, 0, 0}});   // on the link (its frame)
+//     soft.World jelly = soft.world({{0, -9.81f, 0}});   // (yours too)
+//     int j = s.soft(&jelly);
+//     s.couple(j, crate, rigid.cuboid(half));       // a rigid body the soft points meet (its shape)
 //     for (int f = 0; f < 600; f++) s.step(1 / 60.0f);
 //
 // Each step: the trees first (rk4, s.substeps steps; their joints' forces
 // t.tau yours, the rigid bodies' pushes added for the step), the shapes
-// sent to their links' places, then the rigid world (s.substeps
-// substeps). The trees' own walls (t.wall) are theirs; a rigid static
+// sent to their links' places, the soft worlds (their colliders moved
+// with their bodies; each its own substeps), their pushes onto the
+// bodies, then the rigid world (s.substeps substeps). The trees' own
+// walls (t.wall) are theirs, a soft world's walls its own; a rigid static
 // ground is the rigid world's.
 #module scene
 
@@ -31,6 +41,7 @@
 #import std/physics/rigid
 #import std/physics/collision
 #import std/physics/articulated
+#import std/physics/soft
 
 typedef [double]vec.vec3 D3;
 
@@ -46,10 +57,18 @@ struct Proxy {
     rigid.Body body;
 };
 
+// A rigid body coupled to a soft world: its collider there.
+struct Coupling {
+    int world, collider;
+    rigid.Body body;
+};
+
 struct Scene {
     rigid.World rigid;
     [Part]list.List parts;
     [Proxy]list.List proxies;
+    [soft.World *]list.List softs;
+    [Coupling]list.List couplings;
     int substeps;                // 4
     double time;
     [rigid.ContactInfo]list.List infos;
@@ -67,6 +86,8 @@ void free(Scene *s) {
     for (size_t i = 0; i < s.parts.len; i++) s.parts[i].push.free();
     s.parts.free();
     s.proxies.free();
+    s.softs.free();
+    s.couplings.free();
     s.infos.free();
     s.rigid.destroy();
 }
@@ -123,6 +144,39 @@ rigid.Body shape(Scene *s, int part, int link, rigid.Geometry g, vec.vec3 at, fl
     return x.body;
 }
 
+// Soft world w (yours: kept until the scene is freed) in the scene: it
+// steps with it. Its index.
+int soft(Scene *s, soft.World *w) {
+    s.softs.push(w);
+    return (int)s.softs.len - 1;
+}
+
+// Rigid body b meets soft world k's points: a collider there of b's shape
+// g (the geometry it was made with: rigid.ball, cuboid, pill; friction
+// with the points), moved with b each step; what the points push it with
+// goes to b (a force and a torque). The collider's number in that world;
+// -1 for a shape it can't be (a convex hull: not yet).
+int couple(Scene *s, int k, rigid.Body b, rigid.Geometry g, float friction = 0.5f) {
+    soft.World *w = s.softs[k];
+    vec.vec3 at = b.position();
+    int c = -1;
+    if (g.form == rigid.BALL) c = w.ball(at, g.radius, friction);
+    if (g.form == rigid.CUBOID) c = w.box(at, g.half, friction);
+    if (g.form == rigid.CAPSULE) c = w.capsule(at, g.half.y, g.radius, friction);
+    if (c < 0) return -1;
+    w.move(c, at, b.rotation(), b.linear_velocity(), b.angular_velocity());
+    if (b.type() == rigid.DYNAMIC_BODY && b.mass() > 0) {      // pushed back and turned within the soft step
+        float m = b.mass(), i = 0;           // (its moment of inertia: its axes' mean)
+        if (g.form == rigid.BALL) i = 0.4f * m * g.radius * g.radius;
+        vec.vec3 e = g.form == rigid.CAPSULE ? (vec.vec3){{g.radius, g.half.y + g.radius, g.radius}} : g.half;
+        if (g.form != rigid.BALL) i = m * 2 * (e.x * e.x + e.y * e.y + e.z * e.z) / 9;
+        w.colliders[c].inv_mass = 1 / m;
+        w.colliders[c].inv_inertia = 1 / i;
+    }
+    s.couplings.push((Coupling){k, c, b});
+    return c;
+}
+
 // One step of dt: the trees (with the rigid bodies' last pushes), the
 // shapes to their links, the rigid world; then what the rigid bodies
 // pushed the shapes with, for the next.
@@ -137,6 +191,22 @@ void step(Scene *s, float dt) {
     for (size_t i = 0; i < s.proxies.len; i++) {
         Proxy *x = &s.proxies[i];
         x.body.set_target_transform(place_of(s, x), dt, true);
+    }
+    // the soft worlds, their colliders where their bodies are; the points'
+    // pushes onto the bodies for the rigid step
+    for (size_t i = 0; i < s.couplings.len; i++) {
+        Coupling *c = &s.couplings[i];
+        rigid.Body b = c.body;
+        s.softs[c.world].move(c.collider, b.position(), b.rotation(), b.linear_velocity(), b.angular_velocity());
+    }
+    for (size_t k = 0; k < s.softs.len; k++) s.softs[k].step(dt);
+    for (size_t i = 0; i < s.couplings.len; i++) {
+        Coupling *c = &s.couplings[i];
+        rigid.Body b = c.body;
+        const soft.Collider *o = &s.softs[c.world].colliders[c.collider];
+        if (b.type() != rigid.DYNAMIC_BODY) continue;
+        b.apply_force(o.force, b.position(), true);
+        b.apply_torque(o.torque, true);
     }
     s.rigid.step(dt, n);
     s.time += dt;

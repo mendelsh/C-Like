@@ -1,0 +1,107 @@
+// std/physics/scene: soft bodies and rigid ones together (s.soft,
+// s.couple). No gravity: a rigid ball thrown at a free jelly: it doesn't
+// pass through, it's slowed, and the two together keep their momentum
+// (1%). With gravity: a crate (2 kg) dropped on a jelly (0.5 kg) on the
+// floor stands on it, pressed in (the crate pushed back within the soft
+// step: its mass and turning shared at each contact; a crate moved as told
+// was thrown 10 m up); a cloth dropped on a rigid box drapes over it, and
+// the box feels its weight (2%).
+#include <stdio.h>
+#import std/physics/scene
+#import std/physics/rigid
+#import std/physics/soft
+#import std/vec
+#import std/math
+
+const char *yes(bool b) {
+    return b ? "yes" : "NO";
+}
+
+vec.vec3 v3(float x, float y, float z) {
+    return (vec.vec3){{x, y, z}};
+}
+
+vec.vec3 momentum(const soft.World *w) {
+    vec.vec3 p = v3(0, 0, 0);
+    for (size_t i = 0; i < w.points.len; i++) {
+        if (w.points[i].inv_mass > 0) p = p + w.points[i].v * (1 / w.points[i].inv_mass);
+    }
+    return p;
+}
+
+int main(void) {
+    // a ball (1 kg, 4 m/s) at a jelly (64 points, 1 kg) in space
+    {
+        scene.Scene s = scene.new(v3(0, 0, 0));
+        defer s.free();
+        soft.World jelly = soft.world(v3(0, 0, 0));
+        defer jelly.free();
+        int first = jelly.jelly(v3(0, -0.3f, -0.3f), v3(0.6f, 0.3f, 0.3f), 4, 1.0f / 64, 1e-5f);
+        int j = s.soft(&jelly);
+        rigid.Solid so = rigid.solid(rigid.ball(0.15f), v3(-0.6f, 0, 0), 1);
+        so.vel = v3(4, 0, 0);
+        rigid.Body ball = s.rigid.add(so);
+        s.couple(j, ball, rigid.ball(0.15f));
+        vec.vec3 p0 = ball.linear_velocity() * ball.mass() + momentum(&jelly);
+        float deepest = 0;
+        for (int f = 0; f < 60; f++) {
+            s.step(1 / 60.0f);
+            vec.vec3 c = ball.position();
+            for (int i = first; i < first + 64; i++) deepest = math.max(deepest, 0.15f - vec.length(jelly.points[i].x - c));
+        }
+        vec.vec3 p1 = ball.linear_velocity() * ball.mass() + momentum(&jelly);
+        printf("a ball thrown at a jelly: never in it (1 mm): %s; slowed (under 2 m/s): %s; the jelly pushed on: %s; "
+               "momentum kept (1%%): %s\n",
+               yes(deepest < 1e-3f), yes(ball.linear_velocity().x < 2), yes(momentum(&jelly).x > 1),
+               yes(vec.length(p1 - p0) < 0.01f * vec.length(p0)));
+    }
+
+    // a crate (2 kg) dropped on a jelly (0.5 kg) on the floor
+    {
+        scene.Scene s = scene.new(v3(0, -9.81f, 0));
+        defer s.free();
+        soft.World jelly = soft.world(v3(0, -9.81f, 0));
+        defer jelly.free();
+        jelly.damping = 1;
+        jelly.wall(v3(0, 0, 0), v3(0, 1, 0), 0.8f);
+        int first = jelly.jelly(v3(-0.3f, 0, -0.3f), v3(0.3f, 0.4f, 0.3f), 5, 0.5f / 125, 1e-6f);
+        int j = s.soft(&jelly);
+        s.rigid.add(rigid.solid(rigid.cuboid(v3(3, 0.5f, 3)), v3(0, -0.5f, 0), 0));    // the rigid floor
+        rigid.Geometry box = rigid.cuboid(v3(0.15f, 0.15f, 0.15f));
+        rigid.Body crate = s.rigid.add(rigid.solid(box, v3(0, 0.6f, 0), 2));
+        s.couple(j, crate, box);
+        for (int f = 0; f < 180; f++) s.step(1 / 60.0f);
+        float top = 0;
+        for (int i = first; i < first + 125; i++) top = math.max(top, jelly.points[i].x.y);
+        float bottom = crate.position().y - 0.15f;
+        printf("a crate dropped on a jelly: on it (its bottom pressed in, 1 to 6 cm): %s; at rest: %s; the jelly not "
+               "thrown (its top 0.4 m, 1 cm): %s\n",
+               yes(bottom > 0.34f && bottom < 0.39f), yes(vec.length(crate.linear_velocity()) < 0.01f),
+               yes(math.abs(top - 0.4f) < 0.01f));
+    }
+
+    // a cloth (1.2 m, 0.36 kg) dropped on a rigid box held up (kinematic)
+    {
+        scene.Scene s = scene.new(v3(0, -9.81f, 0));
+        defer s.free();
+        soft.World cloth = soft.world(v3(0, -9.81f, 0));
+        defer cloth.free();
+        cloth.damping = 1;
+        cloth.thickness = 0.01f;
+        int first = cloth.cloth(v3(-0.6f, 1.0f, -0.6f), 13, 13, 0.1f, 0.36f / 169, 0);
+        int c = s.soft(&cloth);
+        rigid.Geometry g = rigid.cuboid(v3(0.25f, 0.4f, 0.25f));
+        rigid.Solid so = rigid.solid(g, v3(0, 0.4f, 0), 5);
+        rigid.Body box = s.rigid.add(so);
+        box.set_type(rigid.KINEMATIC_BODY);
+        int k = s.couple(c, box, g);
+        for (int f = 0; f < 240; f++) s.step(1 / 60.0f);
+        float corner = cloth.points[first].x.y, middle = cloth.points[first + 6 * 13 + 6].x.y;
+        float weight = 0.36f * 9.81f;
+        printf("a cloth dropped on a box: its middle on top (1 cm): %s; its corners hanging down its sides: %s; the box "
+               "feels its weight (2%%): %s\n",
+               yes(math.abs(middle - 0.81f) < 0.01f), yes(corner < 0.6f),
+               yes(math.abs(cloth.colliders[k].force.y + weight) < 0.02f * weight));
+    }
+    return 0;
+}

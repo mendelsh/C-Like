@@ -30,7 +30,9 @@
 //                                 friction): colliders (their number k)
 //     s.move(k, at, rot, vel, spin)   a collider moved (on at its speeds
 //                                 through the step); s.colliders[k].force,
-//                                 .torque: the points' push on it
+//                                 .torque: the points' push on it;
+//                                 .inv_mass, .inv_inertia (0: as told;
+//                                 else pushed back within the step)
 //     s.rope(a, b, n, mass, compliance)   n points from a to b, rods
 //     s.cloth(corner, n, m, spacing, mass, compliance)   a sheet (x, z):
 //                                 rods along, across and on the diagonals
@@ -101,6 +103,8 @@ struct Collider {
     [T]vec.quat rot;
     [T]vec.vec3 half;            // BOX: half sizes; CAPSULE: half.y, its segment's half length
     T radius, friction;          // BALL, CAPSULE: radius
+    T inv_mass;                  // 0: moves as told, whatever it pushes; else pushed back within the step
+    T inv_inertia;               // and turned back (1 / its moment of inertia about at; 0: not)
     [T]vec.vec3 force, torque;   // the points' push on it over the last step (torque about at)
 };
 
@@ -552,14 +556,14 @@ static {
     // far it was pushed out. A collider's push back: what the point gained
     // (its mass x move / h), the other way, into c.force and c.torque
     // (share: 1 / the step's time).
-    Pose pose_at(const Collider *c, T t) {
-        Pose q = {c.at + c.vel * t, c.vel, c.spin, c.rot};
-        T w = vec.length(c.spin);
-        if (w > 0) q.rot = vec.quat_normalize(vec.quat_mul(vec.quat_axis(c.spin / w, w * t), c.rot));
-        return q;
+    // q carried on over t at its speeds
+    void carry(Pose *q, T t) {
+        q.at = q.at + q.vel * t;
+        T w = vec.length(q.spin);
+        if (w > 0) q.rot = vec.quat_normalize(vec.quat_mul(vec.quat_axis(q.spin / w, w * t), q.rot));
     }
 
-    void collide(World *s, Point *p, const Pose *poses, T h, T share) {
+    void collide(World *s, Point *p, Pose *poses, T h, T share) {
         T th = s.thickness;
         for (size_t k = 0; k < s.walls.len; k++) {
             const Wall *w = &s.walls[k];
@@ -574,22 +578,39 @@ static {
         }
         for (size_t k = 0; k < s.colliders.len; k++) {
             Collider *c = &s.colliders[k];
-            const Pose *q = &poses[k];
+            Pose *q = &poses[k];
             T depth;
             [T]vec.vec3 n;
             if (!inside(c, q, p.x, th, &depth, &n)) continue;
+            // the way out shared by their masses (a collider moved as
+            // told: the point all of it)
             [T]vec.vec3 before = p.x;
-            p.x = p.x + n * depth;
-            [T]vec.vec3 r = p.x - q.at;
+            [T]vec.vec3 move = n * depth;
+            [T]vec.vec3 r = p.x + move - q.at;
+            [T]vec.vec3 rn = vec.cross(r, n);
+            T theirs = c.inv_mass + c.inv_inertia * (rn @ rn);         // (its give at that point)
+            T mine = p.inv_mass / (p.inv_mass + theirs);
             [T]vec.vec3 surface = (q.vel + vec.cross(q.spin, r)) * h;     // (how far its surface moved)
-            [T]vec.vec3 slide = p.x - p.prev - surface;
+            [T]vec.vec3 slide = p.x + move - p.prev - surface;
             slide = slide - n * (slide @ n);
             T sl = vec.length(slide), hold = c.friction * depth;
             if (sl > hold) slide = slide * (hold / sl);
-            p.x = p.x - slide;
-            [T]vec.vec3 push = (p.x - before) * (share / (p.inv_mass * h));   // (the point's gain, as a force)
-            c.force = c.force - push;
-            c.torque = c.torque - vec.cross(r, push);
+            move = move - slide;
+            p.x = p.x + move * mine;
+            [T]vec.vec3 gain = (p.x - before) * (1 / (p.inv_mass * h));        // (the point's momentum gained)
+            if (c.inv_mass > 0) {                // the collider the other way: its place and speed
+                [T]vec.vec3 back = gain * (-c.inv_mass * h);
+                q.at = q.at + back;
+                q.vel = q.vel + back * (1 / h);
+            }
+            if (c.inv_inertia > 0) {             // and its turn
+                [T]vec.vec3 dw = vec.cross(r, gain) * -c.inv_inertia;
+                q.spin = q.spin + dw;
+                T a = vec.length(dw) * h;
+                if (a > 0) q.rot = vec.quat_normalize(vec.quat_mul(vec.quat_axis(dw / vec.length(dw), a), q.rot));
+            }
+            c.force = c.force - gain * share;
+            c.torque = c.torque - vec.cross(r, gain * share);
         }
     }
 
@@ -613,9 +634,12 @@ void step(World *s, T dt) {
         order_rods(s);
         s.sorted_rods = s.rods.len;
     }
+    for (size_t k = 0; k < s.colliders.len; k++) {
+        Collider *c = &s.colliders[k];
+        poses[k] = (Pose){c.at, c.vel, c.spin, c.rot};
+    }
     for (int sub = 0; sub < n; sub++) {
-        T t = h * (sub + 1);                     // (where the colliders are at this substep's end)
-        for (size_t k = 0; k < s.colliders.len; k++) poses[k] = pose_at(&s.colliders[k], t);
+        for (size_t k = 0; k < s.colliders.len; k++) carry(&poses[k], h);   // (where they are at its end)
         if (s.air > 0 && s.tris.len) air(s, h);
         for (size_t i = 0; i < s.points.len; i++) {
             Point *p = &s.points[i];
@@ -644,11 +668,12 @@ void step(World *s, T dt) {
             }
         }
     }
-    for (size_t k = 0; k < s.colliders.len; k++) {        // carried on
+    for (size_t k = 0; k < s.colliders.len; k++) {        // carried on (and pushed back)
         Collider *c = &s.colliders[k];
-        Pose q = pose_at(c, dt);
-        c.at = q.at;
-        c.rot = q.rot;
+        c.at = poses[k].at;
+        c.rot = poses[k].rot;
+        c.vel = poses[k].vel;
+        c.spin = poses[k].spin;
     }
 }
 
