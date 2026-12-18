@@ -6,9 +6,11 @@
 
 #import c
 #import std/mem
+#import std/str
 #include <stdio.h>
 #include <locale.h>
 #include <stdlib.h>
+#include <time.h>
 #if !defined(_WIN32)
 #include <dlfcn.h>
 #include <sys/ipc.h>
@@ -73,6 +75,11 @@ static {
     typedef unsigned long (*XCreateFontCursor_f)(void *, unsigned);
     typedef int (*XFreeCursor_f)(void *, unsigned long);
     typedef char *(*XResourceManagerString_f)(void *);
+    typedef int (*XSetSelectionOwner_f)(void *, unsigned long, unsigned long, unsigned long);
+    typedef unsigned long (*XGetSelectionOwner_f)(void *, unsigned long);
+    typedef int (*XConvertSelection_f)(void *, unsigned long, unsigned long, unsigned long, unsigned long,
+                                       unsigned long);
+    typedef int (*XCheckTypedWindowEvent_f)(void *, unsigned long, int, void *);
 
     // Xlib's functions (loaded once).
     struct Xlib {
@@ -115,6 +122,10 @@ static {
         XCreateFontCursor_f CreateFontCursor;
         XFreeCursor_f FreeCursor;
         XResourceManagerString_f ResourceManagerString;
+        XSetSelectionOwner_f SetSelectionOwner;
+        XGetSelectionOwner_f GetSelectionOwner;
+        XConvertSelection_f ConvertSelection;
+        XCheckTypedWindowEvent_f CheckTypedWindowEvent;
         // (these may be missing: typed text then from the keys' symbols)
         Xutf8LookupString_f Utf8LookupString;
         XOpenIM_f OpenIM;
@@ -154,6 +165,12 @@ static {
     #define X_MAP 19
     #define X_CONFIGURE 22
     #define X_CLIENT_MESSAGE 33
+    #define X_SELECTION_CLEAR 29
+    #define X_SELECTION_REQUEST 30
+    #define X_SELECTION_NOTIFY 31
+    // Sys.atoms: the clipboard's, drag and drop's (XDnD 5), and properties
+    enum { A_CLIPBOARD, A_UTF8, A_TARGETS, A_PASTE, A_DND_AWARE, A_DND_ENTER, A_DND_POSITION, A_DND_STATUS,
+           A_DND_LEAVE, A_DND_DROP, A_DND_FINISHED, A_DND_SELECTION, A_DND_COPY, A_URI_LIST, A_DROP, A_PROTOCOLS };
     #define X_INPUT_MASK (0x1L | 0x2L | 0x4L | 0x8L | 0x40L | 0x20000L | 0x200000L)
     // fields: (Key, Button, Motion events) time, x, y, keycode / button;
     // (Configure) width, height; (ClientMessage) data.l[0]
@@ -218,6 +235,10 @@ static {
         XL(CreateFontCursor);
         XL(FreeCursor);
         XL(ResourceManagerString);
+        XL(SetSelectionOwner);
+        XL(GetSelectionOwner);
+        XL(ConvertSelection);
+        XL(CheckTypedWindowEvent);
         #define XL_MAYBE(name, sym) { void *p = dlsym(h, sym); xl.name = mem.load(&p); }
         XL_MAYBE(Utf8LookupString, "Xutf8LookupString");
         XL_MAYBE(OpenIM, "XOpenIM");
@@ -495,6 +516,171 @@ static {
         xl.Flush(s.dpy);
     }
 
+    // a short wait (X11: for another program's answer)
+    void x11_nap(void) {
+    #if !defined(_WIN32)
+        struct timespec ts = {0, 1000000};
+        nanosleep(&ts, NULL);
+    #endif
+    }
+
+    // a ClientMessage of type kind to window to (32-bit data d)
+    void x11_message(Sys *s, unsigned long to, unsigned long kind, const long d[5]) {
+        XEv m;
+        mem.set_zero(&m, 1);
+        int type = X_CLIENT_MESSAGE, format = 32;
+        mem.copy_bytes((char *)&m, &type, 4);
+        mem.copy_bytes((char *)&m + 24, &s.dpy, sizeof s.dpy);
+        uint64_t w = to, k = kind;
+        mem.copy_bytes((char *)&m + 32, &w, 8);
+        mem.copy_bytes((char *)&m + 40, &k, 8);
+        mem.copy_bytes((char *)&m + 48, &format, 4);
+        mem.copy_bytes((char *)&m + 56, d, 5 * sizeof(long));
+        xl.SendEvent(s.dpy, to, 0, 0, &m);
+    }
+
+    // property prop of its window (8-bit items) added to out, and deleted;
+    // false if there's none (or it isn't bytes: a big one sent in parts)
+    bool x11_read_prop(Sys *s, unsigned long prop, str.Buf *out) {
+        unsigned long type = 0, n = 0, after = 0;
+        int format = 0;
+        unsigned char *data = NULL;
+        if (xl.GetWindowProperty(s.dpy, s.xwin, prop, 0, 0x1fffffff, 1, 0, &type, &format, &n, &after, &data) != 0) {
+            return false;
+        }
+        bool ok = data && format == 8;
+        if (ok) out.add((str.Str){(const char *)data, n});
+        if (data) xl.Free(data);
+        return ok;
+    }
+
+    // another program asks for the clipboard's text (ours): given, as
+    // asked (UTF8_STRING, STRING, TEXT; TARGETS: which we give), on its
+    // window's property, then told
+    void x11_give(Sys *s, XEv *e) {
+        unsigned long requestor = ev_ulong(e, 40), selection = ev_ulong(e, 48), target = ev_ulong(e, 56);
+        unsigned long property = ev_ulong(e, 64), when = ev_ulong(e, 72);
+        if (!property) property = target;        // (an old client's way)
+        if (selection != s.atoms[A_CLIPBOARD]) {
+            property = 0;
+        } else if (target == s.atoms[A_TARGETS]) {
+            long list[3] = {(long)s.atoms[A_TARGETS], (long)s.atoms[A_UTF8], 31};   // (31: XA_STRING)
+            xl.ChangeProperty(s.dpy, requestor, property, 4, 32, 0, list, 3);   // (4: XA_ATOM)
+        } else if (target == s.atoms[A_UTF8] || target == 31) {
+            xl.ChangeProperty(s.dpy, requestor, property, target, 8, 0, s.clip.ptr ? s.clip.ptr : "",
+                              (int)s.clip.len);
+        } else {
+            property = 0;                        // (a kind we don't give)
+        }
+        XEv n;
+        mem.set_zero(&n, 1);
+        int type = X_SELECTION_NOTIFY;
+        mem.copy_bytes((char *)&n, &type, 4);
+        mem.copy_bytes((char *)&n + 24, &s.dpy, sizeof s.dpy);
+        uint64_t v[5] = {requestor, selection, target, property, when};
+        mem.copy_bytes((char *)&n + 32, v, sizeof v);
+        xl.SendEvent(s.dpy, requestor, 0, 0, &n);
+        xl.Flush(s.dpy);
+    }
+
+    bool x11_copy(Window *win, Sys *s) {
+        (void)win;
+        xl.SetSelectionOwner(s.dpy, s.atoms[A_CLIPBOARD], s.xwin, 0);
+        xl.Flush(s.dpy);
+        return xl.GetSelectionOwner(s.dpy, s.atoms[A_CLIPBOARD]) == s.xwin;
+    }
+
+    // a drop's file list (text/uri-list) arrived (SelectionNotify e): each
+    // file:// line's path into win.dropped; the source told it's done
+    void x11_drop_data(Window *win, Sys *s, XEv *e) {
+        (void)win;
+        str.Buf list = {};
+        defer list.free();
+        bool ok = ev_ulong(e, 56) && x11_read_prop(s, s.atoms[A_DROP], &list);
+        for (size_t i = 0; ok && i < list.len;) {
+            size_t end = i;
+            while (end < list.len && list[end] != '\r' && list[end] != '\n') end++;
+            str.Str line = list[i..end];
+            i = end;
+            while (i < list.len && (list[i] == '\r' || list[i] == '\n')) i++;
+            if (!str.starts_with(line, "file://")) continue;
+            line = line[7..];
+            while (line.len && line[0] != '/') line = line[1..];   // (a host: file://host/path)
+            str.Buf path = {};
+            defer path.free();
+            for (size_t k = 0; k < line.len; k++) {   // (%20 and the like)
+                char c0 = line[k];
+                int hi = k + 2 < line.len ? hex(line[k + 1]) : -1, lo = k + 2 < line.len ? hex(line[k + 2]) : -1;
+                if (c0 == '%' && hi >= 0 && lo >= 0) {
+                    path.push((char)(hi * 16 + lo));
+                    k += 2;
+                } else {
+                    path.push(c0);
+                }
+            }
+            dropped_path(s, path.ptr ? path.ptr : "", path.len);
+        }
+        if (s.drag_source) {
+            long d[5] = {(long)s.xwin, ok ? 1 : 0, ok ? (long)s.atoms[A_DND_COPY] : 0, 0, 0};
+            x11_message(s, s.drag_source, s.atoms[A_DND_FINISHED], d);
+            xl.Flush(s.dpy);
+        }
+        s.drag_source = 0;
+    }
+
+    int hex(char c0) {
+        return c0 >= '0' && c0 <= '9' ? c0 - '0' : c0 >= 'a' && c0 <= 'f' ? c0 - 'a' + 10 :
+               c0 >= 'A' && c0 <= 'F' ? c0 - 'A' + 10 : -1;
+    }
+
+    bool x11_paste(Window *win, Sys *s, str.Buf *out) {
+        unsigned long clipboard = s.atoms[A_CLIPBOARD];
+        unsigned long owner = xl.GetSelectionOwner(s.dpy, clipboard);
+        if (!owner) return false;
+        if (owner == s.xwin) {                   // (ours)
+            out.add(s.clip[0..s.clip.len]);
+            return true;
+        }
+        unsigned long kinds[2] = {s.atoms[A_UTF8], 31};   // (UTF-8; else STRING: Latin-1)
+        for (int k = 0; k < 2; k++) {
+            xl.DeleteProperty(s.dpy, s.xwin, s.atoms[A_PASTE]);
+            xl.ConvertSelection(s.dpy, clipboard, kinds[k], s.atoms[A_PASTE], s.xwin, 0);
+            xl.Flush(s.dpy);
+            bool answered = false;
+            for (int wait = 0; wait < 1000 && !answered; wait++) {
+                XEv e;
+                while (!answered && xl.CheckTypedWindowEvent(s.dpy, s.xwin, X_SELECTION_NOTIFY, &e)) {
+                    if (ev_ulong(&e, 40) != clipboard) {   // (a drop's, meanwhile)
+                        x11_drop_data(win, s, &e);
+                        continue;
+                    }
+                    answered = true;
+                    if (!ev_ulong(&e, 56)) break;          // (not as this kind)
+                    str.Buf got = {};
+                    defer got.free();
+                    if (!x11_read_prop(s, s.atoms[A_PASTE], &got)) return false;
+                    if (k == 0) {
+                        out.add(got[0..got.len]);
+                    } else {
+                        for (size_t i = 0; i < got.len; i++) {   // (Latin-1 to UTF-8)
+                            unsigned char c0 = (unsigned char)got[i];
+                            if (c0 < 0x80) {
+                                out.push((char)c0);
+                            } else {
+                                out.push((char)(0xc0 | c0 >> 6));
+                                out.push((char)(0x80 | (c0 & 0x3f)));
+                            }
+                        }
+                    }
+                    return true;
+                }
+                if (!answered) x11_nap();
+            }
+            if (!answered) return false;         // (no answer in a second)
+        }
+        return false;
+    }
+
     bool x11_open(Window *win, Sys *s, const char *title) {
         if (!xl_load()) return fail("no X11: libX11.so.6 isn't there");
         s.dpy = xl.OpenDisplay(NULL);
@@ -512,6 +698,13 @@ static {
         xl.SetWMProtocols(s.dpy, s.xwin, &s.wm_delete, 1);   // (its close button: an event)
         x11_input(s);
         win.scale = x11_scale(s);
+        static const char *const names[16] = {"CLIPBOARD", "UTF8_STRING", "TARGETS", "CLC_PASTE", "XdndAware",
+                                              "XdndEnter", "XdndPosition", "XdndStatus", "XdndLeave",
+                                              "XdndDrop", "XdndFinished", "XdndSelection", "XdndActionCopy",
+                                              "text/uri-list", "CLC_DROP", "WM_PROTOCOLS"};
+        for (int i = 0; i < 16; i++) s.atoms[i] = xl.InternAtom(s.dpy, names[i], 0);
+        long dnd_version = 5;                    // (files may be dropped on it: XDnD 5)
+        xl.ChangeProperty(s.dpy, s.xwin, s.atoms[A_DND_AWARE], 4, 32, 0, &dnd_version, 1);
         xl.MapWindow(s.dpy, s.xwin);
         xl.Flush(s.dpy);
         return true;
@@ -563,7 +756,38 @@ static {
                     xl.Flush(s.dpy);
                 }
             } else if (type == X_CLIENT_MESSAGE) {
-                if (ev_ulong(&e, X_DATA0) == s.wm_delete) win.closing = true;
+                unsigned long kind = ev_ulong(&e, 40);
+                long d[5];
+                mem.copy_bytes(d, (char *)&e + X_DATA0, sizeof d);
+                if (kind == s.atoms[A_DND_ENTER]) {          // (a drag over it: from d[0])
+                    s.drag_source = (unsigned long)d[0];
+                    s.drag_version = (int)((unsigned long)d[1] >> 24);
+                } else if (kind == s.atoms[A_DND_POSITION]) {   // (where: the screen's x, y)
+                    int x = (int)((unsigned long)d[2] >> 16 & 0xffff), y = (int)(d[2] & 0xffff), wx, wy;
+                    unsigned long child;
+                    unsigned long root = xl.RootWindow(s.dpy, xl.DefaultScreen(s.dpy));
+                    if (xl.TranslateCoordinates(s.dpy, root, s.xwin, x, y, &wx, &wy, &child)) {
+                        mouse_at(win, s, wx, wy);
+                    }
+                    long st[5] = {(long)s.xwin, 1 | 2, 0, 0, (long)s.atoms[A_DND_COPY]};   // (taken, copied)
+                    x11_message(s, (unsigned long)d[0], s.atoms[A_DND_STATUS], st);
+                    xl.Flush(s.dpy);
+                } else if (kind == s.atoms[A_DND_LEAVE]) {
+                    s.drag_source = 0;
+                } else if (kind == s.atoms[A_DND_DROP]) {   // (the files: asked for as a list)
+                    s.drag_source = (unsigned long)d[0];
+                    xl.ConvertSelection(s.dpy, s.atoms[A_DND_SELECTION], s.atoms[A_URI_LIST], s.atoms[A_DROP],
+                                        s.xwin, s.drag_version >= 1 ? (unsigned long)d[2] : 0);
+                    xl.Flush(s.dpy);
+                } else if ((unsigned long)d[0] == s.wm_delete) {
+                    win.closing = true;
+                }
+            } else if (type == X_SELECTION_REQUEST) {   // (another program pastes ours)
+                x11_give(s, &e);
+            } else if (type == X_SELECTION_CLEAR) {     // (another program copied: not ours now)
+                s.clip.clear();
+            } else if (type == X_SELECTION_NOTIFY) {    // (a drop's list, asked for above)
+                if (ev_ulong(&e, 40) == s.atoms[A_DND_SELECTION]) x11_drop_data(win, s, &e);
             } else if (type == X_FOCUS_OUT) {    // (its keys' releases go elsewhere)
                 mem.set_zero(s.held, KEYS);
                 win.buttons = 0;

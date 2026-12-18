@@ -8,6 +8,7 @@
 
 #import c
 #import std/mem
+#import std/str
 #include <stdio.h>
 #include <string.h>
 
@@ -127,6 +128,21 @@ static {
     typedef int (*SetCursorPos_f)(int, int);
     typedef void *(*SetCursor_f)(void *);
     typedef unsigned (*GetDpiForWindow_f)(void *);
+    typedef int (*WideCharToMultiByte_f)(unsigned, uint32_t, const uint16_t *, int, char *, int, const char *, int *);
+    typedef int (*OpenClipboard_f)(void *);
+    typedef int (*CloseClipboard_f)(void);
+    typedef int (*EmptyClipboard_f)(void);
+    typedef void *(*SetClipboardData_f)(unsigned, void *);
+    typedef void *(*GetClipboardData_f)(unsigned);
+    typedef void *(*GlobalAlloc_f)(unsigned, size_t);
+    typedef void *(*GlobalLock_f)(void *);
+    typedef int (*GlobalUnlock_f)(void *);
+    typedef void *(*GlobalFree_f)(void *);
+    typedef void (*Sleep_f)(uint32_t);
+    typedef void (*DragAcceptFiles_f)(void *, int);
+    typedef unsigned (*DragQueryFileW_f)(void *, unsigned, uint16_t *, unsigned);
+    typedef int (*DragQueryPoint_f)(void *, int32_t *);
+    typedef void (*DragFinish_f)(void *);
 
     // The functions (loaded once).
     struct Win32 {
@@ -168,6 +184,22 @@ static {
         SetCursorPos_f SetCursorPos;
         SetCursor_f SetCursor;
         GetDpiForWindow_f GetDpiForWindow;       // (may be NULL: before Windows 10 1607)
+        WideCharToMultiByte_f WideCharToMultiByte;
+        OpenClipboard_f OpenClipboard;
+        CloseClipboard_f CloseClipboard;
+        EmptyClipboard_f EmptyClipboard;
+        SetClipboardData_f SetClipboardData;
+        GetClipboardData_f GetClipboardData;
+        GlobalAlloc_f GlobalAlloc;
+        GlobalLock_f GlobalLock;
+        GlobalUnlock_f GlobalUnlock;
+        GlobalFree_f GlobalFree;
+        Sleep_f Sleep;
+        // shell32's (files dropped on it; may be NULL)
+        DragAcceptFiles_f DragAcceptFiles;
+        DragQueryFileW_f DragQueryFileW;
+        DragQueryPoint_f DragQueryPoint;
+        DragFinish_f DragFinish;
     };
 
     Win32 w32;
@@ -186,6 +218,9 @@ static {
     #define WM_KEYDOWN 0x0100
     #define WM_KEYUP 0x0101
     #define WM_CHAR 0x0102
+    #define WM_DROPFILES 0x0233
+    #define CF_UNICODETEXT 13u
+    #define GMEM_MOVEABLE 0x0002u
     #define WM_DPICHANGED 0x02E0
     #define SWP_NOACTIVATE 0x0010u
     #define WM_SYSKEYDOWN 0x0104
@@ -279,6 +314,23 @@ static {
         W32(u32, SetCursor);
         p0 = w32_fn(u32, "GetDpiForWindow");
         w32.GetDpiForWindow = mem.load(&p0);
+        W32(k32, WideCharToMultiByte);
+        W32(u32, OpenClipboard);
+        W32(u32, CloseClipboard);
+        W32(u32, EmptyClipboard);
+        W32(u32, SetClipboardData);
+        W32(u32, GetClipboardData);
+        W32(k32, GlobalAlloc);
+        W32(k32, GlobalLock);
+        W32(k32, GlobalUnlock);
+        W32(k32, GlobalFree);
+        W32(k32, Sleep);
+        void *s32 = load("shell32.dll");
+        #define W32_MAYBE(lib, name) { void *q = w32_fn(lib, #name); w32.name = mem.load(&q); }
+        W32_MAYBE(s32, DragAcceptFiles);
+        W32_MAYBE(s32, DragQueryFileW);
+        W32_MAYBE(s32, DragQueryPoint);
+        W32_MAYBE(s32, DragFinish);
         // Sizes in the screen's pixels, not scaled (125%, 150%: Windows would
         // stretch the window's picture, and give grab other places)
         void *p = w32_fn(u32, "SetProcessDpiAwarenessContext");
@@ -401,6 +453,22 @@ static {
             typed(win, s, u);
             return 0;
         }
+        case WM_DROPFILES: {                     // (files dropped on it: each path, where)
+            if (!w32.DragQueryFileW || !w32.DragFinish) return 0;
+            unsigned n = w32.DragQueryFileW((void *)wp, 0xffffffffu, NULL, 0);
+            for (unsigned i = 0; i < n; i++) {
+                uint16_t path[1024];
+                unsigned len = w32.DragQueryFileW((void *)wp, i, path, 1024);
+                if (!len || len >= 1024) continue;
+                char u[4096];
+                int m = w32.WideCharToMultiByte(CP_UTF8, 0, path, (int)len, u, (int)sizeof u, NULL, NULL);
+                if (m > 0) dropped_path(s, u, (size_t)m);
+            }
+            int32_t at[2] = {};
+            if (w32.DragQueryPoint && w32.DragQueryPoint((void *)wp, at)) mouse_at(win, s, at[0], at[1]);
+            w32.DragFinish((void *)wp);
+            return 0;
+        }
         case WM_DPICHANGED: {                    // (moved to another screen, or its scale set)
             win.scale = (float)(wp & 0xffff) / 96;
             const Rect *r = (const Rect *)lp;    // (the size Windows suggests for it there)
@@ -484,6 +552,7 @@ static {
             unsigned dpi = w32.GetDpiForWindow(s.hwnd);
             if (dpi) win.scale = (float)dpi / 96;
         }
+        if (w32.DragAcceptFiles) w32.DragAcceptFiles(s.hwnd, 1);   // (files may be dropped on it)
         w32.ShowWindow(s.hwnd, SW_SHOW);
         return true;
     }
@@ -575,6 +644,61 @@ static {
         int k = s.cursor >= 0 && s.cursor < 8 ? s.cursor : 0;
         s.cursor_handle = k ? w32.LoadCursorW(NULL, (const uint16_t *)(uintptr_t)ids[k]) : NULL;
         if (!win.mouse_locked) w32.SetCursor(s.cursor_handle ? s.cursor_handle : w32_arrow);
+    }
+
+    // the clipboard opened (another program may have it a moment: tried again)
+    bool win32_clip_open(Sys *s) {
+        for (int i = 0; i < 20; i++) {
+            if (w32.OpenClipboard(s.hwnd)) return true;
+            w32.Sleep(5);
+        }
+        return false;
+    }
+
+    bool win32_copy(Window *win, Sys *s) {
+        (void)win;
+        size_t n = s.clip.len;
+        int wide = n ? w32.MultiByteToWideChar(CP_UTF8, 0, s.clip.ptr, (int)n, NULL, 0) : 0;
+        if (n && wide <= 0) return false;
+        void *h = w32.GlobalAlloc(GMEM_MOVEABLE, ((size_t)wide + 1) * 2);
+        if (!h) return false;
+        uint16_t *to = w32.GlobalLock(h);
+        if (!to) {
+            w32.GlobalFree(h);
+            return false;
+        }
+        if (n) w32.MultiByteToWideChar(CP_UTF8, 0, s.clip.ptr, (int)n, to, wide);
+        to[wide] = 0;
+        w32.GlobalUnlock(h);
+        if (!win32_clip_open(s)) {
+            w32.GlobalFree(h);
+            return false;
+        }
+        w32.EmptyClipboard();
+        bool ok = w32.SetClipboardData(CF_UNICODETEXT, h) != NULL;   // (the system's now)
+        if (!ok) w32.GlobalFree(h);
+        w32.CloseClipboard();
+        return ok;
+    }
+
+    bool win32_paste(Window *win, Sys *s, str.Buf *out) {
+        (void)win;
+        if (!win32_clip_open(s)) return false;
+        defer w32.CloseClipboard();
+        void *h = w32.GetClipboardData(CF_UNICODETEXT);
+        if (!h) return false;
+        const uint16_t *from = w32.GlobalLock(h);
+        if (!from) return false;
+        defer w32.GlobalUnlock(h);
+        size_t n = 0;
+        while (from[n]) n++;
+        if (!n) return true;
+        int m = w32.WideCharToMultiByte(CP_UTF8, 0, from, (int)n, NULL, 0, NULL, NULL);
+        if (m <= 0) return false;
+        size_t at = out.len;
+        out.resize(at + (size_t)m);
+        w32.WideCharToMultiByte(CP_UTF8, 0, from, (int)n, out.ptr + at, m, NULL, NULL);
+        return true;
     }
 
     void win32_close(Sys *s) {
@@ -714,6 +838,31 @@ static {
         (void)s;
     #else
         x11_cursor(win, s);
+    #endif
+    }
+
+    bool sys_copy(Window *win, Sys *s) {
+    #if defined(_WIN32)
+        return win32_copy(win, s);
+    #elif defined(__APPLE__)
+        (void)win;
+        (void)s;
+        return false;
+    #else
+        return x11_copy(win, s);
+    #endif
+    }
+
+    bool sys_paste(Window *win, Sys *s, str.Buf *out) {
+    #if defined(_WIN32)
+        return win32_paste(win, s, out);
+    #elif defined(__APPLE__)
+        (void)win;
+        (void)s;
+        (void)out;
+        return false;
+    #else
+        return x11_paste(win, s, out);
     #endif
     }
 

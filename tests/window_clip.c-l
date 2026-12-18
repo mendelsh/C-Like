@@ -1,0 +1,190 @@
+// needs: window
+// std/window's clipboard and dropped files on X11 (step 301). A window's
+// copy pastes back in itself; another window (its own X11 connection)
+// pastes it, the first one answering in its next() (run in a thread
+// here), and the other way round; UTF-8 kept. Files dropped by an XDnD
+// source (made here by hand: XdndEnter, Position, Drop, its file list
+// given as text/uri-list): their paths in win.dropped (%20 decoded) for
+// one next(), the mouse where they fell, XdndFinished sent back.
+#import std/window
+#import std/thread
+#import std/atomic
+#import std/str
+#include <stdio.h>
+#include <string.h>
+#include <dlfcn.h>
+
+typedef void *(*OpenDisplay_f)(const char *);
+typedef unsigned long (*RootWindow_f)(void *, int);
+typedef int (*DefaultScreen_f)(void *);
+typedef unsigned long (*CreateSimpleWindow_f)(void *, unsigned long, int, int, unsigned, unsigned, unsigned,
+                                              unsigned long, unsigned long);
+typedef unsigned long (*InternAtom_f)(void *, const char *, int);
+typedef int (*SetSelectionOwner_f)(void *, unsigned long, unsigned long, unsigned long);
+typedef int (*SendEvent_f)(void *, unsigned long, int, long, void *);
+typedef int (*Pending_f)(void *);
+typedef int (*NextEvent_f)(void *, void *);
+typedef int (*ChangeProperty_f)(void *, unsigned long, unsigned long, unsigned long, int, int, const void *, int);
+typedef int (*Flush_f)(void *);
+typedef int (*CloseDisplay_f)(void *);
+
+struct Xlib {
+    OpenDisplay_f OpenDisplay;
+    RootWindow_f RootWindow;
+    DefaultScreen_f DefaultScreen;
+    CreateSimpleWindow_f CreateSimpleWindow;
+    InternAtom_f InternAtom;
+    SetSelectionOwner_f SetSelectionOwner;
+    SendEvent_f SendEvent;
+    Pending_f Pending;
+    NextEvent_f NextEvent;
+    ChangeProperty_f ChangeProperty;
+    Flush_f Flush;
+    CloseDisplay_f CloseDisplay;
+};
+
+Xlib x;
+
+void *fn(void *lib, const char *name) {
+    return dlsym(lib, name);
+}
+
+// a window kept answering (its next() run) till stop
+struct Pump {
+    window.Window *win;
+    int stop;
+};
+
+void pump(Pump *p) {
+    while (!atomic.load(&p.stop)) {
+        p.win.next();
+        thread.sleep(0.001);
+    }
+}
+
+// the drag source: drops two files on window target (its X11 id), answers
+// the request for their list, waits for XdndFinished
+struct Source {
+    unsigned long target;
+    int finished;                                // 1: XdndFinished came, accepted
+};
+
+void put(char *ev, size_t at, uint64_t v) {
+    memcpy(ev + at, &v, 8);
+}
+
+void message(void *dpy, unsigned long to, unsigned long kind, unsigned long from, long d1, long d2) {
+    char ev[192];
+    memset(ev, 0, sizeof ev);
+    int type = 33, format = 32;
+    memcpy(ev, &type, 4);
+    put(ev, 32, to);
+    put(ev, 40, kind);
+    memcpy(ev + 48, &format, 4);
+    put(ev, 56, from);
+    put(ev, 64, (uint64_t)d1);
+    put(ev, 72, (uint64_t)d2);
+    x.SendEvent(dpy, to, 0, 0, ev);
+    x.Flush(dpy);
+}
+
+void source(Source *src) {
+    void *dpy = x.OpenDisplay(NULL);
+    if (!dpy) return;
+    defer x.CloseDisplay(dpy);
+    unsigned long me = x.CreateSimpleWindow(dpy, x.RootWindow(dpy, x.DefaultScreen(dpy)), 0, 0, 10, 10, 0, 0, 0);
+    unsigned long enter = x.InternAtom(dpy, "XdndEnter", 0), position = x.InternAtom(dpy, "XdndPosition", 0);
+    unsigned long drop = x.InternAtom(dpy, "XdndDrop", 0), finished = x.InternAtom(dpy, "XdndFinished", 0);
+    unsigned long selection = x.InternAtom(dpy, "XdndSelection", 0), uris = x.InternAtom(dpy, "text/uri-list", 0);
+    x.SetSelectionOwner(dpy, selection, me, 0);
+    message(dpy, src.target, enter, me, 5L << 24, (long)uris);
+    message(dpy, src.target, position, me, 0, (30L << 16) | 20);   // (the screen's 30, 20)
+    message(dpy, src.target, drop, me, 0, 0);
+    for (int wait = 0; wait < 2000 && !atomic.load(&src.finished); wait++) {
+        while (x.Pending(dpy)) {
+            char ev[192];
+            x.NextEvent(dpy, ev);
+            int type;
+            memcpy(&type, ev, 4);
+            uint64_t v[5];
+            if (type == 30) {                    // SelectionRequest: the list given
+                memcpy(v, ev + 40, sizeof v);    // requestor, selection, target, property, time
+                const char *list = "file:///tmp/a%20b.txt\r\nfile:///home/x/y.png\r\n";
+                x.ChangeProperty(dpy, v[0], v[3], uris, 8, 0, list, (int)strlen(list));
+                char n[192];
+                memset(n, 0, sizeof n);
+                int t = 31;
+                memcpy(n, &t, 4);
+                memcpy(n + 32, v, sizeof v);     // requestor, selection, target, property, time
+                x.SendEvent(dpy, v[0], 0, 0, n);
+                x.Flush(dpy);
+            } else if (type == 33) {
+                memcpy(v, ev + 40, 8);
+                long d[2];
+                memcpy(d, ev + 56, sizeof d);
+                if (v[0] == finished) atomic.store(&src.finished, d[1] & 1 ? 1 : 2);
+            }
+        }
+        thread.sleep(0.001);
+    }
+}
+
+int main(void) {
+    void *lib = dlopen("libX11.so.6", RTLD_NOW);
+    if (!lib) return 1;
+    #define X(name) { void *p = fn(lib, "X" #name); memcpy(&x.name, &p, sizeof p); }
+    X(OpenDisplay) X(RootWindow) X(DefaultScreen) X(CreateSimpleWindow) X(InternAtom) X(SetSelectionOwner)
+    X(SendEvent) X(Pending) X(NextEvent) X(ChangeProperty) X(Flush) X(CloseDisplay)
+
+    window.Window *a = window.open("a", 100, 100), *b = window.open("b", 100, 100);
+    if (!a || !b) {
+        printf("no windows: %s\n", window.why());
+        return 1;
+    }
+    defer {
+        a.close();
+        b.close();
+    }
+    a.next();
+    b.next();
+    str.Buf got = {};
+    defer got.free();
+
+    bool ok = a.copy("héllo ☃") && a.paste(&got);
+    printf("copied and pasted in one window: %d \"%.*s\"\n", ok, (int)got.len, got.ptr);
+
+    Pump pa = {a, 0};
+    thread.Thread t = thread.start(pump, &pa);
+    ok = b.paste(&got);
+    atomic.store(&pa.stop, 1);
+    t.join();
+    printf("pasted in another window: %d \"%.*s\"\n", ok, (int)got.len, got.ptr);
+
+    ok = b.copy("from b, ש");
+    Pump pb = {b, 0};
+    t = thread.start(pump, &pb);
+    ok = ok && a.paste(&got);
+    atomic.store(&pb.stop, 1);
+    t.join();
+    printf("and back: %d \"%.*s\"\n", ok, (int)got.len, got.ptr);
+
+    void *dpy, *unused;
+    unsigned long xid;
+    window.native(a, &dpy, &unused, &xid);
+    Source src = {xid, 0};
+    t = thread.start(source, &src);
+    size_t drops = 0;
+    for (int f = 0; f < 2000 && !drops; f++) {
+        a.next();
+        drops = a.dropped.len;
+        if (!drops) thread.sleep(0.001);
+    }
+    printf("dropped %zu:", drops);
+    for (size_t i = 0; i < a.dropped.len; i++) printf(" \"%.*s\"", (int)a.dropped[i].len, a.dropped[i].ptr);
+    printf("\n");
+    t.join();
+    printf("the source told it's done, accepted: %s\n", atomic.load(&src.finished) == 1 ? "yes" : "NO");
+    a.next();
+    printf("next frame: %zu dropped\n", a.dropped.len);
+    return 0;
+}

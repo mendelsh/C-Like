@@ -1,0 +1,57 @@
+// std/window's input for an editor, to try by hand (no drawing): type into
+// it (its title shows the line; Backspace held repeats), Ctrl+C copies the
+// line, Ctrl+V pastes, drop files on it (printed), the pointer is a text
+// beam on its left half and a hand on its right. Esc or its close button:
+// the end.
+#import std/window
+#import std/str
+#import std/thread
+#include <stdio.h>
+#include <string.h>
+
+int main(void) {
+    window.Window *win = window.open("input: type here", 640, 240);
+    if (!win) {
+        printf("no window: %s\n", window.why());
+        return 1;
+    }
+    defer win.close();
+    printf("the screen's scale: %g\n", win.scale);
+    str.Buf line = {}, clip = {};
+    defer {
+        line.free();
+        clip.free();
+    }
+    while (win.next() && !win.pressed(window.KEY_ESCAPE)) {
+        bool changed = false;
+        if (win.text[0]) {
+            line.add(str.from_c(win.text));
+            changed = true;
+        }
+        if (win.repeated(window.KEY_BACKSPACE) && line.len) {
+            line.len--;
+            while (line.len && ((unsigned char)line[line.len] & 0xc0) == 0x80) line.len--;   // (a whole character)
+            changed = true;
+        }
+        if (win.key(window.KEY_CTRL) && win.pressed('C')) {
+            printf("copied: %s\n", win.copy(line[0..line.len]) ? "yes" : "no");
+        }
+        if (win.key(window.KEY_CTRL) && win.pressed('V') && win.paste(&clip)) {
+            line.add(clip[0..clip.len]);
+            changed = true;
+        }
+        for (size_t i = 0; i < win.dropped.len; i++) {
+            printf("dropped at %d, %d: %.*s\n", win.mouse_x, win.mouse_y, (int)win.dropped[i].len,
+                   win.dropped[i].ptr);
+        }
+        win.cursor(win.mouse_x < (int)win.w / 2 ? window.CURSOR_TEXT : window.CURSOR_HAND);
+        if (changed) {
+            char t[300];
+            snprintf(t, sizeof t, "input: %.*s", (int)line.len, line.ptr);
+            win.title(t[0..strlen(t)]);
+            printf("line: %.*s\n", (int)line.len, line.ptr);
+        }
+        thread.sleep(0.01);                      // (nothing drawn: no screen's pace to wait for)
+    }
+    return 0;
+}

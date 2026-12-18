@@ -366,6 +366,7 @@ while (win.next()) {                               // its events; false once clo
 }                                                  // win.mouse_x, .mouse_dx, .buttons, .w, .h; win.grab(px)
 // win.text: typed since the last next() (UTF-8); win.repeated(window.KEY_BACKSPACE): down or repeating;
 // win.cursor(window.CURSOR_TEXT) (ARROW, HAND, RESIZE_H, RESIZE_V, MOVE, CROSS, WAIT); win.scale (1 at 96 dpi)
+// win.copy("text"), win.paste(&buf) (the clipboard, UTF-8); win.dropped: files dropped since next() (str.Str)
 gpu.grab(win);                                     // before win.show(): this frame copied on the GPU as shown
 size_t f = gpu.grabbed(win, px);                   // a frame or two later: the oldest ready one (0: none
                                                    // yet; never waits; gpu.grabbed(win, px, true) waits)

@@ -21,6 +21,8 @@
 //     win.repeated(window.KEY_BACKSPACE)      // went down, or repeats (held), since next()
 //     win.cursor(window.CURSOR_TEXT)          // the pointer's shape over it
 //     win.scale                               // the screen's: 1 at 96 dpi, 1.5, 2
+//     win.copy("text"); win.paste(&buf)       // the clipboard (UTF-8)
+//     win.dropped                             // files dropped on it since next() (str.Str paths)
 //
 // Keys (the Key enum below: all of a usual keyboard's): letters as their
 // capital ('A' .. 'Z', also for 'a'), digits '0' .. '9', ' ' and other
@@ -43,6 +45,7 @@
 
 #import std/list
 #import std/mem
+#import std/str
 #include <stdio.h>
 
 // A window (from window.open; freed by close).
@@ -62,6 +65,10 @@ struct Window {
     char text[128];
     float scale;                 // the screen's scale: 1 at 96 dpi (1.25, 1.5, 2: sizes of
                                  // text and buttons times this), 1 if the system won't say
+    // the files (and folders) dropped on it since the last next(): their
+    // paths (UTF-8, the system's own form: "/home/a/b.png", "C:\\a\\b.png"),
+    // valid till the next next(); mouse_x, mouse_y: where they were dropped
+    str.Str dropped[..];
     void *sys;                   // the system's window (std/window's)
     void *gpu;                   // what drawing code keeps for it (std/gpu's)
     void (*gone)(Window *win);   // called by close first (drawing code frees its own)
@@ -163,6 +170,13 @@ static {
         int cursor;                  // win.cursor's shape
         void *cursor_handle;         // (X11: its Cursor, 0 none yet; Win32: its HCURSOR)
         void *im, *ic;               // X11: its input method and context (typed text), or NULL
+        str.Buf clip;                // the text it copied (X11: given while it owns the clipboard)
+        str.Buf drop_names;          // dropped paths, '\0' after each; drop_at: where each starts
+        [size_t]list.List drop_at;
+        [str.Str]list.List drops;    // (win.dropped's, made at the end of next())
+        unsigned long atoms[16];     // X11: the clipboard's and drag and drop's (x11.c-l)
+        unsigned long drag_source;   // X11: the window dragging onto it (0: none)
+        int drag_version;
         void *dpy;                   // X11: its display, window, WM_DELETE_WINDOW
         unsigned long xwin;
         unsigned long wm_delete;
@@ -249,6 +263,13 @@ static {
         win.text[s.text_len] = '\0';
     }
 
+    // A dropped file's path (UTF-8, n bytes) for win.dropped
+    void dropped_path(Sys *s, const char *p, size_t n) {
+        s.drop_at.push(s.drop_names.len);
+        s.drop_names.add((str.Str){p, n});
+        s.drop_names.push('\0');
+    }
+
     // UTF-8 bytes typed (X11's input method gives them): each character
     void typed_utf8(Window *win, Sys *s, const char *b, size_t n) {
         for (size_t i = 0; i < n;) {
@@ -322,10 +343,18 @@ bool next(Window *win) {
     mem.set_zero(s.again, KEYS);
     s.text_len = 0;
     win.text[0] = '\0';
+    s.drop_names.clear();
+    s.drop_at.clear();
     win.wheel = 0;
     win.mouse_dx = 0;
     win.mouse_dy = 0;
     sys_events(win, s);
+    s.drops.clear();                             // (the names' places: fixed now)
+    for (size_t i = 0; i < s.drop_at.len; i++) {
+        size_t at = s.drop_at[i];
+        s.drops.push(str.from_c(s.drop_names.ptr + at));
+    }
+    win.dropped = s.drops[0..s.drops.len];
     if (win.mouse_locked) sys_center(win, s);
     return !win.closing;
 }
@@ -351,6 +380,23 @@ bool repeated(Window *win, int k) {
     Sys *s = win.sys;
     int at = key_place(k);
     return at >= 0 && s.again[at];
+}
+
+// Text (UTF-8) on the clipboard, for this and other programs to paste.
+// false if the system wouldn't take it.
+bool copy(Window *win, const char text[..]) {
+    Sys *s = win.sys;
+    s.clip.clear();
+    s.clip.add(text);
+    return sys_copy(win, s);
+}
+
+// The clipboard's text (UTF-8) into out (what it had: replaced); false if
+// it has no text (or the program that copied it didn't answer within a
+// second). X11: waits for that program's answer.
+bool paste(Window *win, str.Buf *out) {
+    out.clear();
+    return sys_paste(win, win.sys, out);
 }
 
 // The pointer's shape over it from now on (window.CURSOR_TEXT, ...; while
@@ -424,6 +470,11 @@ void close(Window *win) {
     if (!win) return;
     if (win.gone) win.gone(win);
     sys_close(win.sys);
+    Sys *s = win.sys;
+    s.clip.free();
+    s.drop_names.free();
+    s.drop_at.free();
+    s.drops.free();
     mem.free(win.sys);
     mem.free(win);
 }
