@@ -20,6 +20,16 @@
 // whole pixels (sharp at the size they were made). Letters go left to
 // right as written: right-to-left text (Hebrew, Arabic) isn't reordered
 // yet. When the atlas is full, new letters aren't drawn (face.full).
+//
+// Letters the font hasn't come from its fallbacks (face.fallback(tt2):
+// asked in order; up to FALLBACKS), emoji among them:
+//
+//     truetype.Font *emoji = truetype.emoji();     // the system's (NULL: none)
+//     defer emoji.free();
+//     if (emoji) face.fallback(emoji);
+//
+// A color letter (an emoji: truetype.colored) is drawn in its own colors
+// (color's alpha still applies), at the face's size.
 #module font
 
 #import std/gfx
@@ -33,12 +43,15 @@
 #include <math.h>
 
 #define ATLAS 1024
+#define FALLBACKS 4
 
 // A letter's place in the atlas and from the pen.
 struct Slot {
     int x, y, w, h;              // in the atlas
     int x0, y0;                  // its picture from the pen (y0 < 0: above the baseline)
     float advance;
+    uint8_t font;                // which: 0 the face's, 1.. its fallbacks
+    bool colored;                // its own colors (not the text's)
 };
 
 // A font at a size, ready to draw (font.face).
@@ -46,8 +59,10 @@ struct Face {
     truetype.Font *tt;           // (the program's)
     float px;                    // its size
     float ascent, line_height;   // pixels: the baseline below a line's top; a line's height
-    gpu.Texture atlas;           // the letters' pictures (R8)
-    uint8_t *cover;              // (the atlas here)
+    gpu.Texture atlas;           // the letters' pictures (RGBA: white, alpha the cover; a color letter its colors)
+    uint32_t *cover;             // (the atlas here)
+    truetype.Font *fallbacks[FALLBACKS];   // (the program's)
+    int fallback_count;
     [uint32_t, Slot]map.Map *slots;
     int x, y, row;               // (the next letter's place: a shelf, its height)
     bool full;                   // a letter didn't fit: not drawn
@@ -61,10 +76,12 @@ static {
     // in the atlas (u0, v0, u1, v1)
     struct Quad {
         vec.vec4 at, uv;
+        float tint;                  // 1: the text's color; 0: its own
     };
 
     struct Corner {
         vec.vec2 uv;
+        float tint;
         gpu.Place at;
     };
 
@@ -75,14 +92,31 @@ static {
         float x = q.at.x + (q.at.z - q.at.x) * cx, y = q.at.y + (q.at.w - q.at.y) * cy;
         Corner c = {};
         c.uv = (vec.vec2){q.uv.x + (q.uv.z - q.uv.x) * cx, q.uv.y + (q.uv.w - q.uv.y) * cy};
+        c.tint = q.tint;
         c.at = (gpu.Place){x / to.x * 2 - 1, 1 - y / to.y * 2, 0, 1};
         return c;
     }
 
     vec.vec4 paint(Corner c, gpu.Texture atlas, vec.vec4 color) {
-        float a = gpu.sample(atlas, c.uv).x * color.w;
+        vec.vec4 p = gpu.sample(atlas, c.uv);
+        float a = p.w * color.w;
         if (a <= 0) gpu.discard();
-        return (vec.vec4){color.x, color.y, color.z, a};
+        float k = c.tint > 0.5f ? 1.0f : 0.0f;
+        return (vec.vec4){p.x * (1 - k) + color.x * k, p.y * (1 - k) + color.y * k, p.z * (1 - k) + color.z * k, a};
+    }
+
+    // which font draws cp: the face's if it has it, else the first fallback
+    // that has it, else the face's (its missing-letter box)
+    int font_of(const Face *f, uint32_t cp) {
+        if (f.tt.has(cp)) return 0;
+        for (int i = 0; i < f.fallback_count; i++) {
+            if (f.fallbacks[i].has(cp)) return i + 1;
+        }
+        return 0;
+    }
+
+    truetype.Font *font_at(const Face *f, int which) {
+        return which ? f.fallbacks[which - 1] : f.tt;
     }
 
     // letter cp's slot (made now if new: its picture into cover, the
@@ -90,8 +124,10 @@ static {
     Slot *slot_of(Face *f, uint32_t cp, int *lo_x, int *lo_y, int *hi_x, int *hi_y) {
         Slot *s = f.slots.get_ptr(&cp);
         if (s) return s;
-        truetype.Glyph g = f.tt.glyph(cp, f.px);
-        Slot n = {0, 0, g.w > 0 ? g.w : 0, g.h > 0 ? g.h : 0, g.x0, g.y0, g.advance};
+        int which = font_of(f, cp);
+        truetype.Font *tt = font_at(f, which);
+        truetype.Glyph g = tt.glyph(cp, f.px);
+        Slot n = {0, 0, g.w > 0 ? g.w : 0, g.h > 0 ? g.h : 0, g.x0, g.y0, g.advance, (uint8_t)which, tt.colored(cp)};
         if (n.w && n.h) {
             if (f.x + n.w + 1 > ATLAS) {         // (the next shelf)
                 f.x = 1;
@@ -104,7 +140,20 @@ static {
             }
             n.x = f.x;
             n.y = f.y;
-            f.tt.render(cp, f.px, f.cover[(size_t)n.y * ATLAS + (size_t)n.x..ATLAS * ATLAS], ATLAS);
+            size_t at = (size_t)n.y * ATLAS + (size_t)n.x;
+            if (n.colored) {
+                tt.render_color(cp, f.px, f.cover[at..ATLAS * ATLAS], ATLAS);
+            } else {
+                uint8_t *cov = mem.alloc_bytes((size_t)n.w * (size_t)n.h);
+                if (!cov) return NULL;
+                defer mem.free(cov);
+                tt.render(cp, f.px, cov[0..(size_t)n.w * (size_t)n.h], n.w);
+                for (int y = 0; y < n.h; y++) {
+                    for (int x = 0; x < n.w; x++) {
+                        f.cover[at + (size_t)y * ATLAS + (size_t)x] = (uint32_t)cov[(size_t)y * (size_t)n.w + (size_t)x] << 24 | 0xffffffu;
+                    }
+                }
+            }
             f.x += n.w + 1;
             if (n.h > f.row) f.row = n.h;
             if (n.x < *lo_x) *lo_x = n.x;
@@ -121,7 +170,7 @@ static {
         int lo_x = ATLAS, lo_y = ATLAS, hi_x = 0, hi_y = 0;
         for (size_t i = 0; i < s.len;) {
             uint32_t cp = truetype.next(s, &i);
-            if (cp != '\n') slot_of(f, cp, &lo_x, &lo_y, &hi_x, &hi_y);
+            if (cp != '\n' && !truetype.invisible(cp)) slot_of(f, cp, &lo_x, &lo_y, &hi_x, &hi_y);
         }
         if (hi_x <= lo_x) return true;
         size_t w = (size_t)(hi_x - lo_x), h = (size_t)(hi_y - lo_y);
@@ -156,7 +205,7 @@ Face face(truetype.Font *tt, float px) {
     truetype.Line l = tt.line(px);
     f.ascent = roundf(l.ascent);
     f.line_height = roundf(l.ascent + l.descent + l.gap);
-    f.cover = [uint8_t]mem.zero(ATLAS * ATLAS);
+    f.cover = [uint32_t]mem.zero(ATLAS * ATLAS);
     uint32_t *zeros = [uint32_t]mem.zero(ATLAS * ATLAS);
     defer mem.free(zeros);
     f.slots = map.create_map();
@@ -166,7 +215,7 @@ Face face(truetype.Font *tt, float px) {
         return f;
     }
     size_t all = ATLAS * ATLAS;                  // (0..ATLAS: one token to C's preprocessor)
-    f.atlas = gpu.texture(zeros[0..all], ATLAS, ATLAS, gpu.R8);
+    f.atlas = gpu.texture(zeros[0..all], ATLAS, ATLAS, gpu.RGBA);
     if (!f.atlas.id) {
         snprintf(why_text, sizeof why_text, "font.face: %s", gpu.why());
         f.free();
@@ -181,6 +230,16 @@ Face face(truetype.Font *tt, float px) {
         f.free();
     }
     return f;
+}
+
+// Font tt asked for the letters the face's font (and the fallbacks before
+// it) hasn't: emoji (truetype.emoji()), other scripts. tt is the
+// program's (free it after the face). Letters already drawn keep their
+// font. false if FALLBACKS are there.
+bool fallback(Face *f, truetype.Font *tt) {
+    if (!tt || f.fallback_count >= FALLBACKS) return false;
+    f.fallbacks[f.fallback_count++] = tt;
+    return true;
 }
 
 void free(Face *f) {
@@ -205,7 +264,7 @@ bool write(Face *f, gfx.Target t, float x, float y, const char text[..], vec.vec
     size_t n = 0;
     for (size_t i = 0; i < s.len;) {
         uint32_t cp = truetype.next(s, &i);
-        Slot *sl = cp == '\n' ? NULL : f.slots.get_ptr(&cp);
+        Slot *sl = cp == '\n' || truetype.invisible(cp) ? NULL : f.slots.get_ptr(&cp);
         n += sl && sl.w && sl.h;
     }
     if (!n) return true;
@@ -214,6 +273,7 @@ bool write(Face *f, gfx.Target t, float x, float y, const char text[..], vec.vec
     defer if (!t.win) mem.free(quads);
     float pen = 0, base = roundf(y) + f.ascent;
     uint32_t last = 0;
+    int last_font = 0;
     size_t k = 0;
     for (size_t i = 0; i < s.len;) {
         uint32_t cp = truetype.next(s, &i);
@@ -223,15 +283,18 @@ bool write(Face *f, gfx.Target t, float x, float y, const char text[..], vec.vec
             last = 0;
             continue;
         }
+        if (truetype.invisible(cp)) continue;
         Slot *sl = f.slots.get_ptr(&cp);
         if (!sl) continue;                       // (it didn't fit: face.full)
-        if (last) pen += f.tt.kern(last, cp, f.px);
+        if (last && last_font == sl.font) pen += font_at(f, sl.font).kern(last, cp, f.px);
         last = cp;
+        last_font = sl.font;
         if (sl.w && sl.h) {
             float qx = roundf(x + pen) + (float)sl.x0, qy = base + (float)sl.y0;
             quads[k].at = (vec.vec4){qx, qy, qx + (float)sl.w, qy + (float)sl.h};
             quads[k].uv = (vec.vec4){(float)sl.x / ATLAS, (float)sl.y / ATLAS, (float)(sl.x + sl.w) / ATLAS,
                                      (float)(sl.y + sl.h) / ATLAS};
+            quads[k].tint = sl.colored ? 0 : 1;
             k++;
         }
         pen += sl.advance;
@@ -248,7 +311,30 @@ bool write(Face *f, gfx.Target t, float x, float y, const char text[..], vec.vec
 
 // How wide text is drawn (its longest line), pixels.
 float width(const Face *f, const char text[..]) {
-    return f.tt ? f.tt.width(text, f.px) : 0;
+    if (!f.tt) return 0;
+    if (!f.fallback_count) return f.tt.width(text, f.px);
+    str.Str s = text;
+    float best = 0, now = 0;
+    uint32_t last = 0;
+    int last_font = 0;
+    for (size_t i = 0; i < s.len && s[i];) {
+        uint32_t cp = truetype.next(s, &i);
+        if (cp == '\n') {
+            if (now > best) best = now;
+            now = 0;
+            last = 0;
+            continue;
+        }
+        if (truetype.invisible(cp)) continue;
+        Slot *sl = f.slots.get_ptr(&cp);         // (a letter drawn already: its font; else asked now)
+        int which = sl ? sl.font : font_of(f, cp);
+        truetype.Font *tt = font_at(f, which);
+        if (last && last_font == which) now += tt.kern(last, cp, f.px);
+        now += sl ? sl.advance : tt.glyph(cp, f.px).advance;
+        last = cp;
+        last_font = which;
+    }
+    return now > best ? now : best;
 }
 
 // How tall text is drawn (its lines: line_height each), pixels.

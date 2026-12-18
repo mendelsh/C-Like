@@ -1,7 +1,8 @@
 // std/ui's text editing and drag and drop (step 306), driven by input made
 // here: in a field, Shift+Left selects, Ctrl+C copies the selection, typing
-// replaces it, Ctrl+A and Backspace empty it, a mouse drag selects; in a
-// text area, Enter starts a line, Up goes to the line above (at the same
+// replaces it, Ctrl+A and Backspace empty it, a mouse drag selects, an
+// emoji and its U+FE0F are one letter to Left and Backspace (step 308); in
+// a text area, Enter starts a line, Up goes to the line above (at the same
 // place), Down back; a button dragged onto a field gives its value (a
 // uint64_t, of the field's kind; not another kind's), and isn't clicked.
 #import std/ui
@@ -107,6 +108,20 @@ int main(void) {
     in.copy = true;
     frame(in);
     printf("dragged over \"abc\": copied \"%.*s\"\n", (int)u.copied.len, u.copied.ptr);
+    in = at(fx, field_y, 0);                     // (an emoji with its U+FE0F: one letter to the caret)
+    in.select_all = true;
+    frame(in);
+    in = at(fx, field_y, 0);
+    strcpy(in.text, "a\u2764\uFE0Fb");
+    frame(in);
+    in = at(fx, field_y, 0);
+    in.left = true;
+    frame(in);
+    in = at(fx, field_y, 0);
+    in.backspace = true;
+    frame(in);
+    printf("\"a\u2764\uFE0Fb\", Left, Backspace: \"%.*s\" (the heart and its U+FE0F gone at once)\n", (int)name.len,
+           name.ptr);
 
     frame(at(x0 + 100, area_y, 1));
     frame(at(x0 + 100, area_y, 0));

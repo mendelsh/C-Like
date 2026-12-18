@@ -19,6 +19,7 @@ tests/**
 !tests/**/*.err
 !tests/**/*.types
 !tests/fonts/*.ttf
+!tests/fonts/*.py
 !tests/fonts/LICENSE*
 !tests/**/*.decls
 !tests/**/*.glsl

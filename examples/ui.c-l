@@ -37,6 +37,9 @@ int main(int argc, char **argv) {
     defer win.close();
     font.Face face = font.face(tt, 16 * win.scale);
     defer face.free();
+    truetype.Font *emoji = truetype.emoji();     // (the system's color emoji, if it has one)
+    defer emoji.free();
+    if (emoji) face.fallback(emoji);
     ui.Ui u = ui.make(&face);
     defer u.free();
     gfx.Target screen = gfx.window(win);
@@ -113,7 +116,7 @@ int main(int argc, char **argv) {
         }
         if (u.panel("Console", 360, 380, 400, 200)) {
             if (u.tabs("console")) {
-                if (u.tab("Log")) u.label("all is well");
+                if (u.tab("Log")) u.label("all is well \u2705 \U0001F680 \u2764\uFE0F");
                 if (u.tab("Errors")) u.label("none");
                 u.tabs_end();
             }

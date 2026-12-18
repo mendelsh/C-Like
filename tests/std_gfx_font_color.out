@@ -1,0 +1,8 @@
+colored: 'A' no, the heart yes, the face yes
+the heart at 40 px: 40x36, drawn yes; its middle white yes, its corner red yes
+the face at 40 px (its 20 px picture, scaled): 40x40, advance 40, drawn yes; top yellow yes, bottom blue yes
+not a color letter: render_color false yes
+a font of pictures only: opens yes, the face drawn yes, top yellow yes
+Liberation Sans has the heart: no; the fallback added: yes
+written: yes; 'A' in the text's green yes; the heart red and white yes; the face yellow and blue yes
+its width: the sum of its letters' advances yes; with U+FE0F the same yes

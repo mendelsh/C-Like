@@ -18,6 +18,14 @@
 //     uint8_t px[..] = ...;               // g.w x g.h of them
 //     f.render('A', 16, px, g.w);         // its coverage, 0 .. 255 (rows g.w apart)
 //
+// Color glyphs (emoji): f.colored(cp) says if the font has cp in color,
+// f.render_color(cp, px, out, stride) draws it (0xAABBGGRR pixels): COLR
+// version 0's layers (Windows' Segoe UI Emoji: its outlines, each its
+// palette's color) or CBDT's pictures (Noto Color Emoji: PNGs, scaled to
+// px; a font of only those opens too). Not COLR version 1's gradients,
+// not SVG; one code point a glyph (no ligatures: a flag, a family, a
+// skin tone come as their parts).
+//
 // px is the font's size in pixels (its em: as CSS's font-size, and most
 // programs' "16 px text"). Places are in pixels from the pen: x right, y
 // down from the baseline (so a letter's top y0 is negative). Letters are
@@ -28,16 +36,21 @@
 #import std/str
 #import std/mem
 #import std/file
+#import std/image
 #include "native/stb_truetype.h"
 #include "native/impl.c"
 #include <stdio.h>
 #include <math.h>
+#include <stdlib.h>
+#include <string.h>
 
 // A loaded font (truetype.load, from).
 struct Font {
     stbtt_fontinfo info;
     uint8_t *data;               // its file's bytes (its own copy)
     size_t len;
+    bool outlines;               // stb_truetype draws its letters (else only CBDT pictures)
+    uint32_t colr, cpal, cblc, cbdt;   // its color tables (0: none)
 };
 
 // A line of text's measures at a size, in pixels: ascent above the
@@ -65,6 +78,143 @@ static {
     }
 
     // the next code point of s at *i (a bad byte: U+FFFD)
+    uint32_t be16(const Font *f, size_t at) {
+        return at + 2 <= f.len ? (uint32_t)f.data[at] << 8 | f.data[at + 1] : 0;
+    }
+
+    uint32_t be32(const Font *f, size_t at) {
+        return at + 4 <= f.len ? be16(f, at) << 16 | be16(f, at + 2) : 0;
+    }
+
+    // table tag's offset (0: none)
+    uint32_t table(const Font *f, const char *tag) {
+        uint32_t n = be16(f, 4);
+        for (uint32_t i = 0; i < n; i++) {
+            size_t at = 12 + 16 * (size_t)i;
+            if (at + 16 <= f.len && memcmp(f.data + at, tag, 4) == 0) {
+                uint32_t off = be32(f, at + 8), len = be32(f, at + 12);
+                return off < f.len && len <= f.len - off ? off : 0;
+            }
+        }
+        return 0;
+    }
+
+    // a font stb_truetype won't open (no outlines: CBDT's pictures only):
+    // its info filled by hand for its cmap and metrics (stbtt_FindGlyphIndex,
+    // GetGlyphHMetrics, the scale); false if it hasn't those
+    bool bitmap_font(Font *f) {
+        uint32_t cmap = table(f, "cmap"), head = table(f, "head"), hhea = table(f, "hhea");
+        uint32_t hmtx = table(f, "hmtx"), maxp = table(f, "maxp");
+        if (!cmap || !head || !hhea || !hmtx || !maxp || !f.cblc || !f.cbdt) return false;
+        uint32_t map = 0, n = be16(f, cmap + 2);
+        for (uint32_t i = 0; i < n; i++) {       // (Unicode's subtable: Windows' full or BMP, or Unicode's)
+            uint32_t at = cmap + 4 + 8 * i, platform = be16(f, at), enc = be16(f, at + 2);
+            uint32_t off = cmap + be32(f, at + 4);
+            if ((platform == 3 && enc == 10) || (!map && ((platform == 3 && enc == 1) || platform == 0))) map = off;
+        }
+        if (!map) return false;
+        mem.set_zero(&f.info, 1);
+        f.info.data = f.data;
+        f.info.numGlyphs = (int)be16(f, maxp + 4);
+        f.info.head = (int)head;
+        f.info.hhea = (int)hhea;
+        f.info.hmtx = (int)hmtx;
+        f.info.index_map = (int)map;
+        f.info.indexToLocFormat = 2;             // (no outlines: their lookups give none)
+        return true;
+    }
+
+    // glyph g's CBDT picture: its strike's ppem, metrics (in its pixels),
+    // the PNG's bytes; false if it has none
+    bool cbdt_of(const Font *f, uint32_t g, uint32_t *ppem, int *w, int *h, int *bx, int *by, int *adv,
+                 const uint8_t **png, size_t *png_len) {
+        if (!f.cblc || !f.cbdt) return false;
+        uint32_t sizes = be32(f, f.cblc + 4);
+        if (sizes > (f.len - f.cblc) / 48) return false;
+        for (uint32_t k = 0; k < sizes; k++) {   // (each strike: the first that has g)
+            size_t bs = f.cblc + 8 + 48 * (size_t)k;
+            uint32_t arr = f.cblc + be32(f, bs), subs = be32(f, bs + 8);
+            if (arr >= f.len || subs > (f.len - arr) / 8) return false;
+            if (g < be16(f, bs + 40) || g > be16(f, bs + 42)) continue;
+            *ppem = f.data[bs + 45];
+            for (uint32_t j = 0; j < subs; j++) {
+                size_t e = arr + 8 * (size_t)j;
+                uint32_t first = be16(f, e), last = be16(f, e + 2);
+                if (g < first || g > last) continue;
+                size_t sub = arr + be32(f, e + 4);
+                uint32_t index_format = be16(f, sub), image_format = be16(f, sub + 2), data = be32(f, sub + 4);
+                size_t at = 0, len = 0;
+                uint32_t i = g - first;
+                if (index_format == 1) {
+                    at = be32(f, sub + 8 + 4 * (size_t)i);
+                    len = be32(f, sub + 8 + 4 * (size_t)(i + 1)) - at;
+                } else if (index_format == 3) {
+                    at = be16(f, sub + 8 + 2 * (size_t)i);
+                    len = be16(f, sub + 8 + 2 * (size_t)(i + 1)) - at;
+                } else if (index_format == 2) {
+                    len = be32(f, sub + 8);
+                    at = len * (size_t)i;
+                } else {
+                    return false;                // (formats 4, 5: sparse; not read)
+                }
+                size_t d = (size_t)f.cbdt + data + at;
+                if (!len || d > f.len || len > f.len - d) return false;
+                const uint8_t *p = f.data + d;
+                if (image_format == 17 && len > 9) {       // (small metrics, then the PNG's length)
+                    *h = p[0];
+                    *w = p[1];
+                    *bx = (int8_t)p[2];
+                    *by = (int8_t)p[3];
+                    *adv = p[4];
+                    *png_len = be32(f, d + 5);
+                    *png = p + 9;
+                } else if (image_format == 18 && len > 12) {   // (big metrics)
+                    *h = p[0];
+                    *w = p[1];
+                    *bx = (int8_t)p[2];
+                    *by = (int8_t)p[3];
+                    *adv = p[4];
+                    *png_len = be32(f, d + 8);
+                    *png = p + 12;
+                } else {
+                    return false;
+                }
+                return *png_len && *png_len <= len - (size_t)(*png - p);
+            }
+        }
+        return false;
+    }
+
+    // glyph g's COLR layers: the first's place in its layer list and
+    // how many (false: none)
+    bool colr_of(const Font *f, uint32_t g, uint32_t *first, uint32_t *n) {
+        if (!f.colr) return false;
+        uint32_t count = be16(f, f.colr + 2), base = f.colr + be32(f, f.colr + 4);
+        if (base >= f.len || count > (f.len - base) / 6) return false;
+        uint32_t lo = 0, hi = count;             // (sorted by glyph)
+        while (lo < hi) {
+            uint32_t mid = (lo + hi) / 2, gm = be16(f, base + 6 * (size_t)mid);
+            if (gm < g) lo = mid + 1;
+            else hi = mid;
+        }
+        if (lo >= count || be16(f, base + 6 * (size_t)lo) != g) return false;
+        *first = be16(f, base + 6 * (size_t)lo + 2);
+        *n = be16(f, base + 6 * (size_t)lo + 4);
+        return *n > 0;
+    }
+
+    // palette 0's color i as 0xAABBGGRR (0xffff: the text's: white)
+    uint32_t palette(const Font *f, uint32_t i) {
+        if (!f.cpal || i == 0xffff) return 0xffffffffu;
+        uint32_t entries = be16(f, f.cpal + 2), records = f.cpal + be32(f, f.cpal + 8);
+        uint32_t first = be16(f, f.cpal + 12);   // (palette 0's first record)
+        if (i >= entries) return 0xffffffffu;
+        size_t at = records + 4 * (size_t)(first + i);
+        if (at + 4 > f.len) return 0xffffffffu;
+        uint32_t b = f.data[at], g = f.data[at + 1], r = f.data[at + 2], a = f.data[at + 3];
+        return a << 24 | b << 16 | g << 8 | r;
+    }
+
     uint32_t next_cp(str.Str s, size_t *i) {
         unsigned char c0 = (unsigned char)s[*i];
         int more = c0 < 0x80 ? 0 : c0 < 0xc0 ? -1 : c0 < 0xe0 ? 1 : c0 < 0xf0 ? 2 : c0 < 0xf8 ? 3 : -1;
@@ -100,8 +250,13 @@ Font *from(const uint8_t data[..]) {
     }
     mem.copy_bytes(f.data, data.ptr, data.len);
     f.len = data.len;
+    f.colr = table(f, "COLR");
+    f.cpal = table(f, "CPAL");
+    f.cblc = table(f, "CBLC");
+    f.cbdt = table(f, "CBDT");
     int at = stbtt_GetFontOffsetForIndex(f.data, 0);
-    if (at < 0 || !stbtt_InitFont(&f.info, f.data, at)) {
+    f.outlines = at >= 0 && stbtt_InitFont(&f.info, f.data, at);
+    if (!f.outlines && !bitmap_font(f)) {
         f.free();
         return fail("truetype: not a font file stb_truetype reads (TrueType or OpenType with TrueType outlines)");
     }
@@ -116,6 +271,30 @@ Font *load(const char path[..]) {
     if (!bytes.ptr) return fail("truetype.load: can't read the file");
     defer mem.free(bytes.ptr);
     return from(((const uint8_t *)bytes.ptr)[0..bytes.len]);
+}
+
+// The system's color emoji font (Windows' Segoe UI Emoji; Linux's Noto
+// Color Emoji, where its usual places have it), for a font.Face's
+// fallback. NULL if none (macOS's Apple Color Emoji is sbix: not read).
+// Yours to free.
+Font *emoji(void) {
+#if defined(_WIN32)
+    const char *dir = getenv("WINDIR");
+    char path[600];
+    snprintf(path, sizeof path, "%s\\Fonts\\seguiemj.ttf", dir ? dir : "C:\\Windows");
+    Font *f = load(path[0..strlen(path)]);
+    if (f) return f;
+#else
+    const char *paths[] = {"/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf", "/usr/share/fonts/noto/NotoColorEmoji.ttf",
+                           "/usr/share/fonts/google-noto-emoji/NotoColorEmoji.ttf",
+                           "/usr/share/fonts/noto-emoji/NotoColorEmoji.ttf",
+                           "/usr/local/share/fonts/NotoColorEmoji.ttf"};
+    for (size_t i = 0; i < sizeof paths / sizeof paths[0]; i++) {
+        Font *f = load(paths[i][0..strlen(paths[i])]);
+        if (f) return f;
+    }
+#endif
+    return fail("truetype.emoji: no color emoji font found");
 }
 
 void free(Font *f) {
@@ -142,14 +321,140 @@ bool has(const Font *f, uint32_t cp) {
     return stbtt_FindGlyphIndex(&f.info, (int)cp) != 0;
 }
 
+// Is cp drawn as nothing and takes no room (variation selectors, the
+// zero-width joiner: an emoji's helpers)?
+bool invisible(uint32_t cp) {
+    return (cp >= 0xfe00 && cp <= 0xfe0f) || cp == 0x200d || (cp >= 0xe0100 && cp <= 0xe01ef);
+}
+
 // Letter cp at size px.
 Glyph glyph(const Font *f, uint32_t cp, float px) {
     float k = f.scale(px);
     int g = stbtt_FindGlyphIndex(&f.info, (int)cp);
-    int adv, lsb, x0, y0, x1, y1;
+    int adv, lsb, x0 = 0, y0 = 0, x1 = 0, y1 = 0;
     stbtt_GetGlyphHMetrics(&f.info, g, &adv, &lsb);
-    stbtt_GetGlyphBitmapBox(&f.info, g, k, k, &x0, &y0, &x1, &y1);
+    uint32_t ppem, first, n;
+    int w, h, bx, by, badv;
+    const uint8_t *png;
+    size_t png_len;
+    if (g && cbdt_of(f, (uint32_t)g, &ppem, &w, &h, &bx, &by, &badv, &png, &png_len) && ppem) {
+        float s = px / (float)ppem;              // (its picture, scaled to px)
+        x0 = (int)floorf(bx * s);
+        y0 = (int)floorf(-by * s);
+        x1 = (int)ceilf((bx + w) * s);
+        y1 = (int)ceilf((-by + h) * s);
+        return (Glyph){badv * s, x0, y0, x1 - x0, y1 - y0, true};
+    }
+    if (g && f.outlines && colr_of(f, (uint32_t)g, &first, &n)) {   // (its layers' boxes together)
+        uint32_t layers = f.colr + be32(f, f.colr + 8);
+        bool any = false;
+        for (uint32_t i = 0; i < n; i++) {
+            int lg = (int)be16(f, layers + 4 * (size_t)(first + i)), a0, b0, a1, b1;
+            stbtt_GetGlyphBitmapBox(&f.info, lg, k, k, &a0, &b0, &a1, &b1);
+            if (a1 <= a0 || b1 <= b0) continue;
+            if (!any || a0 < x0) x0 = a0;
+            if (!any || b0 < y0) y0 = b0;
+            if (!any || a1 > x1) x1 = a1;
+            if (!any || b1 > y1) y1 = b1;
+            any = true;
+        }
+        return (Glyph){adv * k, x0, y0, x1 - x0, y1 - y0, true};
+    }
+    if (f.outlines) stbtt_GetGlyphBitmapBox(&f.info, g, k, k, &x0, &y0, &x1, &y1);
     return (Glyph){adv * k, x0, y0, x1 - x0, y1 - y0, g != 0};
+}
+
+// Is letter cp in color in this font (COLR's layers, CBDT's picture)?
+bool colored(const Font *f, uint32_t cp) {
+    int g = stbtt_FindGlyphIndex(&f.info, (int)cp);
+    if (!g) return false;
+    uint32_t ppem, first, n;
+    int w, h, bx, by, adv;
+    const uint8_t *png;
+    size_t len;
+    return cbdt_of(f, (uint32_t)g, &ppem, &w, &h, &bx, &by, &adv, &png, &len) ||
+           (f.outlines && colr_of(f, (uint32_t)g, &first, &n));
+}
+
+// Color letter cp's picture at size px into out (its glyph's w x h,
+// 0xAABBGGRR, rows stride pixels apart). false if it isn't one, or out is
+// too small.
+bool render_color(const Font *f, uint32_t cp, float px, uint32_t out[..], int stride) {
+    Glyph gl = f.glyph(cp, px);
+    if (gl.w <= 0 || gl.h <= 0) return true;
+    if (stride < gl.w || out.len < (size_t)stride * (size_t)(gl.h - 1) + (size_t)gl.w) return false;
+    for (int y = 0; y < gl.h; y++) mem.set_zero(out.ptr + (size_t)y * (size_t)stride, (size_t)gl.w);
+    int g = stbtt_FindGlyphIndex(&f.info, (int)cp);
+    uint32_t ppem, first, n;
+    int w, h, bx, by, adv;
+    const uint8_t *png;
+    size_t png_len;
+    if (cbdt_of(f, (uint32_t)g, &ppem, &w, &h, &bx, &by, &adv, &png, &png_len)) {
+        size_t pw, ph;
+        uint32_t pix[..] = image.read_png(png[0..png_len], &pw, &ph);
+        if (!pix.ptr) return false;
+        defer mem.free(pix.ptr);
+        // each pixel of out: the picture's pixels under it, averaged (with
+        // their alpha: no dark fringes)
+        float sx = (float)pw / (float)gl.w, sy = (float)ph / (float)gl.h;
+        for (int y = 0; y < gl.h; y++) {
+            for (int x = 0; x < gl.w; x++) {
+                int ax = (int)(x * sx), ay = (int)(y * sy), ex = (int)((x + 1) * sx), ey = (int)((y + 1) * sy);
+                if (ex <= ax) ex = ax + 1;
+                if (ey <= ay) ey = ay + 1;
+                float r = 0, gg = 0, b = 0, a = 0, k = 0;
+                for (int v = ay; v < ey && v < (int)ph; v++) {
+                    for (int q = ax; q < ex && q < (int)pw; q++) {
+                        uint32_t c = pix[(size_t)v * pw + (size_t)q];
+                        float ca = (float)(c >> 24) / 255;
+                        r += (float)(c & 255) * ca;
+                        gg += (float)(c >> 8 & 255) * ca;
+                        b += (float)(c >> 16 & 255) * ca;
+                        a += ca;
+                        k += 1;
+                    }
+                }
+                if (a <= 0 || k <= 0) continue;
+                uint32_t A = (uint32_t)(a / k * 255 + 0.5f);
+                out[(size_t)y * (size_t)stride + (size_t)x] = A << 24 | (uint32_t)(b / a) << 16 | (uint32_t)(gg / a) << 8 |
+                                                                (uint32_t)(r / a);
+            }
+        }
+        return true;
+    }
+    if (!f.outlines || !colr_of(f, (uint32_t)g, &first, &n)) return false;
+    float k = f.scale(px);
+    uint32_t layers = f.colr + be32(f, f.colr + 8);
+    uint8_t *cover = mem.alloc_bytes((size_t)gl.w * (size_t)gl.h);
+    if (!cover) return false;
+    defer mem.free(cover);
+    for (uint32_t i = 0; i < n; i++) {           // (each layer over the ones before, in its color)
+        int lg = (int)be16(f, layers + 4 * (size_t)(first + i)), a0, b0, a1, b1;
+        uint32_t col = palette(f, be16(f, layers + 4 * (size_t)(first + i) + 2));
+        stbtt_GetGlyphBitmapBox(&f.info, lg, k, k, &a0, &b0, &a1, &b1);
+        int lw = a1 - a0, lh = b1 - b0;
+        if (lw <= 0 || lh <= 0) continue;
+        mem.set_zero(cover, (size_t)gl.w * (size_t)gl.h);
+        int ox = a0 - gl.x0, oy = b0 - gl.y0;
+        if (ox < 0 || oy < 0 || ox + lw > gl.w || oy + lh > gl.h) continue;
+        stbtt_MakeGlyphBitmap(&f.info, cover + (size_t)oy * (size_t)gl.w + (size_t)ox, lw, lh, gl.w, k, k, lg);
+        float cr = (float)(col & 255), cg = (float)(col >> 8 & 255), cb = (float)(col >> 16 & 255);
+        float ca = (float)(col >> 24) / 255;
+        for (int y = 0; y < gl.h; y++) {
+            for (int x = 0; x < gl.w; x++) {
+                float sa = (float)cover[(size_t)y * (size_t)gl.w + (size_t)x] / 255 * ca;
+                if (sa <= 0) continue;
+                uint32_t *d = &out[(size_t)y * (size_t)stride + (size_t)x];
+                float da = (float)(*d >> 24) / 255, oa = sa + da * (1 - sa);
+                float nr = (cr * sa + (float)(*d & 255) * da * (1 - sa)) / oa;
+                float ng = (cg * sa + (float)(*d >> 8 & 255) * da * (1 - sa)) / oa;
+                float nb = (cb * sa + (float)(*d >> 16 & 255) * da * (1 - sa)) / oa;
+                *d = (uint32_t)(oa * 255 + 0.5f) << 24 | (uint32_t)(nb + 0.5f) << 16 | (uint32_t)(ng + 0.5f) << 8 |
+                     (uint32_t)(nr + 0.5f);
+            }
+        }
+    }
+    return true;
 }
 
 // What goes between letters a and b (then b) at size px: the font's
@@ -163,7 +468,7 @@ float kern(const Font *f, uint32_t a, uint32_t b, float px) {
 // false if out is too small.
 bool render(const Font *f, uint32_t cp, float px, uint8_t out[..], int stride) {
     Glyph g = f.glyph(cp, px);
-    if (g.w <= 0 || g.h <= 0) return true;       // (a space: no picture)
+    if (g.w <= 0 || g.h <= 0 || !f.outlines) return true;   // (a space: no picture)
     if (stride < g.w || out.len < (size_t)stride * (size_t)(g.h - 1) + (size_t)g.w) return false;
     float k = f.scale(px);
     stbtt_MakeGlyphBitmap(&f.info, out.ptr, g.w, g.h, stride, k, k, stbtt_FindGlyphIndex(&f.info, (int)cp));
@@ -183,6 +488,7 @@ float width(const Font *f, const char text[..], float px) {
             last = 0;
             continue;
         }
+        if (invisible(cp)) continue;
         if (last) now += f.kern(last, cp, px);
         now += f.glyph(cp, px).advance;
         if (now > most) most = now;

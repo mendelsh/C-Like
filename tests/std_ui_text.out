@@ -1,4 +1,5 @@
 Shift+Left x5 then Ctrl+C: copied "world"; typed over it: "hello there"
 Ctrl+A, Backspace: ""; dragged over "abc": copied "abc"
+"a❤️b", Left, Backspace: "ab" (the heart and its U+FE0F gone at once)
 the area: "oneX\ntwoY"
 rock dragged onto texture: took it yes (42), the number target didn't yes, rock not clicked yes

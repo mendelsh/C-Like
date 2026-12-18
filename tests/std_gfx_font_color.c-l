@@ -1,0 +1,100 @@
+// std/truetype's color letters and std/gfx/font's fallbacks (step 308),
+// with tests/fonts/color-test.ttf (made by make_color_test.py there): a
+// heart in COLR layers (a red square, a white one over it), a face as a
+// CBDT picture (yellow over blue). truetype draws each in its colors;
+// a Face of Liberation Sans with the color font as its fallback draws 'A'
+// in the text's color, the heart and the face in theirs; its width counts
+// the fallback's letters, and U+FE0F (an emoji's "in color" mark) takes
+// no room. A font of pictures only (no outlines) opens and draws.
+#import std/truetype
+#import std/gfx
+#import std/gfx/font
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+#include <string.h>
+#include <math.h>
+
+enum { W = 200, H = 64 };
+
+uint32_t red(uint32_t c) {
+    return c & 255;
+}
+
+uint32_t green(uint32_t c) {
+    return c >> 8 & 255;
+}
+
+uint32_t blue(uint32_t c) {
+    return c >> 16 & 255;
+}
+
+// is c about (r, g, b), opaque?
+bool near(uint32_t c, uint32_t r, uint32_t g, uint32_t b) {
+    return abs((int)red(c) - (int)r) <= 2 && abs((int)green(c) - (int)g) <= 2 && abs((int)blue(c) - (int)b) <= 2 &&
+           (c >> 24) >= 253;
+}
+
+const char *yes(bool b) {
+    return b ? "yes" : "NO";
+}
+
+int main(void) {
+    defer gfx.close();
+    truetype.Font *color = truetype.load("tests/fonts/color-test.ttf");
+    truetype.Font *text = truetype.load("tests/fonts/LiberationSans-Regular.ttf");
+    truetype.Font *bitmap = truetype.load("tests/fonts/color-bitmap-test.ttf");
+    if (!color || !text || !bitmap) {
+        printf("no font: %s\n", truetype.why());
+        return 1;
+    }
+    defer color.free();
+    defer text.free();
+    defer bitmap.free();
+
+    // the color font itself
+    printf("colored: 'A' %s, the heart %s, the face %s\n", color.colored('A') ? "yes" : "no",
+           yes(color.colored(0x2764)), yes(color.colored(0x1F600)));
+    static uint32_t pic[48 * 48];
+    truetype.Glyph h = color.glyph(0x2764, 40);
+    bool drawn = color.render_color(0x2764, 40, pic, 48);
+    printf("the heart at 40 px: %dx%d, drawn %s; its middle white %s, its corner red %s\n", h.w, h.h, yes(drawn),
+           yes(near(pic[18 * 48 + 20], 255, 255, 255)), yes(near(pic[2 * 48 + 2], 255, 0, 0)));
+    truetype.Glyph s = color.glyph(0x1F600, 40);
+    drawn = color.render_color(0x1F600, 40, pic, 48);
+    printf("the face at 40 px (its 20 px picture, scaled): %dx%d, advance %.0f, drawn %s; top yellow %s, bottom blue %s\n",
+           s.w, s.h, s.advance, yes(drawn), yes(near(pic[5 * 48 + 20], 255, 220, 0)),
+           yes(near(pic[35 * 48 + 20], 0, 80, 255)));
+    printf("not a color letter: render_color false %s\n", yes(!color.render_color('A', 40, pic, 48)));
+    drawn = bitmap.render_color(0x1F600, 40, pic, 48);
+    printf("a font of pictures only: opens yes, the face drawn %s, top yellow %s\n", yes(drawn),
+           yes(near(pic[5 * 48 + 20], 255, 220, 0)));
+
+    // a Face with the color font as its fallback
+    font.Face face = font.face(text, 40);
+    if (!face.atlas.id) {
+        printf("no face: %s\n", font.why());
+        return 1;
+    }
+    defer face.free();
+    printf("Liberation Sans has the heart: %s; the fallback added: %s\n", text.has(0x2764) ? "yes" : "no",
+           yes(face.fallback(color)));
+    static uint32_t px[W * H];
+    gfx.Target to = gfx.picture(W, H, px);
+    bool ok = face.write(to, 0, 0, "A❤\U0001F600", (vec.vec4){{0, 1, 0, 1}});
+    int greens = 0, reds = 0, whites = 0, yellows = 0, blues = 0;
+    for (size_t i = 0; i < W * H; i++) {
+        uint32_t c = px[i];
+        greens += red(c) < 10 && blue(c) < 10 && green(c) > 200;
+        reds += near(c, 255, 0, 0);
+        whites += near(c, 255, 255, 255);
+        yellows += near(c, 255, 220, 0);
+        blues += near(c, 0, 80, 255);
+    }
+    printf("written: %s; 'A' in the text's green %s; the heart red and white %s; the face yellow and blue %s\n",
+           yes(ok), yes(greens > 20), yes(reds > 100 && whites > 100), yes(yellows > 100 && blues > 100));
+    float a = text.glyph('A', 40).advance, w = face.width("A❤\U0001F600");
+    printf("its width: the sum of its letters' advances %s; with U+FE0F the same %s\n", yes(fabsf(w - (a + 80)) < 0.01f),
+           yes(face.width("A❤️\U0001F600") == w));
+    return 0;
+}

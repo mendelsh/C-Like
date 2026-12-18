@@ -1854,6 +1854,10 @@ static int stbtt__GetGlyphShapeTT(const stbtt_fontinfo *info, int glyph_index, s
          // Find transformation scales.
          m = (float) STBTT_sqrt(mtx[0]*mtx[0] + mtx[1]*mtx[1]);
          n = (float) STBTT_sqrt(mtx[2]*mtx[2] + mtx[3]*mtx[3]);
+         // c-like's patch (std/truetype/native/SOURCE.md): the spec's x' = a x + c y + e, the
+         // offset scaled only if SCALED_COMPONENT_OFFSET (bit 11); was m * (a x + c y + e)
+         if (flags & (1<<11)) { mtx[4] *= m; mtx[5] *= n; }
+         m = n = 1;
 
          // Get indexed glyph.
          comp_num_verts = stbtt_GetGlyphShape(info, gidx, &comp_verts);
