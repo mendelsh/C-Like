@@ -34,6 +34,12 @@
 //     s.rope(a, b, n, mass, compliance)   n points from a to b, rods
 //     s.cloth(corner, n, m, spacing, mass, compliance)   a sheet (x, z):
 //                                 rods along, across and on the diagonals
+//     s.bend(first, n, m, compliance)   a cloth's bending (rods two apart)
+//     s.air, s.wind, s.tri(i, j, k)   the air on triangles, along their
+//                                 normals (a cloth's own: cloth makes them)
+//     s.self_radius               points kept 2 x it apart (not a rod's two)
+//     s.tether(i, anchor), s.tether_all(first, count)   kept no farther
+//                                 from (the nearest pinned) than now
 //     s.jelly(lo, hi, n, mass, compliance)   a box of n x n x n points: its
 //                                 cells' tetrahedra (5 a cell), rods on
 //                                 their edges
@@ -46,6 +52,8 @@
 #import std/vec
 #import std/list
 #import std/math
+#import std/sort
+#import std/physics/space
 
 struct Point {
     [T]vec.vec3 x, v;
@@ -62,6 +70,18 @@ struct Rod {
 struct Tet {
     int i, j, k, l;
     T rest, compliance;          // rest: its volume (6 x, signed)
+};
+
+// A triangle of a surface (a cloth's): the air pushes it (s.air).
+struct Tri {
+    int i, j, k;
+};
+
+// Point i kept within rest of point anchor (a long-range attachment: a
+// cloth that can't sag or stretch from where it hangs).
+struct Tether {
+    int i, anchor;
+    T rest;
 };
 
 // A wall: the half-space behind a plane (n . x >= d is outside it).
@@ -88,6 +108,8 @@ struct World {
     [Point]list.List points;
     [Rod]list.List rods;
     [Tet]list.List tets;
+    [Tri]list.List tris;
+    [Tether]list.List tethers;
     [Wall]list.List walls;
     [Collider]list.List colliders;
     [T]vec.vec3 gravity;
@@ -95,6 +117,15 @@ struct World {
     T damping;                   // velocities lose this much a second (0; a point's own: p.damping)
     T thickness;                 // the points kept this far out of walls and colliders (0)
     T max_speed;                 // a point's speed at most (0: any)
+    T air;                       // the air's density (1.2 kg/m^3; 0: none): it pushes s.tris along their normals
+    [T]vec.vec3 wind;            // the air's velocity
+    T self_radius;               // points kept 2 x this apart, unless a rod joins them (0: none)
+    // scratch
+    [[T]vec.vec3]list.List xs;
+    [[T]vec.vec3]space.Grid grid;
+    [space.Pair]list.List pairs;
+    [uint64_t]list.List joined;  // the rods' pairs, sorted (self-collision skips them)
+    size_t joined_rods, sorted_rods;
 };
 
 World world([T]vec.vec3 gravity) {
@@ -110,6 +141,12 @@ void free(World *s) {
     s.tets.free();
     s.walls.free();
     s.colliders.free();
+    s.tris.free();
+    s.tethers.free();
+    s.xs.free();
+    s.grid.free();
+    s.pairs.free();
+    s.joined.free();
 }
 
 static {
@@ -226,10 +263,60 @@ int cloth(World *s, [T]vec.vec3 corner, int n, int m, T spacing, T mass, T compl
             if (a + 1 < n && b + 1 < m) {
                 rod(s, i, i + n + 1, compliance);
                 rod(s, i + 1, i + n, compliance);
+                s.tris.push((Tri){i, i + 1, i + n + 1});
+                s.tris.push((Tri){i, i + n + 1, i + n});
             }
         }
     }
     return first;
+}
+
+// A surface's triangle (the air pushes it: s.air). cloth makes its own.
+void tri(World *s, int i, int j, int k) {
+    s.tris.push((Tri){i, j, k});
+}
+
+// Bending for a cloth made by s.cloth (first, n x m): rods between points
+// two apart along and across (compliance: how easily it folds; 0 stiff as
+// card). Without them a cloth folds sharp, like thin paper.
+void bend(World *s, int first, int n, int m, T compliance) {
+    for (int b = 0; b < m; b++) {
+        for (int a = 0; a < n; a++) {
+            int i = first + b * n + a;
+            if (a + 2 < n) rod(s, i, i + 2, compliance);
+            if (b + 2 < m) rod(s, i, i + 2 * n, compliance);
+        }
+    }
+}
+
+// Point i kept no farther from anchor than it is now.
+void tether(World *s, int i, int anchor) {
+    s.tethers.push((Tether){i, anchor, vec.length(s.points[i].x - s.points[anchor].x)});
+}
+
+// Each point of first .. first + count (those that move) tethered to its
+// nearest pinned point among them, as far as it is now: a hanging cloth
+// never sags or stretches past its length, however few the substeps.
+// (After pinning.) How many.
+int tether_all(World *s, int first, int count) {
+    int made = 0;
+    for (int i = first; i < first + count; i++) {
+        if (s.points[i].inv_mass == 0) continue;
+        int best = -1;
+        T near = 0;
+        for (int j = first; j < first + count; j++) {
+            if (s.points[j].inv_mass != 0) continue;
+            T d = vec.length(s.points[i].x - s.points[j].x);
+            if (best < 0 || d < near) {
+                best = j;
+                near = d;
+            }
+        }
+        if (best < 0) break;
+        tether(s, i, best);
+        made++;
+    }
+    return made;
 }
 
 // A jelly box from lo to hi: n x n x n points (mass each), each cell five
@@ -304,6 +391,105 @@ static {
         p1.x = p1.x + g1 * (dl * p1.inv_mass);
         p2.x = p2.x + g2 * (dl * p2.inv_mass);
         p3.x = p3.x + g3 * (dl * p3.inv_mass);
+    }
+
+    // the rods in their points' order (each by its first point, those of a
+    // point as they were made: a sweep through the body). Solved in the
+    // order they were made, a cloth's bending rods after its stiff ones
+    // (each once a substep) fed it energy till it flew apart.
+    void order_rods(World *s) {
+        [int]list.List at = {};
+        [Rod]list.List out = {};
+        defer at.free();
+        at.resize(s.points.len + 1);
+        for (size_t k = 0; k < at.len; k++) at[k] = 0;
+        for (size_t k = 0; k < s.rods.len; k++) at[(size_t)(s.rods[k].i < s.rods[k].j ? s.rods[k].i : s.rods[k].j) + 1]++;
+        for (size_t k = 1; k < at.len; k++) at[k] += at[k - 1];
+        out.resize(s.rods.len);
+        for (size_t k = 0; k < s.rods.len; k++) {
+            int first = s.rods[k].i < s.rods[k].j ? s.rods[k].i : s.rods[k].j;
+            out[(size_t)at[(size_t)first]++] = s.rods[k];
+        }
+        s.rods.free();
+        s.rods = out;
+    }
+
+    void solve_tether(World *s, const Tether *t) {
+        Point *a = &s.points[t.i], *b = &s.points[t.anchor];
+        T w = a.inv_mass + b.inv_mass;
+        if (w == 0) return;
+        [T]vec.vec3 d = a.x - b.x;
+        T len = vec.length(d);
+        if (len <= t.rest || len == 0) return;
+        [T]vec.vec3 n = d * (1 / len);
+        T c = len - t.rest;
+        a.x = a.x - n * (c * a.inv_mass / w);
+        b.x = b.x + n * (c * b.inv_mass / w);
+    }
+
+    inline uint64_t pair_key(uint32_t a, uint32_t b) {
+        return a < b ? (uint64_t)a << 32 | b : (uint64_t)b << 32 | a;
+    }
+
+    bool joined(const World *s, uint32_t a, uint32_t b) {
+        uint64_t k = pair_key(a, b);
+        size_t lo = 0, hi = s.joined.len;
+        while (lo < hi) {
+            size_t mid = (lo + hi) / 2;
+            if (s.joined[mid] < k) lo = mid + 1;
+            else hi = mid;
+        }
+        return lo < s.joined.len && s.joined[lo] == k;
+    }
+
+    // points nearer than 2 r pushed apart (by their masses), but not two a
+    // rod joins
+    void self_collide(World *s) {
+        T r2 = 2 * s.self_radius;
+        if (s.joined_rods != s.rods.len) {
+            s.joined.clear();
+            for (size_t i = 0; i < s.rods.len; i++) s.joined.push(pair_key((uint32_t)s.rods[i].i, (uint32_t)s.rods[i].j));
+            sort.sort(s.joined);
+            s.joined_rods = s.rods.len;
+        }
+        s.xs.resize(s.points.len);
+        for (size_t i = 0; i < s.points.len; i++) s.xs[i] = s.points[i].x;
+        s.grid.build(s.xs, (double)r2);
+        s.pairs.clear();
+        s.grid.pairs((double)r2, &s.pairs);
+        for (size_t k = 0; k < s.pairs.len; k++) {
+            uint32_t ia = s.pairs[k].a, ib = s.pairs[k].b;
+            Point *a = &s.points[ia], *b = &s.points[ib];
+            T w = a.inv_mass + b.inv_mass;
+            if (w == 0 || joined(s, ia, ib)) continue;
+            [T]vec.vec3 d = a.x - b.x;
+            T len = vec.length(d);
+            if (len >= r2 || len == 0) continue;
+            [T]vec.vec3 n = d * (1 / len);
+            T c = r2 - len;
+            a.x = a.x + n * (c * a.inv_mass / w);
+            b.x = b.x - n * (c * b.inv_mass / w);
+        }
+    }
+
+    // the air on each triangle, along its normal (drag: half rho, its area,
+    // the normal speed squared), shared by its three points' velocities
+    void air(World *s, T h) {
+        for (size_t t = 0; t < s.tris.len; t++) {
+            Tri *tr = &s.tris[t];
+            Point *a = &s.points[tr.i], *b = &s.points[tr.j], *c = &s.points[tr.k];
+            [T]vec.vec3 cr = vec.cross(b.x - a.x, c.x - a.x);
+            T twice = vec.length(cr);
+            if (twice == 0) continue;
+            [T]vec.vec3 n = cr * (1 / twice);
+            [T]vec.vec3 rel = (a.v + b.v + c.v) * ((T)1 / 3) - s.wind;
+            T vn = rel @ n;
+            [T]vec.vec3 f = n * (-s.air * twice / 4 * vn * math.abs(vn));    // (area: twice / 2)
+            [T]vec.vec3 dv = f * (h / 3);
+            a.v = a.v + dv * a.inv_mass;
+            b.v = b.v + dv * b.inv_mass;
+            c.v = c.v + dv * c.inv_mass;
+        }
     }
 
     // a collider where it is a moment into the step
@@ -423,9 +609,14 @@ void step(World *s, T dt) {
         s.colliders[k].force = v3(0, 0, 0);
         s.colliders[k].torque = v3(0, 0, 0);
     }
+    if (s.sorted_rods != s.rods.len) {       // (new rods: in the points' order)
+        order_rods(s);
+        s.sorted_rods = s.rods.len;
+    }
     for (int sub = 0; sub < n; sub++) {
         T t = h * (sub + 1);                     // (where the colliders are at this substep's end)
         for (size_t k = 0; k < s.colliders.len; k++) poses[k] = pose_at(&s.colliders[k], t);
+        if (s.air > 0 && s.tris.len) air(s, h);
         for (size_t i = 0; i < s.points.len; i++) {
             Point *p = &s.points[i];
             p.prev = p.x;
@@ -436,6 +627,8 @@ void step(World *s, T dt) {
         }
         for (size_t i = 0; i < s.rods.len; i++) solve_rod(s, &s.rods[i], h2);
         for (size_t i = 0; i < s.tets.len; i++) solve_tet(s, &s.tets[i], h2);
+        for (size_t i = 0; i < s.tethers.len; i++) solve_tether(s, &s.tethers[i]);
+        if (s.self_radius > 0) self_collide(s);
         if (s.walls.len || s.colliders.len) {
             for (size_t i = 0; i < s.points.len; i++) {
                 if (s.points[i].inv_mass > 0) collide(s, &s.points[i], poses.ptr, h, 1 / dt);

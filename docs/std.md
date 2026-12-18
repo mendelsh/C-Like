@@ -1233,7 +1233,11 @@ over h² / m, h the substep (dt / `s.substeps`: at 1/60 s and 12
 substeps, h² is 1.9e-6); under that, a rod is as stiff as the substeps
 make it, and more substeps make it stiffer. A collider moved by you
 (`s.move`) pushes with whatever force it takes: soft rods let it press
-points far into a body.
+points far into a body. Rods are solved in their points' order (`step`
+sorts new ones by their first point): solved in the order made, a
+cloth's bending rods after its stiff ones fed it energy till it flew
+apart. `examples/curtain.c-l`: a doorway's two panels (bending, air,
+self-collision, tethers) and a capsule walking through them.
 
 | | |
 |---|---|
@@ -1244,7 +1248,11 @@ points far into a body.
 | `int k = s.ball(center, r, friction)`, `s.capsule(center, half_length, r, friction)` (along its y), `s.box(center, half, friction)` | colliders, met in every substep; friction against their surface's own move |
 | `s.move(k, at, rot, vel, spin)` | a collider moved: through each step it goes on at its speeds (call it each step for a rigid body or a character) |
 | `s.colliders[k].force`, `.torque` | the points' push on it over the last step (torque about its center): a character slowed by a curtain, a box carrying a jelly's weight |
-| `s.rope(a, b, n, mass, c)`, `s.cloth(corner, n, m, spacing, mass, c)`, `s.jelly(lo, hi, n, mass, c)` | made of points, rods (cloth: along, across, diagonal), tetrahedra (jelly: 5 a cell): the first point's index |
+| `s.rope(a, b, n, mass, c)`, `s.cloth(corner, n, m, spacing, mass, c)`, `s.jelly(lo, hi, n, mass, c)` | made of points, rods (cloth: along, across, diagonal; and its triangles), tetrahedra (jelly: 5 a cell): the first point's index |
+| `s.bend(first, n, m, compliance)` | a cloth's bending: rods between points two apart (without: it folds sharp, like thin paper) |
+| `s.air` (1.2: air's density; 0 none), `s.wind`; `s.tri(i, j, k)` | the air on each triangle along its normal (drag, half rho A v²): cloth swings and settles on the air; a flag in the wind |
+| `s.self_radius` | points kept twice this apart, unless a rod joins them: folds that don't pass through each other (a grid each substep) |
+| `s.tether(i, anchor)`, `s.tether_all(first, count)` | a point kept no farther from another than now; each point to its nearest pinned one (after pinning): a hanging cloth never longer than it is, at any substeps |
 | `s.step(dt)`, `s.energy()`, `s.volume()` | |
 
 ```c
@@ -1411,7 +1419,8 @@ These need Vulkan to run and `glslc` to build (the Vulkan SDK on Windows).
 They are covered in [README.md's GPU section](../README.md#gpu-compute-on-vulkan)
 and by whole programs in `examples/` (`make examples`): `triangle` (the
 smallest draw), `texture`, `cube`, `window` (a lit cube in a window),
-`model` / `pbr` (glTF files), `nbody` (compute).
+`model` / `pbr` (glTF files), `nbody` (compute), `curtain` (cloth,
+std/physics/soft).
 
 | module | in one line |
 |---|---|

@@ -1,0 +1,5 @@
+a hanging panel with bending (compliance 0, 2e-4, 2e-3), 4 s: still: yes
+a strip held at one end: without bending it hangs (tip under 0.2 m): yes; with it, higher (by 10 cm): yes
+a triangle falling flat: at its terminal speed (3.13 m/s, 3%): yes; a panel in the wind: blown its way (its foot 20 cm on): yes
+a sheet dropped on another: without self-collision they meet (under 1 cm): yes; with it, kept 4 cm apart (1 mm): yes
+tethers made: 120; a heavy panel at 4 substeps: stretched (its foot 2 cm low): yes; tethered, no longer than it is (1 mm): yes

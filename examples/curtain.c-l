@@ -1,0 +1,174 @@
+// examples/curtain: a doorway's curtain (two cloth panels, std/physics/
+// soft) and a person (a capsule collider) walking through it and back.
+// The cloth: stiff threads, soft bending (s.bend), tethers to the bar it
+// hangs from (it never sags past its length), the air along each
+// triangle's normal (s.air), points kept apart (s.self_radius), damping
+// of its own. Escape (or the window's close button) ends it.
+//
+//     make examples && cd examples && ./curtain            (./curtain 10: ends after 10 s)
+//     ./curtain --shot DIR                                 frames as DIR/frame_NNN.bmp, no window
+#import std/window
+#import std/gfx
+#import std/physics/soft
+#import std/vec
+#import std/math
+#import std/list
+#import std/image
+#import std/time
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+enum { N = 10, M = 23, SHOT_W = 480, SHOT_H = 320 };
+
+// lit from a sun and the sky, both sides of the cloth alike
+vec.vec4 cloth_light(gfx.Corner c, vec.vec3 eye, vec.vec4 color) {
+    vec.vec3 n = vec.normalize(c.normal);
+    if (vec.dot(n, eye - c.world) < 0) n = n * -1.0f;
+    vec.vec3 sun = vec.normalize((vec.vec3){-0.4f, 1, 0.6f});
+    float d = vec.dot(n, sun);
+    float k = 0.35f + 0.65f * (d > 0 ? d : 0);
+    return (vec.vec4){color.x * k, color.y * k, color.z * k, 1};
+}
+
+// the curtain's two panels as one mesh: positions, normals (each point's
+// triangles'), triangles (2 x (N - 1) x (M - 1) x 2)
+void update_mesh(const soft.World *s, const int panel[2], vec.vec3 pos[..], vec.vec3 nrm[..], uint32_t idx[..]) {
+    size_t at = 0;
+    for (int k = 0; k < 2; k++) {
+        for (int i = 0; i < N * M; i++) {
+            pos[(size_t)(k * N * M + i)] = s.points[panel[k] + i].x;
+            nrm[(size_t)(k * N * M + i)] = (vec.vec3){0, 0, 0};
+        }
+        for (int b = 0; b + 1 < M; b++) {
+            for (int a = 0; a + 1 < N; a++) {
+                uint32_t i = (uint32_t)(k * N * M + b * N + a);
+                uint32_t t[6] = {i, i + 1, i + N + 1, i, i + N + 1, i + N};
+                for (int q = 0; q < 6; q += 3) {
+                    vec.vec3 p0 = pos[t[q]], p1 = pos[t[q + 1]], p2 = pos[t[q + 2]];
+                    vec.vec3 f = vec.cross(p1 - p0, p2 - p0);
+                    for (int e = 0; e < 3; e++) {
+                        nrm[t[q + e]] = nrm[t[q + e]] + f;
+                        idx[at++] = t[q + e];
+                    }
+                }
+            }
+        }
+    }
+}
+
+int main(int argc, char **argv) {
+    const char *shot = argc > 2 && strcmp(argv[1], "--shot") == 0 ? argv[2] : NULL;
+    double end = !shot && argc > 1 ? atof(argv[1]) : 0;
+    defer gfx.close();
+
+    // the cloth
+    soft.World s = soft.world((vec.vec3){0, -9.81f, 0});
+    defer s.free();
+    s.substeps = 15;
+    s.air = 1.2f;
+    s.self_radius = 0.035f;
+    s.thickness = 0.02f;
+    s.wall((vec.vec3){0, 0, 0}, (vec.vec3){0, 1, 0}, 0.6f);      // the floor
+    float spacing = 0.09f, top = 2.2f, mass = 0.0025f;          // ~300 g/m^2
+    int panel[2];
+    for (int k = 0; k < 2; k++) {
+        float left = k == 0 ? -0.9f : 0.01f;
+        panel[k] = s.cloth((vec.vec3){left, top, 0}, N, M, spacing, mass, 0);
+        for (int b = 0; b < M; b++) {                           // stood up: rows down from the bar
+            for (int a = 0; a < N; a++) {
+                soft.Point *p = &s.points[panel[k] + b * N + a];
+                p.x = (vec.vec3){left + spacing * a, top - spacing * b, 0};
+                p.prev = p.x;
+                p.damping = 0.3f;
+            }
+        }
+        s.bend(panel[k], N, M, 2e-3f);
+        for (int a = 0; a < N; a++) s.points[panel[k] + a].inv_mass = 0;   // on the bar
+        s.tether_all(panel[k], N * M);
+    }
+
+    // the person: a capsule 1.7 m tall, walking through at 1.4 m/s and back
+    int body = s.capsule((vec.vec3){0, 0.85f, -2}, 0.62f, 0.22f, 0.1f);
+    float z = -2, dir = 1, speed = 1.4f, wait = 0;
+
+    // drawing
+    window.Window *win = NULL;
+    gfx.Target screen;
+    [uint32_t]list.List px = {};
+    defer px.free();
+    if (shot) {
+        px.resize(SHOT_W * SHOT_H);
+        screen = gfx.picture(SHOT_W, SHOT_H, px);
+    } else {
+        win = window.open("c-like: a curtain (Escape)", 960, 640);
+        if (!win) {
+            printf("no window: %s\n", window.why());
+            return 1;
+        }
+        screen = gfx.window(win);
+    }
+    defer if (win) win.close();
+    gfx.Mesh cube = gfx.cube(), ball = gfx.sphere(24), floor = gfx.plane();
+    defer cube.free();
+    defer ball.free();
+    defer floor.free();
+    [vec.vec3]list.List pos = {}, nrm = {};
+    [uint32_t]list.List idx = {};
+    defer pos.free();
+    defer nrm.free();
+    defer idx.free();
+    pos.resize(2 * N * M);
+    nrm.resize(2 * N * M);
+    idx.resize(2 * (N - 1) * (M - 1) * 6);
+    gfx.Camera cam = {.pos = {2.6f, 1.7f, 2.4f}, .target = {0, 1.0f, 0}};
+    vec.vec4 cloth_color = {0.75f, 0.2f, 0.18f, 1}, wood = {0.45f, 0.32f, 0.2f, 1}, skin = {0.3f, 0.45f, 0.8f, 1};
+    vec.vec4 ground = {0.5f, 0.5f, 0.52f, 1};
+    gfx.Transform post_l = {.pos = {-0.97f, 1.15f, 0}, .scale = {0.1f, 2.3f, 0.1f}};
+    gfx.Transform post_r = {.pos = {0.97f, 1.15f, 0}, .scale = {0.1f, 2.3f, 0.1f}};
+    gfx.Transform bar = {.pos = {0, 2.25f, 0}, .scale = {2.04f, 0.1f, 0.1f}};
+    gfx.Transform under = {.scale = {6, 1, 6}};
+    int frame = 0, saved = 0;
+    uint64_t t0 = time.now_ns();
+    while (shot ? frame < 300 : win.next() && !win.key(window.KEY_ESCAPE)) {
+        if (end > 0 && time.since(t0) > end) break;
+        float dt = 1 / 60.0f;
+        // walk, wait, walk back
+        float v = 0;
+        if (wait > 0) {
+            wait -= dt;
+        } else {
+            v = speed * dir;
+            z += v * dt;
+            if (z * dir > 1.8f) {
+                dir = -dir;
+                wait = 0.6f;
+            }
+        }
+        s.move(body, (vec.vec3){0, 0.85f, z}, vec.quat_identity(), (vec.vec3){0, 0, v}, (vec.vec3){0, 0, 0});
+        s.step(dt);
+        z = s.colliders[body].at.z;
+
+        update_mesh(&s, panel, pos, nrm, idx);
+        gfx.Mesh curtain = {.pos = pos[0..pos.len], .normal = nrm[0..nrm.len], .index = idx[0..idx.len]};
+        gfx.Transform still = {}, person = {.pos = {0, 0.85f, z}, .scale = {0.44f, 1.68f, 0.44f}};
+        if (!gfx.clear(screen, 0xff3a2e28) ||
+            !gfx.draw_mesh_with(screen, &floor, &cam, under, cloth_light, cam.pos, ground) ||
+            !gfx.draw_mesh_with(screen, &cube, &cam, post_l, cloth_light, cam.pos, wood) ||
+            !gfx.draw_mesh_with(screen, &cube, &cam, post_r, cloth_light, cam.pos, wood) ||
+            !gfx.draw_mesh_with(screen, &cube, &cam, bar, cloth_light, cam.pos, wood) ||
+            !gfx.draw_mesh_with(screen, &ball, &cam, person, cloth_light, cam.pos, skin) ||
+            !gfx.draw_mesh_with(screen, &curtain, &cam, still, cloth_light, cam.pos, cloth_color)) {
+            printf("no GPU drawing: %s\n", gfx.why());
+            break;
+        }
+        if (shot && frame % 6 == 0) {
+            char path[512];
+            snprintf(path, sizeof path, "%s/frame_%03d.bmp", shot, saved++);
+            if (!image.save_bmp(path[0..strlen(path)], px, SHOT_W, SHOT_H)) printf("can't write %s\n", path);
+        }
+        if (win) win.show();
+        frame++;
+    }
+    return 0;
+}

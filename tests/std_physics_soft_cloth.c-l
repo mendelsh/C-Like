@@ -1,0 +1,146 @@
+// std/physics/soft: cloth. Bending (s.bend): a hanging panel stays still
+// at any bending compliance (its rods solved in their points' order: made
+// order, it flew apart), a strip held at one edge sags less with it. The
+// air (s.air) on the triangles: a flat triangle falls at its terminal
+// speed sqrt(2 m g / (rho A)) (3%), wind blows a hanging panel its way. Points
+// kept apart (s.self_radius): a sheet dropped on another stays on it.
+// Tethers: a panel at few substeps hangs no longer than it is.
+#include <stdio.h>
+#import std/physics/soft
+#import std/vec
+#import std/math
+
+const char *yes(bool b) {
+    return b ? "yes" : "NO";
+}
+
+vec.vec3 v3(float x, float y, float z) {
+    return (vec.vec3){{x, y, z}};
+}
+
+// a panel n x m hanging from its top row (spacing sp, in the plane z = 0)
+int panel(soft.World *s, int n, int m, float sp, float mass) {
+    int first = s.cloth(v3(0, 2, 0), n, m, sp, mass, 0);
+    for (int b = 0; b < m; b++) {
+        for (int a = 0; a < n; a++) {
+            soft.Point *p = &s.points[first + b * n + a];
+            p.x = v3(sp * a, 2 - sp * b, 0);
+            p.prev = p.x;
+        }
+    }
+    for (int a = 0; a < n; a++) s.points[first + a].inv_mass = 0;
+    return first;
+}
+
+float kinetic(const soft.World *s) {
+    float e = 0;
+    for (size_t i = 0; i < s.points.len; i++) {
+        if (s.points[i].inv_mass > 0) e += vec.dot(s.points[i].v, s.points[i].v) / (2 * s.points[i].inv_mass);
+    }
+    return e;
+}
+
+int main(void) {
+    // bending: still at any compliance
+    {
+        bool still = true;
+        float cs[3] = {0, 2e-4f, 2e-3f};
+        for (int k = 0; k < 3; k++) {
+            soft.World s = soft.world(v3(0, -9.81f, 0));
+            defer s.free();
+            s.substeps = 15;
+            int first = panel(&s, 10, 23, 0.09f, 0.0025f);
+            s.bend(first, 10, 23, cs[k]);
+            for (int f = 0; f < 240; f++) s.step(1 / 60.0f);
+            still = still && kinetic(&s) < 1e-4f;
+        }
+        printf("a hanging panel with bending (compliance 0, 2e-4, 2e-3), 4 s: still: %s\n", yes(still));
+    }
+
+    // a strip 1 m long held flat at one end: its tip sags less with bending
+    {
+        float tip[2];
+        for (int k = 0; k < 2; k++) {
+            soft.World s = soft.world(v3(0, -9.81f, 0));
+            defer s.free();
+            s.damping = 1;
+            int first = s.cloth(v3(0, 1, 0), 11, 3, 0.1f, 0.005f, 0);
+            for (int b = 0; b < 3; b++) {
+                s.points[first + b * 11].inv_mass = 0;
+                s.points[first + b * 11 + 1].inv_mass = 0;
+            }
+            if (k) s.bend(first, 11, 3, 1e-4f);
+            for (int f = 0; f < 180; f++) s.step(1 / 60.0f);
+            tip[k] = s.points[first + 11 + 10].x.y;
+        }
+        printf("a strip held at one end: without bending it hangs (tip under 0.2 m): %s; with it, higher (by 10 cm): %s\n",
+               yes(tip[0] < 0.2f), yes(tip[1] > tip[0] + 0.1f));
+    }
+
+    // the air: a flat triangle of half a square meter, 300 g, falling (a
+    // cloth of points of one mass curls as it falls: its edges' points
+    // have less of its area); wind on a panel
+    {
+        soft.World s = soft.world(v3(0, -9.81f, 0));
+        defer s.free();
+        s.air = 1.2f;
+        int a = s.point(v3(0, 10, 0), 0.1f), b = s.point(v3(1, 10, 0), 0.1f), c = s.point(v3(0, 10, 1), 0.1f);
+        s.rod(a, b);
+        s.rod(b, c);
+        s.rod(c, a);
+        s.tri(a, b, c);
+        for (int f = 0; f < 240; f++) s.step(1 / 60.0f);
+        float v = -s.points[a].v.y, want = math.sqrt(2 * 0.3f * 9.81f / (1.2f * 0.5f));
+        soft.World w = soft.world(v3(0, -9.81f, 0));
+        defer w.free();
+        w.air = 1.2f;
+        w.wind = v3(0, 0, 4);
+        w.damping = 0.5f;
+        int p = panel(&w, 8, 12, 0.1f, 0.003f);
+        for (int f = 0; f < 240; f++) w.step(1 / 60.0f);
+        printf("a triangle falling flat: at its terminal speed (%.2f m/s, 3%%): %s; a panel in the wind: blown its way "
+               "(its foot 20 cm on): %s\n",
+               want, yes(math.abs(v - want) < 0.03f * want), yes(w.points[p + 11 * 8 + 4].x.z > 0.2f));
+    }
+
+    // a sheet dropped onto another lying on the floor: with the points
+    // kept apart, it stays on it
+    {
+        float gap[2];
+        for (int k = 0; k < 2; k++) {
+            soft.World s = soft.world(v3(0, -9.81f, 0));
+            defer s.free();
+            s.damping = 1;
+            s.wall(v3(0, 0, 0), v3(0, 1, 0), 0.5f);
+            if (k) s.self_radius = 0.02f;
+            int low = s.cloth(v3(0, 0.01f, 0), 9, 9, 0.1f, 0.01f, 0);
+            int high = s.cloth(v3(0, 0.3f, 0), 9, 9, 0.1f, 0.01f, 0);
+            for (int f = 0; f < 120; f++) s.step(1 / 60.0f);
+            gap[k] = 10;
+            for (int i = 0; i < 81; i++) {
+                for (int j = 0; j < 81; j++) gap[k] = math.min(gap[k], vec.length(s.points[low + i].x - s.points[high + j].x));
+            }
+        }
+        printf("a sheet dropped on another: without self-collision they meet (under 1 cm): %s; with it, kept 4 cm apart "
+               "(1 mm): %s\n",
+               yes(gap[0] < 0.01f), yes(gap[1] > 0.039f));
+    }
+
+    // tethers: a heavy panel at 4 substeps stretches; tethered it can't
+    {
+        float foot[2];
+        for (int k = 0; k < 2; k++) {
+            soft.World s = soft.world(v3(0, -9.81f, 0));
+            defer s.free();
+            s.substeps = 4;
+            int first = panel(&s, 6, 21, 0.1f, 0.02f);
+            if (k) printf("tethers made: %d; ", s.tether_all(first, 6 * 21));
+            for (int f = 0; f < 120; f++) s.step(1 / 60.0f);
+            foot[k] = s.points[first + 20 * 6 + 3].x.y;
+        }
+        printf("a heavy panel at 4 substeps: stretched (its foot 2 cm low): %s; tethered, no longer than it is "
+               "(1 mm): %s\n",
+               yes(foot[0] < 2 - 2.0f - 0.02f), yes(foot[1] > 2 - 2.0f - 0.001f));
+    }
+    return 0;
+}
