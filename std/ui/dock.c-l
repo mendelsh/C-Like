@@ -1,0 +1,494 @@
+// std/ui: docking and tabs (one module: the folder std/ui, see ui.c-l).
+//
+//     u.begin(screen, ui.input(win));
+//     u.menu_bar() ... u.menu_bar_end();          // (if any: first)
+//     u.dock_space();                             // the rest of the target: panels dock in it
+//     if (u.panel("Scene")) { ...; u.panel_end(); }   // false: docked behind another's tab
+//     ...
+//     if (u.tabs("views")) {                      // tabs inside a panel
+//         if (u.tab("Mesh")) u.label("its mesh");   // the chosen one's contents
+//         if (u.tab("Material")) u.label("its material");
+//         u.tabs_end();
+//     }
+//     u.layout_save(&text); u.layout_load(text);  // the docked places as text (kept in a file)
+//
+// A panel dragged by its title over the dock space shows where it would go:
+// the middle of a place (into its tabs) or a band along one of its sides
+// (the place split: the panel on that side). Let go there: docked;
+// elsewhere: floating. Docked panels fill their place;
+// several in one place share it as tabs (only the chosen one's u.panel is
+// true); a tab dragged away floats its panel again (at its floating size).
+// The bars between places resize them.
+#module ui
+
+#import std/gfx
+#import std/window
+#import std/str
+#import std/list
+#import std/map
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <math.h>
+
+static {
+
+    #define BAR_W 4.0f               // a split's bar between its two places
+
+    int node_new(Ui *u, int dir, int parent) {
+        for (size_t i = 0; i < u.nodes.len; i++) {   // (a free one first)
+            if (u.nodes[i].dir < 0) {
+                u.nodes[i] = (Node){dir, parent, -1, -1, 0.5f, 0, 0, 0, 0, 0};
+                return (int)i;
+            }
+        }
+        u.nodes.push((Node){dir, parent, -1, -1, 0.5f, 0, 0, 0, 0, 0});
+        return (int)u.nodes.len - 1;
+    }
+
+    // node k's place x, y, w, h, and its children's
+    void lay(Ui *u, int k, float x, float y, float w, float h) {
+        Node *n = &u.nodes[(size_t)k];
+        n.x = x;
+        n.y = y;
+        n.w = w;
+        n.h = h;
+        if (n.dir == 1) {
+            float wa = roundf((w - BAR_W) * n.ratio);
+            int a = n.a, b = n.b;
+            lay(u, a, x, y, wa, h);
+            lay(u, b, x + wa + BAR_W, y, w - wa - BAR_W, h);
+        } else if (n.dir == 2) {
+            float ha = roundf((h - BAR_W) * n.ratio);
+            int a = n.a, b = n.b;
+            lay(u, a, x, y, w, ha);
+            lay(u, b, x, y + ha + BAR_W, w, h - ha - BAR_W);
+        }
+    }
+
+    // the leaf at x, y (-1: outside the dock space)
+    int leaf_at(Ui *u, float x, float y) {
+        if (!u.nodes.len) return -1;
+        int k = 0;
+        for (;;) {
+            Node *n = &u.nodes[(size_t)k];
+            if (!inside(x, y, n.x, n.y, n.x + n.w, n.y + n.h)) return -1;
+            if (n.dir == 0) return k;
+            Node *a = &u.nodes[(size_t)n.a];
+            k = inside(x, y, a.x, a.y, a.x + a.w, a.y + a.h) ? n.a : n.b;
+        }
+    }
+
+    // the panels docked in leaf k (in their tabs' order), into out
+    size_t leaf_panels(Ui *u, int k, int out[..]) {
+        size_t n = 0;
+        for (size_t i = 0; i < u.panels.len && n < out.len; i++) {
+            if (u.panels[i].dock == k + 1) out[n++] = (int)i;
+        }
+        for (size_t i = 1; i < n; i++) {             // (by order)
+            for (size_t j = i; j > 0 && u.panels[(size_t)out[j - 1]].order > u.panels[(size_t)out[j]].order; j--) {
+                int t = out[j];
+                out[j] = out[j - 1];
+                out[j - 1] = t;
+            }
+        }
+        return n;
+    }
+
+    // where in leaf k a drop at x, y goes: 0 its middle (its tabs), 1
+    // left, 2 right, 3 top, 4 bottom (a band along that edge), -1 nowhere
+    // (between: left floating; an empty place: all of it its middle)
+    int zone_of(Ui *u, int k, float x, float y) {
+        Node *n = &u.nodes[(size_t)k];
+        int some[1];
+        if (!leaf_panels(u, k, some[0..1])) return 0;
+        float fx = (x - n.x) / n.w, fy = (y - n.y) / n.h;
+        if (fx > 0.35f && fx < 0.65f && fy > 0.35f && fy < 0.65f) return 0;
+        float d[4] = {fx, 1 - fx, fy, 1 - fy};
+        int best = 0;
+        for (int i = 1; i < 4; i++) {
+            if (d[i] < d[best]) best = i;
+        }
+        return d[best] < 0.2f ? best + 1 : -1;
+    }
+
+    // the place zone of leaf k would give: x, y, w, h
+    void zone_place(Ui *u, int k, int zone, float *x, float *y, float *w, float *h) {
+        Node *n = &u.nodes[(size_t)k];
+        *x = n.x;
+        *y = n.y;
+        *w = n.w;
+        *h = n.h;
+        if (zone == 1) *w = n.w * 0.35f;
+        if (zone == 2) {
+            *x = n.x + n.w * 0.65f;
+            *w = n.w * 0.35f;
+        }
+        if (zone == 3) *h = n.h * 0.35f;
+        if (zone == 4) {
+            *y = n.y + n.h * 0.65f;
+            *h = n.h * 0.35f;
+        }
+    }
+
+    // panel p docked in leaf k at zone (a side: k split, p on that side)
+    void dock_in(Ui *u, Panel *p, int k, int zone) {
+        p.fw = p.w;
+        p.fh = p.h;
+        p.z = 0;
+        p.order = ++u.orders;
+        uint64_t pid = p.id;
+        if (zone == 0) {
+            p.dock = k + 1;
+            u.nodes[(size_t)k].chosen = pid;
+            return;
+        }
+        int old = node_new(u, 0, k), now = node_new(u, 0, k);   // (k's panels: to old)
+        Node *n = &u.nodes[(size_t)k];
+        uint64_t had = n.chosen;
+        for (size_t i = 0; i < u.panels.len; i++) {
+            if (u.panels[i].dock == k + 1) u.panels[i].dock = old + 1;
+        }
+        n.dir = zone <= 2 ? 1 : 2;
+        bool first = zone == 1 || zone == 3;
+        n.a = first ? now : old;
+        n.b = first ? old : now;
+        n.ratio = first ? 0.35f : 0.65f;
+        n.chosen = 0;
+        u.nodes[(size_t)old].chosen = had;
+        u.nodes[(size_t)now].chosen = pid;
+        Panel *q = panel_by(u, pid);             // (the list may have moved: p again)
+        q.dock = now + 1;
+    }
+
+    // panel p out of its leaf, floating again at x, y (an empty leaf: its
+    // split gone, its sibling in its place)
+    void undock(Ui *u, Panel *p, float x, float y) {
+        int k = p.dock - 1;
+        p.dock = 0;
+        p.x = x;
+        p.y = y;
+        p.w = p.fw > 0 ? p.fw : u.style.row * 14;
+        p.h = p.fh > 0 ? p.fh : u.style.row * 14;
+        p.z = ++u.top_z;
+        int left[64];
+        size_t n = leaf_panels(u, k, left[0..64]);
+        Node *leaf = &u.nodes[(size_t)k];
+        if (n) {
+            if (leaf.chosen == p.id) leaf.chosen = u.panels[(size_t)left[0]].id;
+            return;
+        }
+        if (leaf.parent < 0) return;             // (the root: stays, empty)
+        int parent = leaf.parent;
+        Node *pn = &u.nodes[(size_t)parent];
+        int sib = pn.a == k ? pn.b : pn.a;
+        Node s = u.nodes[(size_t)sib];
+        u.nodes[(size_t)k].dir = -1;
+        u.nodes[(size_t)sib].dir = -1;
+        int keep_parent = pn.parent;
+        *pn = s;                                 // (the sibling takes the parent's place)
+        pn.parent = keep_parent;
+        if (s.dir == 0) {
+            for (size_t i = 0; i < u.panels.len; i++) {
+                if (u.panels[i].dock == sib + 1) u.panels[i].dock = parent + 1;
+            }
+        } else {
+            u.nodes[(size_t)s.a].parent = parent;
+            u.nodes[(size_t)s.b].parent = parent;
+        }
+    }
+
+    // a tree into out: "L chosen id id ...;" a leaf, "S dir ratio" a
+    // split then its two
+    void save_node(Ui *u, int k, str.Buf *out) {
+        Node *n = &u.nodes[(size_t)k];
+        char b[64];
+        if (n.dir == 0) {
+            snprintf(b, sizeof b, "L %llx", (unsigned long long)n.chosen);
+            out.add(str.from_c(b));
+            int ps[64];
+            size_t m = leaf_panels(u, k, ps[0..64]);
+            for (size_t i = 0; i < m; i++) {
+                Panel *p = &u.panels[(size_t)ps[i]];
+                snprintf(b, sizeof b, " %llx %g %g", (unsigned long long)p.id, (double)p.fw, (double)p.fh);
+                out.add(str.from_c(b));
+            }
+            out.add(str.from_c(";"));
+            return;
+        }
+        snprintf(b, sizeof b, "S %d %g ", n.dir, (double)n.ratio);
+        out.add(str.from_c(b));
+        int a = n.a, c = n.b;
+        save_node(u, a, out);
+        save_node(u, c, out);
+    }
+
+    // a tree read from *s into node k (parent); false if it isn't one
+    bool load_node(Ui *u, const char **s, int k, int parent) {
+        const char *at = *s;
+        while (*at == ' ') at++;
+        if (*at == 'L') {
+            at++;
+            char *e;
+            uint64_t chosen = strtoull(at, &e, 16);
+            u.nodes[(size_t)k] = (Node){0, parent, -1, -1, 0.5f, 0, 0, 0, 0, chosen};
+            at = e;
+            for (;;) {
+                while (*at == ' ') at++;
+                if (*at == ';') {
+                    *s = at + 1;
+                    return true;
+                }
+                uint64_t id = strtoull(at, &e, 16);
+                if (e == at) return false;
+                at = e;
+                float fw = strtof(at, &e);
+                at = e;
+                float fh = strtof(at, &e);
+                at = e;
+                Panel *p = panel_by(u, id);
+                if (!p) {                        // (not shown yet: its place kept for it)
+                    u.panels.push((Panel){id, 0, 0, fw, fh, 0, 0, 0, 0, PANEL, 0});
+                    p = &u.panels[u.panels.len - 1];
+                }
+                p.dock = k + 1;
+                p.fw = fw;
+                p.fh = fh;
+                p.z = 0;
+                p.order = ++u.orders;
+            }
+        }
+        if (*at != 'S') return false;
+        at++;
+        char *e;
+        int dir = (int)strtol(at, &e, 10);
+        at = e;
+        float ratio = strtof(at, &e);
+        at = e;
+        if (dir < 1 || dir > 2) return false;
+        int a = node_new(u, 0, k), b = node_new(u, 0, k);
+        u.nodes[(size_t)k] = (Node){dir, parent, a, b, ratio, 0, 0, 0, 0, 0};
+        *s = at;
+        return load_node(u, s, a, k) && load_node(u, s, b, k);
+    }
+
+    // a container for the dock space's own drawing (its bars), or the drop
+    // preview's (over all)
+    void own_layer(Ui *u, const char *name, int kind) {
+        uint64_t id = hash_of(str.from_c(name), 0x646f636bull);
+        Panel *p = panel_by(u, id);
+        if (!p) {
+            u.panels.push((Panel){id, 0, 0, 0, 0, 0, 0, 0, 0, kind, 0});
+            p = &u.panels[u.panels.len - 1];
+        }
+        float tw = (float)(u.target.win ? (int)u.target.win.w : u.target.w);
+        float th = (float)(u.target.win ? (int)u.target.win.h : u.target.h);
+        p.kind = kind;
+        p.x = 0;
+        p.y = 0;
+        p.w = tw;
+        p.h = th;
+        p.frame = u.frame;
+        u.cur = (int)(p - &u.panels[0]);
+        u.layer = 1;
+    }
+
+}
+
+// The dock space: the target under the menu bar, where panels dock. Call
+// it after u.menu_bar (if any) and before the panels.
+void dock_space(Ui *u) {
+    gfx.Target t = u.target;
+    float tw = (float)(t.win ? (int)t.win.w : t.w), th = (float)(t.win ? (int)t.win.h : t.h);
+    u.docking = true;
+    u.dock_x = 0;
+    u.dock_y = u.top;
+    u.dock_w = tw;
+    u.dock_h = th - u.top;
+    if (!u.nodes.len) node_new(u, 0, -1);        // (the root: an empty place)
+    lay(u, 0, u.dock_x, u.dock_y, u.dock_w, u.dock_h);
+    // a panel let go over a place last frame: docked there
+    if (u.dropping) {
+        Panel *p = panel_by(u, u.dropping);
+        int k = leaf_at(u, u.drop_x, u.drop_y);
+        int zone = k >= 0 ? zone_of(u, k, u.drop_x, u.drop_y) : -1;
+        if (p && !p.dock && zone >= 0) {
+            dock_in(u, p, k, zone);
+            lay(u, 0, u.dock_x, u.dock_y, u.dock_w, u.dock_h);
+        }
+        u.dropping = 0;
+    }
+    // the splits' bars: dragged, they move
+    save(u);
+    own_layer(u, "##dock bars", DOCK);
+    for (size_t i = 0; i < u.nodes.len; i++) {
+        Node *n = &u.nodes[i];
+        if (n.dir < 1) continue;
+        Node *a = &u.nodes[(size_t)n.a];
+        float x0 = n.dir == 1 ? a.x + a.w : n.x, y0 = n.dir == 1 ? n.y : a.y + a.h;
+        float x1 = n.dir == 1 ? x0 + BAR_W : n.x + n.w, y1 = n.dir == 1 ? n.y + n.h : y0 + BAR_W;
+        bool over = !u.hover_panel && inside(u.in.mouse_x, u.in.mouse_y, x0 - 1, y0 - 1, x1 + 1, y1 + 1);
+        if (over || u.split_drag == (int)i + 1) {
+            u.want_cursor = n.dir == 1 ? window.CURSOR_RESIZE_H : window.CURSOR_RESIZE_V;
+        }
+        if (over && pressed(u) && !u.active) {
+            u.split_drag = (int)i + 1;
+            u.active = hash_of(str.from_c("##split"), i);
+        }
+        if (u.split_drag == (int)i + 1 && (u.in.buttons & 1)) {
+            float r = n.dir == 1 ? (u.in.mouse_x - n.x) / n.w : (u.in.mouse_y - n.y) / n.h;
+            n.ratio = r < 0.1f ? 0.1f : r > 0.9f ? 0.9f : r;
+        }
+        fill(u, x0, y0, x1, y1, over || u.split_drag == (int)i + 1 ? u.style.accent : u.style.line);
+    }
+    lay(u, 0, u.dock_x, u.dock_y, u.dock_w, u.dock_h);
+    // a floating panel dragged over a place: where it would go, shown
+    Panel *moving = u.drag == 1 && u.active ? panel_by(u, u.active) : NULL;
+    if (moving && !moving.dock && moving.kind == PANEL) {
+        int k = leaf_at(u, u.in.mouse_x, u.in.mouse_y);
+        int zone = k >= 0 ? zone_of(u, k, u.in.mouse_x, u.in.mouse_y) : -1;
+        if (zone >= 0) {
+            float x, y, w, h;
+            zone_place(u, k, zone, &x, &y, &w, &h);
+            own_layer(u, "##dock preview", OVER);
+            fill(u, x, y, x + w, y + h, (u.style.accent & 0x00ffffffu) | 0x60000000u);
+        }
+    }
+    restore(u);
+}
+
+// (panel p, docked: its place this frame; false if another's tab is
+// chosen in its leaf, or there's no dock space this frame)
+bool docked_place(Ui *u, Panel *p) {
+    int k = p.dock - 1;
+    if (!u.docking || k < 0 || k >= (int)u.nodes.len || u.nodes[(size_t)k].dir != 0) {
+        p.dock = 0;                              // (no dock space: floating)
+        return true;
+    }
+    Node *n = &u.nodes[(size_t)k];
+    Panel *was = panel_by(u, n.chosen);
+    if (!was || was.dock != p.dock || was.frame + 1 < u.frame) n.chosen = p.id;   // (gone: this one)
+    p.x = n.x;
+    p.y = n.y;
+    p.w = n.w;
+    p.h = n.h;
+    return n.chosen == p.id;
+}
+
+// (docked panel p's tabs, in its title's place: a click chooses one, one
+// dragged off floats)
+void tab_strip(Ui *u, Panel *p) {
+    int k = p.dock - 1;
+    int ps[64];
+    size_t n = leaf_panels(u, k, ps[0..64]);
+    float th = title_h(u), x = p.x;
+    u.layer = 0;
+    fill(u, p.x, p.y, p.x + p.w, p.y + th, u.style.title);
+    for (size_t i = 0; i < n; i++) {
+        Panel *q = &u.panels[(size_t)ps[i]];
+        str.Str nm = str.from_c(q.name[0] ? q.name : "?");
+        float w = u.face.width(nm) + u.style.pad * 2;
+        uint64_t tid = hash_of(nm, q.id ^ 0x746162ull);
+        bool over = u.hover_panel == p.id && inside(u.in.mouse_x, u.in.mouse_y, x, p.y, x + w, p.y + th);
+        if (over && pressed(u) && !u.active) {
+            u.nodes[(size_t)k].chosen = q.id;
+            u.active = tid;
+            u.tab_drag = q.id;
+            u.drag_x = u.in.mouse_x;
+            u.drag_y = u.in.mouse_y;
+        }
+        bool chosen = u.nodes[(size_t)k].chosen == q.id;
+        u.layer = 0;
+        fill(u, x, p.y, x + w, p.y + th, chosen ? (u.focus_panel == p.id ? u.style.title_active : u.style.button_hot)
+                                                : over ? u.style.button : u.style.title);
+        u.layer = 2;
+        text_cut(u, x + u.style.pad, roundf(p.y + (th - u.face.line_height) / 2), nm, chosen ? u.style.text : u.style.dim,
+                 x, p.y, x + w, p.y + th);
+        x += w + 1;
+    }
+    // a tab dragged away from the strip: its panel floats, still dragged
+    if (u.tab_drag && (u.in.buttons & 1) && fabsf(u.in.mouse_y - u.drag_y) > th) {
+        Panel *q = panel_by(u, u.tab_drag);
+        if (q && q.dock == p.dock) {
+            float gx = 30, gy = th / 2;
+            undock(u, q, u.in.mouse_x - gx, u.in.mouse_y - gy);
+            u.tab_drag = 0;
+            u.drag = 1;                          // (moved by the title it's held by)
+            u.active = q.id;
+            u.drag_x = gx;
+            u.drag_y = gy;
+            u.focus_panel = q.id;
+        }
+    }
+}
+
+// The dock space's places as text (a file keeps it; u.layout_load puts
+// them back): its tree, each place's panels (by their titles' hashes).
+void layout_save(Ui *u, str.Buf *out) {
+    out.clear();
+    if (u.nodes.len) save_node(u, 0, out);
+}
+
+// Places from layout_save's text: the panels named there docked as they
+// were (those not made yet: when they are). false (nothing changed) if it
+// isn't one.
+bool layout_load(Ui *u, const char text[..]) {
+    str.Buf z = {};
+    defer z.free();
+    z.add(text);
+    z.push('\0');
+    for (size_t i = 0; i < u.panels.len; i++) u.panels[i].dock = 0;
+    [Node]list.List had = u.nodes;
+    [Node]list.List none = {};
+    u.nodes = none;
+    node_new(u, 0, -1);
+    const char *s = z.ptr;
+    if (!load_node(u, &s, 0, -1)) {
+        u.nodes.free();
+        u.nodes = had;
+        return false;
+    }
+    had.free();
+    return true;
+}
+
+// Tabs in a panel: a strip of them (u.tab each, the chosen one's contents
+// after it), then u.tabs_end(). name: the strip's own.
+bool tabs(Ui *u, const char name[..]) {
+    float x, y, w;
+    place(u, u.style.row, &x, &y, &w);
+    if (!w) return false;
+    u.tabs_id = id_of(u, name);
+    u.tabs_x = x;
+    u.tabs_y = y;
+    fill(u, x, y + u.style.row - 1, x + w, y + u.style.row, u.style.line);
+    return true;
+}
+
+// One tab of the strip: true when it's the chosen one (the first, till
+// another is clicked): its contents follow.
+bool tab(Ui *u, const char text[..]) {
+    str.Str s = text, t = shown(s);
+    uint64_t id = hash_of(s, u.tabs_id);
+    float w = u.face.width(t) + u.style.pad * 2, x = u.tabs_x, y = u.tabs_y, h = u.style.row;
+    u.tabs_x += w + 1;
+    uint64_t chosen = 0;
+    if (!u.chosen.get(&u.tabs_id, &chosen)) {
+        chosen = id;
+        u.chosen.insert(&u.tabs_id, &chosen);
+    }
+    bool over, held;
+    if (interact(u, id, x, y, x + w, y + h, &over, &held) || (over && pressed(u))) {
+        chosen = id;
+        u.chosen.insert(&u.tabs_id, &chosen);
+    }
+    bool on = chosen == id;
+    fill(u, x, y, x + w, y + h, on ? u.style.button_down : over ? u.style.button_hot : u.style.button);
+    text_cut(u, x + u.style.pad, roundf(y + (h - u.face.line_height) / 2), t, on ? u.style.text : u.style.dim, x, y,
+             x + w, y + h);
+    return on;
+}
+
+void tabs_end(Ui *u) {
+    (void)u;
+}

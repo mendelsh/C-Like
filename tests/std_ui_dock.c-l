@@ -1,0 +1,149 @@
+// std/ui's docking and tabs (step 305), driven by input made here: a
+// panel dragged by its title into the empty dock space fills it; another
+// let go on the right side of that place splits it (the new one right);
+// a third let go in the middle of a place joins it as a tab (chosen;
+// the other's u.panel false); a tab clicked is chosen; the split's bar
+// dragged moves the split; the layout saved as text, a tab dragged off
+// floats its panel, and the text loaded puts it back; tabs in a panel:
+// the first chosen, a click chooses another.
+#import std/ui
+#import std/gfx
+#import std/gfx/font
+#import std/truetype
+#import std/str
+#import std/image
+#include <stdio.h>
+#include <string.h>
+
+enum { W = 640, H = 400 };
+
+uint32_t px[W * H];
+font.Face face;
+ui.Ui u;
+gfx.Target pic;
+bool shown_scene, shown_inspector, shown_assets, tab_mesh, tab_material;
+
+void frame(ui.Input in) {
+    gfx.clear(pic, 0xff302010u);
+    u.begin(pic, in);
+    u.dock_space();
+    shown_scene = u.panel("Scene", 40, 60, 200, 150);
+    if (shown_scene) {
+        if (u.tabs("views")) {
+            tab_mesh = u.tab("Mesh");
+            if (tab_mesh) u.label("its mesh");
+            tab_material = u.tab("Material");
+            if (tab_material) u.label("its material");
+            u.tabs_end();
+        }
+        u.panel_end();
+    }
+    shown_inspector = u.panel("Inspector", 300, 60, 200, 150);
+    if (shown_inspector) {
+        u.label("speed");
+        u.panel_end();
+    }
+    shown_assets = u.panel("Assets", 300, 240, 200, 120);
+    if (shown_assets) {
+        u.label("rock.png");
+        u.panel_end();
+    }
+    u.end();
+}
+
+ui.Input at(float x, float y, int buttons) {
+    ui.Input in = {};
+    in.mouse_x = x;
+    in.mouse_y = y;
+    in.buttons = buttons;
+    return in;
+}
+
+ui.Panel *named(const char *name) {
+    for (size_t i = 0; i < u.panels.len; i++) {
+        if (u.panels[i].kind == ui.PANEL && strcmp(u.panels[i].name, name) == 0) return &u.panels[i];
+    }
+    return NULL;
+}
+
+// a press at x0, y0, dragged to x1, y1, let go there
+void drag(float x0, float y0, float x1, float y1) {
+    frame(at(x0, y0, 1));
+    frame(at((x0 + x1) / 2, (y0 + y1) / 2, 1));
+    frame(at(x1, y1, 1));
+    frame(at(x1, y1, 0));
+    frame(at(x1, y1, 0));
+}
+
+void click(float x, float y) {
+    frame(at(x, y, 1));
+    frame(at(x, y, 0));
+}
+
+int main(void) {
+    defer gfx.close();
+    truetype.Font *tt = truetype.load("tests/fonts/LiberationSans-Regular.ttf");
+    if (!tt) return 1;
+    defer tt.free();
+    face = font.face(tt, 16);
+    defer face.free();
+    u = ui.make(&face);
+    defer u.free();
+    pic = gfx.picture(W, H, px);
+    frame(at(0, 0, 0));
+    ui.Panel *scene = named("Scene");
+    drag(scene.x + 40, scene.y + 8, W / 2, H / 2);
+    scene = named("Scene");
+    printf("Scene into the empty space: docked %s, it fills it %s (%.0f x %.0f)\n", scene.dock ? "yes" : "NO",
+           scene.w == W && scene.h == H ? "yes" : "NO", scene.w, scene.h);
+
+    ui.Panel *insp = named("Inspector");
+    drag(insp.x + 40, insp.y + 8, W - 20, H / 2);
+    insp = named("Inspector");
+    scene = named("Scene");
+    printf("Inspector on its right side: docked %s, on the right %s, Scene left of it %s\n", insp.dock ? "yes" : "NO",
+           insp.x > W / 2 ? "yes" : "NO", scene.x + scene.w <= insp.x ? "yes" : "NO");
+
+    ui.Panel *assets = named("Assets");
+    drag(assets.x + 40, assets.y + 8, insp.x + insp.w / 2, insp.y + insp.h / 2);
+    assets = named("Assets");
+    insp = named("Inspector");
+    printf("Assets into Inspector's middle: a tab of the same place %s, chosen %s, Inspector hidden %s\n",
+           assets.dock == insp.dock ? "yes" : "NO", shown_assets ? "yes" : "NO", shown_inspector ? "NO" : "yes");
+    image.save_bmp("build/std_ui_dock.bmp", px, W, H);
+
+    float tab_y = insp.y + u.style.row / 2, insp_tab = insp.x + 10;
+    click(insp_tab, tab_y);
+    printf("Inspector's tab clicked: Inspector shown %s, Assets hidden %s\n", shown_inspector ? "yes" : "NO",
+           shown_assets ? "NO" : "yes");
+
+    scene = named("Scene");
+    float bar = scene.x + scene.w + 2, before = scene.w;
+    drag(bar, H / 2, bar - 100, H / 2);
+    scene = named("Scene");
+    printf("the split's bar dragged 100 left: Scene %.0f -> %.0f wide\n", before, scene.w);
+
+    str.Buf text = {};
+    defer text.free();
+    u.layout_save(&text);
+    insp = named("Inspector");
+    float assets_tab = insp.x + face.width("Inspector") + u.style.pad * 2 + 10;
+    drag(assets_tab, tab_y, 200, 300);
+    assets = named("Assets");
+    printf("Assets' tab dragged off: floating %s\n", assets.dock ? "NO" : "yes");
+    bool loaded = u.layout_load(text[0..text.len]);
+    frame(at(0, 0, 0));
+    assets = named("Assets");
+    insp = named("Inspector");
+    printf("the layout loaded (%s): Assets back in Inspector's place %s\n", loaded ? "yes" : "NO",
+           assets.dock && assets.dock == insp.dock ? "yes" : "NO");
+
+    scene = named("Scene");
+    printf("tabs in Scene: Mesh first %s; ", tab_mesh && !tab_material ? "yes" : "NO");
+    float strip_y = scene.y + u.style.row + 2 + u.style.pad + u.style.row / 2;
+    float material_x = scene.x + u.style.pad + face.width("Mesh") + u.style.pad * 2 + 1 + 10;
+    click(material_x, strip_y);
+    printf("Material clicked: %s\n", tab_material && !tab_mesh ? "yes" : "NO");
+    printf("not a layout: %d\n", u.layout_load("nonsense"));
+    return 0;
+}

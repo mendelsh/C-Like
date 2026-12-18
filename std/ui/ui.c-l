@@ -72,7 +72,7 @@ struct Style {
 // What a Panel is: a panel (a title, moved, sized), the menu bar (across
 // the top), a pop-up (a menu, a combo box's list: over all panels, gone
 // when closed), a tooltip (over all, not touched).
-enum Kind { PANEL = 0, BAR = 1, POPUP = 2, TIP = 3 };
+enum Kind { PANEL = 0, BAR = 1, POPUP = 2, TIP = 3, DOCK = 4, OVER = 5 };
 
 // A panel's place and state (kept between frames, by its title).
 struct Panel {
@@ -84,6 +84,20 @@ struct Panel {
     int kind;                    // PANEL, BAR, POPUP, TIP
     float want;                  // (a pop-up's: its widest widget this frame)
     float ax, ay;                // (a right-click menu's: where it opened)
+    int dock;                    // docked in node dock - 1 (0: floating)
+    float fw, fh;                // its floating size (back to it when undocked)
+    uint32_t order;              // (its tab's place among its leaf's)
+    char name[64];               // its title as shown (its tab's)
+};
+
+// A node of the dock space's tree: a leaf (its panels, tabs), or two split
+// left | right (dir 1) or top | bottom (dir 2) at ratio.
+struct Node {
+    int dir;                     // 0 leaf, 1 across, 2 down; -1 unused
+    int parent, a, b;            // (-1: none)
+    float ratio;
+    float x, y, w, h;            // its place this frame
+    uint64_t chosen;             // a leaf's panel shown (its tab chosen)
 };
 
 // The layout of the container being filled (saved going into a pop-up).
@@ -122,6 +136,19 @@ struct Ui {
     uint64_t last_id;
     bool last_over;              // the mouse on it
     uint64_t tip_id, tip_since;  // (the widget hovered, since which frame)
+    // docking (dock.c-l)
+    [Node]list.List nodes;
+    bool docking;                // u.dock_space() this frame
+    float dock_x, dock_y, dock_w, dock_h;
+    uint64_t focus_panel;        // the panel last pressed in (its title lit)
+    uint64_t dropping;           // a panel let go this frame from a drag (docked, if over a place)
+    float drop_x, drop_y;
+    int split_drag;              // a split's bar dragged (its node + 1)
+    uint64_t tab_drag;           // a docked panel's tab pressed (dragged off: undocked)
+    uint32_t orders;
+    [uint64_t, uint64_t]map.Map *chosen;   // tabs (u.tabs): each strip's chosen tab
+    uint64_t tabs_id;
+    float tabs_x, tabs_y;
     uint32_t top_z;
     // this frame: the panel being filled, its layout
     int cur;                     // its place in panels (-1: none)
@@ -255,6 +282,7 @@ Ui make(font.Face *face) {
         .field = 0xff1a1a1au, .field_focus = 0xff141414u, .accent = 0xffd08a4au, .line = 0xff555555u,
         .pad = roundf(line * 0.3f), .row = roundf(line * 1.35f), .gap = roundf(line * 0.25f)};
     u.open = map.create_map();
+    u.chosen = map.create_map();
     u.cur = -1;
     return u;
 }
@@ -262,6 +290,10 @@ Ui make(font.Face *face) {
 void free(Ui *u) {
     u.panels.free();
     u.open.free();
+    u.nodes.free();
+    u.chosen.free();
+    u.popups.free();
+    u.saved.free();
     u.rects.free();
     u.texts.free();
     u.bytes.free();
@@ -349,7 +381,16 @@ void begin(Ui *u, gfx.Target t, Input in) {
     u.saved.clear();
     u.across = false;
     u.let_go = 0;
+    u.dropping = 0;
+    if (!(in.buttons & 1) && u.drag == 1 && u.active && u.docking) {   // (a panel let go: maybe docked)
+        u.dropping = u.active;
+        u.drop_x = in.mouse_x;
+        u.drop_y = in.mouse_y;
+    }
+    u.docking = false;
     if (!(in.buttons & 1)) {                     // (let go: nothing held, dragged)
+        u.split_drag = 0;
+        u.tab_drag = 0;
         u.let_go = u.active;
         u.active = 0;
         u.drag = 0;
@@ -468,14 +509,23 @@ bool panel(Ui *u, const char title[..], float x = 40, float y = 40, float w = 32
         u.panels.push((Panel){id, x, y, w, h, 0, 0, ++u.top_z, 0, PANEL, 0});
         p = &u.panels[u.panels.len - 1];
     }
+    if (!p.name[0] || strncmp(p.name, t.ptr, t.len) != 0) {
+        str.Str nm = shown(t);
+        size_t n = nm.len < sizeof p.name - 1 ? nm.len : sizeof p.name - 1;
+        memcpy(p.name, nm.ptr, n);
+        p.name[n] = '\0';
+    }
+    p.kind = PANEL;
+    if (p.dock && !docked_place(u, p)) return false;   // (docked behind another's tab: not shown)
     p.frame = u.frame;
-    if (p.y < u.top) p.y = u.top;                // (not under the menu bar)
+    if (!p.dock && p.y < u.top) p.y = u.top;     // (not under the menu bar)
     u.cur = (int)(p - &u.panels[0]);
     Style *st = &u.style;
-    float th = title_h(u), grip = st.row * 0.6f;
+    float th = title_h(u), grip = p.dock ? 0 : st.row * 0.6f;
     bool over = u.hover_panel == id;
+    if (over && pressed(u)) u.focus_panel = id;
     // pressed in it: in front; on its title: moved; on its corner: sized
-    if (over && pressed(u)) {
+    if (over && pressed(u) && !p.dock) {
         p.z = ++u.top_z;
         if (u.focus && !u.active) u.focus = 0;   // (a click elsewhere: the field let go; a field
                                                  // clicked takes it back)
@@ -508,14 +558,18 @@ bool panel(Ui *u, const char title[..], float x = 40, float y = 40, float w = 32
     float most = p.content - inner > 0 ? p.content - inner : 0;
     p.scroll = p.scroll < 0 ? 0 : p.scroll > most ? most : p.scroll;
     // its frame
-    bool front = p.z == u.top_z;
+    bool front = u.focus_panel == id;
     u.layer = 0;
     fill(u, p.x, p.y, p.x + p.w, p.y + p.h, st.panel);
-    fill(u, p.x, p.y, p.x + p.w, p.y + th, front ? st.title_active : st.title);
+    if (p.dock) tab_strip(u, p);                 // (its tabs: chosen, dragged off)
+    if (!p.dock) {
+        fill(u, p.x, p.y, p.x + p.w, p.y + th, front ? st.title_active : st.title);
+        u.layer = 2;
+        text_at(u, p.x + st.pad, p.y + (th - u.face.line_height) / 2, shown(t), st.text);
+        fill(u, p.x + p.w - grip, p.y + p.h - 2, p.x + p.w, p.y + p.h, st.dim);   // (the corner's mark)
+        fill(u, p.x + p.w - 2, p.y + p.h - grip, p.x + p.w, p.y + p.h, st.dim);
+    }
     u.layer = 2;
-    text_at(u, p.x + st.pad, p.y + (th - u.face.line_height) / 2, shown(t), st.text);
-    fill(u, p.x + p.w - grip, p.y + p.h - 2, p.x + p.w, p.y + p.h, st.dim);   // (the corner's mark)
-    fill(u, p.x + p.w - 2, p.y + p.h - grip, p.x + p.w, p.y + p.h, st.dim);
     if (most > 0) {                              // (a scroll bar: where its view is)
         float bar = inner * inner / p.content, at = p.scroll / most * (inner - bar);
         fill(u, p.x + p.w - 4, p.y + th + st.pad + at, p.x + p.w - 1, p.y + th + st.pad + at + bar, st.dim);
@@ -548,11 +602,15 @@ void end(Ui *u, window.Window *win = NULL) {
     // the panels shown, back to front
     int order[256];
     int n = 0;
+    for (size_t i = 0; i < u.panels.len && n < 256; i++) {   // (the dock space's bars: first)
+        if (u.panels[i].frame == u.frame && u.panels[i].kind == DOCK) order[n++] = (int)i;
+    }
+    int first_panel = n;
     for (size_t i = 0; i < u.panels.len && n < 256; i++) {
         if (u.panels[i].frame == u.frame && u.panels[i].kind == PANEL) order[n++] = (int)i;
     }
-    for (int i = 1; i < n; i++) {
-        for (int j = i; j > 0 && u.panels[(size_t)order[j - 1]].z > u.panels[(size_t)order[j]].z; j--) {
+    for (int i = first_panel + 1; i < n; i++) {
+        for (int j = i; j > first_panel && u.panels[(size_t)order[j - 1]].z > u.panels[(size_t)order[j]].z; j--) {
             int k = order[j];
             order[j] = order[j - 1];
             order[j - 1] = k;
@@ -566,7 +624,7 @@ void end(Ui *u, window.Window *win = NULL) {
         if (q && q.frame == u.frame) order[n++] = (int)(q - &u.panels[0]);
     }
     for (size_t i = 0; i < u.panels.len && n < 256; i++) {
-        if (u.panels[i].frame == u.frame && u.panels[i].kind == TIP) order[n++] = (int)i;
+        if (u.panels[i].frame == u.frame && (u.panels[i].kind == TIP || u.panels[i].kind == OVER)) order[n++] = (int)i;
     }
     for (int k = 0; k < n; k++) {
         int pi = order[k];

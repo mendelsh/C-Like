@@ -1,0 +1,9 @@
+Scene into the empty space: docked yes, it fills it yes (640 x 400)
+Inspector on its right side: docked yes, on the right yes, Scene left of it yes
+Assets into Inspector's middle: a tab of the same place yes, chosen yes, Inspector hidden yes
+Inspector's tab clicked: Inspector shown yes, Assets hidden yes
+the split's bar dragged 100 left: Scene 413 -> 313 wide
+Assets' tab dragged off: floating yes
+the layout loaded (yes): Assets back in Inspector's place yes
+tabs in Scene: Mesh first yes; Material clicked: yes
+not a layout: 0

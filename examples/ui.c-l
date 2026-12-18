@@ -1,8 +1,12 @@
-// std/ui by hand: two panels over a turning cube. Drag a panel by its
-// title, resize it by its corner, scroll it with the wheel; the slider
-// turns the cube faster, the check box stops it, the field is the
-// window's title, the tree folds. A font: the first argument (a .ttf),
-// else tests/fonts' Liberation Sans (run it from the repo).
+// std/ui by hand: panels over a turning cube. Drag a panel by its title,
+// resize it by its corner, scroll it with the wheel; drag it onto the
+// middle of a docked one (tabs) or along a side (split), drag a tab off
+// to float it again, drag the bars between docked ones. The menus: File
+// (Quit), View (the cube turning); right-click "Click me"; rest the mouse
+// on Faster. The slider turns the cube faster, the field is the window's
+// title. The layout is kept in ui_layout.txt (here) between runs. A font:
+// the first argument (a .ttf), else tests/fonts' Liberation Sans (run it
+// from the repo).
 #import std/window
 #import std/gfx
 #import std/gfx/font
@@ -10,6 +14,8 @@
 #import std/ui
 #import std/str
 #import std/vec
+#import std/file
+#import std/mem
 #include <stdio.h>
 #include <string.h>
 
@@ -42,27 +48,67 @@ int main(int argc, char **argv) {
     str.Buf title = {};
     defer title.free();
     title.add("ui");
-    while (win.next()) {
+    char saved[..] = file.read_all("ui_layout.txt");    // (the last run's places)
+    if (saved.ptr) {
+        u.layout_load(saved);
+        mem.free(saved.ptr);
+    }
+    int mode = 0;
+    const char *modes[3] = {"move", "turn", "scale"};
+    bool quit = false;
+    while (!quit && win.next()) {
         if (turning) angle += speed / 60;
         gfx.Transform t = {.turn = vec.quat_axis((vec.vec3){{0, 1, 0}}, angle)};
         gfx.clear(screen, 0xff302010u);
         gfx.draw_mesh(screen, &cube, &cam, t, (vec.vec4){{1, 0.5f, 0.2f, 1}});
+        bool menus_open = u.popups.len > 0;      // (Esc then closes them, not the program)
         u.begin(screen, ui.input(win));
-        if (u.panel("Cube", 20, 20, 300, 260)) {
+        if (u.menu_bar()) {
+            if (u.menu("File")) {
+                if (u.item("Quit", "Esc")) quit = true;
+                u.menu_end();
+            }
+            if (u.menu("View")) {
+                u.item("Turning", "", &turning);
+                if (u.menu("Speed")) {
+                    if (u.item("Slow")) speed = 0.5f;
+                    if (u.item("Fast")) speed = 5;
+                    u.menu_end();
+                }
+                u.menu_end();
+            }
+            u.menu_bar_end();
+        }
+        u.dock_space();
+        if (u.panel("Cube", 20, 40, 300, 300)) {
             u.slider("speed", &speed, 0, 10);
             u.check("turning", &turning);
             if (u.field("title", &title)) win.title(title[0..title.len]);
+            u.combo("tool", &mode, modes);
             u.row(2);
             if (u.button("Faster")) speed += 1;
+            u.tooltip("one more turn a second");
             if (u.button("Slower")) speed -= 1;
             u.separator();
             char line[64];
             snprintf(line, sizeof line, "clicked %d times", clicks);
             if (u.button("Click me")) clicks++;
+            if (u.context("click menu")) {
+                if (u.item("Reset")) clicks = 0;
+                u.menu_end();
+            }
             u.label(line[0..strlen(line)]);
             u.panel_end();
         }
-        if (u.panel("Scene", 660, 20, 320, 400)) {
+        if (u.panel("Console", 360, 380, 400, 200)) {
+            if (u.tabs("console")) {
+                if (u.tab("Log")) u.label("all is well");
+                if (u.tab("Errors")) u.label("none");
+                u.tabs_end();
+            }
+            u.panel_end();
+        }
+        if (u.panel("Scene", 660, 40, 320, 400)) {
             if (u.tree("Cube")) {
                 u.label("mesh: cube");
                 if (u.tree("Material")) {
@@ -83,6 +129,11 @@ int main(int argc, char **argv) {
         }
         u.end(win);
         win.show();
+        if (win.pressed(window.KEY_ESCAPE) && !u.focus && !menus_open) quit = true;
     }
+    str.Buf layout = {};
+    defer layout.free();
+    u.layout_save(&layout);
+    file.write_all("ui_layout.txt", layout[0..layout.len]);
     return 0;
 }
