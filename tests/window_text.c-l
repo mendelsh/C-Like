@@ -1,0 +1,102 @@
+// needs: window
+// std/window's typed text and key repeat on X11 (step 300): key events
+// sent to the window (XSendEvent), their modifiers in their state. Typed
+// letters come in win.text, Shift's capitals too; with Ctrl held, none;
+// Enter is a key, no text. A key held repeats as a release and a press at
+// one time: win.repeated is true, win.pressed isn't, and its character
+// comes again. win.cursor changes the pointer's shape; win.scale is the
+// screen's (Xvfb sets none: 1). (In Xvfb: the runner's.)
+#import std/window
+#include <stdio.h>
+#include <string.h>
+#include <dlfcn.h>
+
+typedef unsigned char (*KeysymToKeycode_f)(void *, unsigned long);
+typedef int (*SendEvent_f)(void *, unsigned long, int, long, void *);
+typedef int (*Sync_f)(void *, int);
+
+KeysymToKeycode_f to_code;
+SendEvent_f send;
+Sync_f sync;
+unsigned long when = 1000;
+
+// key sym of win's display down (or up) with modifiers state, at time t
+// (0: a new one)
+void send_key(window.Window *win, unsigned long sym, bool down, unsigned state, unsigned long t) {
+    void *dpy, *unused;
+    unsigned long xwin;
+    window.native(win, &dpy, &unused, &xwin);
+    unsigned int kc = to_code(dpy, sym);
+    long ev[24];
+    memset(ev, 0, sizeof ev);
+    int type = down ? 2 : 3, one = 1;
+    memcpy((char *)ev, &type, 4);
+    memcpy((char *)ev + 24, &dpy, 8);
+    memcpy((char *)ev + 32, &xwin, 8);
+    if (!t) t = when += 10;
+    memcpy((char *)ev + 56, &t, 8);
+    memcpy((char *)ev + 80, &state, 4);
+    memcpy((char *)ev + 84, &kc, 4);
+    memcpy((char *)ev + 88, &one, 4);
+    send(dpy, xwin, 0, down ? 1L : 2L, ev);
+    sync(dpy, 0);
+}
+
+void tap(window.Window *win, unsigned long sym, unsigned state) {
+    send_key(win, sym, true, state, 0);
+    send_key(win, sym, false, state, 0);
+}
+
+int main(void) {
+    void *x = dlopen("libX11.so.6", RTLD_NOW);
+    if (!x) return 1;
+    void *p = dlsym(x, "XKeysymToKeycode");
+    memcpy(&to_code, &p, sizeof p);
+    p = dlsym(x, "XSendEvent");
+    memcpy(&send, &p, sizeof p);
+    p = dlsym(x, "XSync");
+    memcpy(&sync, &p, sizeof p);
+    window.Window *win = window.open("text", 200, 100);
+    if (!win) {
+        printf("no window: %s\n", window.why());
+        return 1;
+    }
+    defer win.close();
+    win.next();
+
+    tap(win, 'h', 0);
+    tap(win, 'i', 0);
+    tap(win, 'a', 1);                            // (Shift)
+    tap(win, '1', 1);                            // ! on a US layout
+    win.next();
+    printf("typed: \"%s\"\n", win.text);
+
+    tap(win, 'c', 4);                            // (Ctrl)
+    tap(win, 0xff0d, 0);                         // Return
+    win.next();
+    printf("Ctrl+C, Enter: \"%s\" (Enter pressed: %d)\n", win.text, win.pressed(window.KEY_ENTER));
+    win.next();
+    printf("next frame: \"%s\"\n", win.text);
+
+    send_key(win, 'x', true, 0, 0);              // held: down, then a repeat
+    win.next();
+    printf("x down: \"%s\", pressed %d, repeated %d\n", win.text, win.pressed('X'), win.repeated('X'));
+    unsigned long t = when += 10;
+    send_key(win, 'x', false, 0, t);
+    send_key(win, 'x', true, 0, t);
+    win.next();
+    printf("x repeats: \"%s\", pressed %d, repeated %d, held %d\n", win.text, win.pressed('X'),
+           win.repeated('X'), win.key('X'));
+    send_key(win, 'x', false, 0, 0);
+    win.next();
+    printf("x up: repeated %d, held %d\n", win.repeated('X'), win.key('X'));
+
+    win.cursor(window.CURSOR_TEXT);
+    win.cursor(window.CURSOR_HAND);
+    win.lock_mouse(true);
+    win.lock_mouse(false);
+    win.cursor(window.CURSOR_ARROW);
+    win.next();
+    printf("cursors set; scale %g\n", win.scale);
+    return 0;
+}

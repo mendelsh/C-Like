@@ -126,6 +126,7 @@ static {
     typedef int (*ClipCursor_f)(const Rect *);
     typedef int (*SetCursorPos_f)(int, int);
     typedef void *(*SetCursor_f)(void *);
+    typedef unsigned (*GetDpiForWindow_f)(void *);
 
     // The functions (loaded once).
     struct Win32 {
@@ -166,6 +167,7 @@ static {
         ClipCursor_f ClipCursor;
         SetCursorPos_f SetCursorPos;
         SetCursor_f SetCursor;
+        GetDpiForWindow_f GetDpiForWindow;       // (may be NULL: before Windows 10 1607)
     };
 
     Win32 w32;
@@ -183,6 +185,9 @@ static {
     #define WM_SETCURSOR 0x0020
     #define WM_KEYDOWN 0x0100
     #define WM_KEYUP 0x0101
+    #define WM_CHAR 0x0102
+    #define WM_DPICHANGED 0x02E0
+    #define SWP_NOACTIVATE 0x0010u
     #define WM_SYSKEYDOWN 0x0104
     #define WM_SYSKEYUP 0x0105
     #define WM_MOUSEMOVE 0x0200
@@ -232,6 +237,7 @@ static {
         w32_tried = true;
         void *at = c.__imp_LoadLibraryA;
         LoadLib_f load = mem.load(&at);
+        void *p0;
         void *k32 = load("kernel32.dll"), *u32 = load("user32.dll"), *g32 = load("gdi32.dll");
         #define W32(lib, name) { void *p = w32_fn(lib, #name); w32.name = mem.load(&p); \
                                  if (!p) return false; }
@@ -271,6 +277,8 @@ static {
         W32(u32, ClipCursor);
         W32(u32, SetCursorPos);
         W32(u32, SetCursor);
+        p0 = w32_fn(u32, "GetDpiForWindow");
+        w32.GetDpiForWindow = mem.load(&p0);
         // Sizes in the screen's pixels, not scaled (125%, 150%: Windows would
         // stretch the window's picture, and give grab other places)
         void *p = w32_fn(u32, "SetProcessDpiAwarenessContext");
@@ -372,12 +380,34 @@ static {
                 s.held_mouse = false;
             }
             return 0;
-        case WM_SETCURSOR:                       // (locked: no pointer shown in it)
-            if (win.mouse_locked && (lp & 0xffff) == HTCLIENT) {
-                w32.SetCursor(NULL);
+        case WM_SETCURSOR:                       // (locked: no pointer shown in it; else its shape)
+            if ((lp & 0xffff) == HTCLIENT && (win.mouse_locked || s.cursor_handle)) {
+                w32.SetCursor(win.mouse_locked ? NULL : s.cursor_handle);
                 return 1;
             }
             break;
+        case WM_CHAR: {                          // (a character typed: UTF-16, a pair in two)
+            uint32_t u = (uint32_t)wp & 0xffff;
+            if (u >= 0xd800 && u < 0xdc00) {
+                s.high = (uint16_t)u;
+                return 0;
+            }
+            if (u >= 0xdc00 && u < 0xe000) {
+                if (s.high) typed(win, s, 0x10000 + ((uint32_t)(s.high - 0xd800) << 10) + (u - 0xdc00));
+                s.high = 0;
+                return 0;
+            }
+            s.high = 0;
+            typed(win, s, u);
+            return 0;
+        }
+        case WM_DPICHANGED: {                    // (moved to another screen, or its scale set)
+            win.scale = (float)(wp & 0xffff) / 96;
+            const Rect *r = (const Rect *)lp;    // (the size Windows suggests for it there)
+            w32.SetWindowPos(hwnd, NULL, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                             SWP_NOZORDER | SWP_NOACTIVATE);
+            return 0;
+        }
         case WM_KEYDOWN:
         case WM_SYSKEYDOWN:
         case WM_KEYUP:
@@ -450,6 +480,10 @@ static {
         if (!s.hwnd) return fail("window.open: Windows didn't make the window");
         s.hinstance = w32_instance;
         w32.SetWindowLongPtrW(s.hwnd, GWLP_USERDATA, (intptr_t)win);
+        if (w32.GetDpiForWindow) {
+            unsigned dpi = w32.GetDpiForWindow(s.hwnd);
+            if (dpi) win.scale = (float)dpi / 96;
+        }
         w32.ShowWindow(s.hwnd, SW_SHOW);
         return true;
     }
@@ -532,6 +566,15 @@ static {
             s.held_mouse = false;
             w32.SetCursor(w32_arrow);
         }
+    }
+
+    // The pointer's shape (window.c-l's Cursor) as Windows' own cursor; shown
+    // now if the mouse is over it (WM_SETCURSOR keeps it)
+    void win32_cursor(Window *win, Sys *s) {
+        static const unsigned ids[8] = {32512, 32513, 32649, 32644, 32645, 32646, 32515, 32514};
+        int k = s.cursor >= 0 && s.cursor < 8 ? s.cursor : 0;
+        s.cursor_handle = k ? w32.LoadCursorW(NULL, (const uint16_t *)(uintptr_t)ids[k]) : NULL;
+        if (!win.mouse_locked) w32.SetCursor(s.cursor_handle ? s.cursor_handle : w32_arrow);
     }
 
     void win32_close(Sys *s) {
@@ -660,6 +703,17 @@ static {
         (void)s;
     #else
         x11_center(win, s);
+    #endif
+    }
+
+    void sys_cursor(Window *win, Sys *s) {
+    #if defined(_WIN32)
+        win32_cursor(win, s);
+    #elif defined(__APPLE__)
+        (void)win;
+        (void)s;
+    #else
+        x11_cursor(win, s);
     #endif
     }
 

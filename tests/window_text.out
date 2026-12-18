@@ -1,0 +1,7 @@
+typed: "hiA!"
+Ctrl+C, Enter: "" (Enter pressed: 1)
+next frame: ""
+x down: "x", pressed 1, repeated 1
+x repeats: "x", pressed 0, repeated 1, held 1
+x up: repeated 0, held 0
+cursors set; scale 1

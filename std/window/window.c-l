@@ -17,6 +17,10 @@
 //     win.title("cube: 60 fps");              // its title now
 //     win.fullscreen(true);                   // the whole screen (false: back); win.full
 //     win.lock_mouse(true);                   // a mouse-turned camera: win.mouse_dx, mouse_dy
+//     win.text                                // typed since the last next() (UTF-8)
+//     win.repeated(window.KEY_BACKSPACE)      // went down, or repeats (held), since next()
+//     win.cursor(window.CURSOR_TEXT)          // the pointer's shape over it
+//     win.scale                               // the screen's: 1 at 96 dpi, 1.5, 2
 //
 // Keys (the Key enum below: all of a usual keyboard's): letters as their
 // capital ('A' .. 'Z', also for 'a'), digits '0' .. '9', ' ' and other
@@ -51,6 +55,13 @@ struct Window {
     bool closing;                // its close button was pressed
     bool full;                   // it's full screen (win.fullscreen)
     bool mouse_locked;           // the mouse is locked (win.lock_mouse)
+    // what was typed since the last next(): its characters (UTF-8; as the
+    // keyboard's layout, Shift, dead keys and the like make them; not with
+    // Ctrl or Alt held, no control keys: Enter, Backspace are keys), '\0'
+    // after; at most 127 bytes a frame
+    char text[128];
+    float scale;                 // the screen's scale: 1 at 96 dpi (1.25, 1.5, 2: sizes of
+                                 // text and buttons times this), 1 if the system won't say
     void *sys;                   // the system's window (std/window's)
     void *gpu;                   // what drawing code keeps for it (std/gpu's)
     void (*gone)(Window *win);   // called by close first (drawing code frees its own)
@@ -125,6 +136,18 @@ enum Key {
     KEY_SUPER,
 };
 
+// The pointer's shapes over a window (win.cursor).
+enum Cursor {
+    CURSOR_ARROW = 0,            // the usual
+    CURSOR_TEXT,                 // an I-beam: text goes here
+    CURSOR_HAND,                 // a link, a button
+    CURSOR_RESIZE_H,             // <->: a width to drag
+    CURSOR_RESIZE_V,             // a height
+    CURSOR_MOVE,                 // four arrows: something to drag anywhere
+    CURSOR_CROSS,                // a crosshair: picking a point
+    CURSOR_WAIT,                 // busy
+};
+
 static {
 
     #define KEYS 512
@@ -134,6 +157,12 @@ static {
     struct Sys {
         bool held[KEYS];
         bool went[KEYS];             // went down since the last next()
+        bool again[KEYS];            // went down or repeated (held) since then
+        size_t text_len;             // (win.text's)
+        uint16_t high;               // Win32: a UTF-16 pair's first half, till its second
+        int cursor;                  // win.cursor's shape
+        void *cursor_handle;         // (X11: its Cursor, 0 none yet; Win32: its HCURSOR)
+        void *im, *ic;               // X11: its input method and context (typed text), or NULL
         void *dpy;                   // X11: its display, window, WM_DELETE_WINDOW
         unsigned long xwin;
         unsigned long wm_delete;
@@ -187,7 +216,49 @@ static {
 
     void key_set(Sys *s, int at, bool down) {
         if (down && !s.held[at]) s.went[at] = true;
+        if (down) s.again[at] = true;
         s.held[at] = down;
+    }
+
+    // Character cp (Unicode) typed: added to win.text (not a control one,
+    // and while there's room)
+    void typed(Window *win, Sys *s, uint32_t cp) {
+        if (cp < 0x20 || cp == 0x7f || (cp >= 0x80 && cp < 0xa0) || cp > 0x10ffff || (cp >= 0xd800 && cp < 0xe000)) {
+            return;
+        }
+        char u[4];
+        size_t n = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+        if (n == 1) {
+            u[0] = (char)cp;
+        } else if (n == 2) {
+            u[0] = (char)(0xc0 | cp >> 6);
+            u[1] = (char)(0x80 | (cp & 0x3f));
+        } else if (n == 3) {
+            u[0] = (char)(0xe0 | cp >> 12);
+            u[1] = (char)(0x80 | (cp >> 6 & 0x3f));
+            u[2] = (char)(0x80 | (cp & 0x3f));
+        } else {
+            u[0] = (char)(0xf0 | cp >> 18);
+            u[1] = (char)(0x80 | (cp >> 12 & 0x3f));
+            u[2] = (char)(0x80 | (cp >> 6 & 0x3f));
+            u[3] = (char)(0x80 | (cp & 0x3f));
+        }
+        if (s.text_len + n >= sizeof win.text) return;
+        mem.copy(win.text + s.text_len, u, n);
+        s.text_len += n;
+        win.text[s.text_len] = '\0';
+    }
+
+    // UTF-8 bytes typed (X11's input method gives them): each character
+    void typed_utf8(Window *win, Sys *s, const char *b, size_t n) {
+        for (size_t i = 0; i < n;) {
+            unsigned char c0 = (unsigned char)b[i];
+            int more = c0 < 0x80 ? 0 : c0 < 0xe0 ? 1 : c0 < 0xf0 ? 2 : 3;
+            uint32_t cp = more == 0 ? c0 : more == 1 ? c0 & 0x1f : more == 2 ? c0 & 0x0f : c0 & 0x07;
+            for (int k = 1; k <= more && i + (size_t)k < n; k++) cp = cp << 6 | ((unsigned char)b[i + (size_t)k] & 0x3f);
+            i += (size_t)more + 1;
+            typed(win, s, cp);
+        }
     }
 
     // Key k went down (down) or up (a side's Shift, Ctrl, Alt, Super: also
@@ -234,6 +305,7 @@ Window *open(const char title[..], size_t w, size_t h) {
     win.sys = s;
     win.w = (uint32_t)w;
     win.h = (uint32_t)h;
+    win.scale = 1;
     if (!sys_open(win, s, name)) {
         mem.free(s);
         mem.free(win);
@@ -247,6 +319,9 @@ Window *open(const char title[..], size_t w, size_t h) {
 bool next(Window *win) {
     Sys *s = win.sys;
     mem.set_zero(s.went, KEYS);
+    mem.set_zero(s.again, KEYS);
+    s.text_len = 0;
+    win.text[0] = '\0';
     win.wheel = 0;
     win.mouse_dx = 0;
     win.mouse_dy = 0;
@@ -267,6 +342,24 @@ bool pressed(Window *win, int k) {
     Sys *s = win.sys;
     int at = key_place(k);
     return at >= 0 && s.went[at];
+}
+
+// Did key k go down, or repeat (held down: the system's repeat, at the
+// pace the user set), since the last next()? For keys that act again
+// while held: Backspace, the arrows in a text field.
+bool repeated(Window *win, int k) {
+    Sys *s = win.sys;
+    int at = key_place(k);
+    return at >= 0 && s.again[at];
+}
+
+// The pointer's shape over it from now on (window.CURSOR_TEXT, ...; while
+// the mouse is locked it isn't shown, then this one again).
+void cursor(Window *win, int shape) {
+    Sys *s = win.sys;
+    if (shape < CURSOR_ARROW || shape > CURSOR_WAIT || shape == s.cursor) return;
+    s.cursor = shape;
+    sys_cursor(win, s);
 }
 
 // Its pixels as last shown, into px (w x h of them, its size now; each
