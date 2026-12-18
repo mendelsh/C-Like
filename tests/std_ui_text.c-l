@@ -1,0 +1,145 @@
+// std/ui's text editing and drag and drop (step 306), driven by input made
+// here: in a field, Shift+Left selects, Ctrl+C copies the selection, typing
+// replaces it, Ctrl+A and Backspace empty it, a mouse drag selects; in a
+// text area, Enter starts a line, Up goes to the line above (at the same
+// place), Down back; a button dragged onto a field gives its value (a
+// uint64_t, of the field's kind; not another kind's), and isn't clicked.
+#import std/ui
+#import std/gfx
+#import std/gfx/font
+#import std/truetype
+#import std/str
+#include <stdio.h>
+#include <string.h>
+
+enum { W = 480, H = 400 };
+
+uint32_t px[W * H];
+font.Face face;
+ui.Ui u;
+gfx.Target pic;
+str.Buf name, notes;
+int rock_clicks;
+uint64_t got;
+bool took, took_wrong;
+
+void frame(ui.Input in) {
+    gfx.clear(pic, 0xff302010u);
+    u.begin(pic, in);
+    if (u.panel("Edit", 10, 10, 400, 380)) {
+        u.field("name", &name);
+        u.text_area("notes", &notes, 4);
+        if (u.button("rock")) rock_clicks++;
+        uint64_t rock = 42;
+        u.drag_source("asset", &rock, "rock.png");
+        u.button("texture");
+        if (u.drop_target("asset", &got)) took = true;
+        float f;
+        if (u.drop_target("number", &f)) took_wrong = true;
+        u.panel_end();
+    }
+    u.end();
+}
+
+ui.Input at(float x, float y, int buttons) {
+    ui.Input in = {};
+    in.mouse_x = x;
+    in.mouse_y = y;
+    in.buttons = buttons;
+    return in;
+}
+
+int main(void) {
+    defer gfx.close();
+    defer {
+        name.free();
+        notes.free();
+    }
+    truetype.Font *tt = truetype.load("tests/fonts/LiberationSans-Regular.ttf");
+    if (!tt) return 1;
+    defer tt.free();
+    face = font.face(tt, 16);
+    defer face.free();
+    u = ui.make(&face);
+    defer u.free();
+    pic = gfx.picture(W, H, px);
+    frame(at(0, 0, 0));
+    ui.Panel *p = &u.panels[0];
+    float x0 = p.x + u.style.pad, top = p.y + u.style.row + 2 + u.style.pad, step = u.style.row + u.style.gap;
+    float field_y = top + 4, field_x = x0 + 300;
+    float area_y = top + step * 2 + 10, area_h = face.line_height * 4 + u.style.pad;
+    float rock_y = top + step * 2 + area_h + u.style.gap + 6, tex_y = rock_y + step;
+
+    frame(at(field_x, field_y, 1));
+    frame(at(field_x, field_y, 0));
+    ui.Input in = at(field_x, field_y, 0);
+    strcpy(in.text, "hello world");
+    frame(in);
+    for (int i = 0; i < 5; i++) {
+        in = at(field_x, field_y, 0);
+        in.left = true;
+        in.shift = true;
+        frame(in);
+    }
+    in = at(field_x, field_y, 0);
+    in.copy = true;
+    frame(in);
+    printf("Shift+Left x5 then Ctrl+C: copied \"%.*s\"; ", (int)u.copied.len, u.copied.ptr);
+    in = at(field_x, field_y, 0);
+    strcpy(in.text, "there");
+    frame(in);
+    printf("typed over it: \"%.*s\"\n", (int)name.len, name.ptr);
+    in = at(field_x, field_y, 0);
+    in.select_all = true;
+    frame(in);
+    in = at(field_x, field_y, 0);
+    in.backspace = true;
+    frame(in);
+    printf("Ctrl+A, Backspace: \"%.*s\"; ", (int)name.len, name.ptr);
+    in = at(field_x, field_y, 0);
+    strcpy(in.text, "abcdef");
+    frame(in);
+    float fx = x0 + face.width("name") + u.style.pad * 2 + u.style.pad;   // (the field's text's left)
+    frame(at(fx + 1, field_y, 1));               // (pressed at its start, dragged to after "abc")
+    frame(at(fx + face.width("abc"), field_y, 1));
+    frame(at(fx + face.width("abc"), field_y, 0));
+    in = at(fx, field_y, 0);
+    in.copy = true;
+    frame(in);
+    printf("dragged over \"abc\": copied \"%.*s\"\n", (int)u.copied.len, u.copied.ptr);
+
+    frame(at(x0 + 100, area_y, 1));
+    frame(at(x0 + 100, area_y, 0));
+    in = at(x0 + 100, area_y, 0);
+    strcpy(in.text, "one");
+    frame(in);
+    in = at(x0 + 100, area_y, 0);
+    in.enter = true;
+    frame(in);
+    in = at(x0 + 100, area_y, 0);
+    strcpy(in.text, "two");
+    frame(in);
+    in = at(x0 + 100, area_y, 0);
+    in.up = true;
+    frame(in);
+    in = at(x0 + 100, area_y, 0);
+    strcpy(in.text, "X");
+    frame(in);
+    in = at(x0 + 100, area_y, 0);
+    in.down = true;
+    frame(in);
+    in = at(x0 + 100, area_y, 0);
+    strcpy(in.text, "Y");
+    frame(in);
+    printf("the area: \"");
+    for (size_t i = 0; i < notes.len; i++) printf(notes[i] == '\n' ? "\\n" : "%c", notes[i]);
+    printf("\"\n");
+
+    frame(at(x0 + 50, rock_y, 1));
+    frame(at(x0 + 50, rock_y + 20, 1));
+    frame(at(x0 + 50, tex_y, 1));
+    frame(at(x0 + 50, tex_y, 0));
+    printf("rock dragged onto texture: took it %s (%llu), the number target didn't %s, rock not clicked %s\n",
+           took ? "yes" : "NO", (unsigned long long)got, took_wrong ? "NO" : "yes", rock_clicks == 0 ? "yes" : "NO");
+    return 0;
+}

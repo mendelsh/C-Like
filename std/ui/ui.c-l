@@ -54,9 +54,9 @@ struct Input {
     float wheel;                 // its steps this frame (+: away)
     char text[128];              // typed (UTF-8)
     // keys gone down this frame (or repeating: held)
-    bool left, right, home, end, backspace, del, enter, escape;
+    bool left, right, up, down, home, end, backspace, del, enter, escape;
     bool ctrl, shift;
-    bool copy, paste, cut;       // Ctrl+C, Ctrl+V, Ctrl+X
+    bool copy, paste, cut, select_all;   // Ctrl+C, Ctrl+V, Ctrl+X, Ctrl+A
     str.Str pasted;              // with paste: the clipboard's text (ui.input reads it)
 };
 
@@ -123,6 +123,16 @@ struct Ui {
     float drag_x, drag_y;        // (what's dragged: where it was grabbed)
     int drag;                    // 1 a panel moved, 2 resized, 3 a slider
     size_t cursor;               // the focused field's cursor (a byte in its text)
+    size_t sel;                  // ... the other end of its selection (cursor: none)
+    float text_scroll;           // ... its text area's lines scrolled by (pixels)
+    float press_x, press_y;      // where the left button last went down
+    // drag and drop (text.c-l's drag_source, drop_target)
+    bool dnd;                    // something is dragged
+    bool dnd_dropped;            // ... and let go this frame (its targets take it)
+    uint64_t dnd_kind;
+    uint8_t dnd_data[256];
+    size_t dnd_size;
+    char dnd_label[64];
     str.Buf copied;              // text to put on the clipboard (u.end(win) does)
     int want_cursor;             // the pointer's shape this frame (window.CURSOR_*)
     [Panel]list.List panels;
@@ -312,6 +322,8 @@ Input input(window.Window *win) {
     memcpy(in.text, win.text, sizeof in.text);
     in.left = win.repeated(window.KEY_LEFT);
     in.right = win.repeated(window.KEY_RIGHT);
+    in.up = win.repeated(window.KEY_UP);
+    in.down = win.repeated(window.KEY_DOWN);
     in.home = win.pressed(window.KEY_HOME);
     in.end = win.pressed(window.KEY_END);
     in.backspace = win.repeated(window.KEY_BACKSPACE);
@@ -323,6 +335,7 @@ Input input(window.Window *win) {
     in.copy = in.ctrl && win.pressed('C');
     in.cut = in.ctrl && win.pressed('X');
     in.paste = in.ctrl && win.pressed('V');
+    in.select_all = in.ctrl && win.pressed('A');
     if (in.paste) {
         in.paste = win.paste(&clip);
         in.pasted = clip[0..clip.len];
@@ -382,6 +395,16 @@ void begin(Ui *u, gfx.Target t, Input in) {
     u.across = false;
     u.let_go = 0;
     u.dropping = 0;
+    if (pressed(u)) {
+        u.press_x = in.mouse_x;
+        u.press_y = in.mouse_y;
+    }
+    u.dnd_dropped = false;
+    if (u.dnd && !(in.buttons & 1)) {            // (let go: the targets take it this frame;
+        u.dnd = false;                           //  the source isn't clicked)
+        u.dnd_dropped = true;
+        u.active = 0;
+    }
     if (!(in.buttons & 1) && u.drag == 1 && u.active && u.docking) {   // (a panel let go: maybe docked)
         u.dropping = u.active;
         u.drop_x = in.mouse_x;

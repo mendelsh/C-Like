@@ -4,7 +4,8 @@
 // to float it again, drag the bars between docked ones. The menus: File
 // (Quit), View (the cube turning); right-click "Click me"; rest the mouse
 // on Faster. The slider turns the cube faster, the field is the window's
-// title. The layout is kept in ui_layout.txt (here) between runs. A font:
+// title; drag a light from Scene onto "dragged here"; write in Notes
+// (Shift+arrows or a drag selects, Ctrl+A, C, X, V). The layout is kept in ui_layout.txt (here) between runs. A font:
 // the first argument (a .ttf), else tests/fonts' Liberation Sans (run it
 // from the repo).
 #import std/window
@@ -53,7 +54,9 @@ int main(int argc, char **argv) {
         u.layout_load(saved);
         mem.free(saved.ptr);
     }
-    int mode = 0;
+    int mode = 0, light_dropped = -1;
+    str.Buf notes = {};
+    defer notes.free();
     const char *modes[3] = {"move", "turn", "scale"};
     bool quit = false;
     while (!quit && win.next()) {
@@ -98,6 +101,11 @@ int main(int argc, char **argv) {
                 u.menu_end();
             }
             u.label(line[0..strlen(line)]);
+            char dropped[64];
+            snprintf(dropped, sizeof dropped, "dragged here: light %d", light_dropped);
+            u.button(dropped[0..strlen(dropped)]);
+            u.drop_target("light", &light_dropped);
+            u.text_area("Notes", &notes, 5);
             u.panel_end();
         }
         if (u.panel("Console", 360, 380, 400, 200)) {
@@ -121,7 +129,8 @@ int main(int argc, char **argv) {
                 for (int i = 0; i < 20; i++) {
                     char l[32];
                     snprintf(l, sizeof l, "light %d", i);
-                    u.label(l[0..strlen(l)]);
+                    u.selectable(l[0..strlen(l)], i == light_dropped);
+                    u.drag_source("light", &i, l[0..strlen(l)]);
                 }
                 u.tree_end();
             }

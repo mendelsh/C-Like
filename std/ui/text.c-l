@@ -1,0 +1,313 @@
+// std/ui: text fields, text areas, drag and drop (one module: the folder
+// std/ui, see ui.c-l).
+//
+//     u.field("name", &name);                 // one line (a str.Buf)
+//     u.text_area("notes", &notes, 6);        // 6 lines tall, any number of lines
+//     u.button("rock.png");
+//     u.drag_source("asset", &rock_id, "rock.png");   // the last widget dragged carries rock_id
+//     u.field("texture", &tex);
+//     uint64_t got;
+//     if (u.drop_target("asset", &got)) ...   // let go on the last widget: got it
+//
+// Editing (a click in it, till Enter (a field), Esc or a click elsewhere):
+// typing, Backspace, Delete, the arrows (Up, Down: an area's lines), Home,
+// End (the line's); Shift with them, or a drag with the mouse, selects;
+// Ctrl+A all; Ctrl+C / X copy, cut the selection (none: all of it);
+// Ctrl+V pastes; typing replaces the selection. An area's Enter is a new
+// line.
+#module ui
+
+#import std/gfx/font
+#import std/str
+#import std/mem
+#import std/window
+#include <stdio.h>
+#include <string.h>
+#include <math.h>
+
+static {
+
+    // where line of pos starts (the byte after its '\n')
+    size_t line_start(str.Str s, size_t pos) {
+        while (pos > 0 && s[pos - 1] != '\n') pos--;
+        return pos;
+    }
+
+    size_t line_end(str.Str s, size_t pos) {
+        while (pos < s.len && s[pos] != '\n') pos++;
+        return pos;
+    }
+
+    size_t line_number(str.Str s, size_t pos) {
+        size_t n = 0;
+        for (size_t i = 0; i < pos && i < s.len; i++) n += s[i] == '\n';
+        return n;
+    }
+
+    // the byte where line n starts (past the end: s.len)
+    size_t line_at(str.Str s, size_t n) {
+        size_t i = 0;
+        while (n > 0 && i < s.len) {
+            if (s[i++] == '\n') n--;
+        }
+        return n ? s.len : i;
+    }
+
+    // the place in the line from start nearest x (pixels from its left)
+    size_t pos_at(Ui *u, str.Str s, size_t start, float x) {
+        size_t end = line_end(s, start), best_i = start;
+        float best = 1e9f;
+        for (size_t i = start;;) {
+            float d = fabsf(u.face.width(s[start..i]) - x);
+            if (d < best) {
+                best = d;
+                best_i = i;
+            }
+            if (i >= end) break;
+            i = after(s, i);
+        }
+        return best_i;
+    }
+
+    // the selection's ends (from <= to)
+    void selection(const Ui *u, size_t *from, size_t *to) {
+        *from = u.sel < u.cursor ? u.sel : u.cursor;
+        *to = u.sel < u.cursor ? u.cursor : u.sel;
+    }
+
+    // the selection out of s (the caret where it was)
+    bool cut_selection(Ui *u, str.Buf *s) {
+        size_t from, to;
+        selection(u, &from, &to);
+        if (to > s.len) to = s.len;
+        if (from >= to) return false;
+        for (size_t k = from; k < to; k++) s.remove(from);
+        u.cursor = u.sel = from;
+        return true;
+    }
+
+    // a text editor in x0, y0 .. x1, y1 for s (multi: its lines); true
+    // when s changed
+    bool edit(Ui *u, uint64_t id, str.Buf *s, float x0, float y0, float x1, float y1, bool multi) {
+        float pad = u.style.pad, lh = u.face.line_height;
+        bool over, held;
+        interact(u, id, x0, y0, x1, y1, &over, &held);
+        if (over) u.want_cursor = window.CURSOR_TEXT;
+        bool focused = u.focus == id;
+        str.Str all = s.ptr[0..s.len];
+        float shift = 0;                         // (a field's text moved left to keep the caret in)
+        float top = y0 + (multi ? pad / 2 : roundf((y1 - y0 - lh) / 2));
+        if (focused && !multi) {
+            float cw = u.face.width(all[0..u.cursor <= s.len ? u.cursor : s.len]);
+            if (cw > x1 - x0 - pad * 3) shift = cw - (x1 - x0 - pad * 3);
+        }
+        float scroll = focused && multi ? u.text_scroll : 0;
+        // the place in s the mouse is at
+        size_t at_mouse = 0;
+        if (over || (held && focused)) {
+            size_t start = 0;
+            if (multi) {
+                float r = (u.in.mouse_y - top + scroll) / lh;
+                start = line_at(all, r < 0 ? 0 : (size_t)r);
+            }
+            at_mouse = pos_at(u, all, start, u.in.mouse_x - (x0 + pad) + shift);
+        }
+        if (over && pressed(u)) {                // (focused; the caret where it was clicked)
+            if (!focused) u.text_scroll = 0;
+            u.focus = id;
+            focused = true;
+            u.cursor = at_mouse;
+            if (!u.in.shift) u.sel = at_mouse;
+        } else if (focused && held && (u.in.buttons & 1)) {
+            u.cursor = at_mouse;                 // (dragged: the selection grows)
+        }
+        bool changed = false;
+        if (focused) {
+            Input *in = &u.in;
+            if (u.cursor > s.len) u.cursor = s.len;
+            if (u.sel > s.len) u.sel = s.len;
+            if (in.escape || (in.enter && !multi)) {
+                u.focus = 0;
+                focused = false;
+            }
+            if (in.select_all) {
+                u.sel = 0;
+                u.cursor = s.len;
+            }
+            size_t from, to;
+            selection(u, &from, &to);
+            if (in.copy || in.cut) {
+                u.copied.clear();
+                u.copied.add(from < to ? s.ptr[from..to] : s.ptr[0..s.len]);
+            }
+            if (in.cut) {
+                if (from < to) changed = cut_selection(u, s);
+                else if (s.len) {
+                    s.clear();
+                    u.cursor = u.sel = 0;
+                    changed = true;
+                }
+            }
+            str.Str adding = in.paste ? in.pasted : str.from_c(in.text);
+            bool newline = multi && in.enter && focused;
+            if (focused && (adding.len || newline)) {
+                changed = cut_selection(u, s) || changed;
+                for (size_t i = 0; i < adding.len; i++) {
+                    char c0 = adding[i];
+                    if (c0 == '\r' || (c0 == '\n' && !multi)) continue;
+                    s.insert(u.cursor++, c0);
+                }
+                if (newline) s.insert(u.cursor++, '\n');
+                u.sel = u.cursor;
+                changed = true;
+            }
+            all = s.ptr[0..s.len];
+            bool has_sel = u.sel != u.cursor;
+            if (in.backspace) {
+                if (has_sel) changed = cut_selection(u, s);
+                else if (u.cursor > 0) {
+                    size_t b = before(all, u.cursor);
+                    while (u.cursor > b) s.remove(--u.cursor);
+                    u.sel = u.cursor;
+                    changed = true;
+                }
+            }
+            if (in.del) {
+                if (has_sel) changed = cut_selection(u, s);
+                else if (u.cursor < s.len) {
+                    size_t e = after(all, u.cursor);
+                    for (size_t k = u.cursor; k < e; k++) s.remove(u.cursor);
+                    changed = true;
+                }
+            }
+            all = s.ptr[0..s.len];
+            size_t was = u.cursor;
+            if (in.left) u.cursor = has_sel && !in.shift ? (u.sel < u.cursor ? u.sel : u.cursor) : before(all, u.cursor);
+            if (in.right) u.cursor = has_sel && !in.shift ? (u.sel > u.cursor ? u.sel : u.cursor) : after(all, u.cursor);
+            if ((in.up || in.down) && multi) {
+                size_t ls = line_start(all, u.cursor), n = line_number(all, u.cursor);
+                float x = u.face.width(all[ls..u.cursor]);
+                if (in.up && n > 0) u.cursor = pos_at(u, all, line_at(all, n - 1), x);
+                if (in.down) {
+                    size_t next = line_end(all, u.cursor);
+                    if (next < all.len) u.cursor = pos_at(u, all, next + 1, x);
+                }
+            }
+            if (in.home) u.cursor = multi ? line_start(all, u.cursor) : 0;
+            if (in.end) u.cursor = multi ? line_end(all, u.cursor) : all.len;
+            bool moved = u.cursor != was || in.home || in.end || in.left || in.right || in.up || in.down;
+            if (moved && !in.shift) u.sel = u.cursor;
+            if (multi) {                         // (its caret's line kept in sight)
+                float cy = (float)line_number(all, u.cursor) * lh, room = y1 - y0 - pad - lh;
+                if (cy - u.text_scroll > room) u.text_scroll = cy - room;
+                if (cy < u.text_scroll) u.text_scroll = cy;
+                scroll = u.text_scroll;
+            }
+        }
+        // drawn: its box, the selection, the text, the caret
+        all = s.ptr[0..s.len];
+        fill(u, x0, y0, x1, y1, focused ? u.style.field_focus : u.style.field);
+        if (focused) fill(u, x0, y1 - 2, x1, y1, u.style.accent);
+        float tx = x0 + pad - shift;
+        size_t from = 0, to = 0;
+        if (focused) selection(u, &from, &to);
+        size_t line = 0;
+        for (size_t start = 0;; line++) {
+            size_t end = multi ? line_end(all, start) : all.len;
+            float ly = top + (float)line * lh - scroll;
+            if (ly + lh > y0 && ly < y1) {
+                if (from < to && from <= end && to >= start) {   // (this line's part of it)
+                    size_t a = from > start ? from : start, b = to < end ? to : end;
+                    float sx0 = tx + u.face.width(all[start..a]), sx1 = tx + u.face.width(all[start..b]);
+                    if (to > end && multi) sx1 += lh / 3;        // (its line break too)
+                    fill(u, fmaxf(sx0, x0), fmaxf(ly, y0), fminf(sx1, x1), fminf(ly + lh, y1), u.style.button_down);
+                }
+                text_cut(u, tx, ly, all[start..end], u.style.text, x0 + 1, y0, x1 - 1, y1);
+                if (focused && u.cursor >= start && u.cursor <= end) {
+                    float cx = tx + u.face.width(all[start..u.cursor]);
+                    fill(u, cx, fmaxf(ly, y0), cx + 1, fminf(ly + lh, y1), u.style.text);
+                }
+            }
+            if (!multi || end >= all.len) break;
+            start = end + 1;
+        }
+        return changed;
+    }
+
+    // a container over all for the dragged thing's label (its own layer)
+    void drag_label(Ui *u) {
+        save(u);
+        own_layer(u, "##dragged", OVER);
+        str.Str t = str.from_c(u.dnd_label);
+        float pad = u.style.pad, x = u.in.mouse_x + 14, y = u.in.mouse_y + 10;
+        float w = u.face.width(t) + pad * 2, h = u.face.line_height + pad;
+        fill(u, x, y, x + w, y + h, u.style.accent);
+        text_at(u, x + pad, y + pad / 2, t, u.style.text);
+        restore(u);
+    }
+
+}
+
+// A one-line text field for s (UTF-8), its label before it (see the top).
+// true when s changed.
+bool field(Ui *u, const char text[..], str.Buf *s) {
+    float x, y, w, h = u.style.row;
+    place(u, h, &x, &y, &w);
+    if (!w) return false;
+    str.Str lab = shown(text);
+    float lw = lab.len ? roundf(fminf(u.face.width(lab) + u.style.pad * 2, w * 0.4f)) : 0;
+    if (lab.len) text_cut(u, x, roundf(y + (h - u.face.line_height) / 2), lab, u.style.dim, x, y, x + lw, y + h);
+    return edit(u, id_of(u, text), s, x + lw, y, x + w, y + h, false);
+}
+
+// A text area for s, lines tall (its label above it, if any): any number
+// of lines, scrolled to keep its caret in (see the top). true when s
+// changed.
+bool text_area(Ui *u, const char text[..], str.Buf *s, int lines = 5) {
+    str.Str lab = shown(text);
+    if (lab.len) label(u, lab);
+    float x, y, w, h = u.face.line_height * (float)(lines < 1 ? 1 : lines) + u.style.pad;
+    place(u, h, &x, &y, &w);
+    if (!w) return false;
+    return edit(u, id_of(u, text), s, x, y, x + w, y + h, true);
+}
+
+// The last widget, dragged (pressed on it and moved), carries *value of
+// kind (a name: only targets of that kind take it); label: what follows
+// the mouse meanwhile. A dragged widget isn't clicked when let go.
+[T] void drag_source(Ui *u, const char kind[..], const T *value, const char label[..] = "") {
+    if (!u.last_id || sizeof(T) > sizeof u.dnd_data) return;
+    bool held = u.active == u.last_id && (u.in.buttons & 1);
+    if (held && !u.dnd && fabsf(u.in.mouse_x - u.press_x) + fabsf(u.in.mouse_y - u.press_y) > 6) {
+        u.dnd = true;
+        u.dnd_kind = hash_of(kind, 0x646e64);
+        memcpy(u.dnd_data, value, sizeof(T));
+        u.dnd_size = sizeof(T);
+        str.Str l = label.len ? label : str.from_c("...");
+        size_t n = l.len < sizeof u.dnd_label - 1 ? l.len : sizeof u.dnd_label - 1;
+        memcpy(u.dnd_label, l.ptr, n);
+        u.dnd_label[n] = '\0';
+    }
+    if (u.dnd && held) drag_label(u);
+}
+
+// Something of kind let go on the last widget: into *out, true. While it's
+// dragged over the widget, the widget is outlined.
+[T] bool drop_target(Ui *u, const char kind[..], T *out) {
+    if (!u.last_id || u.cur < 0 || (!u.dnd && !u.dnd_dropped)) return false;
+    if (u.dnd_kind != hash_of(kind, 0x646e64) || u.dnd_size != sizeof(T)) return false;
+    bool on = u.hover_panel == u.panels[(size_t)u.cur].id &&
+              inside(u.in.mouse_x, u.in.mouse_y, u.last_x0, u.last_y0, u.last_x1, u.last_y1);
+    if (!on) return false;
+    if (u.dnd) {                                 // (an outline: it would take it)
+        float x0 = u.last_x0, y0 = u.last_y0, x1 = u.last_x1, y1 = u.last_y1;
+        fill(u, x0, y0, x1, y0 + 2, u.style.accent);
+        fill(u, x0, y1 - 2, x1, y1, u.style.accent);
+        fill(u, x0, y0, x0 + 2, y1, u.style.accent);
+        fill(u, x1 - 2, y0, x1, y1, u.style.accent);
+        return false;
+    }
+    memcpy(out, u.dnd_data, sizeof(T));
+    u.dnd_dropped = false;                       // (taken: once)
+    return true;
+}
