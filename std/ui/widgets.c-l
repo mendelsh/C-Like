@@ -22,12 +22,18 @@ static {
         if (u.cur >= 0) {
             Panel *p = &u.panels[(size_t)u.cur];
             on = u.hover_panel == p.id && inside(u.in.mouse_x, u.in.mouse_y, x0, y0, x1, y1) &&
-                 u.in.mouse_y >= p.y + title_h(u) && u.in.mouse_y < p.y + p.h;
+                 u.in.mouse_y >= body_top(u, p) && u.in.mouse_y < p.y + p.h;
         }
         if (on && (!u.active || u.active == id)) u.hot = id;
         if (on && pressed(u) && !u.active) u.active = id;
         *over = on;
         *held = u.active == id;
+        u.last_id = id;                          // (a tooltip's, a context menu's widget)
+        u.last_over = on;
+        u.last_x0 = x0;
+        u.last_y0 = y0;
+        u.last_x1 = x1;
+        u.last_y1 = y1;
         return u.let_go == id && on;
     }
 

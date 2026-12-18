@@ -69,6 +69,11 @@ struct Style {
     float gap;                   // between widgets
 };
 
+// What a Panel is: a panel (a title, moved, sized), the menu bar (across
+// the top), a pop-up (a menu, a combo box's list: over all panels, gone
+// when closed), a tooltip (over all, not touched).
+enum Kind { PANEL = 0, BAR = 1, POPUP = 2, TIP = 3 };
+
 // A panel's place and state (kept between frames, by its title).
 struct Panel {
     uint64_t id;
@@ -76,6 +81,18 @@ struct Panel {
     float scroll, content;       // scrolled by; its contents' height last frame
     uint32_t z;                  // its order (higher: in front)
     uint64_t frame;              // the last frame it was shown
+    int kind;                    // PANEL, BAR, POPUP, TIP
+    float want;                  // (a pop-up's: its widest widget this frame)
+    float ax, ay;                // (a right-click menu's: where it opened)
+};
+
+// The layout of the container being filled (saved going into a pop-up).
+struct Layout {
+    int cur;
+    float x, y, width, indent;
+    float row_x, row_w, row_y, row_h;
+    int row_left, layer;
+    bool across;
 };
 
 // The GUI (ui.make).
@@ -96,6 +113,15 @@ struct Ui {
     int want_cursor;             // the pointer's shape this frame (window.CURSOR_*)
     [Panel]list.List panels;
     [uint64_t, uint8_t]map.Map *open;   // trees open
+    [uint64_t]list.List popups;  // the pop-ups open: a menu, its submenu, ... (their ids)
+    uint64_t closed;             // the pop-ups' first, closed by this frame's press (its opener
+                                 // doesn't open it again)
+    [Layout]list.List saved;     // (the containers being filled, under the one now)
+    float top;                   // the menu bar's height (0: none this frame)
+    float last_x0, last_y0, last_x1, last_y1;   // the last widget's place (tooltip, context menu)
+    uint64_t last_id;
+    bool last_over;              // the mouse on it
+    uint64_t tip_id, tip_since;  // (the widget hovered, since which frame)
     uint32_t top_z;
     // this frame: the panel being filled, its layout
     int cur;                     // its place in panels (-1: none)
@@ -105,6 +131,7 @@ struct Ui {
     float row_y, row_h;          // (its top, its height)
     float indent;
     int layer;                   // (what fill and text_at add to: 1, the body)
+    bool across;                 // (the menu bar: widgets left to right)
     // what to draw, each with its panel's place in panels
     [Rect]list.List rects;
     [Text]list.List texts;
@@ -180,6 +207,11 @@ static {
 
     float title_h(const Ui *u) {
         return u.style.row + 2;
+    }
+
+    // where a container's widgets start: under its title (a panel's)
+    float body_top(const Ui *u, const Panel *p) {
+        return p.kind == PANEL ? p.y + title_h(u) : p.y;
     }
 
     // the target's part from x0, y0 to x1, y1 (cut at 0; empty: w 0)
@@ -279,17 +311,43 @@ void begin(Ui *u, gfx.Target t, Input in) {
     u.bytes.clear();
     u.copied.clear();
     u.want_cursor = window.CURSOR_ARROW;
-    // the front panel under the mouse (as they were last frame)
+    // what's under the mouse (as they were last frame): the deepest open
+    // pop-up, the menu bar, the front panel
     u.hover_panel = 0;
+    for (size_t k = u.popups.len; k > 0 && !u.hover_panel; k--) {
+        Panel *p = panel_by(u, u.popups[k - 1]);
+        if (p && p.frame + 1 >= u.frame && inside(in.mouse_x, in.mouse_y, p.x, p.y, p.x + p.w, p.y + p.h)) {
+            u.hover_panel = p.id;
+        }
+    }
     uint32_t best = 0;
-    for (size_t i = 0; i < u.panels.len; i++) {
+    for (size_t i = 0; i < u.panels.len && !u.hover_panel; i++) {
         Panel *p = &u.panels[i];
-        if (p.frame + 1 < u.frame) continue;     // (not shown last frame)
+        if (p.kind == BAR && p.frame + 1 >= u.frame && inside(in.mouse_x, in.mouse_y, p.x, p.y, p.x + p.w, p.y + p.h)) {
+            u.hover_panel = p.id;
+        }
+    }
+    bool on_bar = u.hover_panel != 0;
+    for (size_t i = 0; i < u.panels.len && !on_bar; i++) {
+        Panel *p = &u.panels[i];
+        if (p.kind != PANEL || p.frame + 1 < u.frame) continue;
         if (inside(in.mouse_x, in.mouse_y, p.x, p.y, p.x + p.w, p.y + p.h) && (!u.hover_panel || p.z > best)) {
             u.hover_panel = p.id;
             best = p.z;
         }
     }
+    // a press off the open pop-ups closes them (Esc too)
+    u.closed = 0;
+    bool in_popup = false;
+    for (size_t k = 0; k < u.popups.len; k++) in_popup = in_popup || u.popups[k] == u.hover_panel;
+    bool any_press = pressed(u) || ((in.buttons & 2) && !(u.last_buttons & 2));
+    if (u.popups.len && ((any_press && !in_popup) || in.escape)) {
+        u.closed = u.popups[0];
+        u.popups.clear();
+    }
+    u.top = 0;
+    u.saved.clear();
+    u.across = false;
     u.let_go = 0;
     if (!(in.buttons & 1)) {                     // (let go: nothing held, dragged)
         u.let_go = u.active;
@@ -340,6 +398,8 @@ void place(Ui *u, float h, float *x, float *y, float *w) {
         *x = *y = *w = 0;
         return;
     }
+    u.last_id = 0;
+    u.last_over = false;
     if (u.row_left > 0) {
         *x = u.row_x;
         *y = u.row_y;
@@ -353,6 +413,38 @@ void place(Ui *u, float h, float *x, float *y, float *w) {
     *y = u.y;
     *w = u.width - u.indent;
     u.y += h + u.style.gap;
+}
+
+// A widget's own width (a pop-up grows to its widest).
+void need(Ui *u, float w) {
+    if (u.cur >= 0 && w > u.panels[(size_t)u.cur].want) u.panels[(size_t)u.cur].want = w;
+}
+
+// The layout now saved (a pop-up's filled next), and back.
+void save(Ui *u) {
+    u.saved.push((Layout){u.cur, u.x, u.y, u.width, u.indent, u.row_x, u.row_w, u.row_y, u.row_h, u.row_left,
+                          u.layer, u.across});
+}
+
+void restore(Ui *u) {
+    if (!u.saved.len) {
+        u.cur = -1;
+        return;
+    }
+    Layout l = u.saved[u.saved.len - 1];
+    u.saved.len--;
+    u.cur = l.cur;
+    u.x = l.x;
+    u.y = l.y;
+    u.width = l.width;
+    u.indent = l.indent;
+    u.row_x = l.row_x;
+    u.row_w = l.row_w;
+    u.row_y = l.row_y;
+    u.row_h = l.row_h;
+    u.row_left = l.row_left;
+    u.layer = l.layer;
+    u.across = l.across;
 }
 
 // The next n widgets side by side, the panel's width shared.
@@ -373,10 +465,11 @@ bool panel(Ui *u, const char title[..], float x = 40, float y = 40, float w = 32
     uint64_t id = hash_of(t, 0x9e3779b97f4a7c15ull);
     Panel *p = panel_by(u, id);
     if (!p) {
-        u.panels.push((Panel){id, x, y, w, h, 0, 0, ++u.top_z, 0});
+        u.panels.push((Panel){id, x, y, w, h, 0, 0, ++u.top_z, 0, PANEL, 0});
         p = &u.panels[u.panels.len - 1];
     }
     p.frame = u.frame;
+    if (p.y < u.top) p.y = u.top;                // (not under the menu bar)
     u.cur = (int)(p - &u.panels[0]);
     Style *st = &u.style;
     float th = title_h(u), grip = st.row * 0.6f;
@@ -456,7 +549,7 @@ void end(Ui *u, window.Window *win = NULL) {
     int order[256];
     int n = 0;
     for (size_t i = 0; i < u.panels.len && n < 256; i++) {
-        if (u.panels[i].frame == u.frame) order[n++] = (int)i;
+        if (u.panels[i].frame == u.frame && u.panels[i].kind == PANEL) order[n++] = (int)i;
     }
     for (int i = 1; i < n; i++) {
         for (int j = i; j > 0 && u.panels[(size_t)order[j - 1]].z > u.panels[(size_t)order[j]].z; j--) {
@@ -465,10 +558,20 @@ void end(Ui *u, window.Window *win = NULL) {
             order[j - 1] = k;
         }
     }
+    for (size_t i = 0; i < u.panels.len && n < 256; i++) {   // (then the bar, the pop-ups, a tip)
+        if (u.panels[i].frame == u.frame && u.panels[i].kind == BAR) order[n++] = (int)i;
+    }
+    for (size_t k = 0; k < u.popups.len && n < 256; k++) {
+        Panel *q = panel_by(u, u.popups[k]);
+        if (q && q.frame == u.frame) order[n++] = (int)(q - &u.panels[0]);
+    }
+    for (size_t i = 0; i < u.panels.len && n < 256; i++) {
+        if (u.panels[i].frame == u.frame && u.panels[i].kind == TIP) order[n++] = (int)i;
+    }
     for (int k = 0; k < n; k++) {
         int pi = order[k];
         Panel *p = &u.panels[(size_t)pi];
-        float top = p.y + title_h(u);
+        float top = body_top(u, p);
         gpu.Area whole = area_of(p.x, p.y, p.x + p.w, p.y + p.h);
         gpu.Area body = area_of(p.x, top, p.x + p.w, p.y + p.h);
         for (int layer = 0; layer < 3; layer++) {

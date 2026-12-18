@@ -1,0 +1,173 @@
+// std/ui's pop-ups (step 304), driven by input made here: a menu bar's
+// menu opens on a click, another by hovering while one's open, closes on
+// a click outside or Esc; a submenu opens by hovering its row, its item
+// chosen closes them all; a check item turns over; a menu over a panel's
+// button takes the click, not the button; a panel stays under the bar; a
+// combo box's list opens, a click chooses; a right-click on a button opens
+// its menu at the mouse; a tooltip shows after the mouse rests.
+#import std/ui
+#import std/gfx
+#import std/gfx/font
+#import std/truetype
+#import std/str
+#import std/image
+#include <stdio.h>
+#include <string.h>
+
+enum { W = 480, H = 360 };
+
+uint32_t px[W * H];
+font.Face face;
+ui.Ui u;
+gfx.Target pic;
+const char *chosen = "";
+bool grid;
+int mode, under_clicks;
+bool tip_shown;
+
+void frame(ui.Input in) {
+    gfx.clear(pic, 0xff302010u);
+    u.begin(pic, in);
+    if (u.menu_bar()) {
+        if (u.menu("File")) {
+            if (u.item("Open", "Ctrl+O")) chosen = "Open";
+            if (u.menu("Recent")) {
+                if (u.item("a.scene")) chosen = "a.scene";
+                if (u.item("b.scene")) chosen = "b.scene";
+                u.menu_end();
+            }
+            u.item("Grid", "", &grid);
+            u.menu_end();
+        }
+        if (u.menu("Edit")) {
+            if (u.item("Undo", "Ctrl+Z")) chosen = "Undo";
+            u.menu_end();
+        }
+        u.menu_bar_end();
+    }
+    if (u.panel("Tools", 0, 0, 300, 220)) {          // (asked for at 0, 0: kept under the bar)
+        if (u.button("Under the menu")) under_clicks++;
+        const char *modes[3] = {"move", "turn", "scale"};
+        u.combo("mode", &mode, modes);
+        u.button("Node");
+        if (u.context("node menu")) {
+            if (u.item("Rename")) chosen = "Rename";
+            u.menu_end();
+        }
+        u.button("Help");
+        u.tooltip("what this does");
+        u.panel_end();
+    }
+    tip_shown = false;
+    for (size_t i = 0; i < u.panels.len; i++) tip_shown = tip_shown || (u.panels[i].kind == ui.TIP && u.panels[i].frame == u.frame);
+    u.end();
+}
+
+ui.Input at(float x, float y, int buttons) {
+    ui.Input in = {};
+    in.mouse_x = x;
+    in.mouse_y = y;
+    in.buttons = buttons;
+    return in;
+}
+
+void click(float x, float y) {
+    frame(at(x, y, 1));
+    frame(at(x, y, 0));
+}
+
+// the open pop-up at level k (its panel), or NULL
+ui.Panel *open_at(size_t k) {
+    if (k >= u.popups.len) return NULL;
+    for (size_t i = 0; i < u.panels.len; i++) {
+        if (u.panels[i].id == u.popups[k]) return &u.panels[i];
+    }
+    return NULL;
+}
+
+// the middle of row r of pop-up p
+float row_y(const ui.Panel *p, int r) {
+    float sp = (float)(int)(u.style.pad * 0.5f + 0.5f);
+    return p.y + sp + (u.style.row + u.style.gap) * (float)r + u.style.row / 2;
+}
+
+int main(void) {
+    defer gfx.close();
+    truetype.Font *tt = truetype.load("tests/fonts/LiberationSans-Regular.ttf");
+    if (!tt) return 1;
+    defer tt.free();
+    face = font.face(tt, 16);
+    defer face.free();
+    u = ui.make(&face);
+    defer u.free();
+    pic = gfx.picture(W, H, px);
+    frame(at(0, 0, 0));
+    float bar_h = u.top, file_x = 10, edit_x = face.width("File") + u.style.pad * 2 + 10, bar_y = bar_h / 2;
+    ui.Panel *tools = NULL;
+    for (size_t i = 0; i < u.panels.len; i++) {
+        if (u.panels[i].kind == ui.PANEL) tools = &u.panels[i];
+    }
+    printf("the panel under the bar: %s (its top %.0f, the bar %.0f tall)\n", tools.y >= bar_h ? "yes" : "NO",
+           tools.y, bar_h);
+
+    click(file_x, bar_y);
+    frame(at(file_x, bar_y, 0));
+    printf("File clicked: %zu open; ", u.popups.len);
+    frame(at(edit_x, bar_y, 0));
+    printf("Edit hovered: Edit's open %s; ", open_at(0) && open_at(0).x >= edit_x - 12 ? "yes" : "NO");
+    click(W - 10, H - 10);
+    printf("a click outside: %zu open\n", u.popups.len);
+
+    click(file_x, bar_y);
+    ui.Panel *m = open_at(0);
+    frame(at(m.x + 20, row_y(m, 1), 0));         // (Recent: hovered)
+    frame(at(m.x + 20, row_y(m, 1), 0));
+    ui.Panel *sub = open_at(1);
+    image.save_bmp("build/std_ui_popup.bmp", px, W, H);
+    printf("Recent hovered: its submenu open %s, to the right %s; ", sub ? "yes" : "NO", sub && sub.x > m.x + 20 ? "yes" : "NO");
+    click(sub.x + 20, row_y(sub, 0));
+    printf("a.scene chosen: \"%s\", %zu open\n", chosen, u.popups.len);
+
+    click(file_x, bar_y);
+    m = open_at(0);
+    frame(at(m.x + 20, row_y(m, 2), 0));
+    click(m.x + 20, row_y(m, 2));
+    printf("Grid chosen: %s; ", grid ? "on" : "off");
+    click(file_x, bar_y);
+    ui.Input esc = at(file_x, bar_y, 0);
+    esc.escape = true;
+    frame(esc);
+    printf("Esc: %zu open\n", u.popups.len);
+
+    // File's Open row lies over the panel's first button: the menu takes it
+    click(file_x, bar_y);
+    m = open_at(0);
+    frame(at(m.x + 20, row_y(m, 0), 0));
+    click(m.x + 20, row_y(m, 0));
+    printf("over the panel's button: \"%s\" chosen, the button clicked %d times\n", chosen, under_clicks);
+
+    float x0 = tools.x + u.style.pad, top = tools.y + u.style.row + 2 + u.style.pad, step = u.style.row + u.style.gap;
+    float combo_y = top + step + 4, node_y = top + step * 2 + 4, help_y = top + step * 3 + 4;
+    click(x0 + 200, combo_y);
+    frame(at(x0 + 200, combo_y, 0));
+    ui.Panel *list = open_at(0);
+    printf("the combo: its list open %s, under it %s; ", list ? "yes" : "NO", list && list.y >= combo_y ? "yes" : "NO");
+    click(list.x + 20, row_y(list, 2));
+    printf("\"scale\" chosen: mode %d, %zu open\n", mode, u.popups.len);
+
+    frame(at(x0 + 50, node_y, 2));
+    frame(at(x0 + 50, node_y, 0));
+    ui.Panel *ctx = open_at(0);
+    printf("right-clicked Node: its menu at the mouse %s; ", ctx && ctx.x > x0 + 40 && ctx.x < x0 + 60 ? "yes" : "NO");
+    frame(at(ctx.x + 20, row_y(ctx, 0), 0));
+    click(ctx.x + 20, row_y(ctx, 0));
+    printf("\"%s\" chosen\n", chosen);
+
+    bool early = false;
+    for (int f = 0; f < 40; f++) {
+        frame(at(x0 + 50, help_y, 0));
+        if (f == 10) early = tip_shown;
+    }
+    printf("the tooltip: not at once %s, after resting %s\n", early ? "NO" : "yes", tip_shown ? "yes" : "NO");
+    return 0;
+}

@@ -1,0 +1,353 @@
+// std/ui: menus, combo boxes, right-click menus, tooltips: pop-ups, small
+// panels over all the others (one module: the folder std/ui, see ui.c-l).
+//
+//     if (u.menu_bar()) {                     // across the top (first: panels go under it)
+//         if (u.menu("File")) {               // opened by a click (then by hovering the others)
+//             if (u.item("Open", "Ctrl+O")) open();   // its key only shown
+//             if (u.menu("Recent")) {         // a submenu: opened by hovering
+//                 if (u.item("a.scene")) ...
+//                 u.menu_end();
+//             }
+//             u.item("Grid", "", &grid);      // a check mark, turned over
+//             u.menu_end();
+//         }
+//         u.menu_bar_end();
+//     }
+//     u.combo("mode", &mode, names);          // const char *names[]: one chosen
+//     u.button("Delete");
+//     u.tooltip("deletes the selection");    // the last widget's, after the mouse rests on it
+//     if (u.context("node menu")) {           // a right-click on the last widget
+//         if (u.item("Rename")) ...
+//         u.menu_end();
+//     }
+//
+// A press outside the open pop-ups closes them (Esc too); choosing an item
+// closes them all. u.selectable(s, chosen): a row that's highlighted when
+// chosen (a list's), true when clicked; it doesn't close a pop-up.
+#module ui
+
+#import std/gfx
+#import std/gfx/font
+#import std/str
+#import std/vec
+#include <stdio.h>
+#include <string.h>
+#include <math.h>
+
+static {
+
+    // the open pop-ups' place of container id (-1: not one)
+    int level_of(const Ui *u, uint64_t id) {
+        for (size_t k = 0; k < u.popups.len; k++) {
+            if (u.popups[k] == id) return (int)k;
+        }
+        return -1;
+    }
+
+    // the pop-ups after level closed (level -1: all)
+    void close_after(Ui *u, int level) {
+        size_t keep = (size_t)(level + 1);
+        if (u.popups.len > keep) u.popups.len = keep;
+    }
+
+    // pop-up id's place: made the first time (a POPUP), kept inside the target
+    Panel *popup_panel(Ui *u, uint64_t id, int kind) {
+        Panel *p = panel_by(u, id);
+        if (!p) {
+            u.panels.push((Panel){id, 0, 0, u.style.row * 8, 0, 0, 0, 0, 0, kind, 0});
+            p = &u.panels[u.panels.len - 1];
+        }
+        p.kind = kind;
+        return p;
+    }
+
+    float small_pad(const Ui *u) {
+        return roundf(u.style.pad * 0.5f);
+    }
+
+    void target_size(const Ui *u, float *w, float *h) {
+        gfx.Target t = u.target;
+        *w = (float)(t.win ? (int)t.win.w : t.w);
+        *h = (float)(t.win ? (int)t.win.h : t.h);
+    }
+
+    // pop-up id filled next, its top left at x, y (kept inside the
+    // target), at least min_w wide (else its widest widget's, last frame)
+    void popup_begin(Ui *u, uint64_t id, float x, float y, float min_w) {
+        Panel *p = popup_panel(u, id, POPUP);
+        float tw, th, sp = small_pad(u);
+        target_size(u, &tw, &th);
+        float w = fmaxf(p.content, min_w);       // (content: its width wanted last frame)
+        if (w <= 0) w = u.style.row * 8;
+        if (x + w > tw) x = tw - w;
+        if (y + p.h > th) y = th - p.h;
+        p.x = fmaxf(x, 0);
+        p.y = fmaxf(y, 0);
+        p.w = w;
+        p.frame = u.frame;
+        p.want = 0;
+        save(u);
+        u.cur = (int)(p - &u.panels[0]);
+        u.layer = 1;
+        u.across = false;
+        u.x = p.x + sp;
+        u.y = p.y + sp;
+        u.width = p.w - sp * 2;
+        u.indent = 0;
+        u.row_left = 0;
+    }
+
+    // a check mark's box at x, y (h tall: a row)
+    void mark(Ui *u, float x, float y, float h, bool on) {
+        float b = h * 0.45f, by = y + (h - b) / 2;
+        fill(u, x, by, x + b, by + b, u.style.button);
+        if (on) fill(u, x + 2, by + 2, x + b - 2, by + b - 2, u.style.accent);
+    }
+
+}
+
+// The menu bar across the target's top: its menus follow (u.menu), then
+// u.menu_bar_end(). Call it before the panels (they're kept under it).
+bool menu_bar(Ui *u) {
+    uint64_t id = hash_of(str.from_c("##menu bar"), 0x51);
+    Panel *p = popup_panel(u, id, BAR);
+    float tw, th;
+    target_size(u, &tw, &th);
+    p.x = 0;
+    p.y = 0;
+    p.w = tw;
+    p.h = u.style.row + small_pad(u) * 2;
+    p.frame = u.frame;
+    save(u);
+    u.cur = (int)(p - &u.panels[0]);
+    u.layer = 0;
+    fill(u, 0, 0, p.w, p.h, u.style.title);
+    u.layer = 1;
+    u.across = true;
+    u.x = small_pad(u);
+    u.y = 0;
+    u.width = p.w;
+    u.top = p.h;
+    return true;
+}
+
+void menu_bar_end(Ui *u) {
+    restore(u);
+}
+
+// A menu called text: in the menu bar, its title (a click opens it; while
+// one is open, hovering another opens that one); in a menu, a row (hovered:
+// its submenu, to the right). true: open (its items follow, then
+// u.menu_end()).
+bool menu(Ui *u, const char text[..]) {
+    if (u.cur < 0) return false;
+    Panel *c = &u.panels[(size_t)u.cur];
+    str.Str s = text, t = shown(s);
+    uint64_t pid = hash_of(s, c.id ^ 0x6d656e75ull);
+    bool over, held, open_now;
+    if (c.kind == BAR) {
+        float w = u.face.width(t) + u.style.pad * 2, x = u.x, y = c.y, h = c.h;
+        u.x += w;
+        interact(u, pid, x, y, x + w, y + h, &over, &held);
+        open_now = u.popups.len && u.popups[0] == pid;
+        if (over && pressed(u) && u.closed != pid && !open_now) {
+            u.popups.clear();
+            u.popups.push(pid);
+            open_now = true;
+        } else if (over && u.popups.len && !open_now && !pressed(u)) {   // (one open: by hovering)
+            u.popups.clear();
+            u.popups.push(pid);
+            open_now = true;
+        }
+        if (open_now || over) fill(u, x, y, x + w, y + h, open_now ? u.style.button_down : u.style.button_hot);
+        text_cut(u, x + u.style.pad, roundf(y + (h - u.face.line_height) / 2), t, u.style.text, x, y, x + w, y + h);
+        if (!open_now) return false;
+        popup_begin(u, pid, x, y + h, 0);
+        return true;
+    }
+    float x, y, w, h = u.style.row;
+    place(u, h, &x, &y, &w);
+    int level = level_of(u, c.id);
+    interact(u, pid, x, y, x + w, y + h, &over, &held);
+    need(u, u.face.width(t) + u.style.pad * 2 + h);
+    open_now = level_of(u, pid) == level + 1 && level + 1 >= 0;
+    if (over && level >= 0 && !open_now) {       // (in a menu: hovered, its submenu)
+        close_after(u, level);
+        u.popups.push(pid);
+        open_now = true;
+    } else if (over && level < 0 && pressed(u) && u.closed != pid) {   // (in a panel: clicked)
+        u.popups.clear();
+        u.popups.push(pid);
+        open_now = true;
+    }
+    if (open_now || over) fill(u, x, y, x + w, y + h, u.style.button_hot);
+    float ty = roundf(y + (h - u.face.line_height) / 2);
+    text_cut(u, x + u.style.pad, ty, t, u.style.text, x, y, x + w, y + h);
+    text_cut(u, x + w - u.style.pad - u.face.width(str.from_c(">")), ty, str.from_c(">"), u.style.dim, x, y, x + w, y + h);
+    if (!open_now) return false;
+    popup_begin(u, pid, x + w + small_pad(u), y - small_pad(u), 0);
+    return true;
+}
+
+// An open menu's (or combo's, context menu's) items end.
+void menu_end(Ui *u) {
+    if (u.cur < 0) return;
+    Panel *p = &u.panels[(size_t)u.cur];
+    float sp = small_pad(u);
+    p.h = u.y - u.style.gap + sp - p.y;
+    if (p.h < sp * 2) p.h = sp * 2;
+    p.content = p.want + sp * 2;                 // (its width next frame: its widest)
+    u.layer = 0;                                 // (its back: drawn first, whatever its order here)
+    fill(u, p.x, p.y, p.x + p.w, p.y + p.h, u.style.line);
+    fill(u, p.x + 1, p.y + 1, p.x + p.w - 1, p.y + p.h - 1, u.style.panel);
+    restore(u);
+}
+
+// A menu's item: true when chosen (all the pop-ups then closed). key: its
+// shortcut, shown at its right (the program checks the keys itself); on
+// (or NULL): a check mark, turned over when chosen.
+bool item(Ui *u, const char text[..], const char key[..] = "", bool *on = NULL) {
+    float x, y, w, h = u.style.row;
+    place(u, h, &x, &y, &w);
+    if (!w) return false;
+    str.Str s = text, t = shown(s), k = key;
+    bool over, held;
+    bool clicked = interact(u, id_of(u, s), x, y, x + w, y + h, &over, &held);
+    float lead = on ? h * 0.8f : 0, kw = k.len ? u.face.width(k) + h : 0;
+    need(u, u.face.width(t) + kw + lead + u.style.pad * 2);
+    if (over && u.cur >= 0) close_after(u, level_of(u, u.panels[(size_t)u.cur].id));   // (submenus off it)
+    if (over) fill(u, x, y, x + w, y + h, u.style.button_hot);
+    if (on) mark(u, x + u.style.pad, y, h, *on);
+    float ty = roundf(y + (h - u.face.line_height) / 2);
+    text_cut(u, x + u.style.pad + lead, ty, t, u.style.text, x, y, x + w, y + h);
+    if (k.len) text_cut(u, x + w - u.style.pad - u.face.width(k), ty, k, u.style.dim, x, y, x + w, y + h);
+    if (!clicked) return false;
+    if (on) *on = !*on;
+    u.popups.clear();
+    return true;
+}
+
+// A row of a list: highlighted when chosen; true when clicked (it doesn't
+// close a pop-up: the caller chooses).
+bool selectable(Ui *u, const char text[..], bool chosen) {
+    float x, y, w, h = u.style.row;
+    place(u, h, &x, &y, &w);
+    if (!w) return false;
+    str.Str s = text, t = shown(s);
+    bool over, held;
+    bool clicked = interact(u, id_of(u, s), x, y, x + w, y + h, &over, &held);
+    need(u, u.face.width(t) + u.style.pad * 2);
+    if (chosen || over) fill(u, x, y, x + w, y + h, chosen ? u.style.button_down : u.style.button_hot);
+    text_cut(u, x + u.style.pad, roundf(y + (h - u.face.line_height) / 2), t, u.style.text, x, y, x + w, y + h);
+    return clicked;
+}
+
+// A combo box: its label, then the chosen one of items (*index); clicked,
+// the list opens under it; a click on one chooses it. true when *index
+// changed.
+bool combo(Ui *u, const char text[..], int *index, const char *const items[..]) {
+    float x, y, w, h = u.style.row;
+    place(u, h, &x, &y, &w);
+    if (!w || u.cur < 0) return false;
+    str.Str s = text, lab = shown(s);
+    Panel *c = &u.panels[(size_t)u.cur];
+    uint64_t pid = hash_of(s, c.id ^ 0x636f6d62ull);
+    float lw = lab.len ? roundf(fminf(u.face.width(lab) + u.style.pad * 2, w * 0.4f)) : 0, bx = x + lw;
+    if (lab.len) text_cut(u, x, roundf(y + (h - u.face.line_height) / 2), lab, u.style.dim, x, y, bx, y + h);
+    bool over, held;
+    interact(u, id_of(u, s), bx, y, x + w, y + h, &over, &held);
+    int level = level_of(u, c.id);
+    bool open_now = level_of(u, pid) == level + 1;
+    if (over && pressed(u)) {
+        if (open_now) {
+            close_after(u, level);
+            open_now = false;
+        } else if (u.closed != pid) {
+            close_after(u, level);
+            u.popups.push(pid);
+            open_now = true;
+        }
+    }
+    fill(u, bx, y, x + w, y + h, over || open_now ? u.style.button_hot : u.style.button);
+    float ty = roundf(y + (h - u.face.line_height) / 2);
+    int n = (int)items.len;
+    if (*index >= 0 && *index < n) {
+        text_cut(u, bx + u.style.pad, ty, str.from_c(items[*index]), u.style.text, bx, y, x + w - h, y + h);
+    }
+    float a = h * 0.2f, cx = x + w - h / 2, cy = y + h / 2;   // (a mark: a small bar under a wide one)
+    fill(u, cx - a, cy - a / 2 - 1, cx + a, cy - a / 2 + 1, u.style.dim);
+    fill(u, cx - a / 2, cy + a / 2 - 1, cx + a / 2, cy + a / 2 + 1, u.style.dim);
+    if (!open_now) return false;
+    bool changed = false;
+    popup_begin(u, pid, bx, y + h, x + w - bx);
+    for (int i = 0; i < n; i++) {
+        char id[64];
+        snprintf(id, sizeof id, "##%d", i);
+        str.Buf label = {};
+        defer label.free();
+        label.add(str.from_c(items[i]));
+        label.add(str.from_c(id));
+        if (selectable(u, label[0..label.len], i == *index)) {
+            changed = *index != i;
+            *index = i;
+            close_after(u, level);
+        }
+    }
+    menu_end(u);
+    return changed;
+}
+
+// A menu opened by a right-click on the last widget, at the mouse: true
+// while open (its items follow, then u.menu_end()). name: its own (two
+// widgets' menus: two names).
+bool context(Ui *u, const char name[..]) {
+    if (u.cur < 0) return false;
+    Panel *c = &u.panels[(size_t)u.cur];
+    uint64_t pid = hash_of(name, c.id ^ 0x63747874ull ^ u.last_id);
+    bool right = (u.in.buttons & 2) && !(u.last_buttons & 2);
+    if (right && u.last_over) {
+        u.popups.clear();
+        u.popups.push(pid);
+        Panel *p = popup_panel(u, pid, POPUP);
+        p.ax = u.in.mouse_x;
+        p.ay = u.in.mouse_y;
+    }
+    if (!u.popups.len || u.popups[0] != pid) return false;
+    Panel *p = popup_panel(u, pid, POPUP);
+    popup_begin(u, pid, p.ax, p.ay, 0);
+    return true;
+}
+
+// The last widget's tooltip: text near the mouse once it has rested on the
+// widget a moment (half a second at 60 frames a second), not while a
+// button is held.
+void tooltip(Ui *u, const char text[..]) {
+    if (!u.last_over || !u.last_id) {
+        if (u.tip_id == u.last_id) u.tip_id = 0;
+        return;
+    }
+    if (u.tip_id != u.last_id) {
+        u.tip_id = u.last_id;
+        u.tip_since = u.frame;
+        return;
+    }
+    if (u.frame - u.tip_since < 30 || u.in.buttons) return;
+    str.Str t = text;
+    uint64_t id = hash_of(str.from_c("##tooltip"), 0x7469);
+    Panel *p = popup_panel(u, id, TIP);
+    float tw, th, pad = u.style.pad;
+    target_size(u, &tw, &th);
+    p.w = u.face.width(t) + pad * 2;
+    p.h = u.face.height(t) + pad * 2;
+    p.x = fminf(u.in.mouse_x + 12, tw - p.w);
+    p.y = u.in.mouse_y + 20 + p.h > th ? u.in.mouse_y - 8 - p.h : u.in.mouse_y + 20;
+    p.frame = u.frame;
+    save(u);
+    u.cur = (int)(p - &u.panels[0]);
+    u.layer = 0;
+    fill(u, p.x, p.y, p.x + p.w, p.y + p.h, u.style.line);
+    fill(u, p.x + 1, p.y + 1, p.x + p.w - 1, p.y + p.h - 1, u.style.field);
+    u.layer = 1;
+    text_at(u, p.x + pad, p.y + pad, t, u.style.text);
+    restore(u);
+}

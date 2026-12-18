@@ -286,16 +286,24 @@ static {
             if (k > 0) tt_add(out, ", ");
             ast.Node *dv = d.defaults[k];
             while (dv.kind == ast.PAREN && dv.kids.len == 1) dv = dv.kids[0];
-            if (dv.kind == ast.INIT_LIST) {          // = {1, 2}: (its type){1, 2}, as an
-                size_t fname = d.kind == ast.FUNC ? d.name : d.defaults_for;   // argument
-                Type *pt = fname != NO_TOKEN ? param_at(g, fname, k) : NULL;
-                size_t gn = gdef ? gdef.names.len : 0;
-                if (pt && gdef) pt = substitute(g, gdef, gtypes[0..gn], pt);
-                if (pt && !unknown(pt)) {
-                    tt_add(out, "(");
-                    tt_type(out, pt);
-                    tt_add(out, ")");
-                }
+            size_t fname = d.kind == ast.FUNC ? d.name : d.defaults_for;
+            Type *pt = fname != NO_TOKEN ? param_at(g, fname, k) : NULL;
+            size_t gn = gdef ? gdef.names.len : 0;
+            if (pt && gdef) pt = substitute(g, gdef, gtypes[0..gn], pt);
+            if (dv.kind == ast.STRING && pt && is_slice(pt)) {   // = "": a slice of it, as a
+                tt_add(out, "(");                                // string argument gets
+                tt_type(out, pt);
+                tt_add(out, "){");
+                default_text(g, dv, gdef, gtypes, out);
+                tt_add(out, ", sizeof(");
+                default_text(g, dv, gdef, gtypes, out);
+                tt_add(out, ") - 1}");
+                continue;
+            }
+            if (dv.kind == ast.INIT_LIST && pt && !unknown(pt)) {   // = {1, 2}: (its type){1, 2}
+                tt_add(out, "(");
+                tt_type(out, pt);
+                tt_add(out, ")");
             }
             default_text(g, d.defaults[k], gdef, gtypes, out);
         }
