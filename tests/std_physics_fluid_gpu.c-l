@@ -123,5 +123,48 @@ int main(void) {
         printf("submitted and waited for, 1/3 s: ran: %s; as steps' (1 mm): %s; its time: %s\n", yes(ran && busy > 0),
                yes(most < 0.001f), yes(math.abs(b.time - a.time) < 1e-6f));
     }
+
+    // shells there: a box held under water (pushed up rho g V, 10%), a
+    // ball moving through (held back; on at its speed, its particles too)
+    {
+        float sp = 0.05f;
+        fluid.Fluid f = fluid.new({{0, -9.81f, 0}}, sp);
+        defer f.free();
+        f.viscosity = 0.3f;
+        f.box({{0, 0, 0}}, {{1.0f, 0.6f, 0.6f}}, 2);
+        int box = f.box_shell({{0.1f, 0.1f, 0.1f}});
+        int ball = f.ball_shell(0.1f);
+        vec.vec3 start = {{0.75f, 0.25f, 0.18f}}, speed = {{0, 0, 0.25f}};
+        f.move_shell(box, {{0.3f, 0.25f, 0.3f}}, vec.quat_identity(), {{0, 0, 0}}, {{0, 0, 0}});
+        f.move_shell(ball, start, vec.quat_identity(), speed, {{0, 0, 0}});
+        for (float z = sp / 2; z < 0.6f; z += sp) {
+            for (float y = sp / 2; y < 0.5f; y += sp) {
+                for (float x = sp / 2; x < 1.0f; x += sp) {
+                    vec.vec3 p = {{x, y, z}};
+                    bool in_box = math.abs(x - 0.3f) < 0.1f && math.abs(y - 0.25f) < 0.1f && math.abs(z - 0.3f) < 0.1f;
+                    if (!in_box && vec.length(p - start) > 0.1f) f.particle(p);
+                }
+            }
+        }
+        fluid.Gpu k = {};
+        defer k.free();
+        bool ran = k.start(&f);
+        float up = 0, drag = 0;
+        for (int s = 0; s < 60 && ran; s++) {
+            ran = k.submit(1 / 60.0f) && k.wait();
+            if (s >= 30) {
+                up += f.shells[box].force.y / 30;
+                drag += f.shells[ball].force.z;
+            }
+        }
+        ran = ran && k.load();
+        fluid.Shell *b = &f.shells[ball];
+        vec.vec3 mid = {{0, 0, 0}};
+        for (int i = 0; i < b.count; i++) mid = mid + f.particles[b.first + i].x / (float)b.count;
+        float want = 1000 * 9.81f * 0.008f;
+        printf("shells: ran: %s; a box pushed up rho g V (10%%): %s; a ball held back: %s; on at its speed: %s\n",
+               yes(ran), yes(math.abs(up - want) < 0.1f * want), yes(drag < 0),
+               yes(vec.length(b.at - (start + speed * 1.0f)) < 1e-4f && vec.length(mid - b.at) < 1e-3f));
+    }
     return 0;
 }

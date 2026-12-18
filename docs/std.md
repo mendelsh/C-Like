@@ -985,6 +985,9 @@ closer.
 | `f.box(lo, hi, layers)` | a tank (floor and four sides, open top) of fixed particles |
 | `f.step(dt)` | substeps (`f.substeps`: how many it took) |
 | `f.particles[i]`: `x`, `v`, `density`, `pressure`, `fixed`; `f.momentum()`, `f.energy()` | |
+| `int k = f.shell(points)`, `f.ball_shell(r, layers)`, `f.box_shell(half, layers)` | a body in the liquid: fixed particles (points in its own frame; ball and box: 2 layers half a spacing inside it), before `g.start` |
+| `f.move_shell(k, at, rot, vel, spin)` | puts it there, moving and turning (rad/s): each step carries it on at those (call it each step for a body of your own) |
+| `f.shells[k].force`, `.torque` | the liquid's push on it over the last step (torque about its origin): buoyancy, drag; for a rigid body to feel the water |
 | `fluid.Gpu g = {}; g.start(&f)` | on the GPU (false: `gpu.why()`); `g.steps(count, dt)` (each waited for), `g.load()` (back into `f.particles`), `g.free()` |
 | `g.submit(dt)`, `g.wait()` | a step started, returning at once (the CPU's own work meanwhile: a frame's draws); `g.wait()` before `g.load()` or touching its lists |
 
@@ -992,11 +995,22 @@ On the GPU the same SPH is gathered: each substep sorts the particles by
 cell there (a hashed grid: each cell's count, their running sums, each
 particle to its place), so a cell's particles are side by side, and each
 particle's 27 cells are split over 9 threads (their parts added in the
-group's memory). `f.particles` keeps its order. Within 1 cm of the CPU's
-on a dam break, not the same bits. On an integrated GPU (Vega 8): a
-substep about 0.8 ms for 1,400 particles, 1.1 ms for 7,500, 3 ms for
-24k; 7 to 9 times one CPU thread (24k to 108k particles). A game's pool:
-its cost is its substeps (`f.sound`) times that.
+group's memory). `f.particles` keeps its order. Shells are placed there
+from their pose each step (no `gpu.store`), and their push comes back
+with `g.wait()`. Within 1 cm of the CPU's on a dam break, not the same
+bits. On an integrated GPU (Vega 8): a substep about 0.8 ms for 1,400
+particles, 1.1 ms for 7,500, 3 ms for 24k; 7 to 9 times one CPU thread
+(24k to 108k particles). A game's pool: its cost is its substeps
+(`f.sound`) times that.
+
+A rigid body in the water (std/physics/rigid `b`, shell `k`), each frame:
+`f.move_shell(k, b.position(), b.rotation(), b.linear_velocity(),
+b.angular_velocity())`, the step, then `b.apply_force(f.shells[k].force,
+b.position(), true)` and `b.apply_torque(f.shells[k].torque, true)` (the
+water's push a step behind). Measured: a 24 cm box of half water's
+density, dropped in at 5 cm spacing, floats 6 mm above its depth and bobs
+within 2 mm; the force swings from step to step (SPH's pressure noise),
+the box's speed with it, a few cm/s.
 
 ```c
 #include <stdio.h>

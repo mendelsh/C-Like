@@ -20,7 +20,8 @@
 // f.density (1000 kg/m^3), f.sound (the speed of sound: 10 x the fastest
 // flow keeps density within ~1%; 25 m/s), f.viscosity (Monaghan's alpha,
 // 0.05), f.h (the kernel's width: 1.2 x spacing; it reaches 2h).
-// On the GPU: fluid.Gpu (below).
+// Bodies in it: shells (f.box_shell, f.move_shell: below). On the GPU:
+// fluid.Gpu (below).
 #module fluid
 
 #generic T = float
@@ -35,7 +36,18 @@
 struct Particle {
     [T]vec.vec3 x, v;
     T density, pressure;
-    bool fixed;                  // a wall's
+    bool fixed;                  // a wall's, a shell's (moved with its v)
+};
+
+// A body in the liquid: fixed particles around it, moved with it
+// (f.move_shell), and the liquid's push on it.
+struct Shell {
+    int first, count;            // its particles
+    int from;                    // (its points in f.local)
+    [T]vec.vec3 at, vel, spin;   // its origin, velocity, turning (rad/s): as last moved
+    [T]vec.quat rot;
+    [T]vec.vec3 force, torque;   // the liquid's push on it over the last step (torque about at)
+    bool moved;                  // (since the GPU's last step)
 };
 
 struct Fluid {
@@ -45,6 +57,9 @@ struct Fluid {
     T density, sound, viscosity;
     T time;
     int substeps;                // the last step's
+    [Shell]list.List shells;
+    [[T]vec.vec3]list.List local;    // the shells' points, each in its body's frame
+    [int]list.List owner;            // each particle's shell (-1: none)
     // scratch
     [[T]vec.vec3]list.List xs, acc;
     [[T]vec.vec3]space.Grid grid;
@@ -98,6 +113,9 @@ Fluid new([T]vec.vec3 gravity, T spacing) {
 
 void free(Fluid *f) {
     f.particles.free();
+    f.shells.free();
+    f.local.free();
+    f.owner.free();
     f.xs.free();
     f.acc.free();
     f.grid.free();
@@ -111,6 +129,7 @@ int particle(Fluid *f, [T]vec.vec3 x, bool fixed = false) {
     p.density = f.density;
     p.fixed = fixed;
     f.particles.push(p);
+    while (f.owner.len < f.particles.len) f.owner.push(-1);
     return (int)f.particles.len - 1;
 }
 
@@ -144,10 +163,122 @@ void box(Fluid *f, [T]vec.vec3 lo, [T]vec.vec3 hi, int layers = 3) {
     }
 }
 
+// A body's shell: fixed particles at pts (in the body's own frame, about
+// its origin), moved with it (f.move_shell): the liquid flows round it
+// and pushes it (its force and torque after each step). Two layers of
+// points a spacing apart keep the liquid out; put them half a spacing
+// inside the body's surface (a shell nearer a wall than a spacing
+// squeezes the liquid between them out). Before g.start (the GPU's
+// particles are fixed then). Its number.
+int shell(Fluid *f, const [T]vec.vec3 pts[..]) {
+    Shell b = {};
+    b.first = (int)f.particles.len;
+    b.count = (int)pts.len;
+    b.from = (int)f.local.len;
+    b.rot = vec.quat_identity();
+    b.moved = true;
+    int k = (int)f.shells.len;
+    for (size_t i = 0; i < pts.len; i++) {
+        particle(f, pts[i], true);
+        f.owner[f.owner.len - 1] = k;
+        f.local.push(pts[i]);
+    }
+    f.shells.push(b);
+    return k;
+}
+
+// A ball's shell (radius r: the body's), layers deep, inside it (each
+// layer's points about a spacing apart, a Fibonacci sphere).
+int ball_shell(Fluid *f, T r, int layers = 2) {
+    [[T]vec.vec3]list.List pts = {};
+    defer pts.free();
+    T s = f.spacing;
+    for (int l = 0; l < layers; l++) {
+        T rr = r - s / 2 - l * s;
+        if (rr <= 0) break;
+        int n = (int)math.round(4 * (T)3.14159265 * rr * rr / (s * s));
+        if (n < 1) n = 1;
+        T golden = (T)2.39996323;                // (the golden angle)
+        for (int i = 0; i < n; i++) {
+            T y = n > 1 ? 1 - 2 * (i + (T)0.5) / n : 0, w = math.sqrt(math.max(1 - y * y, (T)0));
+            T px = math.cos(golden * i) * w * rr, pz = math.sin(golden * i) * w * rr;
+            pts.push(v3(px, y * rr, pz));
+        }
+    }
+    return shell(f, pts);
+}
+
+// A box's shell (half: the body's half sizes), layers deep, inside it
+// (each layer a box surface of points a spacing apart).
+int box_shell(Fluid *f, [T]vec.vec3 half, int layers = 2) {
+    [[T]vec.vec3]list.List pts = {};
+    defer pts.free();
+    T s = f.spacing;
+    for (int l = 0; l < layers; l++) {
+        [T]vec.vec3 e = half - v3(s / 2 + l * s, s / 2 + l * s, s / 2 + l * s);
+        if (e.x <= 0 || e.y <= 0 || e.z <= 0) break;
+        int nx = (int)math.max(math.round(2 * e.x / s), (T)1), ny = (int)math.max(math.round(2 * e.y / s), (T)1);
+        int nz = (int)math.max(math.round(2 * e.z / s), (T)1);
+        for (int k = 0; k <= nz; k++) {
+            for (int j = 0; j <= ny; j++) {
+                for (int i = 0; i <= nx; i++) {
+                    if (i != 0 && i != nx && j != 0 && j != ny && k != 0 && k != nz) continue;
+                    T px = -e.x + 2 * e.x * i / nx, py = -e.y + 2 * e.y * j / ny, pz = -e.z + 2 * e.z * k / nz;
+                    pts.push(v3(px, py, pz));
+                }
+            }
+        }
+    }
+    return shell(f, pts);
+}
+
 static {
 
-    // one substep of dt
-    void substep(Fluid *f, T dt) {
+    // shell k's particles where its pose puts them (their speeds its)
+    void place(Fluid *f, Shell *b) {
+        for (int i = 0; i < b.count; i++) {
+            [T]vec.vec3 r = vec.quat_rotate(b.rot, f.local[b.from + i]);
+            Particle *p = &f.particles[b.first + i];
+            p.x = b.at + r;
+            p.v = b.vel + vec.cross(b.spin, r);
+        }
+    }
+
+}
+
+// Shell k to at, turned by rot, moving at vel and turning at spin (rad/s,
+// about at): each step carries it on at those (a body that keeps going);
+// call it each step for a body of its own (std/physics/rigid's).
+void move_shell(Fluid *f, int k, [T]vec.vec3 at, [T]vec.quat rot, [T]vec.vec3 vel, [T]vec.vec3 spin) {
+    Shell *b = &f.shells[k];
+    b.at = at;
+    b.rot = rot;
+    b.vel = vel;
+    b.spin = spin;
+    b.moved = true;
+    place(f, b);
+}
+
+static {
+
+    // the shells carried on over dt (at their speeds)
+    void carry(Fluid *f, T dt) {
+        for (size_t k = 0; k < f.shells.len; k++) {
+            Shell *b = &f.shells[k];
+            b.at += b.vel * dt;
+            T w = vec.length(b.spin);
+            if (w > 0) b.rot = vec.quat_normalize(vec.quat_mul(vec.quat_axis(b.spin / w, w * dt), b.rot));
+        }
+    }
+
+    inline void shell_push(Fluid *f, int k, [T]vec.vec3 x, [T]vec.vec3 force, T t) {
+        Shell *b = &f.shells[k];
+        b.force += force;
+        b.torque += vec.cross(x - (b.at + b.vel * t), force);
+    }
+
+    // one substep of dt (t into the step; w: its share of the step)
+    void substep(Fluid *f, T dt, T t, T w) {
         size_t n = f.particles.len;
         T h = f.h, m = f.mass, rho0 = f.density, c = f.sound;
         T stiff = rho0 * c * c / 7;
@@ -190,12 +321,16 @@ static {
             [T]vec.vec3 push = g * (-m * term);
             if (!a.fixed) f.acc[ia] = f.acc[ia] + push;
             if (!b.fixed) f.acc[ib] = f.acc[ib] - push;
+            // (a shell's particle: the liquid's push on it, as on a
+            // liquid particle in its place)
+            int sa = a.fixed ? f.owner[ia] : -1, sb = b.fixed ? f.owner[ib] : -1;
+            if (sa >= 0) shell_push(f, sa, a.x, push * (m * w), t);
+            if (sb >= 0) shell_push(f, sb, b.x, push * (-m * w), t);
         }
         for (size_t i = 0; i < n; i++) {
             Particle *p = &f.particles[i];
-            if (p.fixed) continue;
-            p.v = p.v + f.acc[i] * dt;
-            p.x = p.x + p.v * dt;
+            if (!p.fixed) p.v = p.v + f.acc[i] * dt;
+            p.x = p.x + p.v * dt;                // (a wall's v: 0; a shell's: its body's)
         }
     }
 
@@ -210,7 +345,14 @@ void step(Fluid *f, T dt) {
     int n = (int)math.ceil(dt / most);
     if (n < 1) n = 1;
     f.substeps = n;
-    for (int k = 0; k < n; k++) substep(f, dt / n);
+    while (f.owner.len < f.particles.len) f.owner.push(-1);
+    for (size_t k = 0; k < f.shells.len; k++) {
+        f.shells[k].force = v3(0, 0, 0);
+        f.shells[k].torque = v3(0, 0, 0);
+    }
+    for (int k = 0; k < n; k++) substep(f, dt / n, dt * k / n, (T)1 / n);
+    carry(f, dt);
+    for (size_t k = 0; k < f.shells.len; k++) place(f, &f.shells[k]);   // (exactly where carried)
     f.time += dt;
 }
 
@@ -268,7 +410,12 @@ struct Gpu {
     [uint32_t]list.List cell, slot, count, first, sums, ids;
     [[T]vec.vec3]list.List xs, vs;
     [T]list.List ds, ps;
+    // the shells': their points, the liquid's push on each particle; each
+    // shell's first and count, its origin at the step's end, its totals
+    [[T]vec.vec3]list.List local, push, centers, totals;
+    [uint32_t]list.List ranges;
     uint32_t mask;
+    gpu.Batch place;             // a step's start: the shells placed
     [gpu.Batch]list.List runs;   // a step's submissions (each a few substeps)
     T dt, h;
     int substeps, per;
@@ -360,7 +507,7 @@ static {
         uint32_t c = cell[i], j = cell_first(first, sums, c) + slot[i];
         xs[j] = x[i];
         vs[j] = v[i];
-        ids[j] = (uint32_t)i | (fixed[i] != 0 ? 0x80000000u : 0u);
+        ids[j] = (uint32_t)i | (fixed[i] != 0 ? 0x80000000u : 0u) | (fixed[i] == 2 ? 0x40000000u : 0u);
     }
 
     // Density and force: each particle's 27 neighbouring cells split over
@@ -406,21 +553,26 @@ static {
         pr = pr > 0 ? pr : (T)0;
         ds[j] = sum;
         ps[j] = pr;
-        uint32_t i = ids[j] & ~0x80000000u;
+        uint32_t i = ids[j] & 0x3fffffffu;
         density[i] = sum;
         pressure[i] = pr;
     }
 
-    // sorted particle j's forces, and its move (into f's order's x, v)
+    // sorted particle j's forces, and its move (into f's order's x, v); a
+    // shell's particle: the liquid's push on it (as on a liquid particle
+    // in its place) added to push (w: a substep's share of the step), and
+    // its move at its own speed
     void gpu_force(size_t t, size_t li, const [T]vec.vec3 xs[..], const [T]vec.vec3 vs[..], const T ds[..],
                    const T ps[..], const uint32_t count[..], const uint32_t first[..], const uint32_t sums[..],
-                   const uint32_t ids[..], [T]vec.vec3 x[..], [T]vec.vec3 v[..], [T]vec.vec3 part[..], T inv,
-                   uint32_t mask, T h, T m, T c, T alpha, [T]vec.vec3 g, T dt) {
+                   const uint32_t ids[..], [T]vec.vec3 x[..], [T]vec.vec3 v[..], [T]vec.vec3 push[..],
+                   [T]vec.vec3 part[..], T inv, uint32_t mask, T h, T m, T c, T alpha, [T]vec.vec3 g, T dt, T w) {
         size_t j = t / ROWS;
         int row = (int)(t % ROWS);
-        bool real = j < xs.len && (ids[j] & 0x80000000u) == 0;
+        bool real = j < xs.len;
+        uint32_t id = real ? ids[j] : 0u;
+        bool fixed = (id & 0x80000000u) != 0, shell = (id & 0x40000000u) != 0;
         [T]vec.vec3 a = g * (T)0;
-        if (real) {
+        if (real && (!fixed || shell)) {
             [T]vec.vec3 p = xs[j], vi = vs[j];
             T dj = ds[j], pi = ps[j] / (dj * dj);
             int ex0 = cell_at(p.x, inv) - 1, ey = cell_at(p.y, inv) + row % 3 - 1,
@@ -434,6 +586,7 @@ static {
                         cell_at(q.z, inv) != ez) {
                         continue;
                     }
+                    if (shell && (ids[k] & 0x80000000u) != 0) continue;    // (only the liquid pushes it)
                     [T]vec.vec3 d = p - q;
                     T r = vec.length(d);
                     if (r >= 2 * h || r <= 0) continue;
@@ -451,12 +604,65 @@ static {
         part[li] = a;
         gpu.wait_group();
         if (!real || row != 0) return;
+        uint32_t i = id & 0x3fffffffu;
+        if (fixed) {
+            if (shell) {
+                a = g * (T)0;
+                for (int r = 0; r < ROWS; r++) a += part[li + r];
+                push[i] += a * (m * w);
+                x[i] = xs[j] + vs[j] * dt;
+            }
+            return;
+        }
         a = g;
         for (int r = 0; r < ROWS; r++) a += part[li + r];
-        uint32_t id = ids[j];
         [T]vec.vec3 nv = vs[j] + a * dt;
-        v[id] = nv;
-        x[id] = xs[j] + nv * dt;
+        v[i] = nv;
+        x[i] = xs[j] + nv * dt;
+    }
+
+    // a shell's particles where its pose puts them
+    // (its turn as the turned axes ax, ay, az)
+    void gpu_place(size_t i, [T]vec.vec3 x[..], [T]vec.vec3 v[..], const [T]vec.vec3 local[..], uint32_t first,
+                   uint32_t from, [T]vec.vec3 at, [T]vec.vec3 ax, [T]vec.vec3 ay, [T]vec.vec3 az, [T]vec.vec3 vel,
+                   [T]vec.vec3 spin) {
+        [T]vec.vec3 l = local[from + i];
+        [T]vec.vec3 r = ax * l.x + ay * l.y + az * l.z;
+        x[first + i] = at + r;
+        v[first + i] = vel + vec.cross(spin, r);
+    }
+
+    void gpu_clear_push(size_t i, [T]vec.vec3 push[..], [T]vec.vec3 zero) {
+        push[i] = zero;
+    }
+
+    // each shell's push summed (a group each): its force, its torque about
+    // its origin
+    void gpu_totals(size_t t, size_t li, const [T]vec.vec3 x[..], const [T]vec.vec3 push[..],
+                    const uint32_t ranges[..], const [T]vec.vec3 centers[..], [T]vec.vec3 totals[..],
+                    [T]vec.vec3 pf[..], [T]vec.vec3 pt[..]) {
+        size_t k = t / pf.len;
+        uint32_t from = ranges[2 * k], n = ranges[2 * k + 1];
+        [T]vec.vec3 c = centers[k], sf = c * (T)0, st = c * (T)0;
+        for (uint32_t i = (uint32_t)li; i < n; i += (uint32_t)pf.len) {
+            [T]vec.vec3 f = push[from + i];
+            sf += f;
+            st += vec.cross(x[from + i] - c, f);
+        }
+        pf[li] = sf;
+        pt[li] = st;
+        gpu.wait_group();
+        for (size_t half = pf.len / 2; half > 0; half /= 2) {
+            if (li < half) {
+                pf[li] += pf[li + half];
+                pt[li] += pt[li + half];
+            }
+            gpu.wait_group();
+        }
+        if (li == 0) {
+            totals[2 * k] = pf[0];
+            totals[2 * k + 1] = pt[0];
+        }
     }
 
     void drop_all(Gpu *g) {
@@ -475,9 +681,12 @@ static {
         gpu.drop(g.vs);
         gpu.drop(g.ds);
         gpu.drop(g.ps);
+        gpu.drop(g.local);
+        gpu.drop(g.push);
     }
 
     void free_runs(Gpu *g) {
+        g.place.free();
         for (size_t k = 0; k < g.runs.len; k++) g.runs[k].free();
         g.runs.len = 0;
         g.going = false;
@@ -507,6 +716,11 @@ void free(Gpu *g) {
     g.vs.free();
     g.ds.free();
     g.ps.free();
+    g.local.free();
+    g.push.free();
+    g.centers.free();
+    g.totals.free();
+    g.ranges.free();
 }
 
 // f's particles kept on the GPU (f: kept too, for load). false if it
@@ -527,7 +741,19 @@ bool start(Gpu *g, Fluid *f) {
         g.v[i] = p.v;
         g.density[i] = p.density;
         g.pressure[i] = p.pressure;
-        g.fixed[i] = p.fixed ? 1 : 0;
+        g.fixed[i] = !p.fixed ? 0 : i < f.owner.len && f.owner[i] >= 0 ? 2 : 1;
+    }
+    g.push.resize(n);
+    for (size_t i = 0; i < n; i++) g.push[i] = v3(0, 0, 0);
+    g.local.resize(f.local.len ? f.local.len : 1);
+    for (size_t i = 0; i < f.local.len; i++) g.local[i] = f.local[i];
+    g.ranges.resize(2 * f.shells.len);
+    g.centers.resize(f.shells.len);
+    g.totals.resize(2 * f.shells.len);
+    for (size_t k = 0; k < f.shells.len; k++) {
+        g.ranges[2 * k] = (uint32_t)f.shells[k].first;
+        g.ranges[2 * k + 1] = (uint32_t)f.shells[k].count;
+        f.shells[k].moved = true;
     }
     uint32_t cells = SCAN_BLOCK;
     while (cells < n) cells *= 2;
@@ -545,7 +771,7 @@ bool start(Gpu *g, Fluid *f) {
     if (!gpu.store(g.x) || !gpu.store(g.v) || !gpu.store(g.density) || !gpu.store(g.pressure) ||
         !gpu.store(g.fixed) || !gpu.store(g.cell) || !gpu.store(g.slot) || !gpu.store(g.count) ||
         !gpu.store(g.first) || !gpu.store(g.sums) || !gpu.store(g.ids) || !gpu.store(g.xs) || !gpu.store(g.vs) ||
-        !gpu.store(g.ds) || !gpu.store(g.ps)) {
+        !gpu.store(g.ds) || !gpu.store(g.ps) || !gpu.store(g.local) || !gpu.store(g.push)) {
         g.kept = true;                       // (dropped: what was stored)
         g.free();
         return false;
@@ -572,8 +798,8 @@ static {
                                          g.density, g.pressure, gpu.GROUP_MEM, inv, g.mask, f.h, f.mass, f.density,
                                          stiff}, 63);
             b.add(rows, [T]gpu_force, {gpu.INDEX, gpu.LOCAL, g.xs, g.vs, g.ds, g.ps, g.count, g.first, g.sums, g.ids,
-                                       g.x, g.v, gpu.GROUP_MEM, inv, g.mask, f.h, f.mass, f.sound, f.viscosity,
-                                       f.gravity, g.h}, 63);
+                                       g.x, g.v, g.push, gpu.GROUP_MEM, inv, g.mask, f.h, f.mass, f.sound,
+                                       f.viscosity, f.gravity, g.h, (T)1 / g.substeps}, 63);
         }
     }
 
@@ -597,6 +823,10 @@ static {
         for (int done = 0; done < sub; done += g.per) {
             gpu.Batch b = {};
             add_substeps(g, &b, sub - done < g.per ? sub - done : g.per);
+            if (done + g.per >= sub && f.shells.len) {       // (the last: the shells' totals)
+                b.add(f.shells.len * 64, [T]gpu_totals, {gpu.INDEX, gpu.LOCAL, g.x, g.push, g.ranges, g.centers,
+                                                         g.totals, gpu.GROUP_MEM, gpu.GROUP_MEM}, 64);
+            }
             g.runs.push(b);
         }
     }
@@ -609,8 +839,26 @@ bool submit(Gpu *g, T dt) {
     if (!g.kept) return false;
     if (g.going && !g.wait()) return false;
     make_runs(g, dt);
+    Fluid *f = g.f;
+    if (f.shells.len) {                      // the shells placed (those moved or moving), their push cleared
+        g.place.free();
+        g.place.add(g.push.len, [T]gpu_clear_push, {gpu.INDEX, g.push, v3(0, 0, 0)});
+        for (size_t k = 0; k < f.shells.len; k++) {
+            Shell *b = &f.shells[k];
+            if (!b.moved && vec.length(b.vel) == 0 && vec.length(b.spin) == 0) continue;
+            [T]vec.vec3 ax = vec.quat_rotate(b.rot, v3(1, 0, 0)), ay = vec.quat_rotate(b.rot, v3(0, 1, 0));
+            [T]vec.vec3 az = vec.quat_rotate(b.rot, v3(0, 0, 1));
+            g.place.add((size_t)b.count, [T]gpu_place, {gpu.INDEX, g.x, g.v, g.local, (uint32_t)b.first,
+                                                        (uint32_t)b.from, b.at, ax, ay, az, b.vel, b.spin});
+            b.moved = false;
+        }
+        carry(f, dt);
+        for (size_t k = 0; k < f.shells.len; k++) g.centers[k] = f.shells[k].at;
+        if (!g.place.submit()) return false;
+    }
     for (size_t k = 0; k < g.runs.len; k++) {
         if (!g.runs[k].submit()) {
+            g.place.wait();
             for (size_t w = 0; w < k; w++) g.runs[w].wait();
             return false;
         }
@@ -626,8 +874,13 @@ bool submit(Gpu *g, T dt) {
 bool wait(Gpu *g) {
     if (!g.going) return true;
     g.going = false;
-    bool ok = true;
+    bool ok = g.place.wait();
     for (size_t k = 0; k < g.runs.len; k++) ok = g.runs[k].wait() && ok;
+    Fluid *f = g.f;
+    for (size_t k = 0; ok && k < f.shells.len; k++) {
+        f.shells[k].force = g.totals[2 * k];
+        f.shells[k].torque = g.totals[2 * k + 1];
+    }
     return ok;
 }
 

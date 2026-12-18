@@ -1,0 +1,88 @@
+// std/physics/fluid: shells (bodies in the liquid: fixed particles moved
+// with them). A box held under water: its push up rho g V (10%, averaged
+// once settled), none sideways. A ball moving through it: the liquid
+// holds it back, it goes on at its speed. A crate turning: the liquid
+// holds its turn back, its particles where its turn puts them.
+#include <stdio.h>
+#import std/physics/fluid
+#import std/vec
+#import std/math
+
+const char *yes(bool b) {
+    return b ? "yes" : "NO";
+}
+
+int main(void) {
+    float sp = 0.05f;
+    // a box held under water
+    {
+        fluid.Fluid f = fluid.new({{0, -9.81f, 0}}, sp);
+        defer f.free();
+        f.viscosity = 0.3f;
+        f.box({{0, 0, 0}}, {{0.6f, 0.6f, 0.6f}}, 2);
+        int body = f.box_shell({{0.1f, 0.1f, 0.1f}});
+        f.move_shell(body, {{0.3f, 0.25f, 0.3f}}, vec.quat_identity(), {{0, 0, 0}}, {{0, 0, 0}});
+        for (float z = sp / 2; z < 0.6f; z += sp) {
+            for (float y = sp / 2; y < 0.5f; y += sp) {
+                for (float x = sp / 2; x < 0.6f; x += sp) {
+                    if (math.abs(x - 0.3f) > 0.1f || math.abs(y - 0.25f) > 0.1f || math.abs(z - 0.3f) > 0.1f) {
+                        f.particle({{x, y, z}});
+                    }
+                }
+            }
+        }
+        vec.vec3 sum = {{0, 0, 0}};
+        int n = 0;
+        for (int s = 0; s < 75; s++) {
+            f.step(1 / 60.0f);
+            if (s >= 45) {
+                sum = sum + f.shells[body].force;
+                n++;
+            }
+        }
+        vec.vec3 avg = sum / (float)n;
+        float want = 1000 * 9.81f * 0.2f * 0.2f * 0.2f;
+        printf("a box under water: pushed up rho g V (10%%): %s; not sideways: %s\n",
+               yes(math.abs(avg.y - want) < 0.1f * want), yes(math.abs(avg.x) < 0.02f * want && math.abs(avg.z) < 0.02f * want));
+    }
+
+    // a ball moving, a crate turning
+    {
+        fluid.Fluid f = fluid.new({{0, -9.81f, 0}}, sp);
+        defer f.free();
+        f.viscosity = 0.3f;
+        f.box({{0, 0, 0}}, {{1.0f, 0.6f, 0.5f}}, 2);
+        int ball = f.ball_shell(0.1f);
+        int crate = f.box_shell({{0.08f, 0.08f, 0.08f}});
+        vec.vec3 start = {{0.25f, 0.25f, 0.25f}}, speed = {{0.6f, 0, 0}};
+        f.move_shell(ball, start, vec.quat_identity(), speed, {{0, 0, 0}});
+        f.move_shell(crate, {{0.75f, 0.25f, 0.25f}}, vec.quat_identity(), {{0, 0, 0}}, {{0, 3, 0}});
+        for (float z = sp / 2; z < 0.5f; z += sp) {
+            for (float y = sp / 2; y < 0.45f; y += sp) {
+                for (float x = sp / 2; x < 1.0f; x += sp) {
+                    vec.vec3 p = {{x, y, z}};
+                    bool in_crate = math.abs(x - 0.75f) < 0.12f && math.abs(y - 0.25f) < 0.12f && math.abs(z - 0.25f) < 0.12f;
+                    if (vec.length(p - start) > 0.1f && !in_crate) f.particle(p);
+                }
+            }
+        }
+        float drag = 0, held = 0;
+        for (int s = 0; s < 24; s++) {
+            f.step(1 / 60.0f);
+            drag += f.shells[ball].force.x;
+            held += f.shells[crate].torque.y;
+        }
+        fluid.Shell *b = &f.shells[ball], *c = &f.shells[crate];
+        float placed = 0;
+        for (int i = 0; i < c.count; i++) {
+            vec.vec3 want = c.at + vec.quat_rotate(c.rot, f.local[c.from + i]);
+            placed = math.max(placed, vec.length(f.particles[c.first + i].x - want));
+        }
+        printf("a ball moving through: held back: %s; on at its speed (0.4 s): %s\n", yes(drag < 0),
+               yes(vec.length(b.at - (start + speed * 0.4f)) < 1e-5f));
+        printf("a crate turning: its turn held back: %s; turned 1.2 rad: %s; its particles where it is: %s\n",
+               yes(held < 0), yes(math.abs(2 * math.acos(math.min(c.rot.at[3], 1.0f)) - 1.2f) < 1e-3f),
+               yes(placed < 1e-5f));
+    }
+    return 0;
+}
