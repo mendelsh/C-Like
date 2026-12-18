@@ -1,3 +1,4 @@
-dam break, 0.3 s: ran: yes; its front where the CPU's is (1 cm): yes; no bucket overfull: yes
+dam break, 0.3 s: ran: yes; its front where the CPU's is (1 cm): yes
 water at rest: ran: yes; density (1000, 2%): yes; pressure rising as rho g (15%): yes
 a blob stirred, 0.2 s: ran: yes; momentum kept (1e-5): yes
+submitted and waited for, 1/3 s: ran: yes; as steps' (1 mm): yes; its time: yes

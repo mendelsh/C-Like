@@ -985,12 +985,18 @@ closer.
 | `f.box(lo, hi, layers)` | a tank (floor and four sides, open top) of fixed particles |
 | `f.step(dt)` | substeps (`f.substeps`: how many it took) |
 | `f.particles[i]`: `x`, `v`, `density`, `pressure`, `fixed`; `f.momentum()`, `f.energy()` | |
-| `fluid.Gpu g = {}; g.start(&f)` | on the GPU (false: `gpu.why()`); `g.steps(count, dt)`, `g.load()` (back into `f.particles`), `g.free()`; `g.overflow` (a grid bucket's most, over `g.cap`: neighbours missed) |
+| `fluid.Gpu g = {}; g.start(&f)` | on the GPU (false: `gpu.why()`); `g.steps(count, dt)` (each waited for), `g.load()` (back into `f.particles`), `g.free()` |
+| `g.submit(dt)`, `g.wait()` | a step started, returning at once (the CPU's own work meanwhile: a frame's draws); `g.wait()` before `g.load()` or touching its lists |
 
-On the GPU the same SPH is gathered from a hashed grid built there each
-substep (buckets of 64, filled with `atomic.add`): within 1 cm of the
-CPU's on a dam break, not the same bits. On an integrated GPU (Vega 8),
-4.5 to 7 times one CPU thread (24k to 122k particles).
+On the GPU the same SPH is gathered: each substep sorts the particles by
+cell there (a hashed grid: each cell's count, their running sums, each
+particle to its place), so a cell's particles are side by side, and each
+particle's 27 cells are split over 9 threads (their parts added in the
+group's memory). `f.particles` keeps its order. Within 1 cm of the CPU's
+on a dam break, not the same bits. On an integrated GPU (Vega 8): a
+substep about 0.8 ms for 1,400 particles, 1.1 ms for 7,500, 3 ms for
+24k; 7 to 9 times one CPU thread (24k to 108k particles). A game's pool:
+its cost is its substeps (`f.sound`) times that.
 
 ```c
 #include <stdio.h>

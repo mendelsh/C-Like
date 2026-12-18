@@ -548,6 +548,16 @@ static {
         cbi.flags = BEGIN_ONE_TIME;
         r = vk.BeginCommandBuffer(cmd, &cbi);
         if (r) return fail_vk("the GPU: no commands", r);
+        {                                        // (what submissions before wrote, seen: batches queued
+            VkMemoryBarrier pb = {};             // one after another, not waited for between)
+            pb.sType = ST_MEMORY_BARRIER;
+            pb.srcAccessMask = ACCESS_SHADER_WRITE | ACCESS_TRANSFER_WRITE;
+            pb.dstAccessMask = ACCESS_SHADER_READ | ACCESS_SHADER_WRITE | ACCESS_TRANSFER_READ |
+                               ACCESS_TRANSFER_WRITE;
+            vk.CmdPipelineBarrier(cmd, PIPE_STAGE_COMPUTE | PIPE_STAGE_TRANSFER, PIPE_STAGE_COMPUTE |
+                                  PIPE_STAGE_TRANSFER | (draws ? PIPE_STAGE_VERTEX | PIPE_STAGE_FRAGMENT : 0),
+                                  0, 1, &pb, 0, NULL, 0, NULL);
+        }
         if (staging) {                           // the slices to the GPU's memory
             for (size_t i = 0; i < st.slots.len; i++) {
                 Slot *sl = &st.slots[i];
@@ -844,9 +854,11 @@ static {
 //     gpu.free(&b);
 //
 // The runs go in the order they were added, each after the one before
-// has finished. A slice used by several runs is one buffer on the GPU:
-// copied there once at submit and back once at wait (if a run changes
-// it), so tmp above never comes back between them. Values are taken at
+// has finished (and batches in the order submitted: one submitted while
+// another runs starts after it, seeing what it wrote). A slice used by
+// several runs is one buffer on the GPU: copied there once at submit and
+// back once at wait (if a run changes it), so tmp above never comes back
+// between them. Values are taken at
 // gpu.add. Two different slices sharing items in one batch are an error.
 // A batch can be submitted again (its slices are read again then). If a
 // gpu.add or the submit fails, wait is false and gpu.why() says why; the

@@ -4,7 +4,7 @@
 // another order, fused multiply-adds), the same results: a dam break's
 // front with the CPU's (1 cm), water at rest (its density, 2%; its
 // pressure rising as rho g d, 15%), a stirred blob's momentum (float:
-// 1e-5), no bucket overfull.
+// 1e-5).
 #include <stdio.h>
 #import std/physics/fluid
 #import std/gpu
@@ -41,8 +41,8 @@ int main(void) {
         }
         for (int s = 0; s < 18; s++) c.step(1 / 60.0f);
         bool ran = k.steps(18, 1 / 60.0f) && k.load();
-        printf("dam break, 0.3 s: ran: %s; its front where the CPU's is (1 cm): %s; no bucket overfull: %s\n", yes(ran),
-               yes(math.abs(front(&c, first) - front(&g, first)) < 0.01f), yes(k.overflow <= k.cap));
+        printf("dam break, 0.3 s: ran: %s; its front where the CPU's is (1 cm): %s\n", yes(ran),
+               yes(math.abs(front(&c, first) - front(&g, first)) < 0.01f));
     }
 
     // water at rest in a tank (as the CPU test's)
@@ -92,6 +92,36 @@ int main(void) {
         bool ran = k.start(&f) && k.steps(12, 1 / 60.0f) && k.load();
         printf("a blob stirred, 0.2 s: ran: %s; momentum kept (1e-5): %s\n", yes(ran),
                yes(vec.length(f.momentum() - p0) < 1e-5 * size));
+    }
+
+    // a step started (g.submit), the CPU's own work meanwhile, then
+    // g.wait: as g.steps' (not the same bits: each cell's particles in
+    // the order they came)
+    {
+        fluid.Fluid a = fluid.new({{0, -9.81f, 0}}, 0.05f), b = fluid.new({{0, -9.81f, 0}}, 0.05f);
+        defer a.free();
+        defer b.free();
+        a.box({{0, 0, 0}}, {{0.8f, 0.5f, 0.3f}});
+        a.block({{0, 0, 0}}, {{0.3f, 0.4f, 0.3f}});
+        b.box({{0, 0, 0}}, {{0.8f, 0.5f, 0.3f}});
+        b.block({{0, 0, 0}}, {{0.3f, 0.4f, 0.3f}});
+        fluid.Gpu ga = {}, gb = {};
+        defer ga.free();
+        defer gb.free();
+        bool ran = ga.start(&a) && gb.start(&b) && ga.steps(20, 1 / 60.0f);
+        double busy = 0;
+        for (int s = 0; s < 20 && ran; s++) {
+            ran = gb.submit(1 / 60.0f);
+            for (int k = 1; k <= 1000; k++) busy += 1.0 / k;    // (the CPU's work)
+            ran = ran && gb.wait();
+        }
+        ran = ran && ga.load() && gb.load();
+        float most = 0;
+        for (size_t i = 0; i < a.particles.len; i++) {
+            most = math.max(most, vec.length(a.particles[i].x - b.particles[i].x));
+        }
+        printf("submitted and waited for, 1/3 s: ran: %s; as steps' (1 mm): %s; its time: %s\n", yes(ran && busy > 0),
+               yes(most < 0.001f), yes(math.abs(b.time - a.time) < 1e-6f));
     }
     return 0;
 }
