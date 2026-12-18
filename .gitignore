@@ -18,6 +18,8 @@ tests/**
 !tests/**/*.ast
 !tests/**/*.err
 !tests/**/*.types
+!tests/fonts/*.ttf
+!tests/fonts/LICENSE*
 !tests/**/*.decls
 !tests/**/*.glsl
 !tests/**/*.h

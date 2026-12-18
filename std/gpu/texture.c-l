@@ -615,6 +615,60 @@ Texture texture(const uint32_t px[..], size_t w, size_t h, int format = RGBA) {
     return t;
 }
 
+// New pixels for part of texture t (one gpu.texture made from pixels:
+// RGBA, SRGB, R8, RG8; not compressed, not mipmapped, not a target): px,
+// w x h of them (0xAABBGGRR; R8 its red, RG8 red and green), at x, y (row
+// 0 the top). In order with the draws: those sent before read the old
+// pixels, those sent after (a window's: sent when its frame is shown, so
+// this frame's too) the new ones; gpu.sample on the CPU too. It waits for
+// the GPU (for a part that changes now and then: a font's new letters).
+// false (gpu.why()) if it can't.
+bool update(Texture t, const uint32_t px[..], size_t x, size_t y, size_t w, size_t h) {
+    why_text[0] = '\0';
+    Tex *tx = tex_of(&t);
+    if (!tx) return fail("gpu.update: a gpu.Texture that isn't there");
+    if (tx.target || tx.levels > 1 || bc_of(tx.format) || !tx.px) {
+        return fail("gpu.update: a texture made from pixels (not a target, not compressed, not mipmapped)");
+    }
+    if (!w || !h || x > tx.w || y > tx.h || w > tx.w - x || h > tx.h - y || px.len != w * h) {
+        snprintf(why_text, sizeof why_text, "gpu.update: %zu pixels for %zu x %zu at %zu, %zu (inside its %u x %u)",
+                 px.len, w, h, x, y, tx.w, tx.h);
+        return false;
+    }
+    for (size_t r = 0; r < h; r++) {             // (the CPU's copy: gpu.sample)
+        mem.copy_bytes(tx.px + (y + r) * tx.w + x, px.ptr + r * w, w * 4);
+    }
+    size_t bytes = w * h * pixel_bytes(tx.format);
+    Mem stage = {};
+    if (!mem_get(MEM_UP, bytes, &stage)) return false;
+    defer mem_put(&stage);
+    if (!once_begin()) return false;
+    pack_px(tx.format, px.ptr, w * h, stage.map);
+    VkImageMemoryBarrier ib = {};
+    ib.sType = ST_IMAGE_MEMORY_BARRIER;
+    ib.srcAccessMask = ACCESS_SHADER_READ;
+    ib.dstAccessMask = ACCESS_TRANSFER_WRITE;
+    ib.oldLayout = LAYOUT_SHADER_READ;           // (the rest of it kept)
+    ib.newLayout = LAYOUT_TRANSFER_DST;
+    ib.srcQueueFamilyIndex = QUEUE_IGNORED;
+    ib.dstQueueFamilyIndex = QUEUE_IGNORED;
+    ib.image = tx.image;
+    ib.subresourceRange = (VkImageSubresourceRange){ASPECT_COLOR, 0, 1, 0, 1};
+    vk.CmdPipelineBarrier(copy_cmd, PIPE_STAGE_ALL | PIPE_STAGE_HOST, PIPE_STAGE_TRANSFER, 0, 0, NULL, 0, NULL, 1, &ib);
+    VkBufferImageCopy region = {};
+    region.imageSubresource = (VkImageSubresourceLayers){ASPECT_COLOR, 0, 0, 1};
+    region.imageOffset = (VkOffset3D){(int32_t)x, (int32_t)y, 0};
+    region.imageExtent = (VkExtent3D){(uint32_t)w, (uint32_t)h, 1};
+    vkd.CmdCopyBufferToImage(copy_cmd, stage.buf, tx.image, LAYOUT_TRANSFER_DST, 1, &region);
+    ib.srcAccessMask = ACCESS_TRANSFER_WRITE;
+    ib.dstAccessMask = ACCESS_SHADER_READ;
+    ib.oldLayout = LAYOUT_TRANSFER_DST;
+    ib.newLayout = LAYOUT_SHADER_READ;
+    vk.CmdPipelineBarrier(copy_cmd, PIPE_STAGE_TRANSFER, PIPE_STAGE_COMPUTE | PIPE_STAGE_VERTEX | PIPE_STAGE_FRAGMENT,
+                          0, 0, NULL, 0, NULL, 1, &ib);
+    return once_end();
+}
+
 // A texture to draw into (gpu.draw(t, ...)), w x h, cleared (0: black,
 // see-through; a FLOAT's 0): format gpu.RGBA or gpu.FLOAT (then .nearest:
 // read nearest), SRGB, HALF. samples: MSAA (smooth edges), 1 none; 2, 4,

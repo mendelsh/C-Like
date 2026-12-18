@@ -1,0 +1,112 @@
+// std/truetype and std/gfx/font (step 302): a font's measures (Liberation
+// Sans, tests/fonts: SIL OFL), a letter's picture; text drawn with a Face
+// into a picture: each letter's pixels the CPU's own rendering of it
+// (white over black: red = coverage, within 1), at its pen place (kerned:
+// "AV"'s V where the kerned pen puts it); new letters (Hebrew) added to the atlas as they
+// come; two lines; the measures agree with what's drawn.
+#import std/truetype
+#import std/gfx
+#import std/gfx/font
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+
+enum { W = 160, H = 64 };
+
+// leftmost and rightmost lit columns of px (red > 0), or -1
+void lit_columns(const uint32_t px[..], int *lo, int *hi) {
+    *lo = -1;
+    *hi = -1;
+    for (int x = 0; x < W; x++) {
+        for (int y = 0; y < H; y++) {
+            if (px[(size_t)y * W + (size_t)x] & 0xff) {
+                if (*lo < 0) *lo = x;
+                *hi = x;
+                break;
+            }
+        }
+    }
+}
+
+int main(void) {
+    defer gfx.close();
+    truetype.Font *tt = truetype.load("tests/fonts/LiberationSans-Regular.ttf");
+    if (!tt) {
+        printf("no font: %s\n", truetype.why());
+        return 1;
+    }
+    defer tt.free();
+    truetype.Line l = tt.line(20);
+    printf("at 20 px: ascent %.2f, descent %.2f, gap %.2f; has A %d, shin %d, U+4E00 %d\n", l.ascent, l.descent,
+           l.gap, tt.has('A'), tt.has(0x5e9), tt.has(0x4e00));
+    printf("kern A V %.2f, A X %.2f; width \"AV\" %.2f < \"AX\" %.2f\n", tt.kern('A', 'V', 20), tt.kern('A', 'X', 20),
+           tt.width("AV", 20), tt.width("AX", 20));
+
+    font.Face face = font.face(tt, 20);
+    if (!face.atlas.id) {
+        printf("no face: %s\n", font.why());
+        return 1;
+    }
+    defer face.free();
+    static uint32_t px[W * H];
+    gfx.Target pic = gfx.picture(W, H, px);
+    bool ok = face.write(pic, 3, 2, "Hg");
+    // each letter as the CPU renders it, where the pen puts it
+    int worst = 0;
+    float pen = 0;
+    uint32_t letters[2] = {'H', 'g'};
+    for (int k = 0; k < 2; k++) {
+        if (k) pen += tt.kern(letters[0], letters[1], 20);
+        truetype.Glyph g = tt.glyph(letters[k], 20);
+        static uint8_t cover[64 * 64];
+        memset(cover, 0, sizeof cover);
+        tt.render(letters[k], 20, cover, 64);
+        int ox = 3 + (int)(pen + 0.5f) + g.x0, oy = 2 + (int)face.ascent + g.y0;
+        for (int y = 0; y < g.h; y++) {
+            for (int x = 0; x < g.w; x++) {
+                int got = (int)(px[(size_t)(oy + y) * W + (size_t)(ox + x)] & 0xff), want = cover[y * 64 + x];
+                if (abs(got - want) > worst) worst = abs(got - want);
+            }
+        }
+        pen += g.advance;
+    }
+    printf("\"Hg\" drawn: %s; each pixel the CPU's coverage (within 1): %s (worst %d)\n", ok ? "yes" : gpu.why(),
+           worst <= 1 ? "yes" : "NO", worst);
+
+    int lo, hi;
+    memset(px, 0, sizeof px);
+    face.write(pic, 0, 0, "AV");
+    lit_columns(px, &lo, &hi);
+    truetype.Glyph ga = tt.glyph('A', 20), gv = tt.glyph('V', 20);
+    float kerned = ga.advance + tt.kern('A', 'V', 20), plain = ga.advance;
+    int want = (int)(kerned + 0.5f) + gv.x0 + gv.w - 1, unkerned = (int)(plain + 0.5f) + gv.x0 + gv.w - 1;
+    printf("\"AV\": the V ends at the kerned pen's place (%d, within 1; unkerned it'd be %d): %s\n", want,
+           unkerned, hi <= want && hi >= want - 1 && hi < unkerned ? "yes" : "NO");
+
+    memset(px, 0, sizeof px);
+    ok = face.write(pic, 0, 0, "שלום");             // (new letters: added now)
+    int lit = 0;
+    for (size_t i = 0; i < W * H; i++) lit += (px[i] & 0xff) > 128;
+    printf("Hebrew (new letters): drawn %s, %s pixels lit; width %.1f\n", ok ? "yes" : gpu.why(),
+           lit > 50 ? "many" : "few", face.width("שלום"));
+
+    memset(px, 0, sizeof px);
+    face.write(pic, 0, 0, "one\ntwo", (vec.vec4){{1, 0, 0, 1}});
+    int top = -1, bottom = -1;
+    for (int y = 0; y < H; y++) {
+        for (int x = 0; x < W; x++) {
+            if (px[(size_t)y * W + (size_t)x] & 0xff) {
+                if (top < 0) top = y;
+                bottom = y;
+                break;
+            }
+        }
+    }
+    printf("two lines: lit rows %d to %d, inside height %.0f (line %.0f): %s; red only: %s\n", top, bottom,
+           face.height("one\ntwo"), face.line_height, bottom < (int)face.height("one\ntwo") ? "yes" : "NO",
+           (px[(size_t)top * W + 4] & 0xffff00) == 0 ? "yes" : "NO");
+    printf("full: %d\n", face.full);
+    return 0;
+}

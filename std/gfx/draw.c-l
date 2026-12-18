@@ -170,6 +170,13 @@ static {
 
 }
 
+/// n bytes kept until window win's frame is shown (a window's draws read
+/// their slices then, not at the call): for a module's or program's own
+/// draws into a window (std/gfx/font's letters). NULL: no memory.
+void *frame_bytes(window.Window *win, size_t n) {
+    return keep_block(win, (n + sizeof(vec.mat4) - 1) / sizeof(vec.mat4));
+}
+
 /// The draw gfx.draw_mesh_with is about to make (one at a time).
 Prepared prepared;
 

@@ -1,0 +1,7 @@
+at 20 px: ascent 18.11, descent 4.24, gap 0.65; has A 1, shin 1, U+4E00 0
+kern A V -1.48, A X 0.00; width "AV" 25.20 < "AX" 26.68
+"Hg" drawn: yes; each pixel the CPU's coverage (within 1): yes (worst 0)
+"AV": the V ends at the kerned pen's place (25, within 1; unkerned it'd be 26): yes
+Hebrew (new letters): drawn yes, many pixels lit; width 44.0
+two lines: lit rows 7 to 41, inside height 46 (line 23): yes; red only: yes
+full: 0

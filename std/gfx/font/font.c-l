@@ -1,0 +1,259 @@
+// std/gfx/font: text drawn with a TrueType font (std/truetype: its
+// warning about fonts from strangers holds here too), any size, any letter
+// the font has. gfx.text's own small font stays for a frame counter.
+//
+//     #import std/truetype
+//     #import std/gfx/font
+//
+//     truetype.Font *tt = truetype.load("LiberationSans-Regular.ttf");   // (yours to free, after)
+//     defer tt.free();
+//     font.Face face = font.face(tt, 18);          // the font at 18 px; false .atlas.id: font.why()
+//     defer face.free();
+//     face.write(screen, 10, 10, "Hello, שלום");   // its line's top left at 10, 10; white
+//     face.write(screen, 10, 40, s, {1, 0.8f, 0, 1});   // a color (its alpha: see-through)
+//     float w = face.width(s), h = face.height(s);    // its size, pixels
+//
+// A Face keeps its letters' pictures on the GPU (an atlas, ATLAS x ATLAS
+// pixels): each made the first time it's drawn (the first frame with new
+// letters waits a moment for the GPU). '\n' starts a line (face.line_height
+// below). Drawn over what the target has, its letters' edges blended, at
+// whole pixels (sharp at the size they were made). Letters go left to
+// right as written: right-to-left text (Hebrew, Arabic) isn't reordered
+// yet. When the atlas is full, new letters aren't drawn (face.full).
+#module font
+
+#import std/gfx
+#import std/gpu
+#import std/vec
+#import std/str
+#import std/mem
+#import std/map
+#import std/truetype
+#include <stdio.h>
+#include <math.h>
+
+#define ATLAS 1024
+
+// A letter's place in the atlas and from the pen.
+struct Slot {
+    int x, y, w, h;              // in the atlas
+    int x0, y0;                  // its picture from the pen (y0 < 0: above the baseline)
+    float advance;
+};
+
+// A font at a size, ready to draw (font.face).
+struct Face {
+    truetype.Font *tt;           // (the program's)
+    float px;                    // its size
+    float ascent, line_height;   // pixels: the baseline below a line's top; a line's height
+    gpu.Texture atlas;           // the letters' pictures (R8)
+    uint8_t *cover;              // (the atlas here)
+    [uint32_t, Slot]map.Map *slots;
+    int x, y, row;               // (the next letter's place: a shelf, its height)
+    bool full;                   // a letter didn't fit: not drawn
+};
+
+static {
+
+    char why_text[300];
+
+    // a letter's quad: where on the target (x0, y0, x1, y1, pixels), where
+    // in the atlas (u0, v0, u1, v1)
+    struct Quad {
+        vec.vec4 at, uv;
+    };
+
+    struct Corner {
+        vec.vec2 uv;
+        gpu.Place at;
+    };
+
+    Corner corner(size_t i, const Quad quads[..], vec.vec2 to) {
+        Quad q = quads[i / 6];
+        float cxs[6] = {0, 1, 1, 0, 1, 0}, cys[6] = {0, 0, 1, 0, 1, 1};
+        float cx = cxs[i % 6], cy = cys[i % 6];
+        float x = q.at.x + (q.at.z - q.at.x) * cx, y = q.at.y + (q.at.w - q.at.y) * cy;
+        Corner c = {};
+        c.uv = (vec.vec2){q.uv.x + (q.uv.z - q.uv.x) * cx, q.uv.y + (q.uv.w - q.uv.y) * cy};
+        c.at = (gpu.Place){x / to.x * 2 - 1, 1 - y / to.y * 2, 0, 1};
+        return c;
+    }
+
+    vec.vec4 paint(Corner c, gpu.Texture atlas, vec.vec4 color) {
+        float a = gpu.sample(atlas, c.uv).x * color.w;
+        if (a <= 0) gpu.discard();
+        return (vec.vec4){color.x, color.y, color.z, a};
+    }
+
+    // letter cp's slot (made now if new: its picture into cover, the
+    // changed part widened to it); NULL if it didn't fit
+    Slot *slot_of(Face *f, uint32_t cp, int *lo_x, int *lo_y, int *hi_x, int *hi_y) {
+        Slot *s = f.slots.get_ptr(&cp);
+        if (s) return s;
+        truetype.Glyph g = f.tt.glyph(cp, f.px);
+        Slot n = {0, 0, g.w > 0 ? g.w : 0, g.h > 0 ? g.h : 0, g.x0, g.y0, g.advance};
+        if (n.w && n.h) {
+            if (f.x + n.w + 1 > ATLAS) {         // (the next shelf)
+                f.x = 1;
+                f.y += f.row + 1;
+                f.row = 0;
+            }
+            if (f.y + n.h + 1 > ATLAS || n.w + 2 > ATLAS) {
+                f.full = true;
+                return NULL;
+            }
+            n.x = f.x;
+            n.y = f.y;
+            f.tt.render(cp, f.px, f.cover[(size_t)n.y * ATLAS + (size_t)n.x..ATLAS * ATLAS], ATLAS);
+            f.x += n.w + 1;
+            if (n.h > f.row) f.row = n.h;
+            if (n.x < *lo_x) *lo_x = n.x;
+            if (n.y < *lo_y) *lo_y = n.y;
+            if (n.x + n.w > *hi_x) *hi_x = n.x + n.w;
+            if (n.y + n.h > *hi_y) *hi_y = n.y + n.h;
+        }
+        f.slots.insert(&cp, &n);
+        return f.slots.get_ptr(&cp);
+    }
+
+    // every letter of s in the atlas (the new ones sent to the GPU at once)
+    bool put_letters(Face *f, str.Str s) {
+        int lo_x = ATLAS, lo_y = ATLAS, hi_x = 0, hi_y = 0;
+        for (size_t i = 0; i < s.len;) {
+            uint32_t cp = truetype.next(s, &i);
+            if (cp != '\n') slot_of(f, cp, &lo_x, &lo_y, &hi_x, &hi_y);
+        }
+        if (hi_x <= lo_x) return true;
+        size_t w = (size_t)(hi_x - lo_x), h = (size_t)(hi_y - lo_y);
+        uint32_t *px = [uint32_t]mem.alloc(w * h);
+        if (!px) return false;
+        defer mem.free(px);
+        for (size_t y = 0; y < h; y++) {
+            for (size_t x = 0; x < w; x++) px[y * w + x] = f.cover[((size_t)lo_y + y) * ATLAS + (size_t)lo_x + x];
+        }
+        return gpu.update(f.atlas, px[0..w * h], (size_t)lo_x, (size_t)lo_y, w, h);
+    }
+
+}
+
+// Why the last font.face's atlas wasn't made.
+const char *why(void) {
+    return why_text;
+}
+
+// Font tt at size px (its em, pixels): its atlas made, the printable
+// ASCII letters in it. tt is the program's (free it after the face). On
+// failure face.atlas.id is 0 (font.why()).
+Face face(truetype.Font *tt, float px) {
+    why_text[0] = '\0';
+    Face f = {};
+    if (!tt || !(px > 0) || px > 512) {
+        snprintf(why_text, sizeof why_text, "font.face: a font, and a size from 0 to 512 pixels");
+        return f;
+    }
+    f.tt = tt;
+    f.px = px;
+    truetype.Line l = tt.line(px);
+    f.ascent = roundf(l.ascent);
+    f.line_height = roundf(l.ascent + l.descent + l.gap);
+    f.cover = [uint8_t]mem.zero(ATLAS * ATLAS);
+    uint32_t *zeros = [uint32_t]mem.zero(ATLAS * ATLAS);
+    defer mem.free(zeros);
+    f.slots = map.create_map();
+    if (!f.cover || !zeros || !f.slots) {
+        snprintf(why_text, sizeof why_text, "no memory");
+        f.free();
+        return f;
+    }
+    size_t all = ATLAS * ATLAS;                  // (0..ATLAS: one token to C's preprocessor)
+    f.atlas = gpu.texture(zeros[0..all], ATLAS, ATLAS, gpu.R8);
+    if (!f.atlas.id) {
+        snprintf(why_text, sizeof why_text, "font.face: %s", gpu.why());
+        f.free();
+        return f;
+    }
+    f.atlas.nearest = true;
+    f.x = f.y = 1;
+    char ascii[96];
+    for (int c = 0; c < 95; c++) ascii[c] = (char)(' ' + c);
+    if (!put_letters(&f, ascii[0..95])) {
+        snprintf(why_text, sizeof why_text, "font.face: %s", gpu.why());
+        f.free();
+    }
+    return f;
+}
+
+void free(Face *f) {
+    if (f.atlas.id) gpu.drop_texture(f.atlas);
+    mem.free(f.cover);
+    f.slots.free();
+    *f = (Face){};
+}
+
+// Text (UTF-8) drawn into t, its first line's top left at x, y (t's
+// pixels from its top left), in color. false (gfx.why() or gpu.why())
+// if it can't.
+bool write(Face *f, gfx.Target t, float x, float y, const char text[..], vec.vec4 color = {1, 1, 1, 1}) {
+    str.Str s = text;
+    size_t end = 0;
+    while (end < s.len && s[end]) end++;         // (a char buffer: up to its '\0')
+    s = s[0..end];
+    if (!f.atlas.id || !s.len) return f.atlas.id != 0;
+    if (!put_letters(f, s)) return false;
+    size_t n = 0;
+    for (size_t i = 0; i < s.len;) {
+        uint32_t cp = truetype.next(s, &i);
+        Slot *sl = cp == '\n' ? NULL : f.slots.get_ptr(&cp);
+        n += sl && sl.w && sl.h;
+    }
+    if (!n) return true;
+    Quad *quads = t.win ? gfx.frame_bytes(t.win, n * sizeof(Quad)) : [Quad]mem.alloc(n);
+    if (!quads) return false;
+    defer if (!t.win) mem.free(quads);
+    float pen = 0, base = roundf(y) + f.ascent;
+    uint32_t last = 0;
+    size_t k = 0;
+    for (size_t i = 0; i < s.len;) {
+        uint32_t cp = truetype.next(s, &i);
+        if (cp == '\n') {
+            pen = 0;
+            base += f.line_height;
+            last = 0;
+            continue;
+        }
+        Slot *sl = f.slots.get_ptr(&cp);
+        if (!sl) continue;                       // (it didn't fit: face.full)
+        if (last) pen += f.tt.kern(last, cp, f.px);
+        last = cp;
+        if (sl.w && sl.h) {
+            float qx = roundf(x + pen) + (float)sl.x0, qy = base + (float)sl.y0;
+            quads[k].at = (vec.vec4){qx, qy, qx + (float)sl.w, qy + (float)sl.h};
+            quads[k].uv = (vec.vec4){(float)sl.x / ATLAS, (float)sl.y / ATLAS, (float)(sl.x + sl.w) / ATLAS,
+                                     (float)(sl.y + sl.h) / ATLAS};
+            k++;
+        }
+        pen += sl.advance;
+    }
+    int w = t.win ? (int)t.win.w : t.w, h = t.win ? (int)t.win.h : t.h;
+    vec.vec2 to = {(float)(w > 0 ? w : 1), (float)(h > 0 ? h : 1)};
+    const Quad list[..] = quads[0..k];
+    gpu.Texture atlas = f.atlas;
+    gpu.Draw how = {.keep = true, .blend = gpu.BLEND_ALPHA};
+    if (t.win) return gpu.draw(t.win, k * 6, corner, {gpu.INDEX, list, to}, paint, {gpu.CORNER, atlas, color}, how);
+    if (t.tex.id) return gpu.draw(t.tex, k * 6, corner, {gpu.INDEX, list, to}, paint, {gpu.CORNER, atlas, color}, how);
+    return gpu.draw({t.w, t.h}, t.px, k * 6, corner, {gpu.INDEX, list, to}, paint, {gpu.CORNER, atlas, color}, how);
+}
+
+// How wide text is drawn (its longest line), pixels.
+float width(const Face *f, const char text[..]) {
+    return f.tt ? f.tt.width(text, f.px) : 0;
+}
+
+// How tall text is drawn (its lines: line_height each), pixels.
+float height(const Face *f, const char text[..]) {
+    str.Str s = text;
+    if (!s.len || !f.tt) return 0;
+    size_t lines = 1;
+    for (size_t i = 0; i < s.len && s[i]; i++) lines += s[i] == '\n';
+    return (float)lines * f.line_height;
+}

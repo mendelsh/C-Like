@@ -1,0 +1,45 @@
+// needs: window
+// std/gfx/font into a window's frame (its letters' quads kept until the
+// frame is shown; a new letter added to the atlas after a draw of this
+// frame: that draw still right): the frame grabbed is the same text drawn
+// into a picture. (Frames until one is grabbed, as std_gfx_text_window.)
+#import std/window
+#import std/gfx
+#import std/gfx/font
+#import std/truetype
+#include <stdio.h>
+#include <string.h>
+
+enum { W = 320, H = 120 };
+
+int main(void) {
+    defer gfx.close();
+    truetype.Font *tt = truetype.load("tests/fonts/LiberationSans-Regular.ttf");
+    if (!tt) return 1;
+    defer tt.free();
+    window.Window *win = window.open("font", W, H);
+    if (!win) {
+        printf("no window: %s\n", window.why());
+        return 1;
+    }
+    defer win.close();
+    gfx.Target screen = gfx.window(win);
+    static uint32_t shown[W * H], want[W * H];
+    gfx.Target pic = gfx.picture(W, H, want);
+    font.Face face = font.face(tt, 24);
+    defer face.free();
+    bool drawn = gfx.clear(pic, 0xff302010u) && face.write(pic, 8, 8, "Hello, world") &&
+                 face.write(pic, 8, 50, "שלום €", {1, 1, 0, 1});
+    font.Face fresh = font.face(tt, 24);         // (its € and Hebrew not made yet)
+    defer fresh.free();
+    bool ok = true, grabbed = false, same = false;
+    for (int f = 0; f < 60 && ok && !same && win.next(); f++) {
+        ok = gfx.clear(screen, 0xff302010u) && fresh.write(screen, 8, 8, "Hello, world") &&
+             fresh.write(screen, 8, 50, "שלום €", {1, 1, 0, 1}) && win.show();
+        grabbed = f >= 2 && win.grab(shown);
+        same = grabbed && drawn && memcmp(shown, want, sizeof want) == 0;
+    }
+    printf("text in a window: %s, %s: %s\n", ok ? "shown" : gfx.why(), grabbed ? "grabbed" : window.why(),
+           same ? "the window = the picture" : "DIFFERENT");
+    return 0;
+}

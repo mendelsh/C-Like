@@ -1,0 +1,198 @@
+// std/truetype: TrueType and OpenType (TrueType outlines) fonts: their
+// letters' sizes, places and pictures. Over stb_truetype (vendored:
+// native/SOURCE.md).
+//
+// FOR FONTS YOU SHIP, NOT FONTS FROM STRANGERS: stb_truetype checks little
+// in a font file, and one made to break it can read and write out of
+// bounds. Load fonts that come with the program (or the system's own), not
+// ones a user or the network hands it.
+//
+//     #import std/truetype
+//
+//     truetype.Font *f = truetype.load("LiberationSans-Regular.ttf");   // NULL: truetype.why()
+//     defer f.free();
+//     truetype.Line l = f.line(16);       // at 16 px: ascent, descent, gap (pixels)
+//     truetype.Glyph g = f.glyph('A', 16);   // its advance and picture's box
+//     float k = f.kern('A', 'V', 16);     // added between them (usually < 0)
+//     float w = f.width("Hello", 16);     // a UTF-8 line's width (kerned; the longest line)
+//     uint8_t px[..] = ...;               // g.w x g.h of them
+//     f.render('A', 16, px, g.w);         // its coverage, 0 .. 255 (rows g.w apart)
+//
+// px is the font's size in pixels (its em: as CSS's font-size, and most
+// programs' "16 px text"). Places are in pixels from the pen: x right, y
+// down from the baseline (so a letter's top y0 is negative). Letters are
+// Unicode code points. A letter the font hasn't: g.found false (its
+// picture is the font's "missing" box). std/gfx/font draws text with it.
+#module truetype
+
+#import std/str
+#import std/mem
+#import std/file
+#include "native/stb_truetype.h"
+#include "native/impl.c"
+#include <stdio.h>
+#include <math.h>
+
+// A loaded font (truetype.load, from).
+struct Font {
+    stbtt_fontinfo info;
+    uint8_t *data;               // its file's bytes (its own copy)
+    size_t len;
+};
+
+// A line of text's measures at a size, in pixels: ascent above the
+// baseline, descent below it, gap between lines (a line: all three).
+struct Line {
+    float ascent, descent, gap;
+};
+
+// A letter at a size: how far the pen goes after it, and its picture's
+// box from the pen (x0, y0 its top left: y0 < 0 above the baseline; w x h
+// pixels).
+struct Glyph {
+    float advance;
+    int x0, y0, w, h;
+    bool found;                  // the font has it
+};
+
+static {
+
+    char why_text[300];
+
+    Font *fail(const char *what) {
+        snprintf(why_text, sizeof why_text, "%s", what);
+        return NULL;
+    }
+
+    // the next code point of s at *i (a bad byte: U+FFFD)
+    uint32_t next_cp(str.Str s, size_t *i) {
+        unsigned char c0 = (unsigned char)s[*i];
+        int more = c0 < 0x80 ? 0 : c0 < 0xc0 ? -1 : c0 < 0xe0 ? 1 : c0 < 0xf0 ? 2 : c0 < 0xf8 ? 3 : -1;
+        (*i)++;
+        if (more < 0) return 0xfffd;
+        uint32_t cp = more == 0 ? c0 : more == 1 ? c0 & 0x1f : more == 2 ? c0 & 0x0f : c0 & 0x07;
+        for (int k = 0; k < more; k++) {
+            if (*i >= s.len || ((unsigned char)s[*i] & 0xc0) != 0x80) return 0xfffd;
+            cp = cp << 6 | ((unsigned char)s[*i] & 0x3f);
+            (*i)++;
+        }
+        return cp;
+    }
+
+}
+
+// Why the last load or from gave NULL.
+const char *why(void) {
+    return why_text;
+}
+
+// A font from its file's bytes (copied: data may go). Its first face (a
+// collection's). NULL (truetype.why()) if it isn't one stb_truetype reads.
+Font *from(const uint8_t data[..]) {
+    why_text[0] = '\0';
+    if (data.len < 12) return fail("truetype: not a font file (too short)");
+    Font *f = [Font]mem.zero(1);
+    if (!f) return fail("no memory");
+    f.data = mem.alloc_bytes(data.len);
+    if (!f.data) {
+        mem.free(f);
+        return fail("no memory");
+    }
+    mem.copy_bytes(f.data, data.ptr, data.len);
+    f.len = data.len;
+    int at = stbtt_GetFontOffsetForIndex(f.data, 0);
+    if (at < 0 || !stbtt_InitFont(&f.info, f.data, at)) {
+        f.free();
+        return fail("truetype: not a font file stb_truetype reads (TrueType or OpenType with TrueType outlines)");
+    }
+    return f;
+}
+
+// A font from file path. NULL (truetype.why()) if it can't be read or isn't
+// a font.
+Font *load(const char path[..]) {
+    why_text[0] = '\0';
+    char bytes[..] = file.read_all(path);
+    if (!bytes.ptr) return fail("truetype.load: can't read the file");
+    defer mem.free(bytes.ptr);
+    return from(((const uint8_t *)bytes.ptr)[0..bytes.len]);
+}
+
+void free(Font *f) {
+    if (!f) return;
+    mem.free(f.data);
+    mem.free(f);
+}
+
+// Font units to pixels at size px (its em).
+float scale(const Font *f, float px) {
+    return stbtt_ScaleForMappingEmToPixels(&f.info, px);
+}
+
+// A line's measures at size px.
+Line line(const Font *f, float px) {
+    int a, d, g;
+    stbtt_GetFontVMetrics(&f.info, &a, &d, &g);
+    float k = f.scale(px);
+    return (Line){a * k, -d * k, g * k};
+}
+
+// Does the font have letter cp?
+bool has(const Font *f, uint32_t cp) {
+    return stbtt_FindGlyphIndex(&f.info, (int)cp) != 0;
+}
+
+// Letter cp at size px.
+Glyph glyph(const Font *f, uint32_t cp, float px) {
+    float k = f.scale(px);
+    int g = stbtt_FindGlyphIndex(&f.info, (int)cp);
+    int adv, lsb, x0, y0, x1, y1;
+    stbtt_GetGlyphHMetrics(&f.info, g, &adv, &lsb);
+    stbtt_GetGlyphBitmapBox(&f.info, g, k, k, &x0, &y0, &x1, &y1);
+    return (Glyph){adv * k, x0, y0, x1 - x0, y1 - y0, g != 0};
+}
+
+// What goes between letters a and b (then b) at size px: the font's
+// kerning (0 if it has none for them).
+float kern(const Font *f, uint32_t a, uint32_t b, float px) {
+    return stbtt_GetCodepointKernAdvance(&f.info, (int)a, (int)b) * f.scale(px);
+}
+
+// Letter cp's picture at size px into out: its coverage, 0 .. 255 a
+// pixel, its glyph's w x h (f.glyph(cp, px)), rows stride bytes apart.
+// false if out is too small.
+bool render(const Font *f, uint32_t cp, float px, uint8_t out[..], int stride) {
+    Glyph g = f.glyph(cp, px);
+    if (g.w <= 0 || g.h <= 0) return true;       // (a space: no picture)
+    if (stride < g.w || out.len < (size_t)stride * (size_t)(g.h - 1) + (size_t)g.w) return false;
+    float k = f.scale(px);
+    stbtt_MakeGlyphBitmap(&f.info, out.ptr, g.w, g.h, stride, k, k, stbtt_FindGlyphIndex(&f.info, (int)cp));
+    return true;
+}
+
+// How wide text (UTF-8) is at size px: its longest line ('\n' between
+// lines), its letters' advances and kerning.
+float width(const Font *f, const char text[..], float px) {
+    str.Str s = text;
+    float most = 0, now = 0;
+    uint32_t last = 0;
+    for (size_t i = 0; i < s.len;) {
+        uint32_t cp = next_cp(s, &i);
+        if (cp == '\n') {
+            now = 0;
+            last = 0;
+            continue;
+        }
+        if (last) now += f.kern(last, cp, px);
+        now += f.glyph(cp, px).advance;
+        if (now > most) most = now;
+        last = cp;
+    }
+    return most;
+}
+
+// The next code point of UTF-8 text s at *i (moved past it; a bad byte:
+// U+FFFD, one byte).
+uint32_t next(const char s[..], size_t *i) {
+    return next_cp(s, i);
+}
