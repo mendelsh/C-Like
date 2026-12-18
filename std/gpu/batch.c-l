@@ -3,6 +3,7 @@
 
 #import std/list
 #import std/mem
+#import std/map
 #import c
 #include <stdio.h>
 #include <string.h>
@@ -150,7 +151,16 @@ static {
                                      // copied, not freed by the batch
         bool read;                   // a run's buffer (else only a draw's picture:
                                      // not copied there, the draw fills it)
+        bool shared;                 // in the batch's one buffer for small read-only slices,
+        size_t offset;               // at offset (its on: that buffer's; not freed alone)
     };
+
+    // Slices up to this size, only read by the runs, share one buffer a
+    // batch (one buffer asked for, not one a slice: a frame of a thousand
+    // draws has thousands of small ones); each at a multiple of
+    // SHARED_ALIGN (Vulkan's largest storage-offset alignment).
+    #define SHARED_MOST ((size_t)64 << 10)
+    #define SHARED_ALIGN ((size_t)256)
 
     // A slice stored on the GPU (gpu.store): its buffer stays there; runs
     // use it in place.
@@ -251,6 +261,9 @@ static {
         VkImage grab_image;          // a window's frame copied after the runs (gpu.grab) into
         VkBuffer grab_buf;           // grab_buf (grab_w x grab_h, 4 bytes a pixel); 0: none
         uint32_t grab_w, grab_h;
+        [uintptr_t, uint32_t]map.Map *by_ptr;   // a slot's place by its slice's start (the last)
+        [uint32_t]list.List written; // the slots a run writes (their overlaps checked)
+        Mem shared, shared_stage;    // (submitted: the small read-only slices' one buffer)
         bool snapshot;               // its slices copied when recorded (draws into targets:
         [void *]list.List owned;     // sent later, as the program had them then): the copies
     };
@@ -274,6 +287,9 @@ static {
     void slots_clear(State *st) {
         for (size_t i = 0; i < st.slots.len; i++) mem.free(st.slots[i].leaves);
         st.slots.len = 0;
+        st.by_ptr.free();
+        st.by_ptr = NULL;
+        st.written.len = 0;
     }
 
     void release_buffers(State *st) {
@@ -283,14 +299,19 @@ static {
         }
         for (size_t i = 0; i < st.slots.len; i++) {
             Slot *sl = &st.slots[i];
-            if (alive) {
+            if (alive && !sl.shared) {
                 if (!sl.stored) mem_put(&sl.on);     // (a stored one stays)
                 mem_put(&sl.stage);
             }
             sl.stored = false;
+            sl.shared = false;
             sl.on = (Mem){};
             sl.stage = (Mem){};
         }
+        if (alive && st.shared.buf) mem_put(&st.shared);
+        if (alive && st.shared_stage.buf) mem_put(&st.shared_stage);
+        st.shared = (Mem){};
+        st.shared_stage = (Mem){};
         if (alive && st.dpool) vk.DestroyDescriptorPool(dev, st.dpool, NULL);
         st.dpool = 0;
         for (size_t i = 0; i < st.owned.len; i++) mem.free(st.owned[i]);
@@ -319,11 +340,27 @@ static {
             sv = &copied;
         }
         const unsigned char *lo = sv.ptr, *hi = lo + sv.len * pa.size;
-        for (size_t i = 0; i < st.slots.len; i++) {
+        uintptr_t key = (uintptr_t)sv.ptr;
+        uint32_t had;
+        if (st.by_ptr.get(&key, &had)) {         // the same slice as before: its slot
+            Slot *sl = &st.slots[had];
+            if (sl.len == sv.len && sl.size == pa.size && sl.conv == pa.conv && sl.gpu_size == pa.gpu_size) {
+                if (pa.kind != 1 || sl.write) return (int)had;
+                // (read so far, written now: checked against all the others below)
+            }
+        }
+        // two slices sharing items, one of them written, can't be two
+        // copies (the other wouldn't see the change); read-only ones can
+        bool writes = pa.kind == 1;
+        size_t n = writes ? st.slots.len : st.written.len;
+        for (size_t k = 0; k < n; k++) {
+            size_t i = writes ? k : st.written[k];
             Slot *sl = &st.slots[i];
             const unsigned char *slo = sl.ptr, *shi = slo + sl.len * sl.size;
-            if (sl.ptr == sv.ptr && sl.len == sv.len && sl.size == pa.size && sl.conv == pa.conv &&
-                sl.gpu_size == pa.gpu_size) {
+            bool same = sl.ptr == sv.ptr && sl.len == sv.len && sl.size == pa.size && sl.conv == pa.conv &&
+                        sl.gpu_size == pa.gpu_size;
+            if (same) {
+                if (writes) st.written.push((uint32_t)i);
                 return (int)i;
             }
             if (sv.len && sl.len && lo < shi && slo < hi) {
@@ -345,7 +382,13 @@ static {
             return -1;
         }
         st.slots.push(sl);
-        return (int)st.slots.len - 1;
+        uint32_t at = (uint32_t)st.slots.len - 1;
+        if (!st.by_ptr) st.by_ptr = map.create_map();
+        st.by_ptr.insert(&key, &at);             // (no memory for it: the next use of this slice
+                                                 // gets a slot of its own; a written one is found
+                                                 // in written)
+        if (writes) st.written.push(at);
+        return (int)at;
     }
 
     // Runs k (on args) later: recorded into st. See add_launch.
@@ -445,6 +488,7 @@ static {
         }
         // the slices: each a buffer the runs use; staging: in the GPU's own
         // memory, with one this program sees next to it
+        size_t shared_bytes = 0;
         for (size_t i = 0; i < st.slots.len; i++) {
             Slot *sl = &st.slots[i];
             sl.bytes = sl.len * item_size(sl.size, sl.conv, sl.gpu_size);
@@ -463,6 +507,12 @@ static {
                 return fail("a slice that shares items with a stored one (gpu.store) but isn't "
                             "it (give the stored one, or drop it)");
             }
+            if (!sl.write && sl.read && sl.bytes <= SHARED_MOST) {   // (in the batch's one buffer)
+                sl.shared = true;
+                sl.offset = shared_bytes;
+                shared_bytes += (sl.bytes + SHARED_ALIGN - 1) / SHARED_ALIGN * SHARED_ALIGN;
+                continue;
+            }
             int seen = sl.write ? MEM_BACK : MEM_UP;
             if (!mem_get(staging ? MEM_GPU : seen, sl.bytes, &sl.on)) return false;
             if (staging && !mem_get(seen, sl.bytes, &sl.stage)) return false;
@@ -470,6 +520,20 @@ static {
             if (sl.bytes && sl.read) {           // (a draw's picture only: the draw fills it)
                 copy_items(map, sl.ptr, sl.len, sl.size, sl.conv, sl.leaves, sl.nleaves, sl.gpu_size,
                            true);
+            }
+        }
+        if (shared_bytes) {                      // the small read-only slices: one buffer
+            if (!mem_get(staging ? MEM_GPU : MEM_UP, shared_bytes, &st.shared)) return false;
+            if (staging && !mem_get(MEM_UP, shared_bytes, &st.shared_stage)) return false;
+            unsigned char *base = staging ? st.shared_stage.map : st.shared.map;
+            for (size_t i = 0; i < st.slots.len; i++) {
+                Slot *sl = &st.slots[i];
+                if (!sl.shared) continue;
+                sl.on = st.shared;
+                if (sl.bytes) {
+                    copy_items(base + sl.offset, sl.ptr, sl.len, sl.size, sl.conv, sl.leaves, sl.nleaves,
+                               sl.gpu_size, true);
+                }
             }
         }
         // the draws' pictures there (images)
@@ -536,6 +600,7 @@ static {
                 VkDescriptorBufferInfo bi = {};
                 Slot *sl = &st.slots[run.slot[b]];
                 bi.buffer = sl.on.buf;
+                bi.offset = sl.shared ? sl.offset : 0;
                 bi.range = sl.bytes ? (sl.bytes + 3) & ~(size_t)3 : 4;   // (a kept one can be
                                                                         // bigger; 4s: packed)
                 infos[b] = bi;
@@ -573,9 +638,13 @@ static {
         if (staging) {                           // the slices to the GPU's memory
             for (size_t i = 0; i < st.slots.len; i++) {
                 Slot *sl = &st.slots[i];
-                if (!sl.bytes || sl.stored || !sl.read) continue;
+                if (!sl.bytes || sl.stored || !sl.read || sl.shared) continue;
                 VkBufferCopy bc = {0, 0, sl.bytes};
                 vk.CmdCopyBuffer(cmd, sl.stage.buf, sl.on.buf, 1, &bc);
+            }
+            if (shared_bytes) {                  // (the shared one: all of it at once)
+                VkBufferCopy bc = {0, 0, shared_bytes};
+                vk.CmdCopyBuffer(cmd, st.shared_stage.buf, st.shared.buf, 1, &bc);
             }
             VkMemoryBarrier tb = {};
             tb.sType = ST_MEMORY_BARRIER;
@@ -1021,6 +1090,7 @@ void free(Batch *b) {
     st.owned = list.free(st.owned);
     slots_clear(st);
     st.slots = list.free(st.slots);
+    st.written = list.free(st.written);
     mem.free(st);
     b.state = NULL;
 }

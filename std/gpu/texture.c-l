@@ -433,7 +433,7 @@ static {
         ici.arrayLayers = 1;
         ici.samples = SAMPLES_1;
         ici.tiling = TILING_OPTIMAL;
-        ici.usage = IMAGE_USAGE_SAMPLED | IMAGE_USAGE_TRANSFER_DST;
+        ici.usage = IMAGE_USAGE_SAMPLED | IMAGE_USAGE_TRANSFER_DST | IMAGE_USAGE_TRANSFER_SRC;   // (SRC: gpu.mipmap copies it)
         ici.initialLayout = LAYOUT_UNDEFINED;
         VkImage image = 0;
         VkDeviceMemory imem = 0;
@@ -569,7 +569,7 @@ Texture texture(const uint32_t px[..], size_t w, size_t h, int format = RGBA) {
     ici.arrayLayers = 1;
     ici.samples = SAMPLES_1;
     ici.tiling = TILING_OPTIMAL;
-    ici.usage = IMAGE_USAGE_SAMPLED | IMAGE_USAGE_TRANSFER_DST;
+    ici.usage = IMAGE_USAGE_SAMPLED | IMAGE_USAGE_TRANSFER_DST | IMAGE_USAGE_TRANSFER_SRC;   // (SRC: gpu.mipmap copies it)
     ici.initialLayout = LAYOUT_UNDEFINED;
     Mem stage = {};
     bool ok = image_make(&ici, ASPECT_COLOR, &x.image, &x.mem, &x.view) &&
@@ -909,7 +909,7 @@ Texture texture_levels(int format, size_t w, size_t h, const uint8_t levels[..][
     ici.arrayLayers = 1;
     ici.samples = SAMPLES_1;
     ici.tiling = TILING_OPTIMAL;
-    ici.usage = IMAGE_USAGE_SAMPLED | IMAGE_USAGE_TRANSFER_DST;
+    ici.usage = IMAGE_USAGE_SAMPLED | IMAGE_USAGE_TRANSFER_DST | IMAGE_USAGE_TRANSFER_SRC;   // (SRC: gpu.mipmap copies it)
     ici.initialLayout = LAYOUT_UNDEFINED;
     Mem stage = {};
     uint32_t *tmp = decode ? [uint32_t]mem.alloc(w * h) : NULL;

@@ -632,7 +632,8 @@ static {
         if (p.mode & 32768) vkd.CmdSetDepthBias(cmd, run.bias[0], 0, run.bias[1]);
         uint32_t copies = run.instances ? run.instances : 1;
         if (run.indexed) {
-            vkd.CmdBindIndexBuffer(cmd, st.slots[run.index_slot].on.buf, 0, INDEX_TYPE_UINT32);
+            Slot *ix = &st.slots[run.index_slot];
+            vkd.CmdBindIndexBuffer(cmd, ix.on.buf, ix.shared ? ix.offset : 0, INDEX_TYPE_UINT32);
             vkd.CmdDrawIndexed(cmd, run.n[0], copies, 0, 0, 0);
         } else {
             vkd.CmdDraw(cmd, run.n[0], copies, 0, 0);
