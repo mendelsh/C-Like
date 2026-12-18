@@ -112,6 +112,14 @@ struct Draw {
                                  // index[k] (each corner shared by its triangles: run about once)
     uint32_t instances;          // the draw this many times (0, 1: once); gpu.INSTANCE in the
                                  // corner function's { }: which one
+    Area area;                   // only into this part of the picture (its w 0: all of it): -1 .. 1
+                                 // spans the part; the rest stays (a clear clears all: .keep to
+                                 // draw part after part, a shadow atlas's slots)
+};
+
+// A part of a picture: x, y its top left pixel (row 0 the top), w x h.
+struct Area {
+    uint32_t x, y, w, h;
 };
 
 enum Cull { CULL_NONE = 0, CULL_BACK = 1, CULL_FRONT = 2 };
@@ -134,8 +142,15 @@ enum Shape { TRIANGLES = 0, LINES = 1, POINTS = 2 };
 // below 128 clear), BC1_SRGB its colors sRGB; BC4 red alone, half a byte
 // (as R8); BC5 red and green, a byte (as RG8: normal maps); BC7 color and
 // alpha, a byte (a quarter of RGBA's; the best looking), BC7_SRGB.
+// DEPTH (targets): a depth alone, no color: what draws into it leave is
+// their depth (a shadow map); read: gpu.sample(t, uv).x the depth, or
+// through a gpu.Shadow, gpu.shadow(map, uv, z) the lit fraction.
+// R11G11B10F (targets): red, green, blue as small floats in 4 bytes (half
+// of HALF's 8: an HDR picture's bandwidth halved; no alpha, nothing under
+// 0; read alpha 1); RG16F two 16-bit floats (motion vectors: read (r, g,
+// 0, 1)); R16F one (read (r, 0, 0, 1)).
 enum Format { RGBA = 0, FLOAT = 1, SRGB = 2, HALF = 3, R8 = 4, RG8 = 5, BC1 = 6, BC1_SRGB = 7, BC4 = 8,
-              BC5 = 9, BC7 = 10, BC7_SRGB = 11 };
+              BC5 = 9, BC7 = 10, BC7_SRGB = 11, DEPTH = 12, R11G11B10F = 13, RG16F = 14, R16F = 15 };
 
 // How a window's frames go to the screen (gpu.present(win, mode); see
 // screen.c-l): VSYNC each at a refresh (the default), VSYNC_RELAXED a late
@@ -153,6 +168,12 @@ struct Texture {
     // 16; at most the GPU's most). gpu.mipmap sets 4.
     int aniso;
 };
+
+// A gpu.DEPTH target as GPU code compares with it: a parameter of this type
+// is read by gpu.shadow(map, uv, z) (the GPU's own compare: the 4 depths
+// around (u, v) each tested, the results blended: soft-edged shadows for
+// one read). Give it a gpu.Texture (a DEPTH target).
+typedef Texture Shadow;
 
 // --- what clc writes a gpu.run call as (not used by hand) ---
 

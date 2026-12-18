@@ -20,7 +20,10 @@
 // gpu.RGBA (4 bytes a pixel, like a texture's), gpu.FLOAT (one 32-bit
 // float: gpu.sample gives it in .x; read nearest: the GPU needn't blend
 // floats), gpu.SRGB (drawn linear, kept sRGB, read linear) or gpu.HALF
-// (four 16-bit floats: values past 1, HDR). A texture from pixels is
+// (four 16-bit floats: values past 1, HDR), gpu.R11G11B10F (HDR color in
+// 4 bytes), RG16F, R16F, or gpu.DEPTH (a depth alone: a shadow map; read
+// its depth with gpu.sample(t, uv).x, or compared through a gpu.Shadow
+// parameter: gpu.shadow(map, uv, z)). A texture from pixels is
 // gpu.RGBA or gpu.SRGB (its colors sRGB: read linear, also by gpu.sample
 // on the CPU). On the CPU gpu.sample of a target is all 0 (it isn't here).
 // (u, v) is a place on it: u from 0 (its left edge) to 1 (its
@@ -68,6 +71,7 @@ static {
         VkDeviceMemory dmem;
         VkImageView dview;
         bool depth_drawn;            // a draw left its depth (a .keep one loads it)
+        bool depth_only;             // a gpu.DEPTH target: image is its depth (no color)
         uint32_t levels;             // its mipmaps' levels (gpu.mipmap; 0, 1: none)
         // a target's MSAA: its samples (0, 1: none), its multisampled
         // picture (drawn into, then resolved into image; its depth as many)
@@ -104,6 +108,10 @@ static {
         return s > 1 ? s : 1;
     }
 
+    bool tex_depth_only(void *tex) {
+        return ((Tex *)tex).depth_only;
+    }
+
     bool tex_depth_drawn(void *tex) {
         return ((Tex *)tex).depth_drawn;
     }
@@ -116,6 +124,26 @@ static {
     // time).
     bool tex_target(Run *run) {
         Tex *x = run.target_tex;
+        if (x.depth_only) {                      // (its image is the depth)
+            if (!x.fbs[1]) {
+                VkFramebufferCreateInfo fci = {};
+                fci.sType = ST_FRAMEBUFFER_CREATE_INFO;
+                fci.renderPass = pass_for(1 | 16 | 32, x.format);
+                if (!fci.renderPass) return false;
+                fci.attachmentCount = 1;
+                fci.pAttachments = &x.view;
+                fci.width = x.w;
+                fci.height = x.h;
+                fci.layers = 1;
+                VkResult r = vkd.CreateFramebuffer(dev, &fci, NULL, &x.fbs[1]);
+                if (r) {
+                    x.fbs[1] = 0;
+                    return fail_vk("the GPU: no framebuffer for a depth target", r);
+                }
+            }
+            run.fb = x.fbs[1];
+            return true;
+        }
         int d = run.depth ? 1 : 0;
         uint32_t samples = tex_samples(x);
         if (d && !x.dimage) {
@@ -181,7 +209,8 @@ static {
     // mipmapped (4: its levels blended), and mode >> 3 its anisotropy's
     // (0 none, 1 2x, 2 4x, 3 8x, 4 16x: mipmapped, not nearest, where the
     // GPU has it; at most its most).
-    #define SAMPLER_MODES 40
+    #define SAMPLER_MODES 41
+    #define SAMPLER_COMPARE 40               // (a gpu.Shadow's: compared, blended, white past edges)
     VkSampler samplers[SAMPLER_MODES];
 
     // t's sampler mode (samplers[]).
@@ -195,6 +224,19 @@ static {
         if (samplers[mode]) return samplers[mode];
         VkSamplerCreateInfo sci = {};
         sci.sType = ST_SAMPLER_CREATE_INFO;
+        if (mode == SAMPLER_COMPARE) {
+            sci.magFilter = sci.minFilter = FILTER_LINEAR;
+            sci.addressModeU = sci.addressModeV = sci.addressModeW = ADDRESS_CLAMP_BORDER;
+            sci.borderColor = BORDER_OPAQUE_WHITE;
+            sci.compareEnable = 1;
+            sci.compareOp = COMPARE_LESS_OR_EQUAL;
+            VkResult r = vkd.CreateSampler(dev, &sci, NULL, &samplers[mode]);
+            if (r) {
+                samplers[mode] = 0;
+                fail_vk("the GPU: no sampler for a gpu.Shadow", r);
+            }
+            return samplers[mode];
+        }
         sci.magFilter = sci.minFilter = mode & 1 ? FILTER_NEAREST : FILTER_LINEAR;
         sci.addressModeU = sci.addressModeV = sci.addressModeW = mode & 2 ? ADDRESS_REPEAT : ADDRESS_CLAMP;
         if (mode & 4) {                          // (else level 0 only: maxLod 0)
@@ -583,9 +625,15 @@ Texture texture(const uint32_t px[..], size_t w, size_t h, int format = RGBA) {
 Texture target(size_t w, size_t h, int format = RGBA, int samples = 1) {
     Texture t = {};
     why_text[0] = '\0';
-    if (!w || !h || w > 16384 || h > 16384 || format < RGBA || format > HALF) {
+    bool known = (format >= RGBA && format <= HALF) || format == DEPTH || format == R11G11B10F ||
+                 format == RG16F || format == R16F;
+    if (!w || !h || w > 16384 || h > 16384 || !known) {
         snprintf(why_text, sizeof why_text, "gpu.target: %zu x %zu (1 to 16384 each side), "
-                 "gpu.RGBA, FLOAT, SRGB or HALF", w, h);
+                 "gpu.RGBA, FLOAT, SRGB, HALF, DEPTH, R11G11B10F, RG16F or R16F", w, h);
+        return t;
+    }
+    if (format == DEPTH && samples != 1) {
+        fail("gpu.target: a gpu.DEPTH target has one sample a pixel (no MSAA)");
         return t;
     }
     if (!start()) return t;
@@ -606,7 +654,18 @@ Texture target(size_t w, size_t h, int format = RGBA, int samples = 1) {
     x.h = (uint32_t)h;
     x.target = true;
     x.format = format == FLOAT ? FORMAT_R32F : format == SRGB ? FORMAT_SRGB8 :
-               format == HALF ? FORMAT_RGBA16F : FORMAT_RGBA8;
+               format == HALF ? FORMAT_RGBA16F : format == DEPTH ? depth_format :
+               format == R11G11B10F ? FORMAT_B10G11R11F : format == RG16F ? FORMAT_RG16F :
+               format == R16F ? FORMAT_R16F : FORMAT_RGBA8;
+    x.depth_only = format == DEPTH;
+    if (format >= R11G11B10F && vkd.GetPhysicalDeviceFormatProperties) {   // (not every GPU draws into them)
+        VkFormatProperties fp = {};
+        vkd.GetPhysicalDeviceFormatProperties(phys, x.format, &fp);
+        if (!(fp.optimalTilingFeatures & FEATURE_COLOR_ATTACHMENT)) {
+            fail("gpu.target: this GPU can't draw into that format");
+            return t;
+        }
+    }
     VkImageCreateInfo ici = {};
     ici.sType = ST_IMAGE_CREATE_INFO;
     ici.imageType = IMAGE_2D;
@@ -616,9 +675,9 @@ Texture target(size_t w, size_t h, int format = RGBA, int samples = 1) {
     ici.arrayLayers = 1;
     ici.samples = SAMPLES_1;
     ici.tiling = TILING_OPTIMAL;
-    ici.usage = IMAGE_USAGE_SAMPLED | IMAGE_USAGE_COLOR_ATTACHMENT;
+    ici.usage = IMAGE_USAGE_SAMPLED | (x.depth_only ? IMAGE_USAGE_DEPTH_ATTACHMENT : IMAGE_USAGE_COLOR_ATTACHMENT);
     ici.initialLayout = LAYOUT_UNDEFINED;
-    if (!image_make(&ici, ASPECT_COLOR, &x.image, &x.mem, &x.view)) return t;
+    if (!image_make(&ici, x.depth_only ? ASPECT_DEPTH : ASPECT_COLOR, &x.image, &x.mem, &x.view)) return t;
     if (samples > 1) {                           // (its multisampled picture)
         x.samples = (uint32_t)samples;
         ici.samples = (uint32_t)samples;
@@ -638,6 +697,8 @@ Texture target(size_t w, size_t h, int format = RGBA, int samples = 1) {
     run.target_tex = in;
     run.w = x.w;
     run.h = x.h;
+    run.depth = x.depth_only;                    // (a depth target: cleared to 1, the farthest)
+    if (x.depth_only) in.depth_drawn = true;
     if (!st.runs.len) st.rec_gen = gen;
     st.runs.push(run);
     if (!submit(&one) || !wait(&one)) {
@@ -649,7 +710,7 @@ Texture target(size_t w, size_t h, int format = RGBA, int samples = 1) {
     t.id = id;
     t.w = x.w;
     t.h = x.h;
-    t.nearest = format == FLOAT;
+    t.nearest = format == FLOAT || format == DEPTH;
     return t;
 }
 
@@ -945,6 +1006,15 @@ void drop_texture(Texture t) {
     mem.free(x.px);
     mem.free(x.blocks);
     *x = (Tex){};
+}
+
+// How lit (u, v) of a gpu.DEPTH target is at depth z: 1 if z is at most
+// the depth there (nothing nearer), else 0; on the GPU (map a gpu.Shadow
+// parameter) the 4 depths around it compared and blended, past the edges
+// 1 (lit). On the CPU a target is all 0 (as gpu.sample's).
+float shadow(Shadow map, vec.vec2 uv, float z) {
+    vec.vec4 d = sample(map, uv);
+    return z <= d.x ? 1.0f : 0.0f;
 }
 
 // The color of t at (u, v) (0 .. 1 each: red, green, blue, alpha), as the

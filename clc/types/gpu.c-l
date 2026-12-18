@@ -561,7 +561,7 @@ static {
                 tt_add(head, ")");
             } else {
                 tt_add(head, "sizeof(");
-                tt_type(head, args[k].kind == 3 || args[k].kind == 5 ? pt : r.elem);
+                tt_type(head, args[k].kind == 3 || args[k].kind == 5 || args[k].kind == 6 ? pt : r.elem);
                 tt_add(head, ")");
             }
             tt_add(head, ", ");

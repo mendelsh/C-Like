@@ -400,6 +400,9 @@ static {
     #define FORMAT_R32F 100                  // VK_FORMAT_R32_SFLOAT
     #define FORMAT_SRGB8 43                  // VK_FORMAT_R8G8B8A8_SRGB
     #define FORMAT_RGBA16F 97                // VK_FORMAT_R16G16B16A16_SFLOAT
+    #define FORMAT_B10G11R11F 122            // VK_FORMAT_B10G11R11_UFLOAT_PACK32
+    #define FORMAT_RG16F 83                  // VK_FORMAT_R16G16_SFLOAT
+    #define FORMAT_R16F 76                   // VK_FORMAT_R16_SFLOAT
     #define FORMAT_R8 9                      // VK_FORMAT_R8_UNORM
     #define FORMAT_RG8 16                    // VK_FORMAT_R8G8_UNORM
     #define FORMAT_BC1 133                   // VK_FORMAT_BC1_RGBA_UNORM_BLOCK
@@ -442,6 +445,7 @@ static {
     #define FORMAT_D16 124
     #define FORMAT_D32 126
     #define FEATURE_DEPTH_ATTACHMENT 0x200u
+    #define FEATURE_COLOR_ATTACHMENT 0x80u
     #define LAYOUT_DEPTH_ATTACHMENT 3
     #define LAYOUT_TRANSFER_DST 7
     #define IMAGE_USAGE_TRANSFER_DST 0x2u
@@ -469,6 +473,9 @@ static {
     #define FILTER_LINEAR 1
     #define ADDRESS_REPEAT 0
     #define ADDRESS_CLAMP 2                      // (to the edge)
+    #define ADDRESS_CLAMP_BORDER 3
+    #define BORDER_OPAQUE_WHITE 4                // (VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE)
+    #define COMPARE_LESS_OR_EQUAL 3
     #define ACCESS_MEMORY_READ 0x8000u
     #define ACCESS_MEMORY_WRITE 0x10000u
 

@@ -1,0 +1,8 @@
+depth target: the caster's depth 76 / 255 (0.3: 76), none 255 (1: 255); the ground behind it 0, beside it 255
+past the edges lit: yes; across the edge blended (between 0 and 255): yes
+areas: red in the 1st quarter yes, nothing in the 2nd yes, blue in the 3rd yes, nothing in the 4th yes
+an area past the picture: 0 (gpu.draw: its area (16, 0, 17 x 16) isn't inside the 32 x 16 picture)
+R11G11B10F: drawn, read (x 4) 2.49 1.25 3.00 1.00
+RG16F: drawn, read (x 4) 2.49 1.25 0.00 1.00
+R16F: drawn, read (x 4) 2.49 0.00 0.00 1.00
+all drawn: yes

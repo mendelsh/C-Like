@@ -348,6 +348,10 @@ gpu.Texture map = gpu.target(1024, 1024, gpu.FLOAT); // one to draw into (gpu.RG
 gpu.draw(map, n, corner, {...}, depth, {gpu.CORNER}, how);   // read by later draws (gpu.sample); its draws
                                                    // sent together (each reads its slices at the call)
 gpu.Texture hdr = gpu.target(w, h, gpu.HALF, 4);    // MSAA: 4 samples a pixel (smooth edges), averaged
+gpu.Texture small = gpu.target(w, h, gpu.R11G11B10F); // HDR color in 4 bytes (also RG16F, R16F)
+gpu.Texture sun = gpu.target(2048, 2048, gpu.DEPTH);  // a depth alone (a shadow map): what's drawn is its depth
+float lit(Point p, gpu.Shadow map) { return gpu.shadow(map, p.uv, p.z); }   // 1 lit, 0 shadowed, blended 2 x 2
+gpu.draw(atlas, ..., (gpu.Draw){.area = {0, 0, 1024, 1024}, .keep = true});  // into a part of it (x, y, w, h)
 // gpu.Draw's .see_through (with .depth): hidden by what's nearer, its depth not written
 
 window.Window *win = window.open("cube", 800, 600); // std/window (NULL: window.why())

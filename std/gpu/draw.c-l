@@ -78,6 +78,44 @@ static {
         }
         bool depth = kind & 1, keep = kind & 2, window = kind & 4, depth_load = kind & 8;
         bool texture = kind & 16;                // (a gpu.target: read by shaders after)
+        if (kind & 32) {                         // a gpu.DEPTH target: its depth alone, read after
+            VkAttachmentDescription da = {};
+            da.format = format;
+            da.samples = SAMPLES_1;
+            da.loadOp = depth_load ? LOAD_LOAD : LOAD_CLEAR;
+            da.storeOp = STORE_STORE;
+            da.stencilLoadOp = LOAD_DONT_CARE;
+            da.stencilStoreOp = STORE_DONT_CARE;
+            da.initialLayout = depth_load ? LAYOUT_SHADER_READ : LAYOUT_UNDEFINED;
+            da.finalLayout = LAYOUT_SHADER_READ;
+            VkAttachmentReference dr = {0, LAYOUT_DEPTH_ATTACHMENT};
+            VkSubpassDescription ds = {};
+            ds.pipelineBindPoint = BIND_POINT_GRAPHICS;
+            ds.pDepthStencilAttachment = &dr;
+            VkFlags tests = PIPE_STAGE_EARLY_TESTS | PIPE_STAGE_LATE_TESTS;
+            VkFlags shaders = PIPE_STAGE_VERTEX | PIPE_STAGE_FRAGMENT;
+            VkSubpassDependency dd[2] = {
+                {SUBPASS_EXTERNAL, 0, tests | shaders | PIPE_STAGE_TRANSFER, tests,
+                 ACCESS_DEPTH_WRITE | ACCESS_TRANSFER_WRITE, ACCESS_DEPTH_READ | ACCESS_DEPTH_WRITE, 0},
+                {0, SUBPASS_EXTERNAL, tests, shaders, ACCESS_DEPTH_WRITE, ACCESS_SHADER_READ, 0},
+            };
+            VkRenderPassCreateInfo dpi = {};
+            dpi.sType = ST_RENDER_PASS_CREATE_INFO;
+            dpi.attachmentCount = 1;
+            dpi.pAttachments = &da;
+            dpi.subpassCount = 1;
+            dpi.pSubpasses = &ds;
+            dpi.dependencyCount = 2;
+            dpi.pDependencies = dd;
+            Pass dm = {kind, format, 0};
+            VkResult dr2 = vkd.CreateRenderPass(dev, &dpi, NULL, &dm.pass);
+            if (dr2) {
+                fail_vk("the GPU: no render pass for a depth target", dr2);
+                return 0;
+            }
+            passes.push(dm);
+            return dm.pass;
+        }
         uint32_t samples = (uint32_t)kind >> 8;
         bool ms = samples > 1;
         VkAttachmentDescription at[3] = {};
@@ -171,6 +209,7 @@ static {
     }
 
     #define MODE_SAMPLES(mode) ((mode) >> 8 & 15)
+    #define MODE_DEPTH_ONLY 65536
 
     #define MODE_WINDOW 32
     #define MODE_TEXTURE 64
@@ -188,7 +227,8 @@ static {
         }
         // (keep or not: the same to a pipeline)
         VkRenderPass pass = pass_for((mode & 1) | (mode & MODE_WINDOW ? 4 : 0) |
-                                     (mode & MODE_TEXTURE ? 16 : 0) | MODE_SAMPLES(mode) << 8, format);
+                                     (mode & MODE_TEXTURE ? 16 : 0) | (mode & MODE_DEPTH_ONLY ? 32 : 0) |
+                                     MODE_SAMPLES(mode) << 8, format);
         if (!pass) return NULL;
         Pipe p = {};
         p.mode = mode;
@@ -292,7 +332,7 @@ static {
         }
         VkPipelineColorBlendStateCreateInfo cb = {};
         cb.sType = ST_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-        cb.attachmentCount = 1;
+        cb.attachmentCount = mode & MODE_DEPTH_ONLY ? 0 : 1;      // (a depth target: no color)
         cb.pAttachments = &bl;
         VkPipelineDepthStencilStateCreateInfo dss = {};
         dss.sType = ST_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
@@ -541,6 +581,18 @@ static {
         VkClearValue clear[3] = {};
         for (int k = 0; k < 4; k++) clear[0].color[k] = (float)(run.clear >> (8 * k) & 255) / 255;
         clear[d_at].color[0] = 1;
+        if (run.target_tex && tex_depth_only(run.target_tex)) {   // its depth alone, cleared to 1
+            clear[0].color[0] = 1;
+            VkRenderPassBeginInfo db = {};
+            db.sType = ST_RENDER_PASS_BEGIN_INFO;
+            db.renderPass = pass_for(1 | 16 | 32 | (run.depth_load ? 8 : 0), tex_format(run.target_tex));
+            db.framebuffer = run.fb;
+            db.renderArea = (VkRect2D){{0, 0}, {run.w, run.h}};
+            db.clearValueCount = 1;
+            db.pClearValues = clear;
+            vkd.CmdBeginRenderPass(cmd, &db, 0);
+            return;
+        }
         VkRenderPassBeginInfo rb = {};
         rb.sType = ST_RENDER_PASS_BEGIN_INFO;
         rb.renderPass = pass_for((run.depth ? 1 : 0) | (run.keep ? 2 : 0) | (run.screen ? 4 : 0) |
@@ -563,9 +615,16 @@ static {
         vk.CmdBindPipeline(cmd, BIND_POINT_GRAPHICS, p.pipeline);
         // y up: the viewport from the bottom row (a negative height,
         // Vulkan 1.1), so y = 1 is row 0, the top
-        VkViewport vp = {0, (float)run.h, (float)run.w, -(float)run.h, 0, 1};
+        uint32_t ax = 0, ay = 0, aw = run.w, ah = run.h;
+        if (run.area[2]) {                       // (gpu.Draw.area: a part of it)
+            ax = run.area[0];
+            ay = run.area[1];
+            aw = run.area[2];
+            ah = run.area[3];
+        }
+        VkViewport vp = {(float)ax, (float)(ay + ah), (float)aw, -(float)ah, 0, 1};
         vkd.CmdSetViewport(cmd, 0, 1, &vp);
-        VkRect2D sc = {{0, 0}, {run.w, run.h}};
+        VkRect2D sc = {{(int32_t)ax, (int32_t)ay}, {aw, ah}};
         vkd.CmdSetScissor(cmd, 0, 1, &sc);
         if (run.nb) vk.CmdBindDescriptorSets(cmd, BIND_POINT_GRAPHICS, p.layout, 0, 1, &set, 0, NULL);
         vk.CmdPushConstants(cmd, p.layout, STAGE_VERTEX | STAGE_FRAGMENT, 0, (run.push_size + 3) & ~3u,
@@ -630,6 +689,8 @@ static {
             return batch_fail(st);
         }
         Draw d = settings ? *settings : (Draw){};
+        bool depth_only = tex && tex_depth_only(tex);
+        if (depth_only) d.depth = true;          // (a depth target: what's drawn is its depth)
         if (d.blend < 0 || d.blend > BLEND_ADD || d.shape < 0 || d.shape > POINTS || d.cull < 0 ||
             d.cull > CULL_FRONT) {
             fail("gpu.draw: its settings' blend, shape or cull isn't one of std/gpu's (gpu.BLEND_ALPHA, "
@@ -656,7 +717,8 @@ static {
         int format = screen ? screen_format_of(screen) : tex ? tex_format(tex) : FORMAT_RGBA8;
         int samples = tex ? (int)tex_samples(tex) : 1;
         Pipe *p = pipe_for_draw(kv, kf, draw_mode(&d) | (screen ? MODE_WINDOW : 0) |
-                                (tex ? MODE_TEXTURE : 0) | (samples > 1 ? samples << 8 : 0), format);
+                                (tex ? MODE_TEXTURE : 0) | (depth_only ? MODE_DEPTH_ONLY : 0) |
+                                (samples > 1 ? samples << 8 : 0), format);
         if (!p) return batch_fail(st);
         Run run = {};
         run.draw = true;
@@ -672,6 +734,18 @@ static {
         run.bias[0] = d.depth_bias;
         run.bias[1] = d.slope_bias;
         run.instances = d.instances;
+        if (d.area.w || d.area.h) {
+            if (!d.area.w || !d.area.h || d.area.x > w || d.area.y > h || d.area.w > w - d.area.x ||
+                d.area.h > h - d.area.y) {
+                snprintf(why_text, sizeof why_text, "gpu.draw: its area (%u, %u, %u x %u) isn't inside "
+                         "the %zu x %zu picture", d.area.x, d.area.y, d.area.w, d.area.h, w, h);
+                return batch_fail(st);
+            }
+            run.area[0] = d.area.x;
+            run.area[1] = d.area.y;
+            run.area[2] = d.area.w;
+            run.area[3] = d.area.h;
+        }
         run.push_size = kv.push_size > kf.push_size ? kv.push_size : kf.push_size;
         mem.store(run.push, run.n[0]);           // n (the corners)
         if (!record_params(st, &run, kv, args) || !record_params(st, &run, kf, args)) {

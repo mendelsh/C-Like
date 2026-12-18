@@ -120,6 +120,20 @@ static {
         return false;
     }
 
+    // Is t std/gpu's Shadow (a typedef of Texture: a depth target compared,
+    // sampler2DShadow in GLSL), or a typedef of it?
+    bool gl_is_shadow(const Type *t) {
+        for (int s = 0; t && s < 16; s++) {
+            if (t.kind == TY_BASE && t.def_file && t.def_file.in_std && str.eq(t.def_file.module, "gpu") &&
+                t.def_tok != NO_TOKEN && str.eq(t.def_file.tokens[t.def_tok].text, "Shadow")) {
+                return true;
+            }
+            if (!is_typedef_name(t)) return false;
+            t = typedef_of(t);
+        }
+        return false;
+    }
+
     // Is t std/gpu's Texture (a sampler2D in GLSL: given, not copied)?
     bool gl_is_texture(const Type *t) {
         Type *r = real(t);
@@ -565,7 +579,7 @@ static {
             return false;
         }
         if (gl_is_texture(t)) {                  // gpu.Texture: GLSL's own
-            b.add("sampler2D");
+            b.add(gl_is_shadow(t) ? "sampler2DShadow" : "sampler2D");
             return true;
         }
         Type *r = real(t);
@@ -1444,6 +1458,17 @@ static {
             b.add(str.eq(gname, "ddx") ? "dFdx(" : "dFdy(");
             gl_expr(g, t, args[0], b);
             b.push(')');
+            return;
+        }
+        if (m.in_std && str.eq(m.module, "gpu") && str.eq(m.tokens[name].text, "shadow") &&
+            args.len == 3) {                     // gpu.shadow(map, uv, z): the GPU's compare
+            b.add(g.pixel ? "texture(" : "textureLod(");
+            gl_expr(g, t, args[0], b);
+            b.add(", vec3(");
+            gl_expr(g, t, args[1], b);
+            b.add(", ");
+            gl_expr(g, t, args[2], b);
+            b.add(g.pixel ? "))" : "), 0.0)");
             return;
         }
         if (m.in_std && str.eq(m.module, "gpu") && str.eq(m.tokens[name].text, "sample") &&
@@ -3636,12 +3661,13 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
             continue;
         }
         if (gl_is_texture(pt)) {                 // a texture: a binding, given by name
-            info.kind = 5;
+            bool shadow = gl_is_shadow(pt);
+            info.kind = shadow ? 6 : 5;          // (6: bound with a comparing sampler)
             args_out.push(info);
             str.Str pn = m.tokens[p].text;
             bufs.add("layout(binding = ");
             bufs.add_uint(binding++);
-            bufs.add(") uniform sampler2D v_");
+            bufs.add(shadow ? ") uniform sampler2DShadow v_" : ") uniform sampler2D v_");
             bufs.add(pn);
             bufs.add(";\n");
             if (args.len) args.add(", ");

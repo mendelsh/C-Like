@@ -1,0 +1,118 @@
+// More of gpu.target and gpu.Draw (step 297):
+//   - gpu.DEPTH: a target that keeps a depth alone (a shadow map): read as
+//     gpu.sample(t, uv).x, or through a gpu.Shadow parameter as
+//     gpu.shadow(map, uv, z): 1 lit, 0 behind something nearer, 2 x 2
+//     blended at an edge, 1 past the map's edges
+//   - .area: a draw into a part of the picture (-1 .. 1 spans the part),
+//     the rest kept
+//   - targets R11G11B10F, RG16F, R16F: a value drawn into each, read back
+#import std/gpu
+#import std/vec
+#import std/math
+#include <stdio.h>
+
+struct C {
+    gpu.Place at;
+    vec.vec2 uv;
+    float z;
+};
+
+// a rectangle from (x0, y0) to (x1, y1) (box: x0, y0, x1, y1) at depth z
+C quad(size_t i, vec.vec4 box, float z) {
+    float xs[6] = {0, 1, 1, 0, 1, 0}, ys[6] = {0, 0, 1, 0, 1, 1};
+    float x = box.x + (box.z - box.x) * xs[i], y = box.y + (box.w - box.y) * ys[i];
+    return (C){{x, y, z, 1}, {(x + 1) / 2, (1 - y) / 2}, z};
+}
+
+// the whole picture at depth z, its uv -1 .. 2 across (past a map's edges
+// both sides; 0.5, the middle, its middle)
+C wide(size_t i, float z) {
+    float xs[6] = {-1, 1, 1, -1, 1, -1}, ys[6] = {-1, -1, 1, -1, 1, 1};
+    return (C){{xs[i], ys[i], z, 1}, {xs[i] * 1.5f + 0.5f, (1 - ys[i]) / 2}, z};
+}
+
+vec.vec4 flat(C c, vec.vec4 col) {
+    return col;
+}
+
+vec.vec4 lit(C c, gpu.Shadow map) {
+    float s = gpu.shadow(map, c.uv, c.z);
+    return (vec.vec4){s, s, s, 1};
+}
+
+vec.vec4 depth_of(C c, gpu.Texture map) {
+    float d = gpu.sample(map, c.uv).x;
+    return (vec.vec4){d, d, d, 1};
+}
+
+// the value of t at (u, v), each channel x 0.25 (so 0 .. 4 fits a picture)
+vec.vec4 quarter(C c, gpu.Texture t) {
+    vec.vec4 v = gpu.sample(t, c.uv);
+    return (vec.vec4){v.x / 4, v.y / 4, v.z / 4, v.w / 4};
+}
+
+enum { W = 16 };
+
+int channel(uint32_t px, int k) {
+    return (int)(px >> (8 * k) & 255);
+}
+
+int main(void) {
+    defer gpu.close();
+    vec.vec4 all = {{-1, -1, 1, 1}};
+    int left = W / 2 * W + 3, right = W / 2 * W + 12;
+
+    gpu.Texture map = gpu.target(W, W, gpu.DEPTH);
+    bool ok = map.id != 0 &&
+              gpu.draw(map, 6, quad, {gpu.INDEX, (vec.vec4){{-1, -1, 0, 1}}, 0.3f}, flat,
+                       {gpu.CORNER, (vec.vec4){{1, 1, 1, 1}}}, (gpu.Draw){.keep = true});
+    static uint32_t ground[W * W], depth[W * W], edge[W * W];
+    ok = ok && gpu.draw({W, W}, ground, 6, quad, {gpu.INDEX, all, 0.8f}, lit, {gpu.CORNER, map}) &&
+         gpu.draw({W, W}, depth, 6, quad, {gpu.INDEX, all, 0.5f}, depth_of, {gpu.CORNER, map});
+    printf("depth target: the caster's depth %d / 255 (0.3: 76), none %d (1: 255); the ground behind "
+           "it %d, beside it %d\n", channel(depth[left], 0), channel(depth[right], 0),
+           channel(ground[left], 0), channel(ground[right], 0));
+
+    // past the map's edges: lit; at the caster's edge (the map's middle,
+    // between its 2 pixels): blended
+    gpu.Texture fine = gpu.target(2, 1, gpu.DEPTH);
+    ok = ok && fine.id && gpu.draw(fine, 6, quad, {gpu.INDEX, (vec.vec4){{-1, -1, 0, 1}}, 0.3f}, flat,
+                                   {gpu.CORNER, (vec.vec4){{1, 1, 1, 1}}}, (gpu.Draw){.keep = true}) &&
+         gpu.draw({W, W}, edge, 6, wide, {gpu.INDEX, 0.8f}, lit, {gpu.CORNER, fine});
+    int mid = channel(edge[W / 2 * W + W / 2], 0);
+    printf("past the edges lit: %s; across the edge blended (between 0 and 255): %s\n",
+           channel(edge[W / 2 * W], 0) == 255 && channel(edge[W / 2 * W + W - 1], 0) == 255 ? "yes" : "NO",
+           mid > 0 && mid < 255 ? "yes" : "NO");
+
+    static uint32_t two[2 * W * W];
+    gpu.Draw red_left = {.area = {0, 0, W, W}}, blue_right = {.area = {W, 0, W, W}, .keep = true};
+    ok = ok && gpu.draw({2 * W, W}, two, 6, quad, {gpu.INDEX, (vec.vec4){{-1, -1, 0, 1}}, 0.5f}, flat,
+                        {gpu.CORNER, (vec.vec4){{1, 0, 0, 1}}}, red_left) &&
+         gpu.draw({2 * W, W}, two, 6, quad, {gpu.INDEX, (vec.vec4){{-1, -1, 0, 1}}, 0.5f}, flat,
+                  {gpu.CORNER, (vec.vec4){{0, 0, 1, 1}}}, blue_right);
+    // in each half, x -1 .. 0 is its left quarter of the whole
+    printf("areas: red in the 1st quarter %s, nothing in the 2nd %s, blue in the 3rd %s, nothing in "
+           "the 4th %s\n", two[W / 2 * 2 * W + 4] == 0xff0000ffu ? "yes" : "NO",
+           two[W / 2 * 2 * W + 12] == 0 ? "yes" : "NO", two[W / 2 * 2 * W + 20] == 0xffff0000u ? "yes" : "NO",
+           two[W / 2 * 2 * W + 28] == 0 ? "yes" : "NO");
+    gpu.Draw outside = {.area = {W, 0, W + 1, W}};
+    bool b = gpu.draw({2 * W, W}, two, 6, quad, {gpu.INDEX, all, 0.5f}, flat, {gpu.CORNER, all}, outside);
+    printf("an area past the picture: %d (%s)\n", b, gpu.why());
+
+    int formats[3] = {gpu.R11G11B10F, gpu.RG16F, gpu.R16F};
+    const char *names[3] = {"R11G11B10F", "RG16F", "R16F"};
+    vec.vec4 value = {{2.5f, 1.25f, 3, 1}};
+    for (int k = 0; k < 3; k++) {
+        gpu.Texture t = gpu.target(W, W, formats[k]);
+        static uint32_t back[W * W];
+        bool f = t.id && gpu.draw(t, 6, quad, {gpu.INDEX, all, 0.5f}, flat, {gpu.CORNER, value}) &&
+                 gpu.draw({W, W}, back, 6, quad, {gpu.INDEX, all, 0.5f}, quarter, {gpu.CORNER, t});
+        uint32_t p = back[W / 2 * W + W / 2];
+        printf("%s: %s, read (x 4) %.2f %.2f %.2f %.2f\n", names[k], f ? "drawn" : gpu.why(),
+               channel(p, 0) / 255.0f * 4, channel(p, 1) / 255.0f * 4, channel(p, 2) / 255.0f * 4,
+               channel(p, 3) / 255.0f * 4);
+        gpu.drop_texture(t);
+    }
+    printf("all drawn: %s\n", ok ? "yes" : gpu.why());
+    return 0;
+}
