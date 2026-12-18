@@ -7,8 +7,15 @@
 //     (m.get_ptr() with M a [int, int]map.Map)
 //   - a call in a { } list: its result goes into its field (or item), so
 //     map.create_map()'s K and V come from the field's type
+// And (step 295):
+//   - a generic and a plain function of one name in a module (free([T]Grid
+//     *), free(Tree *)): the plain one for its own type, the generic one
+//     for the rest, as receivers and as plain calls
+//   - slices of vec.vec3 and of [3, float]vec.vec are one type (each
+//     passes for the other); @ on a generic's plain P
 #include <stdio.h>
 #import shape
+#import store
 #import std/list
 #import std/map
 #import std/vec
@@ -26,6 +33,24 @@
         v = (*m).get_ptr(&k);
     }
     return v;
+}
+
+float sum_x(const [3, float]vec.vec pts[..]) {
+    float s = 0;
+    for (size_t i = 0; i < pts.len; i++) s += pts[i].x;
+    return s;
+}
+
+float sum_y(const vec.vec3 pts[..]) {
+    float s = 0;
+    for (size_t i = 0; i < pts.len; i++) s += pts[i].y;
+    return s;
+}
+
+[P] float dots(const P a[..], const P b[..]) {
+    float s = 0;
+    for (size_t i = 0; i < a.len; i++) s += a[i] @ b[i];
+    return s;
 }
 
 struct World {
@@ -73,5 +98,19 @@ int main(void) {
     w.masses.get(&(int){1}, &mass);
     printf("in { }: %zu, %g; designated: %zu, masses %s\n", w.ids.count, mass, v.ids.count,
            v.masses ? "made" : "none");
+
+    [int]store.Grid g = {};
+    g.items.push(3);
+    store.Tree t = {5};
+    printf("one name: %zu %zu, plainly %zu %zu", g.count(), t.count(), store.count(&g), store.count(&t));
+    g.free();
+    store.free(&t);
+    printf("; freed: %zu %zu\n", g.items.len, t.count());
+
+    vec.vec3 pts[3] = {{{1, 2, 3}}, {{4, 5, 6}}, {{7, 8, 9}}};
+    const vec.vec3 s3[..] = pts;
+    [3, float]vec.vec qs[2] = {{{1, 1, 1}}, {{2, 2, 2}}};
+    const [3, float]vec.vec q[..] = qs;
+    printf("slices: %g %g %g %g; dots: %g\n", sum_x(s3), sum_y(q), sum_x(pts), sum_y(qs), dots(s3, s3));
     return 0;
 }

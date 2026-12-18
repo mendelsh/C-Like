@@ -425,8 +425,18 @@ static {
                 // (a typedef of another module's type: a function of the
                 // typedef's module that takes something else is not its
                 // method: rigid's free(World *) for a map's m.free())
-                Type *p0 = u && item.name != NO_TOKEN ? param_at(*owner, item.name, 0) : NULL;
+                // (and a generic one of the same name beside it: [T]
+                // free([T]Grid *) and free(Tree *): the plain one for its
+                // own type, the generic one for the rest)
+                program.File *go = NULL;
+                ast.Node *gd = u ? NULL : generic_in(m, name, false, &go);
+                Type *p0 = (u || gd) && item.name != NO_TOKEN ? param_at(*owner, item.name, 0) : NULL;
                 if (!p0 || same_named(p0, *xt)) return item;
+                if (gd) {
+                    *owner = go;
+                    *gdef = gd;
+                    return gd.kids[0];
+                }
             } else {
                 ast.Node *def = generic_in(m, name, false, owner);
                 if (def) {
@@ -1004,6 +1014,26 @@ static {
         return true;
     }
 
+    // A call name(x, ...) of a name that is both a generic function and a
+    // plain one of its module (free([T]Grid *) and free(Tree *)): is it the
+    // plain one's (x of its first parameter's type)?
+    bool plain_wins(Typer *w, ast.Node *n) {
+        if (n.kind != ast.CALL || n.kids.len < 2) return false;
+        ast.Node *callee = n.kids[0];
+        if (callee.kind != ast.NAME || find_var(w, w.toks[callee.first].text)) return false;
+        program.File *m;
+        ast.Node *item;
+        size_t name;
+        if (!module_item(w.f, callee.first, &m, &item, &name) &&
+            !plain_item(w.f, callee.first, &m, &item, &name)) {
+            return false;
+        }
+        if (item.kind != ast.FUNC || item.name == NO_TOKEN) return false;
+        Type *p0 = param_at(m, item.name, 0);
+        Type *a0 = expr_type(w, n.kids[1]);
+        return p0 && a0 && !unknown(a0) && same_named(p0, a0);
+    }
+
     // A generic function's call: [int]max(a, b) or max(a, b) (or
     // list.push, a module's). Sets *owner, *def and the types of its type
     // names. false if n is not one (or T can't be worked out; report: say
@@ -1018,7 +1048,7 @@ static {
         }
         if (callee.kind != ast.NAME || find_var(w, w.toks[callee.first].text)) return false;
         *def = generic_lookup(w.f, callee.first, false, owner);
-        if (!*def) return false;
+        if (!*def || plain_wins(w, n)) return false;
         return work_out(w, *owner, *def, n.kids[1..], false, callee.first, types, report,
                         wanted(w, n));
     }
@@ -2433,7 +2463,9 @@ static {
         char msg[640];                           // (the order error names a and b 3 times)
         if (n.kind == ast.BINARY && (str.eq(op, "@") || str.eq(op, "@=")) && n.kids.len == 2 &&
             !vec_generic(expr_type(w, n.kids[0])) && !vec_generic(expr_type(w, n.kids[1])) &&
-            !mat_generic(expr_type(w, n.kids[0])) && !mat_generic(expr_type(w, n.kids[1]))) {
+            !mat_generic(expr_type(w, n.kids[0])) && !mat_generic(expr_type(w, n.kids[1])) &&
+            !is_type_param(w, under(expr_type(w, n.kids[0]))) &&     // (a generic's P: each
+            !is_type_param(w, under(expr_type(w, n.kids[1])))) {     // version's own type)
             error_w(w, n.op, "@ is the matrix product (and the dot product of two vectors): "
                     "for std/vec's vectors and matrices (#import std/vec)");
             return;

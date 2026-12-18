@@ -70,7 +70,7 @@ b $with 3               // operator: 2 parameters infix, 1 prefix ($lsb b)
 - `.` works on pointers too, through any number of them (`p.x` is `p->x`,
   `pp.x` is `(*pp)->x`); `->` still works.
 - `l.push(5)` as a statement, with `push` returning its first parameter, is `l = push(l, 5)`.
-- Functions of one name in a module, told apart by the first parameter's type (`position(Body b)`, `position(Light l)`): called on a value, `b.position()`; the value's type chooses.
+- Functions of one name in a module, told apart by the first parameter's type (`position(Body b)`, `position(Light l)`): called on a value, `b.position()`; the value's type chooses. A `[T]` generic one can sit beside a plain one (`[T] free([T]Grid *)`, `free(Tree *)`): the plain one for its type, the generic for the rest.
 - No overloading: one name, one function.
 
 ## Default parameters, `{ }` from where it goes

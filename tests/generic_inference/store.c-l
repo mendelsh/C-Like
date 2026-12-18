@@ -1,0 +1,28 @@
+// A module with a generic function and a plain one of the same name, told
+// apart by the first argument (step 295).
+#module store
+#import std/list
+
+struct Tree {
+    int nodes;
+};
+
+[T] struct Grid {
+    [T]list.List items;
+};
+
+[T] void free([T]Grid *g) {
+    g.items.free();
+}
+
+void free(Tree *t) {
+    t.nodes = 0;
+}
+
+[T] size_t count(const [T]Grid *g) {
+    return g.items.len;
+}
+
+size_t count(const Tree *t) {
+    return (size_t)t.nodes;
+}

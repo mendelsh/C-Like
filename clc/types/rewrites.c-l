@@ -900,7 +900,7 @@ static {
             } else if (how == 4) {
                 pt = bound_at(w.f, nv.nested.name, param_at(w.f, nv.nested.name, j - 1));
             } else if (how == 0 && callee.kind == ast.NAME &&
-                       generic_lookup(w.f, callee.first, false, &m)) {
+                       generic_lookup(w.f, callee.first, false, &m) && !plain_wins(w, n)) {
                 str.Str g = w.toks[callee.first].text;
                 char msg[300];
                 snprintf(msg, sizeof msg, "%.*s: its types can't come from a { ... } (it has no "
@@ -1126,7 +1126,7 @@ static {
         program.File *m;
         ast.Node *item;
         size_t name;
-        if (generic_lookup(w.f, callee.first, false, &m)) return;
+        if (generic_lookup(w.f, callee.first, false, &m) && !plain_wins(w, n)) return;
         if (!module_item(w.f, callee.first, &m, &item, &name) &&
             !plain_item(w.f, callee.first, &m, &item, &name)) {
             return;
@@ -1158,7 +1158,7 @@ static {
                    (callee.kind == ast.NAME && !find_var(w, w.toks[callee.first].text))) {
             def = generic_lookup(w.f, callee.kind == ast.INSTANCE ? callee.name : callee.first,
                                  false, &owner);
-            if (!def) return;
+            if (!def || (callee.kind == ast.NAME && plain_wins(w, n))) return;
             func = def.kids[0];
         } else {
             return;

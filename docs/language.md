@@ -465,7 +465,11 @@ module, `position(b)` are errors that say so. In C names each is
 `NAME__TYPE` (`cl_module_world_position__Body`). One function written
 in `#if` branches (an SSE2 and a plain C one) is one, not versions. A
 `#generic` module's functions have versions too (`g.free()` and
-`f.free()` for its two types); a `[T]` generic function has none.
+`f.free()` for its two types). A `[T]` generic function has no versions,
+but one can sit beside a plain function of its name (`[T] free([T]Grid
+*g)` and `free(Tree *t)`): the plain one is for its first parameter's
+type, the generic one for the rest, as receivers (`t.free()`,
+`g.free()`) and as plain calls (`store.free(&t)`).
 
 ```c
 // file: versions/world.c-l

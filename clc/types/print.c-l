@@ -190,7 +190,7 @@ static {
         if (t.kind == TY_SLICE) {                        // int[..], slice__int
             str.Buf elem = {};
             defer elem.free();
-            print_type(t.elem, "", sub, &elem);
+            print_type(c ? slice_named_elem(t.elem) : t.elem, "", sub, &elem);
             if (c && slice_generic("slice")) {
                 add_slice_name(elem, b);
             } else {
@@ -308,7 +308,7 @@ static {
         if (t.kind == TY_SLICE) {                        // slice__int
             str.Buf elem = {};
             defer elem.free();
-            print_type(t.elem, "", TY_C, &elem);
+            print_type(slice_named_elem(t.elem), "", TY_C, &elem);
             const Type *base = leaf_of(t);
             if (full && base.file) add_storage_words(b, base, flags);
             if (slice_generic("slice")) {

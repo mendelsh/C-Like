@@ -242,6 +242,23 @@ ast.Node *slice_generic(const char *name) {
     return NULL;
 }
 
+// A slice's element as its slice is named and made: a generic typedef's
+// (vec.vec3) by the generic it stands for ([3, float]vec.vec), so a slice
+// of either spelling is one C type (const kept).
+Type *slice_named_elem(Type *e) {
+    Type *t = e;
+    for (int step = 0; t && t.kind == TY_GENERIC && t.def_file && step < 8; step++) {
+        ast.Node *def = generic_def_of(t.def_file, t.def_tok);
+        if (!def || !generic_is_typedef(t.def_file, def)) break;
+        Type *u = typedef_of(t);
+        if (!u || u.kind != TY_GENERIC) break;
+        unsigned quals = t.quals;
+        t = copy(u);
+        t.quals |= quals;
+    }
+    return t;
+}
+
 // The C name of the slice of elem (its C text): slice__int, into *out.
 void slice_version_name(str.Str elem, str.Buf *out) {
     str.Buf types[1] = {};

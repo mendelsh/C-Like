@@ -219,7 +219,7 @@ static {
                 ast.Node *def = generic_def_of(t.def_file, t.def_tok);
                 if (def) generic_version(f, t.def_file, def, t.args, item);
             } else if (t.kind == TY_SLICE && slice_generic("slice")) {
-                Type *args[1] = {t.elem};
+                Type *args[1] = {slice_named_elem(t.elem)};
                 generic_version(f, the_prog.slices, slice_generic("slice"), args[0..1], item);
                 return;                              // (its element: done there)
             }
@@ -625,7 +625,7 @@ static {
             }
             ast.Node *def = NULL;
             program.File *owner = NULL;
-            Type *elem[1] = {t.elem};
+            Type *elem[1] = {t.kind == TY_SLICE ? slice_named_elem(t.elem) : t.elem};
             Type *args[..] = {};
             if (t.kind == TY_GENERIC && t.def_file) {
                 owner = t.def_file;
