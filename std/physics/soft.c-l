@@ -39,7 +39,8 @@
 //     s.bend(first, n, m, compliance)   a cloth's bending (rods two apart)
 //     s.air, s.wind, s.tri(i, j, k)   the air on triangles, along their
 //                                 normals (a cloth's own: cloth makes them)
-//     s.self_radius               points kept 2 x it apart (not a rod's two)
+//     s.self_radius               points kept 2 x it apart (not a rod's two;
+//                                 the pairs found again when the points move)
 //     s.tether(i, anchor), s.tether_all(first, count)   kept no farther
 //                                 from (the nearest pinned) than now
 //     s.jelly(lo, hi, n, mass, compliance)   a box of n x n x n points: its
@@ -86,6 +87,13 @@ struct Tether {
     T rest;
 };
 
+// A box around some points (lo, hi corners).
+struct Bounds {
+    [T]vec.vec3 lo, hi;
+};
+
+#define CHUNK 32                 // points sharing one bounds (a collider far from them skips them all)
+
 // A wall: the half-space behind a plane (n . x >= d is outside it).
 struct Wall {
     [T]vec.vec3 n;
@@ -130,6 +138,11 @@ struct World {
     [space.Pair]list.List pairs;
     [uint64_t]list.List joined;  // the rods' pairs, sorted (self-collision skips them)
     size_t joined_rods, sorted_rods;
+    [uint64_t]list.List near;    // self-collision's candidates: pairs within 2 r + skin when found, sorted
+    [[T]vec.vec3]list.List near_at;   // the points where they were then
+    T near_radius;               // (the self_radius they were found for; 0: none yet)
+    [Bounds]list.List reach;     // each collider's bounds this substep
+    [uint32_t]list.List hits;    // the colliders a chunk of points' bounds touch
 };
 
 World world([T]vec.vec3 gravity) {
@@ -151,6 +164,10 @@ void free(World *s) {
     s.grid.free();
     s.pairs.free();
     s.joined.free();
+    s.near.free();
+    s.near_at.free();
+    s.reach.free();
+    s.hits.free();
 }
 
 static {
@@ -446,10 +463,10 @@ static {
         return lo < s.joined.len && s.joined[lo] == k;
     }
 
-    // points nearer than 2 r pushed apart (by their masses), but not two a
-    // rod joins
-    void self_collide(World *s) {
-        T r2 = 2 * s.self_radius;
+    // the pairs that may come within 2 r before the points move skin / 2:
+    // those within 2 r + skin now, not a rod's two
+    // (found again when a point has moved that far: at rest, never)
+    void find_near(World *s, T r2, T skin) {
         if (s.joined_rods != s.rods.len) {
             s.joined.clear();
             for (size_t i = 0; i < s.rods.len; i++) s.joined.push(pair_key((uint32_t)s.rods[i].i, (uint32_t)s.rods[i].j));
@@ -458,14 +475,36 @@ static {
         }
         s.xs.resize(s.points.len);
         for (size_t i = 0; i < s.points.len; i++) s.xs[i] = s.points[i].x;
-        s.grid.build(s.xs, (double)r2);
+        s.grid.build(s.xs, (double)(r2 + skin));
         s.pairs.clear();
-        s.grid.pairs((double)r2, &s.pairs);
+        s.grid.pairs((double)(r2 + skin), &s.pairs);
+        s.near.clear();
         for (size_t k = 0; k < s.pairs.len; k++) {
-            uint32_t ia = s.pairs[k].a, ib = s.pairs[k].b;
+            uint32_t a = s.pairs[k].a, b = s.pairs[k].b;
+            if (!joined(s, a, b)) s.near.push(pair_key(a, b));
+        }
+        sort.sort(s.near);                   // (the same order however the grid found them)
+        s.near_at.resize(s.points.len);
+        for (size_t i = 0; i < s.points.len; i++) s.near_at[i] = s.points[i].x;
+        s.near_radius = s.self_radius;
+    }
+
+    // points nearer than 2 r pushed apart (by their masses), but not two a
+    // rod joins
+    void self_collide(World *s) {
+        T r2 = 2 * s.self_radius, skin = r2;
+        bool again = s.near_radius != s.self_radius || s.near_at.len != s.points.len || s.joined_rods != s.rods.len;
+        T most = skin * skin / 4;
+        for (size_t i = 0; i < s.points.len && !again; i++) {
+            [T]vec.vec3 d = s.points[i].x - s.near_at[i];
+            if (d @ d > most) again = true;
+        }
+        if (again) find_near(s, r2, skin);
+        for (size_t k = 0; k < s.near.len; k++) {
+            uint32_t ia = (uint32_t)(s.near[k] >> 32), ib = (uint32_t)s.near[k];
             Point *a = &s.points[ia], *b = &s.points[ib];
             T w = a.inv_mass + b.inv_mass;
-            if (w == 0 || joined(s, ia, ib)) continue;
+            if (w == 0) continue;
             [T]vec.vec3 d = a.x - b.x;
             T len = vec.length(d);
             if (len >= r2 || len == 0) continue;
@@ -563,7 +602,7 @@ static {
         if (w > 0) q.rot = vec.quat_normalize(vec.quat_mul(vec.quat_axis(q.spin / w, w * t), q.rot));
     }
 
-    void collide(World *s, Point *p, Pose *poses, T h, T share) {
+    void collide(World *s, Point *p, Pose *poses, const uint32_t ks[..], T h, T share) {
         T th = s.thickness;
         for (size_t k = 0; k < s.walls.len; k++) {
             const Wall *w = &s.walls[k];
@@ -576,9 +615,9 @@ static {
             if (len > hold) slide = slide * (hold / len);
             p.x = p.x - slide;
         }
-        for (size_t k = 0; k < s.colliders.len; k++) {
-            Collider *c = &s.colliders[k];
-            Pose *q = &poses[k];
+        for (size_t j = 0; j < ks.len; j++) {
+            Collider *c = &s.colliders[ks[j]];
+            Pose *q = &poses[ks[j]];
             T depth;
             [T]vec.vec3 n;
             if (!inside(c, q, p.x, th, &depth, &n)) continue;
@@ -611,6 +650,55 @@ static {
             }
             c.force = c.force - gain * share;
             c.torque = c.torque - vec.cross(r, gain * share);
+        }
+    }
+
+
+    // collider c's bounds at q, out by th and what it moves in h
+    Bounds reach(const Collider *c, const Pose *q, T th, T h) {
+        [T]vec.vec3 ext;
+        if (c.shape == BALL) ext = v3(c.radius, c.radius, c.radius);
+        else if (c.shape == CAPSULE) {
+            [T]vec.vec3 axis = vec.abs(vec.quat_rotate(q.rot, v3(0, c.half.y, 0)));
+            ext = axis + v3(c.radius, c.radius, c.radius);
+        } else {
+            [T]vec.vec3 ex = vec.abs(vec.quat_rotate(q.rot, v3(c.half.x, 0, 0)));
+            [T]vec.vec3 ey = vec.abs(vec.quat_rotate(q.rot, v3(0, c.half.y, 0)));
+            [T]vec.vec3 ez = vec.abs(vec.quat_rotate(q.rot, v3(0, 0, c.half.z)));
+            ext = ex + ey + ez;
+        }
+        T out = th + 2 * h * (vec.length(q.vel) + vec.length(q.spin) * vec.length(ext));
+        ext = ext + v3(out, out, out);
+        return (Bounds){q.at - ext, q.at + ext};
+    }
+
+    inline bool overlap(const Bounds *a, const Bounds *b) {
+        return a.lo.x <= b.hi.x && b.lo.x <= a.hi.x && a.lo.y <= b.hi.y && b.lo.y <= a.hi.y &&
+               a.lo.z <= b.hi.z && b.lo.z <= a.hi.z;
+    }
+
+    // every free point out of the walls and the colliders near it: the
+    // points CHUNK at a time, each chunk against the colliders its bounds
+    // touch (a collider far from the points costs a box test a chunk)
+    void meet(World *s, Pose *poses, T h, T share) {
+        T th = s.thickness;
+        s.reach.resize(s.colliders.len);
+        for (size_t k = 0; k < s.colliders.len; k++) s.reach[k] = reach(&s.colliders[k], &poses[k], th, h);
+        for (size_t lo = 0; lo < s.points.len; lo += CHUNK) {
+            size_t hi = lo + CHUNK < s.points.len ? lo + CHUNK : s.points.len;
+            Bounds b = {s.points[lo].x, s.points[lo].x};
+            for (size_t i = lo; i < hi; i++) {
+                b.lo = vec.min(b.lo, s.points[i].x);
+                b.hi = vec.max(b.hi, s.points[i].x);
+            }
+            s.hits.clear();
+            for (size_t k = 0; k < s.colliders.len; k++) {
+                if (overlap(&b, &s.reach[k])) s.hits.push((uint32_t)k);
+            }
+            if (!s.hits.len && !s.walls.len) continue;
+            for (size_t i = lo; i < hi; i++) {
+                if (s.points[i].inv_mass > 0) collide(s, &s.points[i], poses, s.hits[0..], h, share);
+            }
         }
     }
 
@@ -653,11 +741,7 @@ void step(World *s, T dt) {
         for (size_t i = 0; i < s.tets.len; i++) solve_tet(s, &s.tets[i], h2);
         for (size_t i = 0; i < s.tethers.len; i++) solve_tether(s, &s.tethers[i]);
         if (s.self_radius > 0) self_collide(s);
-        if (s.walls.len || s.colliders.len) {
-            for (size_t i = 0; i < s.points.len; i++) {
-                if (s.points[i].inv_mass > 0) collide(s, &s.points[i], poses.ptr, h, 1 / dt);
-            }
-        }
+        if (s.walls.len || s.colliders.len) meet(s, poses.ptr, h, 1 / dt);
         for (size_t i = 0; i < s.points.len; i++) {
             Point *p = &s.points[i];
             if (p.inv_mass == 0) continue;

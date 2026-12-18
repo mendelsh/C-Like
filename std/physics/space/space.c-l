@@ -201,9 +201,15 @@ static {
     int32_t k = (int32_t)math.ceil(r / g.cell);
     double r2 = r * r;
     int64_t total = cells_around(d, k);
+    [Cell]list.List step = {};               // (the cells around, as offsets: worked out once)
+    defer step.free();
+    Cell zero = {};
+    for (int64_t m = 0; m < total; m++) step.push(around(zero, d, k, m));
     for (uint32_t a = 0; a < g.cells.len; a++) {
+        Cell base = g.cells[a];
         for (int64_t m = 0; m < total; m++) {
-            Cell at = around(g.cells[a], d, k, m);
+            Cell at = base;
+            for (int i = 0; i < d; i++) at.at[i] += step[m].at[i];
             uint32_t b = find(g, &at);
             if (b == NONE || b < a) continue;    // (each two cells once: from the lower id)
             for (uint32_t i = g.start[a]; i < g.start[a + 1]; i++) {

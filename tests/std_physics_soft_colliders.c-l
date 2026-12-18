@@ -6,6 +6,7 @@
 // the point's momentum is what the ball lost (1e-3). A point's own
 // damping; the speed limit; the points' thickness.
 #include <stdio.h>
+#include <string.h>
 #import std/physics/soft
 #import std/vec
 #import std/math
@@ -126,6 +127,29 @@ int main(void) {
                "(1e-6): %s\n",
                yes(math.abs(s.points[b].v.x - math.exp(-2.0f)) < 1e-3f), yes(math.abs(s.points[a].v.x - 1) < 1e-3f),
                yes(math.abs(vec.length(g.points[c].v) - 5) < 1e-4f), yes(math.abs(t.points[d].x.y - 0.02f) < 1e-6f));
+    }
+    // colliders far from the points (each chunk of points against a
+    // collider's bounds first): the same steps, to the bit
+    {
+        vec.vec3 end[2][2];
+        for (int k = 0; k < 2; k++) {
+            soft.World s = soft.world(v3(0, -9.81f, 0));
+            defer s.free();
+            s.wall(v3(0, 0, 0), v3(0, 1, 0), 0.5f);
+            int crate = s.box(v3(0, 0.1f, 0), v3(0.5f, 0.1f, 0.5f), 0.5f);
+            if (k) {
+                for (int i = 0; i < 20; i++) {
+                    int far = s.ball(v3(30.0f + i, 1, 0), 0.5f, 0.5f);
+                    s.move(far, v3(30.0f + i, 1, 0), vec.quat_identity(), v3(-1, 0, 0), v3(0, 1, 0));
+                }
+            }
+            int first = s.jelly(v3(-0.2f, 0.3f, -0.2f), v3(0.2f, 0.7f, 0.2f), 4, 0.01f, 1e-6f);
+            for (int f = 0; f < 60; f++) s.step(1 / 60.0f);
+            end[k][0] = s.points[first].x;
+            end[k][1] = s.colliders[crate].force;
+        }
+        printf("20 balls far away: the jelly and the box's force the same to the bit: %s\n",
+               yes(memcmp(end[0], end[1], sizeof end[0]) == 0));
     }
     return 0;
 }

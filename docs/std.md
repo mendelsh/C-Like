@@ -1246,6 +1246,12 @@ sorts new ones by their first point): solved in the order made, a
 cloth's bending rods after its stiff ones fed it energy till it flew
 apart. `examples/curtain.c-l`: a doorway's two panels (bending, air,
 self-collision, tethers) and a capsule walking through them.
+Costs: the points are met with colliders 32 at a time, a collider only
+where its bounds (moved over a substep) touch theirs, so a collider far
+from the points costs a box test per 32 points; self-collision costs a
+pass over its few pairs a substep, and a grid only when the points have
+moved (605 points, 15 substeps, a capsule walking through: 2.3 ms a
+step on a Ryzen laptop, 2.5 with self-collision).
 
 | | |
 |---|---|
@@ -1260,7 +1266,7 @@ self-collision, tethers) and a capsule walking through them.
 | `s.rope(a, b, n, mass, c)`, `s.cloth(corner, n, m, spacing, mass, c)`, `s.jelly(lo, hi, n, mass, c)` | made of points, rods (cloth: along, across, diagonal; and its triangles), tetrahedra (jelly: 5 a cell): the first point's index |
 | `s.bend(first, n, m, compliance)` | a cloth's bending: rods between points two apart (without: it folds sharp, like thin paper) |
 | `s.air` (1.2: air's density; 0 none), `s.wind`; `s.tri(i, j, k)` | the air on each triangle along its normal (drag, half rho A v²): cloth swings and settles on the air; a flag in the wind |
-| `s.self_radius` | points kept twice this apart, unless a rod joins them: folds that don't pass through each other (a grid each substep) |
+| `s.self_radius` | points kept twice this apart, unless a rod joins them: folds that don't pass through each other. The pairs that may meet are found again only when a point has moved over r since (a cloth at rest: never); then checked each substep |
 | `s.tether(i, anchor)`, `s.tether_all(first, count)` | a point kept no farther from another than now; each point to its nearest pinned one (after pinning): a hanging cloth never longer than it is, at any substeps |
 | `s.step(dt)`, `s.energy()`, `s.volume()` | |
 
