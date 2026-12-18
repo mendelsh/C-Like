@@ -1,10 +1,13 @@
 the front panel: Inspector; its color inside yes, the scene's outside yes
 Save pressed: 0 clicks; let go on it: 1; pressed on it, let go elsewhere: 1
-the slider: held at its left 0.41, dragged to its right 9.39
+the slider: held at its left 0.41, dragged to its right 9.47
 the check box: off
 the field: "héXYll", copied "héXYll"; after Enter, typing goes nowhere: "héXYll"
 the tree: open, its child indented yes
 moved by its title: 20 -> 50
 resized by its corner: 260 -> 300 wide
-scrolled by the wheel: yes (144 of 580)
+scrolled by the wheel: yes (156 of 620)
 the back panel clicked where it shows: Under clicked 1, in front: yes
+ui.rgb(0x3a7bd5): 0xffd57b3a
+its bottom left corner rounded away: yes; inside it the panel's color: yes
+the light theme: its inside light: yes

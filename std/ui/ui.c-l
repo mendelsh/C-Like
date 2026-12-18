@@ -42,6 +42,7 @@
 #import std/list
 #import std/mem
 #import std/map
+#import std/math
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
@@ -60,13 +61,18 @@ struct Input {
     str.Str pasted;              // with paste: the clipboard's text (ui.input reads it)
 };
 
-// Colors (0xAABBGGRR) and sizes; ui.make fills it from the face.
+// Colors (0xAABBGGRR: ui.rgb(0x3a7bd5) makes one from the usual order)
+// and sizes; ui.make takes ui.dark's (u.style = ui.light(h): another).
 struct Style {
     uint32_t panel, title, title_active, text, dim, button, button_hot, button_down, field, field_focus,
              accent, line;
+    uint32_t border;             // boxes' edges (panels, fields, menus)
+    uint32_t shadow;             // under floating panels and menus (its alpha: how dark)
     float pad;                   // inside widgets and panels
     float row;                   // a widget's height
     float gap;                   // between widgets
+    float radius;                // corners (0: square)
+    float soft;                  // a shadow's softness (0: none)
 };
 
 // What a Panel is: a panel (a title, moved, sized), the menu bar (across
@@ -177,11 +183,15 @@ struct Ui {
 
 static {
 
-    // what's drawn, by layer: 0 a panel's back (its title bar), 1 its body
-    // (cut to its inside), 2 its front (its title, scroll bar, corner)
+    // what's drawn, by layer: 3 a panel's shadow (drawn first, not cut),
+    // 0 its back (its title bar), 1 its body (cut to its inside), 2 its
+    // front (its title, scroll bar, corner)
     struct Rect {
         vec.vec4 at;             // x0, y0, x1, y1
         vec.vec4 color;
+        vec.vec4 border;         // its border's color
+        vec.vec4 radii;          // its corners' radii: top left, top right, bottom right, bottom left
+        vec.vec4 extra;          // border width, a shadow's softness (> 0: a shadow), a tick (1), 0
         int panel, layer;
     };
 
@@ -194,22 +204,72 @@ static {
     };
 
     struct Corner {
-        vec.vec4 color;
+        vec.vec4 color, border, radii, extra;
+        vec.vec2 local, size;    // the pixel from the box's top left; the box's size
         gpu.Place at;
     };
 
+    // corner i of the boxes: a shadow's quad out by its softness
     Corner rect_corner(size_t i, const Rect rs[..], vec.vec2 to) {
         Rect r = rs[i / 6];
         float cxs[6] = {0, 1, 1, 0, 1, 0}, cys[6] = {0, 0, 1, 0, 1, 1};
-        float x = r.at.x + (r.at.z - r.at.x) * cxs[i % 6], y = r.at.y + (r.at.w - r.at.y) * cys[i % 6];
+        float out = r.extra.y;
+        float x0 = r.at.x - out, y0 = r.at.y - out, x1 = r.at.z + out, y1 = r.at.w + out;
+        float x = x0 + (x1 - x0) * cxs[i % 6], y = y0 + (y1 - y0) * cys[i % 6];
         Corner c = {};
         c.color = r.color;
+        c.border = r.border;
+        c.radii = r.radii;
+        c.extra = r.extra;
+        c.local = (vec.vec2){x - r.at.x, y - r.at.y};
+        c.size = (vec.vec2){r.at.z - r.at.x, r.at.w - r.at.y};
         c.at = (gpu.Place){x / to.x * 2 - 1, 1 - y / to.y * 2, 0, 1};
         return c;
     }
 
+    // a pixel of a box: inside its rounded corners (smooth at the edge),
+    // its border within border width of the edge; a shadow: fading out
+    // over its softness
     vec.vec4 rect_paint(Corner c) {
-        return c.color;
+        float hx = c.size.x / 2, hy = c.size.y / 2;
+        float px = c.local.x - hx, py = c.local.y - hy;
+        float r = px < 0 ? (py < 0 ? c.radii.x : c.radii.w) : (py < 0 ? c.radii.y : c.radii.z);
+        r = math.min(r, math.min(hx, hy));
+        float qx = math.abs(px) - hx + r, qy = math.abs(py) - hy + r;
+        float ox = math.max(qx, 0.0f), oy = math.max(qy, 0.0f);
+        float d = math.sqrt(ox * ox + oy * oy) + math.min(math.max(qx, qy), 0.0f) - r;   // (< 0: inside)
+        if (c.extra.y > 0) {
+            float t = math.min(math.max((d + c.extra.y) / (2 * c.extra.y), 0.0f), 1.0f);
+            float a = 1 - t * t * (3 - 2 * t);
+            return (vec.vec4){c.color.x, c.color.y, c.color.z, c.color.w * a};
+        }
+        float cover = math.min(math.max(0.5f - d, 0.0f), 1.0f);
+        if (cover <= 0) gpu.discard();
+        vec.vec4 col = c.color;
+        if (c.extra.x > 0) {                     // (its border: inside it, the fill)
+            float k = math.min(math.max(0.5f - (d + c.extra.x), 0.0f), 1.0f);
+            col = c.border + (c.color - c.border) * k;
+        }
+        if (c.extra.z > 0) {                     // (a tick in border's color: two strokes)
+            float sx = c.size.x, sy = c.size.y;
+            float ax = 0.24f * sx, ay = 0.52f * sy, bx = 0.43f * sx, by = 0.71f * sy, ex = 0.77f * sx, ey = 0.30f * sy;
+            float d1, d2;
+            {
+                float vx = bx - ax, vy = by - ay, wx = c.local.x - ax, wy = c.local.y - ay;
+                float t = math.min(math.max((wx * vx + wy * vy) / (vx * vx + vy * vy), 0.0f), 1.0f);
+                float dx = wx - vx * t, dy = wy - vy * t;
+                d1 = math.sqrt(dx * dx + dy * dy);
+            }
+            {
+                float vx = ex - bx, vy = ey - by, wx = c.local.x - bx, wy = c.local.y - by;
+                float t = math.min(math.max((wx * vx + wy * vy) / (vx * vx + vy * vy), 0.0f), 1.0f);
+                float dx = wx - vx * t, dy = wy - vy * t;
+                d2 = math.sqrt(dx * dx + dy * dy);
+            }
+            float k = math.min(math.max(sx * 0.07f + 0.5f - math.min(d1, d2), 0.0f), 1.0f);
+            col = col + (c.border - col) * k;
+        }
+        return (vec.vec4){col.x, col.y, col.z, col.w * cover};
     }
 
     vec.vec4 rgba(uint32_t c) {
@@ -280,17 +340,51 @@ static {
 
 }
 
+// A color from its usual hex (0xRRGGBB) and alpha (0 .. 1), as Style's
+// (0xAABBGGRR).
+uint32_t rgb(uint32_t hex, float alpha = 1) {
+    uint32_t a = (uint32_t)(alpha < 0 ? 0 : alpha > 1 ? 255 : alpha * 255 + 0.5f);
+    return a << 24 | (hex & 0xff) << 16 | (hex & 0xff00) | (hex >> 16 & 0xff);
+}
+
+// The sizes for text line tall (a face's line_height).
+static void sizes(Style *s, float line) {
+    if (line <= 0) line = 16;
+    s.pad = roundf(line * 0.35f);
+    s.row = roundf(line * 1.45f);
+    s.gap = roundf(line * 0.3f);
+    s.radius = roundf(line * 0.25f);
+    s.soft = roundf(line * 0.7f);
+}
+
+// A dark theme for text line pixels tall (ui.make's).
+Style dark(float line) {
+    Style s = {
+        .panel = rgb(0x232428), .title = rgb(0x2c2e33), .title_active = rgb(0x2c4a72), .text = rgb(0xe8e9ec),
+        .dim = rgb(0x9a9ca4), .button = rgb(0x383a41), .button_hot = rgb(0x454852), .button_down = rgb(0x2f66ad),
+        .field = rgb(0x1a1b1e), .field_focus = rgb(0x16171a), .accent = rgb(0x4b8fe0), .line = rgb(0x3a3c43),
+        .border = rgb(0x41434b), .shadow = rgb(0x000000, 0.5f)};
+    sizes(&s, line);
+    return s;
+}
+
+// A light theme for text line pixels tall.
+Style light(float line) {
+    Style s = {
+        .panel = rgb(0xf4f5f7), .title = rgb(0xe3e5ea), .title_active = rgb(0xcfe0f7), .text = rgb(0x1d1f23),
+        .dim = rgb(0x676b74), .button = rgb(0xe1e3e8), .button_hot = rgb(0xd2d5dd), .button_down = rgb(0xb8d1f3),
+        .field = rgb(0xffffff), .field_focus = rgb(0xffffff), .accent = rgb(0x2f74d0), .line = rgb(0xd0d3da),
+        .border = rgb(0xc3c6ce), .shadow = rgb(0x000000, 0.22f)};
+    sizes(&s, line);
+    return s;
+}
+
 // A GUI drawn with face (std/gfx/font; the program's: it outlives the Ui).
 // Its sizes come from the face's line height.
 Ui make(font.Face *face) {
     Ui u = {};
     u.face = face;
-    float line = face.line_height > 0 ? face.line_height : 16;
-    u.style = (Style){
-        .panel = 0xff262626u, .title = 0xff3a3a3au, .title_active = 0xff6a4a2au, .text = 0xffe8e8e8u,
-        .dim = 0xff909090u, .button = 0xff404040u, .button_hot = 0xff505050u, .button_down = 0xff8a5f35u,
-        .field = 0xff1a1a1au, .field_focus = 0xff141414u, .accent = 0xffd08a4au, .line = 0xff555555u,
-        .pad = roundf(line * 0.3f), .row = roundf(line * 1.35f), .gap = roundf(line * 0.25f)};
+    u.style = dark(face.line_height);
     u.open = map.create_map();
     u.chosen = map.create_map();
     u.cur = -1;
@@ -438,7 +532,37 @@ uint64_t id_of(const Ui *u, str.Str label) {
 
 // A filled rectangle in the panel being filled (color 0xAABBGGRR).
 void fill(Ui *u, float x0, float y0, float x1, float y1, uint32_t color) {
-    u.rects.push((Rect){{x0, y0, x1, y1}, rgba(color), u.cur, u.layer});
+    u.rects.push((Rect){{x0, y0, x1, y1}, rgba(color), {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, u.cur, u.layer});
+}
+
+// A box: filled, its corners rounded by radius (radii: each its own, top
+// left, top right, bottom right, bottom left), a border of width bw in
+// border's color (0: none).
+void box(Ui *u, float x0, float y0, float x1, float y1, uint32_t color, float radius = 0, uint32_t border = 0,
+         float bw = 0) {
+    u.rects.push((Rect){{x0, y0, x1, y1}, rgba(color), rgba(border), {radius, radius, radius, radius},
+                        {border ? bw : 0, 0, 0, 0}, u.cur, u.layer});
+}
+
+// The same with each corner's radius (top left, top right, bottom right,
+// bottom left).
+void box4(Ui *u, float x0, float y0, float x1, float y1, uint32_t color, vec.vec4 radii, uint32_t border = 0,
+          float bw = 0) {
+    u.rects.push((Rect){{x0, y0, x1, y1}, rgba(color), rgba(border), radii, {border ? bw : 0, 0, 0, 0}, u.cur,
+                        u.layer});
+}
+
+// A check box's box: filled, rounded, a tick in tick's color.
+void ticked(Ui *u, float x0, float y0, float x1, float y1, uint32_t color, float radius, uint32_t tick) {
+    u.rects.push((Rect){{x0, y0, x1, y1}, rgba(color), rgba(tick), {radius, radius, radius, radius}, {0, 0, 1, 0},
+                        u.cur, u.layer});
+}
+
+// A soft shadow under a box (drawn under its panel: not cut by it).
+void shadow(Ui *u, float x0, float y0, float x1, float y1, float radius, float soft, uint32_t color) {
+    if (soft <= 0 || !(color >> 24)) return;
+    u.rects.push((Rect){{x0, y0, x1, y1}, rgba(color), {0, 0, 0, 0}, {radius, radius, radius, radius},
+                        {0, soft, 0, 0}, u.cur, 3});
 }
 
 // Text at x, y (its line's top left) in the panel being filled.
@@ -583,10 +707,13 @@ bool panel(Ui *u, const char title[..], float x = 40, float y = 40, float w = 32
     // its frame
     bool front = u.focus_panel == id;
     u.layer = 0;
-    fill(u, p.x, p.y, p.x + p.w, p.y + p.h, st.panel);
+    float rad = p.dock ? 0 : st.radius;
+    if (!p.dock) shadow(u, p.x, p.y + st.soft * 0.25f, p.x + p.w, p.y + p.h + st.soft * 0.25f, rad, st.soft, st.shadow);
+    box(u, p.x, p.y, p.x + p.w, p.y + p.h, st.panel, rad, p.dock ? 0 : st.border, 1);
     if (p.dock) tab_strip(u, p);                 // (its tabs: chosen, dragged off)
     if (!p.dock) {
-        fill(u, p.x, p.y, p.x + p.w, p.y + th, front ? st.title_active : st.title);
+        box4(u, p.x, p.y, p.x + p.w, p.y + th, front ? st.title_active : st.title, (vec.vec4){rad, rad, 0, 0},
+             st.border, 1);
         u.layer = 2;
         text_at(u, p.x + st.pad, p.y + (th - u.face.line_height) / 2, shown(t), st.text);
         fill(u, p.x + p.w - grip, p.y + p.h - 2, p.x + p.w, p.y + p.h, st.dim);   // (the corner's mark)
@@ -595,7 +722,7 @@ bool panel(Ui *u, const char title[..], float x = 40, float y = 40, float w = 32
     u.layer = 2;
     if (most > 0) {                              // (a scroll bar: where its view is)
         float bar = inner * inner / p.content, at = p.scroll / most * (inner - bar);
-        fill(u, p.x + p.w - 4, p.y + th + st.pad + at, p.x + p.w - 1, p.y + th + st.pad + at + bar, st.dim);
+        box(u, p.x + p.w - 5, p.y + th + st.pad + at, p.x + p.w - 2, p.y + th + st.pad + at + bar, st.dim, 1.5f);
     }
     u.layer = 1;
     // its widgets: from its top left, within its padding
@@ -655,6 +782,8 @@ void end(Ui *u, window.Window *win = NULL) {
         float top = body_top(u, p);
         gpu.Area whole = area_of(p.x, p.y, p.x + p.w, p.y + p.h);
         gpu.Area body = area_of(p.x, top, p.x + p.w, p.y + p.h);
+        gpu.Area all = area_of(0, 0, to.x, to.y);
+        draw_rects(u, t, to, pi, 3, all);        // (its shadow, first, not cut)
         for (int layer = 0; layer < 3; layer++) {
             gpu.Area clip = layer == 1 ? body : whole;
             if (!clip.w || !clip.h) continue;

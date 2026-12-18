@@ -23,6 +23,7 @@
 
 #import std/gfx
 #import std/window
+#import std/vec
 #import std/str
 #import std/list
 #import std/map
@@ -399,8 +400,9 @@ void tab_strip(Ui *u, Panel *p) {
         }
         bool chosen = u.nodes[(size_t)k].chosen == q.id;
         u.layer = 0;
-        fill(u, x, p.y, x + w, p.y + th, chosen ? (u.focus_panel == p.id ? u.style.title_active : u.style.button_hot)
-                                                : over ? u.style.button : u.style.title);
+        float r = u.style.radius;
+        box4(u, x, p.y + 2, x + w, p.y + th, chosen ? (u.focus_panel == p.id ? u.style.title_active : u.style.panel)
+                                                    : over ? u.style.button : u.style.title, (vec.vec4){r, r, 0, 0});
         u.layer = 2;
         text_cut(u, x + u.style.pad, roundf(p.y + (th - u.face.line_height) / 2), nm, chosen ? u.style.text : u.style.dim,
                  x, p.y, x + w, p.y + th);
@@ -483,7 +485,9 @@ bool tab(Ui *u, const char text[..]) {
         u.chosen.insert(&u.tabs_id, &chosen);
     }
     bool on = chosen == id;
-    fill(u, x, y, x + w, y + h, on ? u.style.button_down : over ? u.style.button_hot : u.style.button);
+    float r = u.style.radius;
+    box4(u, x, y, x + w, y + h, on ? u.style.button_down : over ? u.style.button_hot : u.style.button,
+         (vec.vec4){r, r, 0, 0});
     text_cut(u, x + u.style.pad, roundf(y + (h - u.face.line_height) / 2), t, on ? u.style.text : u.style.dim, x, y,
              x + w, y + h);
     return on;

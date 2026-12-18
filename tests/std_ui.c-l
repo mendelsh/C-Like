@@ -7,7 +7,8 @@
 // moves by its title, resizes by its corner, scrolls by the wheel; two
 // panels: a click brings the back one to the front, and only the front
 // one's widgets under the mouse react. Its picture: the panel's color
-// inside it, the scene's outside, its title's text drawn.
+// inside it, the scene's outside, its title's text drawn. The look (step
+// 307): ui.rgb, a corner rounded away, the light theme.
 #import std/ui
 #import std/gfx
 #import std/gfx/font
@@ -168,5 +169,21 @@ int main(void) {
     printf("the back panel clicked where it shows: Under clicked %d, in front: %s\n", back_clicks,
            b.z > p.z ? "yes" : "NO");
     image.save_bmp("build/std_ui.bmp", px, W, H);
+
+    // the look (step 307): colors from the usual hex; a floating panel's
+    // corner rounded away (the scene there), its inside its color; the
+    // light theme's panels light
+    printf("ui.rgb(0x3a7bd5): %#x\n", ui.rgb(0x3a7bd5));
+    frame(at(0, 0, 0));
+    ui.Panel *q = &u.panels[1];
+    int lx = (int)q.x, ly = (int)q.y + (int)(u.style.row + 2) + 20;   // (its left edge, under its title)
+    uint32_t corner = px[(size_t)((int)q.y + (int)q.h - 1) * W + (size_t)((int)q.x)];
+    uint32_t inside = px[(size_t)ly * W + (size_t)(lx + 4)];
+    printf("its bottom left corner rounded away: %s; inside it the panel's color: %s\n",
+           corner != u.style.panel ? "yes" : "NO", inside == u.style.panel ? "yes" : "NO");
+    u.style = ui.light(face.line_height);
+    frame(at(0, 0, 0));
+    inside = px[(size_t)ly * W + (size_t)(lx + 4)];
+    printf("the light theme: its inside light: %s\n", (inside & 0xff) > 200 ? "yes" : "NO");
     return 0;
 }

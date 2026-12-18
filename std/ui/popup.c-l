@@ -100,8 +100,8 @@ static {
     // a check mark's box at x, y (h tall: a row)
     void mark(Ui *u, float x, float y, float h, bool on) {
         float b = h * 0.45f, by = y + (h - b) / 2;
-        fill(u, x, by, x + b, by + b, u.style.button);
-        if (on) fill(u, x + 2, by + 2, x + b - 2, by + b - 2, u.style.accent);
+        if (on) ticked(u, x, by, x + b, by + b, u.style.accent, u.style.radius * 0.5f, rgb(0xffffff));
+        else box(u, x, by, x + b, by + b, u.style.field, u.style.radius * 0.5f, u.style.border, 1);
     }
 
 }
@@ -159,7 +159,10 @@ bool menu(Ui *u, const char text[..]) {
             u.popups.push(pid);
             open_now = true;
         }
-        if (open_now || over) fill(u, x, y, x + w, y + h, open_now ? u.style.button_down : u.style.button_hot);
+        float sp = small_pad(u);
+        if (open_now || over) {
+            box(u, x, y + sp, x + w, y + h - sp, open_now ? u.style.button_down : u.style.button_hot, u.style.radius);
+        }
         text_cut(u, x + u.style.pad, roundf(y + (h - u.face.line_height) / 2), t, u.style.text, x, y, x + w, y + h);
         if (!open_now) return false;
         popup_begin(u, pid, x, y + h, 0);
@@ -180,7 +183,7 @@ bool menu(Ui *u, const char text[..]) {
         u.popups.push(pid);
         open_now = true;
     }
-    if (open_now || over) fill(u, x, y, x + w, y + h, u.style.button_hot);
+    if (open_now || over) box(u, x, y, x + w, y + h, u.style.button_hot, u.style.radius);
     float ty = roundf(y + (h - u.face.line_height) / 2);
     text_cut(u, x + u.style.pad, ty, t, u.style.text, x, y, x + w, y + h);
     text_cut(u, x + w - u.style.pad - u.face.width(str.from_c(">")), ty, str.from_c(">"), u.style.dim, x, y, x + w, y + h);
@@ -198,8 +201,9 @@ void menu_end(Ui *u) {
     if (p.h < sp * 2) p.h = sp * 2;
     p.content = p.want + sp * 2;                 // (its width next frame: its widest)
     u.layer = 0;                                 // (its back: drawn first, whatever its order here)
-    fill(u, p.x, p.y, p.x + p.w, p.y + p.h, u.style.line);
-    fill(u, p.x + 1, p.y + 1, p.x + p.w - 1, p.y + p.h - 1, u.style.panel);
+    shadow(u, p.x, p.y + u.style.soft * 0.3f, p.x + p.w, p.y + p.h + u.style.soft * 0.3f, u.style.radius,
+           u.style.soft, u.style.shadow);
+    box(u, p.x, p.y, p.x + p.w, p.y + p.h, u.style.panel, u.style.radius, u.style.border, 1);
     restore(u);
 }
 
@@ -216,7 +220,7 @@ bool item(Ui *u, const char text[..], const char key[..] = "", bool *on = NULL) 
     float lead = on ? h * 0.8f : 0, kw = k.len ? u.face.width(k) + h : 0;
     need(u, u.face.width(t) + kw + lead + u.style.pad * 2);
     if (over && u.cur >= 0) close_after(u, level_of(u, u.panels[(size_t)u.cur].id));   // (submenus off it)
-    if (over) fill(u, x, y, x + w, y + h, u.style.button_hot);
+    if (over) box(u, x, y, x + w, y + h, u.style.button_hot, u.style.radius);
     if (on) mark(u, x + u.style.pad, y, h, *on);
     float ty = roundf(y + (h - u.face.line_height) / 2);
     text_cut(u, x + u.style.pad + lead, ty, t, u.style.text, x, y, x + w, y + h);
@@ -237,7 +241,7 @@ bool selectable(Ui *u, const char text[..], bool chosen) {
     bool over, held;
     bool clicked = interact(u, id_of(u, s), x, y, x + w, y + h, &over, &held);
     need(u, u.face.width(t) + u.style.pad * 2);
-    if (chosen || over) fill(u, x, y, x + w, y + h, chosen ? u.style.button_down : u.style.button_hot);
+    if (chosen || over) box(u, x, y, x + w, y + h, chosen ? u.style.button_down : u.style.button_hot, u.style.radius);
     text_cut(u, x + u.style.pad, roundf(y + (h - u.face.line_height) / 2), t, u.style.text, x, y, x + w, y + h);
     return clicked;
 }
@@ -268,7 +272,7 @@ bool combo(Ui *u, const char text[..], int *index, const char *const items[..]) 
             open_now = true;
         }
     }
-    fill(u, bx, y, x + w, y + h, over || open_now ? u.style.button_hot : u.style.button);
+    box(u, bx, y, x + w, y + h, over || open_now ? u.style.button_hot : u.style.button, u.style.radius);
     float ty = roundf(y + (h - u.face.line_height) / 2);
     int n = (int)items.len;
     if (*index >= 0 && *index < n) {
@@ -345,8 +349,9 @@ void tooltip(Ui *u, const char text[..]) {
     save(u);
     u.cur = (int)(p - &u.panels[0]);
     u.layer = 0;
-    fill(u, p.x, p.y, p.x + p.w, p.y + p.h, u.style.line);
-    fill(u, p.x + 1, p.y + 1, p.x + p.w - 1, p.y + p.h - 1, u.style.field);
+    shadow(u, p.x, p.y + u.style.soft * 0.3f, p.x + p.w, p.y + p.h + u.style.soft * 0.3f, u.style.radius,
+           u.style.soft, u.style.shadow);
+    box(u, p.x, p.y, p.x + p.w, p.y + p.h, u.style.field, u.style.radius, u.style.border, 1);
     u.layer = 1;
     text_at(u, p.x + pad, p.y + pad, t, u.style.text);
     restore(u);

@@ -58,7 +58,7 @@ int main(int argc, char **argv) {
     str.Buf notes = {};
     defer notes.free();
     const char *modes[3] = {"move", "turn", "scale"};
-    bool quit = false;
+    bool quit = false, light_theme = false;
     while (!quit && win.next()) {
         if (turning) angle += speed / 60;
         gfx.Transform t = {.turn = vec.quat_axis((vec.vec3){{0, 1, 0}}, angle)};
@@ -73,6 +73,9 @@ int main(int argc, char **argv) {
             }
             if (u.menu("View")) {
                 u.item("Turning", "", &turning);
+                if (u.item("Light theme", "", &light_theme)) {
+                    u.style = light_theme ? ui.light(face.line_height) : ui.dark(face.line_height);
+                }
                 if (u.menu("Speed")) {
                     if (u.item("Slow")) speed = 0.5f;
                     if (u.item("Fast")) speed = 5;

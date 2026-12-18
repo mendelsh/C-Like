@@ -4,6 +4,7 @@
 #module ui
 
 #import std/gfx/font
+#import std/vec
 #import std/str
 #import std/mem
 #import std/window
@@ -88,7 +89,8 @@ bool button(Ui *u, const char text[..]) {
     str.Str s = text;
     bool over, held;
     bool clicked = interact(u, id_of(u, s), x, y, x + w, y + h, &over, &held);
-    fill(u, x, y, x + w, y + h, held && over ? u.style.button_down : over ? u.style.button_hot : u.style.button);
+    box(u, x, y, x + w, y + h, held && over ? u.style.button_down : over ? u.style.button_hot : u.style.button,
+        u.style.radius);
     str.Str t = shown(s);
     float tw = u.face.width(t);
     text_cut(u, roundf(x + (w - tw) / 2), text_y(u, y, h), t, u.style.text, x, y, x + w, y + h);
@@ -106,8 +108,8 @@ bool check(Ui *u, const char text[..], bool *on) {
     bool clicked = interact(u, id_of(u, s), x, y, x + w, y + h, &over, &held);
     if (clicked) *on = !*on;
     float b = h - u.style.pad * 2, bx = x, by = y + u.style.pad;
-    fill(u, bx, by, bx + b, by + b, over ? u.style.button_hot : u.style.button);
-    if (*on) fill(u, bx + 3, by + 3, bx + b - 3, by + b - 3, u.style.accent);
+    if (*on) ticked(u, bx, by, bx + b, by + b, u.style.accent, u.style.radius * 0.6f, rgb(0xffffff));
+    else box(u, bx, by, bx + b, by + b, over ? u.style.button_hot : u.style.field, u.style.radius * 0.6f, u.style.border, 1);
     text_cut(u, x + b + u.style.pad, text_y(u, y, h), shown(s), u.style.text, x, y, x + w, y + h);
     return clicked;
 }
@@ -130,8 +132,9 @@ bool slider(Ui *u, const char text[..], float *v, float lo, float hi) {
     }
     float k = hi > lo ? (*v - lo) / (hi - lo) : 0;
     k = k < 0 ? 0 : k > 1 ? 1 : k;
-    fill(u, x, y, x + w, y + h, over || held ? u.style.button_hot : u.style.button);
-    fill(u, x, y, x + w * k, y + h, u.style.button_down);
+    float r = u.style.radius;
+    box(u, x, y, x + w, y + h, over || held ? u.style.button_hot : u.style.button, r);
+    if (k > 0) box4(u, x, y, x + fmaxf(w * k, r * 2), y + h, u.style.button_down, (vec.vec4){r, k > 0.99f ? r : 0, k > 0.99f ? r : 0, r});
     char line[160];
     str.Str t = shown(s);
     snprintf(line, sizeof line, "%.*s: %.3g", (int)t.len, t.ptr, (double)*v);
@@ -167,7 +170,7 @@ bool tree(Ui *u, const char text[..]) {
     }
     uint8_t open = 0;
     u.open.get(&id, &open);
-    if (over) fill(u, x, y, x + w, y + h, u.style.button);
+    if (over) box(u, x, y, x + w, y + h, u.style.button, u.style.radius);
     float m = h / 2, a = u.style.row * 0.25f, cx = x + u.style.pad + a;
     if (open) {                                  // (a mark: a wide bar open, a cross folded)
         fill(u, cx - a, y + m - 1, cx + a, y + m + 1, u.style.dim);
