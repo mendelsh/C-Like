@@ -191,9 +191,11 @@ void free(Face *f) {
 }
 
 // Text (UTF-8) drawn into t, its first line's top left at x, y (t's
-// pixels from its top left), in color. false (gfx.why() or gpu.why())
-// if it can't.
-bool write(Face *f, gfx.Target t, float x, float y, const char text[..], vec.vec4 color = {1, 1, 1, 1}) {
+// pixels from its top left), in color; clip: none of it outside that part
+// of t (gpu.Draw.clip; w 0: no cut). false (gfx.why() or gpu.why()) if it
+// can't.
+bool write(Face *f, gfx.Target t, float x, float y, const char text[..], vec.vec4 color = {1, 1, 1, 1},
+           gpu.Area clip = {}) {
     str.Str s = text;
     size_t end = 0;
     while (end < s.len && s[end]) end++;         // (a char buffer: up to its '\0')
@@ -238,7 +240,7 @@ bool write(Face *f, gfx.Target t, float x, float y, const char text[..], vec.vec
     vec.vec2 to = {(float)(w > 0 ? w : 1), (float)(h > 0 ? h : 1)};
     const Quad list[..] = quads[0..k];
     gpu.Texture atlas = f.atlas;
-    gpu.Draw how = {.keep = true, .blend = gpu.BLEND_ALPHA};
+    gpu.Draw how = {.keep = true, .blend = gpu.BLEND_ALPHA, .clip = clip};
     if (t.win) return gpu.draw(t.win, k * 6, corner, {gpu.INDEX, list, to}, paint, {gpu.CORNER, atlas, color}, how);
     if (t.tex.id) return gpu.draw(t.tex, k * 6, corner, {gpu.INDEX, list, to}, paint, {gpu.CORNER, atlas, color}, how);
     return gpu.draw({t.w, t.h}, t.px, k * 6, corner, {gpu.INDEX, list, to}, paint, {gpu.CORNER, atlas, color}, how);

@@ -1,0 +1,88 @@
+// std/ui by hand: two panels over a turning cube. Drag a panel by its
+// title, resize it by its corner, scroll it with the wheel; the slider
+// turns the cube faster, the check box stops it, the field is the
+// window's title, the tree folds. A font: the first argument (a .ttf),
+// else tests/fonts' Liberation Sans (run it from the repo).
+#import std/window
+#import std/gfx
+#import std/gfx/font
+#import std/truetype
+#import std/ui
+#import std/str
+#import std/vec
+#include <stdio.h>
+#include <string.h>
+
+int main(int argc, char **argv) {
+    defer gfx.close();
+    const char *path = argc > 1 ? argv[1] : "tests/fonts/LiberationSans-Regular.ttf";
+    truetype.Font *tt = truetype.load(path[0..strlen(path)]);
+    if (!tt) {
+        printf("%s: %s\n", path, truetype.why());
+        return 1;
+    }
+    defer tt.free();
+    window.Window *win = window.open("ui", 1024, 640);
+    if (!win) {
+        printf("no window: %s\n", window.why());
+        return 1;
+    }
+    defer win.close();
+    font.Face face = font.face(tt, 16 * win.scale);
+    defer face.free();
+    ui.Ui u = ui.make(&face);
+    defer u.free();
+    gfx.Target screen = gfx.window(win);
+    gfx.Mesh cube = gfx.cube();
+    defer cube.free();
+    gfx.Camera cam = {.pos = {{0, 2, 5}}};
+    float speed = 1, angle = 0;
+    bool turning = true;
+    int clicks = 0;
+    str.Buf title = {};
+    defer title.free();
+    title.add("ui");
+    while (win.next()) {
+        if (turning) angle += speed / 60;
+        gfx.Transform t = {.turn = vec.quat_axis((vec.vec3){{0, 1, 0}}, angle)};
+        gfx.clear(screen, 0xff302010u);
+        gfx.draw_mesh(screen, &cube, &cam, t, (vec.vec4){{1, 0.5f, 0.2f, 1}});
+        u.begin(screen, ui.input(win));
+        if (u.panel("Cube", 20, 20, 300, 260)) {
+            u.slider("speed", &speed, 0, 10);
+            u.check("turning", &turning);
+            if (u.field("title", &title)) win.title(title[0..title.len]);
+            u.row(2);
+            if (u.button("Faster")) speed += 1;
+            if (u.button("Slower")) speed -= 1;
+            u.separator();
+            char line[64];
+            snprintf(line, sizeof line, "clicked %d times", clicks);
+            if (u.button("Click me")) clicks++;
+            u.label(line[0..strlen(line)]);
+            u.panel_end();
+        }
+        if (u.panel("Scene", 660, 20, 320, 400)) {
+            if (u.tree("Cube")) {
+                u.label("mesh: cube");
+                if (u.tree("Material")) {
+                    u.label("color: orange");
+                    u.tree_end();
+                }
+                u.tree_end();
+            }
+            if (u.tree("Lights")) {
+                for (int i = 0; i < 20; i++) {
+                    char l[32];
+                    snprintf(l, sizeof l, "light %d", i);
+                    u.label(l[0..strlen(l)]);
+                }
+                u.tree_end();
+            }
+            u.panel_end();
+        }
+        u.end(win);
+        win.show();
+    }
+    return 0;
+}

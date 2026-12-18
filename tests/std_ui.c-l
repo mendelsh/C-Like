@@ -1,0 +1,172 @@
+// std/ui (step 303), driven by input made here (ui.Input: no window) and
+// drawn into a picture: a panel's widgets each do what they say: a button
+// is clicked when let go on it (not when pressed, nor let go elsewhere); a
+// slider follows the mouse while held; a check box turns over; a field
+// takes typing, Backspace, the arrows, a paste, Ctrl+C (copied), and lets
+// go on Enter; a tree opens and its children come, indented; the panel
+// moves by its title, resizes by its corner, scrolls by the wheel; two
+// panels: a click brings the back one to the front, and only the front
+// one's widgets under the mouse react. Its picture: the panel's color
+// inside it, the scene's outside, its title's text drawn.
+#import std/ui
+#import std/gfx
+#import std/gfx/font
+#import std/truetype
+#import std/str
+#import std/image
+#include <stdio.h>
+#include <string.h>
+
+enum { W = 480, H = 360 };
+
+uint32_t px[W * H];
+font.Face face;
+ui.Ui u;
+gfx.Target pic;
+
+float speed = 2;
+bool visible = true;
+str.Buf name;
+int clicks, back_clicks;
+bool tree_open;
+float child_x, save_y;
+
+// one frame with input in: the panels' widgets called, drawn
+void frame(ui.Input in) {
+    gfx.clear(pic, 0xff302010u);
+    u.begin(pic, in);
+    if (u.panel("Back", 200, 60, 200, 120)) {
+        if (u.button("Under")) back_clicks++;
+        u.panel_end();
+    }
+    if (u.panel("Inspector", 20, 20, 260, 220)) {
+        u.label("Settings");
+        if (u.button("Save")) clicks++;
+        u.slider("speed", &speed, 0, 10);
+        u.check("visible", &visible);
+        u.field("name", &name);
+        tree_open = u.tree("children");
+        if (tree_open) {
+            child_x = u.x + u.indent;
+            u.label("a child");
+            u.tree_end();
+        }
+        u.row(2);
+        u.button("A");
+        u.button("B");
+        for (int i = 0; i < 12; i++) u.label("more");
+        u.panel_end();
+    }
+    u.end();
+}
+
+ui.Input at(float x, float y, int buttons) {
+    ui.Input in = {};
+    in.mouse_x = x;
+    in.mouse_y = y;
+    in.buttons = buttons;
+    return in;
+}
+
+// a click at x, y: pressed one frame, let go the next
+void click(float x, float y) {
+    frame(at(x, y, 1));
+    frame(at(x, y, 0));
+}
+
+int main(void) {
+    defer gfx.close();
+    truetype.Font *tt = truetype.load("tests/fonts/LiberationSans-Regular.ttf");
+    if (!tt) return 1;
+    defer tt.free();
+    face = font.face(tt, 16);
+    defer face.free();
+    u = ui.make(&face);
+    defer u.free();
+    defer name.free();
+    pic = gfx.picture(W, H, px);
+    frame(at(0, 0, 0));
+    image.save_bmp("build/std_ui_first.bmp", px, W, H);
+    // where the widgets are: rows from the panel's top
+    ui.Panel *p = &u.panels[1];
+    float x0 = p.x + u.style.pad, top = p.y + u.style.row + 2 + u.style.pad, step = u.style.row + u.style.gap;
+    float mid = x0 + 100;
+    float y_save = top + step * 1 + 4, y_speed = top + step * 2 + 4, y_check = top + step * 3 + 4;
+    float y_field = top + step * 4 + 4, y_tree = top + step * 5 + 4;
+    printf("the front panel: %s; its color inside %s, the scene's outside %s\n",
+           u.panels[1].z > u.panels[0].z ? "Inspector" : "Back",
+           px[(size_t)(y_save + 30) * W + 250] != 0xff302010u ? "yes" : "NO", px[(size_t)(H - 5) * W + 5] == 0xff302010u ? "yes" : "NO");
+
+    frame(at(mid, y_save, 1));
+    printf("Save pressed: %d clicks; ", clicks);
+    frame(at(mid, y_save, 0));
+    printf("let go on it: %d; ", clicks);
+    frame(at(mid, y_save, 1));
+    frame(at(mid, y_speed, 0));
+    printf("pressed on it, let go elsewhere: %d\n", clicks);
+
+    frame(at(x0 + 10, y_speed, 1));
+    float low = speed;
+    frame(at(x0 + 230, y_speed, 1));
+    frame(at(x0 + 230, y_speed, 0));
+    printf("the slider: held at its left %.2f, dragged to its right %.2f\n", low, speed);
+
+    click(x0 + 5, y_check);
+    printf("the check box: %s\n", visible ? "on" : "off");
+
+    click(mid + 60, y_field);
+    ui.Input in = at(mid + 60, y_field, 0);
+    strcpy(in.text, "héllo");
+    frame(in);
+    in = at(mid + 60, y_field, 0);
+    in.backspace = true;
+    frame(in);
+    in = at(mid + 60, y_field, 0);
+    in.left = true;
+    frame(in);
+    frame(in);
+    in = at(mid + 60, y_field, 0);
+    in.paste = true;
+    in.pasted = str.from_c("XY");
+    frame(in);
+    in = at(mid + 60, y_field, 0);
+    in.copy = true;
+    frame(in);
+    printf("the field: \"%.*s\", copied \"%.*s\"; ", (int)name.len, name.ptr, (int)u.copied.len, u.copied.ptr);
+    in = at(mid + 60, y_field, 0);
+    in.enter = true;
+    frame(in);
+    in = at(mid + 60, y_field, 0);
+    strcpy(in.text, "z");
+    frame(in);
+    printf("after Enter, typing goes nowhere: \"%.*s\"\n", (int)name.len, name.ptr);
+
+    click(mid, y_tree);
+    frame(at(0, 0, 0));
+    printf("the tree: %s, its child indented %s\n", tree_open ? "open" : "folded", child_x > x0 ? "yes" : "NO");
+
+    float px0 = p.x, pw = p.w;
+    frame(at(p.x + 50, p.y + 5, 1));             // (its title: moved)
+    frame(at(p.x + 50 + 30, p.y + 5 + 20, 1));
+    frame(at(0, 0, 0));
+    printf("moved by its title: %.0f -> %.0f\n", px0, p.x);
+    float cx = p.x + p.w - 2, cy = p.y + p.h - 2;
+    frame(at(cx, cy, 1));
+    frame(at(cx + 40, cy + 10, 1));
+    frame(at(0, 0, 0));
+    printf("resized by its corner: %.0f -> %.0f wide\n", pw, p.w);
+    in = at(p.x + 50, p.y + 100, 0);
+    in.wheel = -2;
+    frame(in);
+    printf("scrolled by the wheel: %s (%.0f of %.0f)\n", p.scroll > 0 ? "yes" : "NO", p.scroll, p.content);
+
+    // the back panel: under the front one where they overlap; a click on
+    // its own part brings it front
+    ui.Panel *b = &u.panels[0];
+    float ux = b.x + b.w - 20, uy = b.y + u.style.row + 2 + u.style.pad + 5;
+    click(ux, uy);
+    printf("the back panel clicked where it shows: Under clicked %d, in front: %s\n", back_clicks,
+           b.z > p.z ? "yes" : "NO");
+    image.save_bmp("build/std_ui.bmp", px, W, H);
+    return 0;
+}

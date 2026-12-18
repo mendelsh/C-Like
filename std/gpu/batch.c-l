@@ -220,6 +220,7 @@ static {
         float bias[2];               // its depth bias: constant, slope (gpu.Draw's)
         uint32_t instances;          // (0, 1: one)
         uint32_t area[4];            // its part of the picture: x, y, w, h (w 0: all)
+        uint32_t clip[4];            // its pixels cut to this: x, y, w, h (w 0: none)
         bool indexed;                // n indices from slot index_slot (gpu.Draw.index)
         uint32_t index_slot;
         bool depth_load;             // the depth as the draws before it left it (keep):

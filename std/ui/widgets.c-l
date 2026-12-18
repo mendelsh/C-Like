@@ -1,0 +1,269 @@
+// std/ui: its widgets (one module: the folder std/ui, see ui.c-l). Each
+// takes a place in the panel being filled (ui.c-l's place) and says what
+// happened to it this frame.
+#module ui
+
+#import std/gfx/font
+#import std/str
+#import std/mem
+#import std/window
+#include <stdio.h>
+#include <string.h>
+#include <math.h>
+
+static {
+
+    // Is the mouse on x0, y0 .. x1, y1, in the panel being filled (its
+    // body, the front panel there)? Then it's hot (if nothing else is
+    // held); pressed on: held (u.active). *held: held now. true: clicked
+    // (let go on it, having been pressed on it).
+    bool interact(Ui *u, uint64_t id, float x0, float y0, float x1, float y1, bool *over, bool *held) {
+        bool on = false;
+        if (u.cur >= 0) {
+            Panel *p = &u.panels[(size_t)u.cur];
+            on = u.hover_panel == p.id && inside(u.in.mouse_x, u.in.mouse_y, x0, y0, x1, y1) &&
+                 u.in.mouse_y >= p.y + title_h(u) && u.in.mouse_y < p.y + p.h;
+        }
+        if (on && (!u.active || u.active == id)) u.hot = id;
+        if (on && pressed(u) && !u.active) u.active = id;
+        *over = on;
+        *held = u.active == id;
+        return u.let_go == id && on;
+    }
+
+    // a line of text's top in a widget at y (h tall): its middle
+    float text_y(const Ui *u, float y, float h) {
+        return roundf(y + (h - u.face.line_height) / 2);
+    }
+
+    // the byte before i in s (a whole character), after it
+    size_t before(str.Str s, size_t i) {
+        if (!i) return 0;
+        i--;
+        while (i && ((unsigned char)s[i] & 0xc0) == 0x80) i--;
+        return i;
+    }
+
+    size_t after(str.Str s, size_t i) {
+        if (i >= s.len) return s.len;
+        i++;
+        while (i < s.len && ((unsigned char)s[i] & 0xc0) == 0x80) i++;
+        return i;
+    }
+
+}
+
+// Text, a row of it.
+void label(Ui *u, const char text[..]) {
+    float x, y, w;
+    place(u, u.style.row, &x, &y, &w);
+    if (!w) return;
+    text_cut(u, x, text_y(u, y, u.style.row), text, u.style.text, x, y, x + w, y + u.style.row);
+}
+
+// A space h pixels tall (0: a row's).
+void space(Ui *u, float h = 0) {
+    float x, y, w;
+    place(u, h > 0 ? h : u.style.row, &x, &y, &w);
+}
+
+// A thin line across.
+void separator(Ui *u) {
+    float x, y, w;
+    place(u, u.style.gap, &x, &y, &w);
+    if (w) fill(u, x, y + u.style.gap / 2, x + w, y + u.style.gap / 2 + 1, u.style.line);
+}
+
+// A button: true the frame it's clicked (let go on it).
+bool button(Ui *u, const char text[..]) {
+    float x, y, w, h = u.style.row;
+    place(u, h, &x, &y, &w);
+    if (!w) return false;
+    str.Str s = text;
+    bool over, held;
+    bool clicked = interact(u, id_of(u, s), x, y, x + w, y + h, &over, &held);
+    fill(u, x, y, x + w, y + h, held && over ? u.style.button_down : over ? u.style.button_hot : u.style.button);
+    str.Str t = shown(s);
+    float tw = u.face.width(t);
+    text_cut(u, roundf(x + (w - tw) / 2), text_y(u, y, h), t, u.style.text, x, y, x + w, y + h);
+    return clicked;
+}
+
+// A check box and its label: *on turned over by a click. true when it
+// changed.
+bool check(Ui *u, const char text[..], bool *on) {
+    float x, y, w, h = u.style.row;
+    place(u, h, &x, &y, &w);
+    if (!w) return false;
+    str.Str s = text;
+    bool over, held;
+    bool clicked = interact(u, id_of(u, s), x, y, x + w, y + h, &over, &held);
+    if (clicked) *on = !*on;
+    float b = h - u.style.pad * 2, bx = x, by = y + u.style.pad;
+    fill(u, bx, by, bx + b, by + b, over ? u.style.button_hot : u.style.button);
+    if (*on) fill(u, bx + 3, by + 3, bx + b - 3, by + b - 3, u.style.accent);
+    text_cut(u, x + b + u.style.pad, text_y(u, y, h), shown(s), u.style.text, x, y, x + w, y + h);
+    return clicked;
+}
+
+// A slider for *v from lo to hi: dragged (or clicked) along it; its label
+// and value on it. true when *v changed.
+bool slider(Ui *u, const char text[..], float *v, float lo, float hi) {
+    float x, y, w, h = u.style.row;
+    place(u, h, &x, &y, &w);
+    if (!w) return false;
+    str.Str s = text;
+    bool over, held;
+    interact(u, id_of(u, s), x, y, x + w, y + h, &over, &held);
+    float was = *v;
+    if (held && hi > lo) {
+        float k = (u.in.mouse_x - x) / w;
+        k = k < 0 ? 0 : k > 1 ? 1 : k;
+        *v = lo + (hi - lo) * k;
+        u.want_cursor = window.CURSOR_RESIZE_H;
+    }
+    float k = hi > lo ? (*v - lo) / (hi - lo) : 0;
+    k = k < 0 ? 0 : k > 1 ? 1 : k;
+    fill(u, x, y, x + w, y + h, over || held ? u.style.button_hot : u.style.button);
+    fill(u, x, y, x + w * k, y + h, u.style.button_down);
+    char line[160];
+    str.Str t = shown(s);
+    snprintf(line, sizeof line, "%.*s: %.3g", (int)t.len, t.ptr, (double)*v);
+    float tw = u.face.width(line[0..strlen(line)]);
+    text_cut(u, roundf(x + (w - tw) / 2), text_y(u, y, h), line[0..strlen(line)], u.style.text, x, y, x + w, y + h);
+    return *v != was;
+}
+
+// The same for a whole number.
+bool slider_int(Ui *u, const char text[..], int *v, int lo, int hi) {
+    float f = (float)*v;
+    slider(u, text, &f, (float)lo, (float)hi);
+    int now = (int)lroundf(f);
+    bool changed = now != *v;
+    *v = now;
+    return changed;
+}
+
+// A one-line text field for s (UTF-8), its label before it: clicked, it
+// takes the keys (typed text, Backspace, Delete, the arrows, Home, End,
+// Ctrl+V pastes, Ctrl+C / X copy all of it) till Enter, Esc or a click
+// elsewhere. true when s changed.
+bool field(Ui *u, const char text[..], str.Buf *s) {
+    float x, y, w, h = u.style.row;
+    place(u, h, &x, &y, &w);
+    if (!w) return false;
+    str.Str lab = shown(text);
+    uint64_t id = id_of(u, text);
+    float lw = lab.len ? roundf(fminf(u.face.width(lab) + u.style.pad * 2, w * 0.4f)) : 0;
+    float bx = x + lw, pad = u.style.pad;
+    if (lab.len) text_cut(u, x, text_y(u, y, h), lab, u.style.dim, x, y, bx, y + h);
+    bool over, held;
+    interact(u, id, bx, y, x + w, y + h, &over, &held);
+    if (over) u.want_cursor = window.CURSOR_TEXT;
+    bool focused = u.focus == id;
+    float shift = 0;                             // (the text moved left to keep the caret in)
+    if (focused) {
+        float cw = u.face.width(s.ptr[0..u.cursor <= s.len ? u.cursor : s.len]);
+        if (cw > w - lw - pad * 3) shift = cw - (w - lw - pad * 3);
+    }
+    if (over && pressed(u)) {                    // (focused; the caret where it was clicked)
+        u.focus = id;
+        focused = true;
+        float at = u.in.mouse_x - (bx + pad) + shift, best = 1e9f;
+        size_t i = 0;
+        for (;;) {
+            float d = fabsf(u.face.width(s.ptr[0..i]) - at);
+            if (d < best) {
+                best = d;
+                u.cursor = i;
+            }
+            if (i >= s.len) break;
+            i = after(s.ptr[0..s.len], i);
+        }
+    }
+    bool changed = false;
+    if (focused) {
+        if (u.cursor > s.len) u.cursor = s.len;
+        Input *in = &u.in;
+        if (in.escape || in.enter) {
+            u.focus = 0;
+            focused = false;
+        }
+        if (in.copy || in.cut) {
+            u.copied.clear();
+            u.copied.add(s.ptr[0..s.len]);
+        }
+        if (in.cut && s.len) {
+            s.clear();
+            u.cursor = 0;
+            changed = true;
+        }
+        str.Str adding = in.paste ? in.pasted : str.from_c(in.text);
+        if (focused && adding.len) {             // (one line: its line breaks left out)
+            for (size_t i = 0; i < adding.len; i++) {
+                if (adding[i] == '\n' || adding[i] == '\r') continue;
+                s.insert(u.cursor++, adding[i]);
+            }
+            changed = true;
+        }
+        if (in.backspace && u.cursor > 0) {
+            size_t from = before(s.ptr[0..s.len], u.cursor);
+            while (u.cursor > from) s.remove(--u.cursor);
+            changed = true;
+        }
+        if (in.del && u.cursor < s.len) {
+            size_t to = after(s.ptr[0..s.len], u.cursor);
+            for (size_t k = u.cursor; k < to; k++) s.remove(u.cursor);
+            changed = true;
+        }
+        if (in.left) u.cursor = before(s.ptr[0..s.len], u.cursor);
+        if (in.right) u.cursor = after(s.ptr[0..s.len], u.cursor);
+        if (in.home) u.cursor = 0;
+        if (in.end) u.cursor = s.len;
+    }
+    fill(u, bx, y, x + w, y + h, focused ? u.style.field_focus : u.style.field);
+    if (focused) fill(u, bx, y + h - 2, x + w, y + h, u.style.accent);
+    float tx = bx + pad - shift, ty = text_y(u, y, h);
+    text_cut(u, tx, ty, s.ptr[0..s.len], u.style.text, bx + 1, y, x + w - 1, y + h);
+    if (focused) {
+        float cx = tx + u.face.width(s.ptr[0..u.cursor]);
+        fill(u, cx, ty, cx + 1, ty + u.face.line_height, u.style.text);
+    }
+    return changed;
+}
+
+// A tree node: its label, folded or open (a click turns it); true: open
+// (its children follow, indented, then u.tree_end()).
+bool tree(Ui *u, const char text[..]) {
+    float x, y, w, h = u.style.row;
+    place(u, h, &x, &y, &w);
+    if (!w) return false;
+    str.Str s = text;
+    uint64_t id = id_of(u, s);
+    bool over, held;
+    if (interact(u, id, x, y, x + w, y + h, &over, &held)) {
+        uint8_t was = 0;
+        u.open.get(&id, &was);
+        uint8_t now = was ? 0 : 1;
+        u.open.insert(&id, &now);
+    }
+    uint8_t open = 0;
+    u.open.get(&id, &open);
+    if (over) fill(u, x, y, x + w, y + h, u.style.button);
+    float m = h / 2, a = u.style.row * 0.25f, cx = x + u.style.pad + a;
+    if (open) {                                  // (a mark: a wide bar open, a cross folded)
+        fill(u, cx - a, y + m - 1, cx + a, y + m + 1, u.style.dim);
+    } else {
+        fill(u, cx - a, y + m - 1, cx + a, y + m + 1, u.style.dim);
+        fill(u, cx - 1, y + m - a, cx + 1, y + m + a, u.style.dim);
+    }
+    text_cut(u, cx + a + u.style.pad, text_y(u, y, h), shown(s), u.style.text, x, y, x + w, y + h);
+    if (open) u.indent += u.style.row * 0.8f;
+    return open != 0;
+}
+
+// An open tree node's children end.
+void tree_end(Ui *u) {
+    u.indent -= u.style.row * 0.8f;
+    if (u.indent < 0) u.indent = 0;
+}

@@ -115,6 +115,9 @@ struct Draw {
     Area area;                   // only into this part of the picture (its w 0: all of it): -1 .. 1
                                  // spans the part; the rest stays (a clear clears all: .keep to
                                  // draw part after part, a shadow atlas's slots)
+    Area clip;                   // no pixels outside this part (w 0: none cut), -1 .. 1 still the
+                                 // whole picture (or area): a panel's contents cut at its edges;
+                                 // past the picture's edges: cut there (nothing left: nothing drawn)
 };
 
 // A part of a picture: x, y its top left pixel (row 0 the top), w x h.

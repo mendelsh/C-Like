@@ -625,6 +625,12 @@ static {
         VkViewport vp = {(float)ax, (float)(ay + ah), (float)aw, -(float)ah, 0, 1};
         vkd.CmdSetViewport(cmd, 0, 1, &vp);
         VkRect2D sc = {{(int32_t)ax, (int32_t)ay}, {aw, ah}};
+        if (run.clip[2]) {                       // (gpu.Draw.clip: cut to it, within the area)
+            uint32_t x0 = run.clip[0] > ax ? run.clip[0] : ax, y0 = run.clip[1] > ay ? run.clip[1] : ay;
+            uint32_t x1 = run.clip[0] + run.clip[2] < ax + aw ? run.clip[0] + run.clip[2] : ax + aw;
+            uint32_t y1 = run.clip[1] + run.clip[3] < ay + ah ? run.clip[1] + run.clip[3] : ay + ah;
+            sc = (VkRect2D){{(int32_t)x0, (int32_t)y0}, {x1 > x0 ? x1 - x0 : 0, y1 > y0 ? y1 - y0 : 0}};
+        }
         vkd.CmdSetScissor(cmd, 0, 1, &sc);
         if (run.nb) vk.CmdBindDescriptorSets(cmd, BIND_POINT_GRAPHICS, p.layout, 0, 1, &set, 0, NULL);
         vk.CmdPushConstants(cmd, p.layout, STAGE_VERTEX | STAGE_FRAGMENT, 0, (run.push_size + 3) & ~3u,
@@ -746,6 +752,16 @@ static {
             run.area[1] = d.area.y;
             run.area[2] = d.area.w;
             run.area[3] = d.area.h;
+        }
+        if (d.clip.w || d.clip.h) {              // (cut to the picture: nothing left, nothing drawn)
+            size_t x0 = d.clip.x < w ? d.clip.x : w, y0 = d.clip.y < h ? d.clip.y : h;
+            size_t x1 = (size_t)d.clip.x + d.clip.w < w ? (size_t)d.clip.x + d.clip.w : w;
+            size_t y1 = (size_t)d.clip.y + d.clip.h < h ? (size_t)d.clip.y + d.clip.h : h;
+            if (x1 <= x0 || y1 <= y0) return true;
+            run.clip[0] = (uint32_t)x0;
+            run.clip[1] = (uint32_t)y0;
+            run.clip[2] = (uint32_t)(x1 - x0);
+            run.clip[3] = (uint32_t)(y1 - y0);
         }
         run.push_size = kv.push_size > kf.push_size ? kv.push_size : kf.push_size;
         mem.store(run.push, run.n[0]);           // n (the corners)
