@@ -1,0 +1,101 @@
+// needs: window
+// gpu.grab / gpu.grabbed: a window's frames copied on the GPU as they're
+// shown and read back later (a video's frames, no wait for the GPU): each
+// frame a different picture; read back later (each frame: what's ready;
+// at the end, waited for) they are those pictures (drawn into memory the
+// same way), each given once, in order; one not taken in time is gone; a
+// wrong size is an error.
+#import std/window
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+#include <string.h>
+
+struct Point {
+    gpu.Place at;
+    vec.vec3 color;
+};
+
+Point corner(size_t i, const vec.vec3 pos[..], vec.vec3 color) {
+    return (Point){{pos[i].x, pos[i].y, pos[i].z, 1}, color};
+}
+
+vec.vec4 paint(Point p) {
+    return (vec.vec4){p.color.x, p.color.y, p.color.z, 1};
+}
+
+enum { W = 320, H = 240, FRAMES = 8 };
+
+vec.vec3 tri[3] = {{-0.8f, -0.8f, 0.5f}, {0.8f, -0.7f, 0.5f}, {0.1f, 0.9f, 0.5f}};
+
+vec.vec3 color_of(int k) {
+    return (vec.vec3){(float)(k & 1), (float)(k >> 1 & 1), (float)(k >> 2 & 1) * 0.5f + 0.25f};
+}
+
+bool draw_frame(window.Window *win, int k) {
+    gpu.Draw how = {.clear = 0xff000000u | (uint32_t)(k * 20)};
+    return gpu.draw(win, 3, corner, {gpu.INDEX, tri, color_of(k)}, paint, {gpu.CORNER}, how);
+}
+
+int main() {
+    defer gpu.close();
+    window.Window *win = window.open("window_grab", W, H);
+    if (!win) {
+        printf("no window: %s\n", window.why());
+        return 1;
+    }
+    defer win.close();
+    static uint32_t want[FRAMES][W * H], got[W * H];
+    for (int k = 0; k < FRAMES; k++) {
+        gpu.Draw how = {.clear = 0xff000000u | (uint32_t)(k * 20)};
+        gpu.draw({W, H}, want[k], 3, corner, {gpu.INDEX, tri, color_of(k)}, paint, {gpu.CORNER}, how);
+    }
+    win.next();
+    printf("nothing asked: %zu (why: '%s')\n", gpu.grabbed(win, got), gpu.why());
+
+    // each frame grabbed; what's ready read before the next is drawn
+    size_t first = 0, last = 0;
+    int same = 0, read = 0, in_order = 1;
+    for (int k = 0; k <= FRAMES && win.next(); k++) {
+        for (;;) {
+            size_t f = gpu.grabbed(win, got, k == FRAMES);   // (at the end: waited for)
+            if (!f) {
+                if (gpu.why()[0]) printf("frame %d: %s\n", k, gpu.why());
+                break;
+            }
+            read++;
+            in_order = in_order && f == (last ? last + 1 : first);
+            last = f;
+            int which = (int)(f - first);
+            same += which >= 0 && which < FRAMES && memcmp(got, want[which], sizeof got) == 0;
+        }
+        if (k == FRAMES) break;
+        bool ok = draw_frame(win, k) && gpu.grab(win) && win.show();
+        if (!ok) printf("frame %d: %s\n", k, gpu.why());
+        if (k == 0) first = gpu.frame(win);
+    }
+    printf("%d frames grabbed, %d read, %d the same as drawn into memory, each once in order: %s\n", FRAMES,
+           read, same, in_order ? "yes" : "NO");
+    printf("again: %zu\n", gpu.grabbed(win, got));
+
+    // three asked, none taken: the oldest is gone (two on their way)
+    size_t asked[3];
+    for (int k = 0; k < 3 && win.next(); k++) {
+        draw_frame(win, k);
+        gpu.grab(win);
+        win.show();
+        asked[k] = gpu.frame(win);
+    }
+    size_t a = gpu.grabbed(win, got, true), b = gpu.grabbed(win, got, true), c = gpu.grabbed(win, got, true);
+    printf("three asked, then read: the 2nd %s, the 3rd %s, then %zu\n", a == asked[1] ? "yes" : "NO",
+           b == asked[2] ? "yes" : "NO", c);
+
+    // the wrong size
+    win.next();
+    draw_frame(win, 0);
+    gpu.grab(win);
+    win.show();
+    uint32_t small[4];
+    printf("into 4 pixels: %zu (%s)\n", gpu.grabbed(win, small, true), gpu.why());
+    return 0;
+}

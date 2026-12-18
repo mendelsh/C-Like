@@ -150,3 +150,41 @@ void main() {
     if (cl_i >= cl_p.n) return;
     f_blur(cl_i);
 }
+// b.add(..., blur, ...) at tests/gpu_batch.c-l:112
+#version 450
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer B0 { float v_in[]; };
+layout(std430, binding = 1) buffer B1 { float v_out[]; };
+layout(push_constant) uniform P {
+    layout(offset = 0) uint n;
+} cl_p;
+void f_blur(uint v_i) {
+    uint v_lo = ((v_i > 0) ? (v_i - 1) : 0);
+    uint v_hi = (((v_i + 1) < uint(v_in.length())) ? (v_i + 1) : v_i);
+    (v_out[v_i] = ((((v_in[v_lo] + v_in[v_i]) + v_in[v_hi])) / 3));
+}
+
+void main() {
+    uint cl_i = gl_GlobalInvocationID.x;
+    if (cl_i >= cl_p.n) return;
+    f_blur(cl_i);
+}
+// b.add(..., blur, ...) at tests/gpu_batch.c-l:120
+#version 450
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer B0 { float v_in[]; };
+layout(std430, binding = 1) buffer B1 { float v_out[]; };
+layout(push_constant) uniform P {
+    layout(offset = 0) uint n;
+} cl_p;
+void f_blur(uint v_i) {
+    uint v_lo = ((v_i > 0) ? (v_i - 1) : 0);
+    uint v_hi = (((v_i + 1) < uint(v_in.length())) ? (v_i + 1) : v_i);
+    (v_out[v_i] = ((((v_in[v_lo] + v_in[v_i]) + v_in[v_hi])) / 3));
+}
+
+void main() {
+    uint cl_i = gl_GlobalInvocationID.x;
+    if (cl_i >= cl_p.n) return;
+    f_blur(cl_i);
+}

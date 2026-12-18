@@ -301,6 +301,8 @@ b.add(n, sharpen, {gpu.INDEX, tmp, out});          // tmp stays on the GPU
 b.submit();                                        // starts them, returns at once
 b.wait();                                          // waits, copies back (false: gpu.why())
                                                    // (b.draw(...), gpu.draw(&b, ...) too)
+b.submit();                                        // again: the same adds (their slices read again)
+b.reset();                                         // emptied for new adds (its GPU things kept)
 b.free();
 
 gpu.store(pos);                                    // copies pos there now; it stays
@@ -353,6 +355,9 @@ while (win.next()) {                               // its events; false once clo
     gpu.draw(win, 36, corner, {...}, paint, {gpu.CORNER}, how);   // into its frame
     win.show();                                    // on the screen (sent: the next frame made meanwhile)
 }                                                  // win.mouse_x, .mouse_dx, .buttons, .w, .h; win.grab(px)
+gpu.grab(win);                                     // before win.show(): this frame copied on the GPU as shown
+size_t f = gpu.grabbed(win, px);                   // a frame or two later: the oldest ready one (0: none
+                                                   // yet; never waits; gpu.grabbed(win, px, true) waits)
 ```
 
 The function needs no mark. Its arguments go in `{ }`, checked like a call's,

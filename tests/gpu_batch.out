@@ -8,3 +8,4 @@ wait: 1
 parts of one slice: 0 (two slices in one batch share items but aren't the same slice (give the whole one to both))
 then: submit 0, wait 0 (two slices in one batch share items but aren't the same slice (give the whole one to both))
 freed while running: the GPU's = the CPU's
+submitted again: the slices read again; reset, then a new add: ok, only it ran: yes; empty: 1

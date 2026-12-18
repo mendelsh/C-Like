@@ -242,6 +242,9 @@ static {
         VkDescriptorPool dpool;
         VkSemaphore wait_sem;        // a window's frame: wait for its picture (at the
         VkSemaphore signal_sem;      // drawing's stage), say when it's drawn (0: none)
+        VkImage grab_image;          // a window's frame copied after the runs (gpu.grab) into
+        VkBuffer grab_buf;           // grab_buf (grab_w x grab_h, 4 bytes a pixel); 0: none
+        uint32_t grab_w, grab_h;
         bool snapshot;               // its slices copied when recorded (draws into targets:
         [void *]list.List owned;     // sent later, as the program had them then): the copies
     };
@@ -644,6 +647,29 @@ static {
             }
         }
         if (open) picture_end(cmd, st, open);
+        if (st.grab_image) {                     // the window's frame copied (gpu.grab), as shown
+            VkImageMemoryBarrier ib = {};
+            ib.sType = ST_IMAGE_MEMORY_BARRIER;
+            ib.srcAccessMask = ACCESS_COLOR_WRITE;
+            ib.dstAccessMask = ACCESS_TRANSFER_READ;
+            ib.oldLayout = LAYOUT_PRESENT;
+            ib.newLayout = LAYOUT_TRANSFER_SRC;
+            ib.srcQueueFamilyIndex = QUEUE_IGNORED;
+            ib.dstQueueFamilyIndex = QUEUE_IGNORED;
+            ib.image = st.grab_image;
+            ib.subresourceRange = (VkImageSubresourceRange){ASPECT_COLOR, 0, 1, 0, 1};
+            vk.CmdPipelineBarrier(cmd, PIPE_STAGE_COLOR_OUT, PIPE_STAGE_TRANSFER, 0, 0, NULL, 0, NULL, 1, &ib);
+            VkBufferImageCopy region = {};
+            region.imageSubresource = (VkImageSubresourceLayers){ASPECT_COLOR, 0, 0, 1};
+            region.imageExtent = (VkExtent3D){st.grab_w, st.grab_h, 1};
+            vkd.CmdCopyImageToBuffer(cmd, st.grab_image, LAYOUT_TRANSFER_SRC, st.grab_buf, 1, &region);
+            ib.srcAccessMask = ACCESS_TRANSFER_READ;
+            ib.dstAccessMask = 0;
+            ib.oldLayout = LAYOUT_TRANSFER_SRC;
+            ib.newLayout = LAYOUT_PRESENT;
+            vk.CmdPipelineBarrier(cmd, PIPE_STAGE_TRANSFER, PIPE_STAGE_BOTTOM, 0, 0, NULL, 0, NULL, 1, &ib);
+            draws = true;                        // (its copy: a transfer the host waits for)
+        }
         VkMemoryBarrier mb = {};
         mb.sType = ST_MEMORY_BARRIER;
         // (a draw's picture: copied into its slot's buffer, a transfer)
@@ -988,6 +1014,21 @@ void free(Batch *b) {
     st.slots = list.free(st.slots);
     mem.free(st);
     b.state = NULL;
+}
+
+// b emptied for new gpu.adds and draws (waited for first if it runs),
+// keeping what it was made with on the GPU (its command buffer, fence):
+// a batch used again each frame. (Without it, a submit after a wait runs
+// the same adds again, reading their slices again.)
+void reset(Batch *b) {
+    State *st = b.state;
+    if (!st) return;
+    if (st.going) wait(b);                   // (its buffers given back there)
+    for (size_t i = 0; i < st.owned.len; i++) mem.free(st.owned[i]);   // (added, not submitted)
+    st.owned.len = 0;
+    st.runs.len = 0;
+    slots_clear(st);
+    st.failed = false;
 }
 
 // The batch gpu.run uses, made empty (its runs and slices: this one's

@@ -12,7 +12,8 @@
 //         gpu.draw(win, ...);                  // (std/gpu: into its frame)
 //         win.show();                          // the frame on the screen
 //     }
-//     win.grab(px);                           // its pixels as shown (w x h, 0xAABBGGRR)
+//     win.grab(px);                           // its pixels as shown (w x h, 0xAABBGGRR; waits:
+//                                             // a video's frames: gpu.grab)
 //     win.title("cube: 60 fps");              // its title now
 //     win.fullscreen(true);                   // the whole screen (false: back); win.full
 //     win.lock_mouse(true);                   // a mouse-turned camera: win.mouse_dx, mouse_dy
@@ -145,6 +146,18 @@ static {
         int old_x, old_y;            // X11 with no window manager: its place, size before full screen
         uint32_t old_w, old_h;
         uint32_t place[11];          // Win32: its WINDOWPLACEMENT before full screen
+        ShmInfo shm;                 // X11: win.grab's shared memory (MIT-SHM; shm_image: none yet)
+        void *shm_image;
+        uint32_t shm_w, shm_h;
+        bool shm_off;                // (not here: XGetImage)
+    };
+
+    // Xlib's XShmSegmentInfo.
+    struct ShmInfo {
+        unsigned long seg;
+        int id;
+        char *addr;
+        int read_only;
     };
 
     char why_text[300];

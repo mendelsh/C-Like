@@ -1,0 +1,5 @@
+nothing asked: 0 (why: '')
+8 frames grabbed, 8 read, 8 the same as drawn into memory, each once in order: yes
+again: 0
+three asked, then read: the 2nd yes, the 3rd yes, then 0
+into 4 pixels: 0 (gpu.grabbed: 4 pixels for a 320 x 240 frame)

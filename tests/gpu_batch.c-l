@@ -101,6 +101,31 @@ int main() {
     gpu.free(&f);
     for (size_t i = 0; i < N; i++) blur(i, img, c_tmp);
     printf("freed while running: %s\n", all_near(tmp, c_tmp) ? "the GPU's = the CPU's" : "DIFFERENT");
+
+    // used again: a submit after a wait runs the same adds (their slices
+    // read again); gpu.reset empties it for new ones (its GPU things kept)
+    {
+        static float src[N], dst[N], other[N], c_dst[N];
+        for (size_t i = 0; i < N; i++) src[i] = (float)i;
+        gpu.Batch g = {};
+        defer g.free();
+        g.add(N, blur, {gpu.INDEX, src, dst});
+        bool ok = g.submit() && g.wait();
+        for (size_t i = 0; i < N; i++) src[i] = (float)(i % 7);
+        ok = ok && g.submit() && g.wait();
+        for (size_t i = 0; i < N; i++) blur(i, src, c_dst);
+        bool again = all_near(dst, c_dst);
+        g.reset();
+        for (size_t i = 0; i < N; i++) dst[i] = -1;
+        g.add(N, blur, {gpu.INDEX, dst, other});
+        ok = ok && g.submit() && g.wait();
+        for (size_t i = 0; i < N; i++) blur(i, dst, c_dst);
+        bool fresh = all_near(other, c_dst) && dst[0] == -1;
+        g.reset();
+        printf("submitted again: %s; reset, then a new add: %s, only it ran: %s; empty: %d\n",
+               again ? "the slices read again" : "DIFFERENT", ok ? "ok" : gpu.why(), fresh ? "yes" : "NO",
+               g.submit() && g.wait());
+    }
     gpu.close();
     return 0;
 }

@@ -9,6 +9,8 @@
 #include <stdio.h>
 #if !defined(_WIN32)
 #include <dlfcn.h>
+#include <sys/ipc.h>
+#include <sys/shm.h>
 #endif
 
 static {
@@ -191,6 +193,141 @@ static {
     #endif
     }
 
+    // MIT-SHM (libXext): win.grab's pixels through shared memory, not the
+    // X11 connection (a 1280 x 720 window: ~4 MB a grab).
+    typedef int (*XShmQueryExtension_f)(void *);
+    typedef void *(*XShmCreateImage_f)(void *, void *, unsigned int, int, char *, ShmInfo *, unsigned int,
+                                       unsigned int);
+    typedef int (*XShmAttach_f)(void *, ShmInfo *);
+    typedef int (*XShmDetach_f)(void *, ShmInfo *);
+    typedef int (*XShmGetImage_f)(void *, unsigned long, void *, int, int, unsigned long);
+    typedef void *(*XDefaultVisual_f)(void *, int);
+    typedef int (*XDefaultDepth_f)(void *, int);
+    typedef int (*XErrorHandler_f)(void *, void *);
+    typedef XErrorHandler_f (*XSetErrorHandler_f)(XErrorHandler_f);
+
+    struct Xshm {
+        XShmQueryExtension_f QueryExtension;
+        XShmCreateImage_f CreateImage;
+        XShmAttach_f Attach;
+        XShmDetach_f Detach;
+        XShmGetImage_f GetImage;
+        XDefaultVisual_f DefaultVisual;
+        XDefaultDepth_f DefaultDepth;
+        XSetErrorHandler_f SetErrorHandler;
+    };
+
+    Xshm xs;
+    bool xs_tried, xs_ok;
+    bool x_error;                            // (an X error came while attaching)
+
+    bool xs_load(void) {
+    #if defined(_WIN32)
+        (void)xs_tried;
+        (void)xs_ok;
+        return false;
+    #else
+        if (xs_tried) return xs_ok;
+        xs_tried = true;
+        void *h = dlopen("libXext.so.6", RTLD_NOW | RTLD_LOCAL);
+        if (!h) h = dlopen("libXext.so", RTLD_NOW | RTLD_LOCAL);
+        void *x = dlopen("libX11.so.6", RTLD_NOW | RTLD_LOCAL);
+        if (!x) x = dlopen("libX11.so", RTLD_NOW | RTLD_LOCAL);
+        if (!h || !x) return false;
+        #define XS(lib, name, sym) { void *p = dlsym(lib, sym); xs.name = mem.load(&p); \
+                                     if (!p) return false; }
+        XS(h, QueryExtension, "XShmQueryExtension");
+        XS(h, CreateImage, "XShmCreateImage");
+        XS(h, Attach, "XShmAttach");
+        XS(h, Detach, "XShmDetach");
+        XS(h, GetImage, "XShmGetImage");
+        XS(x, DefaultVisual, "XDefaultVisual");
+        XS(x, DefaultDepth, "XDefaultDepth");
+        XS(x, SetErrorHandler, "XSetErrorHandler");
+        xs_ok = true;
+        return true;
+    #endif
+    }
+
+    int x_error_seen(void *dpy, void *ev) {
+        (void)dpy;
+        (void)ev;
+        x_error = true;
+        return 0;
+    }
+
+    // win.grab's shared image freed.
+    void shm_free(Sys *s) {
+    #if !defined(_WIN32)
+        if (!s.shm_image) return;
+        xs.Detach(s.dpy, &s.shm);
+        xl.Sync(s.dpy, 0);
+        char *none = NULL;
+        mem.copy_bytes((char *)s.shm_image + XI_DATA, &none, sizeof none);   // (not freed by X11)
+        int (*destroy)(void *) = mem.load((char *)s.shm_image + XI_DESTROY);
+        destroy(s.shm_image);
+        shmdt(s.shm.addr);
+        s.shm_image = NULL;
+    #else
+        (void)s;
+    #endif
+    }
+
+    // win.grab's shared image, w x h (made again at a new size); false: no
+    // MIT-SHM here (a remote display, or no libXext): XGetImage then.
+    bool shm_ready(Window *win, Sys *s) {
+    #if defined(_WIN32)
+        (void)win;
+        (void)s;
+        return false;
+    #else
+        if (s.shm_off) return false;
+        if (s.shm_image && s.shm_w == win.w && s.shm_h == win.h) return true;
+        shm_free(s);
+        if (!xs_load() || !xs.QueryExtension(s.dpy)) {
+            s.shm_off = true;
+            return false;
+        }
+        int scr = xl.DefaultScreen(s.dpy);
+        s.shm = (ShmInfo){};
+        void *im = xs.CreateImage(s.dpy, xs.DefaultVisual(s.dpy, scr), (unsigned)xs.DefaultDepth(s.dpy, scr),
+                                  X_ZPIXMAP, NULL, &s.shm, win.w, win.h);
+        if (!im) {
+            s.shm_off = true;
+            return false;
+        }
+        int line = mem.load((char *)im + XI_LINE);
+        int (*destroy)(void *) = mem.load((char *)im + XI_DESTROY);
+        s.shm.id = shmget(IPC_PRIVATE, (size_t)line * win.h, IPC_CREAT | 0600);
+        s.shm.addr = s.shm.id < 0 ? (char *)-1 : shmat(s.shm.id, NULL, 0);
+        if (s.shm.addr == (char *)-1) {
+            if (s.shm.id >= 0) shmctl(s.shm.id, IPC_RMID, NULL);
+            destroy(im);
+            s.shm_off = true;
+            return false;
+        }
+        mem.copy_bytes((char *)im + XI_DATA, &s.shm.addr, sizeof s.shm.addr);
+        x_error = false;                         // (X11 says no by an error: caught, not the end)
+        XErrorHandler_f was = xs.SetErrorHandler(x_error_seen);
+        int attached = xs.Attach(s.dpy, &s.shm);
+        xl.Sync(s.dpy, 0);
+        xs.SetErrorHandler(was);
+        shmctl(s.shm.id, IPC_RMID, NULL);        // (gone once both let go)
+        if (!attached || x_error) {
+            char *none = NULL;
+            mem.copy_bytes((char *)im + XI_DATA, &none, sizeof none);
+            destroy(im);
+            shmdt(s.shm.addr);
+            s.shm_off = true;
+            return false;
+        }
+        s.shm_image = im;
+        s.shm_w = win.w;
+        s.shm_h = win.h;
+        return true;
+    #endif
+    }
+
     // X11's key as ours (window.c-l's Key, or its character); 0: none.
     // sym: its KeySym unshifted (index 0), pad: with NumLock (index 1: the
     // number pad's digits). (keysymdef.h's values.)
@@ -338,10 +475,8 @@ static {
         return -1;
     }
 
-    bool x11_grab(Window *win, Sys *s, uint32_t *px) {
-        xl.Sync(s.dpy, 0);                       // (what was drawn: there)
-        char *im = xl.GetImage(s.dpy, s.xwin, 0, 0, win.w, win.h, ~0ul, X_ZPIXMAP);
-        if (!im) return fail("window.grab: X11 gave no picture of the window");
+    // An XImage's pixels into px (as window.grab gives them).
+    bool x11_pixels(Window *win, char *im, uint32_t *px) {
         int w = mem.load(im + XI_WIDTH), h = mem.load(im + XI_HEIGHT);
         int line = mem.load(im + XI_LINE), bits = mem.load(im + XI_BITS);
         char *data = mem.load(im + XI_DATA);
@@ -350,16 +485,37 @@ static {
         bool ok = bits == 32 && w == (int)win.w && h == (int)win.h;
         int rs = mask_low(masks[0]), gs = mask_low(masks[1]), bs = mask_low(masks[2]);
         ok = ok && rs >= 0 && gs >= 0 && bs >= 0;
+        bool usual = rs == 16 && gs == 8 && bs == 0;   // (0x00RRGGBB: red and blue swapped)
         for (int y = 0; ok && y < h; y++) {
+            const char *row = data + (size_t)y * (size_t)line;
+            uint32_t *to = px + (size_t)y * win.w;
+            if (usual) {
+                for (int x = 0; x < w; x++) {
+                    uint32_t p;
+                    mem.copy_bytes(&p, row + 4 * (size_t)x, 4);
+                    to[x] = (p >> 16 & 0xffu) | (p & 0xff00u) | (p & 0xffu) << 16 | 0xff000000u;
+                }
+                continue;
+            }
             for (int x = 0; x < w; x++) {
-                uint32_t p = mem.load(data + (size_t)y * (size_t)line + 4 * (size_t)x);
-                px[(size_t)y * win.w + (size_t)x] = (p >> rs & 255) | (p >> gs & 255) << 8 |
-                                                    (p >> bs & 255) << 16 | 0xffu << 24;
+                uint32_t p = mem.load(row + 4 * (size_t)x);
+                to[x] = (p >> rs & 255) | (p >> gs & 255) << 8 | (p >> bs & 255) << 16 | 0xffu << 24;
             }
         }
+        return ok || fail("window.grab: the window's pixels aren't 32-bit RGB");
+    }
+
+    bool x11_grab(Window *win, Sys *s, uint32_t *px) {
+        xl.Sync(s.dpy, 0);                       // (what was drawn: there)
+        if (shm_ready(win, s) && xs.GetImage(s.dpy, s.xwin, s.shm_image, 0, 0, ~0ul)) {
+            return x11_pixels(win, s.shm_image, px);
+        }
+        char *im = xl.GetImage(s.dpy, s.xwin, 0, 0, win.w, win.h, ~0ul, X_ZPIXMAP);
+        if (!im) return fail("window.grab: X11 gave no picture of the window");
+        bool ok = x11_pixels(win, im, px);
         int (*destroy)(void *) = mem.load(im + XI_DESTROY);
         destroy(im);
-        return ok || fail("window.grab: the window's pixels aren't 32-bit RGB");
+        return ok;
     }
 
     void x11_title(Sys *s, const char *title) {
@@ -395,8 +551,9 @@ static {
         int type = X_CLIENT_MESSAGE, format = 32;
         long l[4] = {on ? 1 : 0, (long)full, 0, 1};
         mem.copy_bytes((char *)&e, &type, 4);
-        mem.copy_bytes((char *)&e + 32, &s.xwin, 8);
-        mem.copy_bytes((char *)&e + 40, &state, 8);
+        uint64_t xwin = s.xwin, atom = state;    // (8 bytes each: unsigned long is 4 where this is
+        mem.copy_bytes((char *)&e + 32, &xwin, 8);   // only built, Windows)
+        mem.copy_bytes((char *)&e + 40, &atom, 8);
         mem.copy_bytes((char *)&e + 48, &format, 4);
         mem.copy_bytes((char *)&e + X_DATA0, l, sizeof l);
         xl.SendEvent(s.dpy, root, 0, 1L << 20 | 1L << 19, &e);   // (SubstructureRedirect, -Notify)
@@ -471,6 +628,7 @@ static {
 
     void x11_close(Sys *s) {
         if (!s.dpy) return;
+        shm_free(s);
         xl.DestroyWindow(s.dpy, s.xwin);
         xl.CloseDisplay(s.dpy);
         s.dpy = NULL;

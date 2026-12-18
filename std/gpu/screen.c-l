@@ -21,6 +21,10 @@
 // frame shown at once, maybe torn), MAILBOX (no wait: the newest frame at
 // each refresh, never torn), IMMEDIATE (no wait: shown at once, maybe
 // torn).
+// Its frames read back (a video): gpu.grab(win) before show copies that
+// frame on the GPU as it's shown; gpu.grabbed(win, px) a frame or two later
+// gives it, without waiting for the GPU (win.grab waits: the screen's
+// pixels now).
 // show with no draws: a black frame. A resized window's pictures are made
 // again at the next frame (win.w, win.h); a minimized one has none (draws
 // and show do nothing). (u, v), corners: as gpu.draw's into a picture.
@@ -66,6 +70,14 @@ static {
         Batch batches[2];            // the frames' draws: this one's, and the one on its way
         int slot;                    // this frame's (batches, gots)
         int present;                 // its present mode: Vulkan's + 1 (0: FIFO, the default)
+        bool can_grab;               // its pictures can be copied (gpu.grab)
+        bool grab_asked;             // gpu.grab: this frame copied as it's shown
+        Mem grabs[2];                // a frame's copy (each frame on its way: one)
+        size_t grab_frame[2];        // which frame it is (gpu.frame's once shown: 1 the first; 0 none)
+        size_t slot_frame[2];        // the frame each slot's batch last carried
+        uint32_t grab_w[2], grab_h[2];
+        int grab_format[2];
+        size_t grab_given;           // the last frame gpu.grabbed gave
     };
 
     typedef [Screen *]list.List Screens;
@@ -97,6 +109,11 @@ static {
     void screen_free(Screen *sc, bool alive) {
         free(&sc.batches[0]);
         free(&sc.batches[1]);
+        for (int k = 0; k < 2; k++) {
+            if (alive && sc.gen == gen && sc.grabs[k].buf) mem_put(&sc.grabs[k]);
+            sc.grabs[k] = (Mem){};
+            sc.grab_frame[k] = 0;
+        }
         if (alive && sc.gen == gen) {
             vk.QueueWaitIdle(queue);
             chain_free(sc);
@@ -262,7 +279,8 @@ static {
         ci.imageColorSpace = pick.colorSpace;
         ci.imageExtent = (VkExtent2D){w, h};
         ci.imageArrayLayers = 1;
-        ci.imageUsage = IMAGE_USAGE_COLOR_ATTACHMENT;
+        sc.can_grab = (caps.supportedUsageFlags & IMAGE_USAGE_TRANSFER_SRC) != 0;
+        ci.imageUsage = IMAGE_USAGE_COLOR_ATTACHMENT | (sc.can_grab ? IMAGE_USAGE_TRANSFER_SRC : 0);
         ci.preTransform = caps.currentTransform;
         ci.compositeAlpha = COMPOSITE_OPAQUE;
         for (VkFlags bit = 1; !(caps.supportedCompositeAlpha & ci.compositeAlpha) && bit <= 8; bit <<= 1) {
@@ -481,8 +499,30 @@ bool show(window.Window *win) {
     }
     st.wait_sem = sc.gots[sc.slot];
     st.signal_sem = sc.done[sc.image];
+    if (sc.grab_asked) {                         // (gpu.grab: copied after its draws)
+        Mem *m = &sc.grabs[sc.slot];
+        VkDeviceSize bytes = (VkDeviceSize)sc.w * sc.h * 4;
+        if (m.buf && m.cap < bytes) {
+            mem_put(m);
+            *m = (Mem){};
+        }
+        if (m.buf || mem_get(MEM_BACK, bytes, m)) {
+            st.grab_image = sc.images[sc.image];
+            st.grab_buf = m.buf;
+            st.grab_w = sc.w;
+            st.grab_h = sc.h;
+            sc.grab_frame[sc.slot] = sc.frames + 1;
+            sc.grab_w[sc.slot] = sc.w;
+            sc.grab_h[sc.slot] = sc.h;
+            sc.grab_format[sc.slot] = sc.format;
+        }
+        sc.grab_asked = false;
+    }
+    sc.slot_frame[sc.slot] = sc.frames + 1;
     bool ok = submit(b);
     st.wait_sem = st.signal_sem = 0;
+    st.grab_image = 0;
+    st.grab_buf = 0;
     sc.acquired = false;
     if (!ok) {                                   // (got stays signaled: a new one)
         vk.QueueWaitIdle(queue);
@@ -509,4 +549,62 @@ bool show(window.Window *win) {
         return false;
     }
     return ok;
+}
+
+// Asks that win's frame (the one being drawn: before win.show()) be copied
+// on the GPU as it's shown, for gpu.grabbed later: a video's frames, read
+// back without waiting for the GPU. false (gpu.why()) if it can't (a
+// minimized window: true, nothing copied).
+bool grab(window.Window *win) {
+    why_text[0] = '\0';
+    Screen *sc = screen_of(win);
+    if (!sc) return false;
+    if (!frame_begin(sc, win)) return why_text[0] == '\0';
+    if (!sc.can_grab) return fail("gpu.grab: this GPU can't copy the window's pictures");
+    int f = sc.format;
+    if (f != FORMAT_BGRA8 && f != FORMAT_BGRA8 + 6 && f != FORMAT_RGBA8 && f != FORMAT_RGBA8 + 6) {
+        return fail("gpu.grab: the window's pictures aren't 8-bit RGBA or BGRA");   // (+ 6: _SRGB)
+    }
+    sc.grab_asked = true;
+    return true;
+}
+
+// The oldest frame gpu.grab asked for that the GPU has drawn and isn't
+// given yet, into px (win's w x h pixels then, RGBA: 0xAABBGGRR, row 0 the
+// top): its number (gpu.frame's once it was shown), or 0: none ready (or
+// it failed: gpu.why() not empty). It doesn't wait: asked at one frame, a
+// copy is there a frame or two later; block (true): waits for it (the
+// last one, at the end). Two frames are on their way at most, so one not
+// taken by the frame after next is gone.
+size_t grabbed(window.Window *win, uint32_t px[..], bool block = false) {
+    why_text[0] = '\0';
+    Screen *sc = win.gpu;
+    if (!sc || sc.gen != gen || !ready) return 0;
+    int k = -1;
+    for (int i = 0; i < 2; i++) {
+        if (sc.grab_frame[i] > sc.grab_given && (k < 0 || sc.grab_frame[i] < sc.grab_frame[k])) k = i;
+    }
+    if (k < 0) return 0;
+    State *st = sc.batches[k].state;
+    if (st && st.going && sc.slot_frame[k] == sc.grab_frame[k]) {   // (its frame still on its way)
+        if (!block && vk.WaitForFences(dev, 1, &st.fence, 1, 0)) return 0;   // (not drawn yet)
+        if (!wait(&sc.batches[k])) return 0;
+    }
+    uint32_t gw = sc.grab_w[k], gh = sc.grab_h[k];
+    if (px.len != (size_t)gw * gh) {
+        snprintf(why_text, sizeof why_text, "gpu.grabbed: %zu pixels for a %u x %u frame", px.len, gw, gh);
+        return 0;
+    }
+    const uint32_t *from = sc.grabs[k].map;
+    size_t n = px.len;
+    if (sc.grab_format[k] == FORMAT_BGRA8 || sc.grab_format[k] == FORMAT_BGRA8 + 6) {     // (B, G, R, A in memory: red and blue swapped)
+        for (size_t i = 0; i < n; i++) {
+            uint32_t p = from[i];
+            px[i] = (p >> 16 & 0xffu) | (p & 0xff00u) | (p & 0xffu) << 16 | 0xff000000u;
+        }
+    } else {
+        for (size_t i = 0; i < n; i++) px[i] = from[i] | 0xff000000u;
+    }
+    sc.grab_given = sc.grab_frame[k];
+    return sc.grab_frame[k];
 }
