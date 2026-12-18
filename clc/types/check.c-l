@@ -1255,6 +1255,8 @@ static {
             if (str.eq(op, "&")) return unknown(t) ? NULL : pointer(t);
             if (str.eq(op, "!")) return base_type(T_INT);
             if (str.eq(op, "++") || str.eq(op, "--")) return t;
+            // inside a generic: -T, +T, ~T are T (as T op 1 is: binary_type)
+            if (is_type_param(w, t) && (str.eq(op, "-") || str.eq(op, "+") || str.eq(op, "~"))) return t;
             // + - ~ : promoted (~ only for integers)
             Base b = arith_base(t);
             if (str.eq(op, "~") && !is_integer(b)) return NULL;
@@ -1273,7 +1275,10 @@ static {
             Type *b = expr_type(w, n.kids[2]);
             Base ab = arith_base(a), bb = arith_base(b);
             if (ab != T_UNKNOWN && bb != T_UNKNOWN) return keep_name(usual(ab, bb), a, b);
-            if (same(a, b, false)) return a;
+            if (same(a, b, false) || same(a, b, true)) return a;   // (true: through typedefs, [T]vec3 and [3, T]vec)
+            // inside a generic: c ? T : 1 and c ? 1 : T are T (as T op 1 is)
+            if (is_type_param(w, a) && is_arith(bb)) return a;
+            if (is_type_param(w, b) && is_arith(ab)) return b;
             if (depth(a) && is_zero(w, n.kids[2])) return a;   // p ? q : 0
             if (depth(b) && is_zero(w, n.kids[1])) return b;
             return NULL;
@@ -2624,14 +2629,29 @@ static {
 // module type, or a typedef of one): the C name of the function to call
 // (cl_module_alloc_grow, added to *cname), its first parameter's type,
 // and whether it gives back its first parameter (return x;). false if
-// there is none, or it is a generic function (not done here).
-bool receiver_target(Type *xt, str.Str name, str.Buf *cname, Type **pt, bool *gives_back) {
+// there is none, or it is a generic function other than a #generic
+// module's (whose version is the receiver type's: m.get_ptr() on a
+// [int, int]map.Map is [int, int, ...]get_ptr; made for file f's item).
+bool receiver_target(Type *xt, str.Str name, str.Buf *cname, Type **pt, bool *gives_back,
+                     program.File *f = NULL, size_t item = 0) {
     Type *t = as_module_type(xt);
     if (!t) return false;
     ast.Node *gdef;
     program.File *fo;
     ast.Node *func = module_function(&t, name, &gdef, &fo);
-    if (!func || gdef) return false;
+    if (!func) return false;
+    if (gdef) {
+        Type *u = under(t);
+        if (!f || !gdef.module_generic || !u || u.kind != TY_GENERIC || u.args.len != gdef.names.len) {
+            return false;
+        }
+        const char *v = generic_version(f, fo, gdef, u.args[0..u.args.len], item);
+        if (!v) return false;
+        cname.add(str.from_c(v));
+        *pt = func.names.len ? param_type(fo, func, func.names[0]) : NULL;
+        *gives_back = returns_first_param(fo, func);
+        return *pt != NULL;
+    }
     program.File *m = under(t).def_file;
     cname.add("cl_module_");
     cname.add(m.c_module);

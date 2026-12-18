@@ -739,6 +739,12 @@ static {
             if (!generic_defaults(owner, g, types, t.args.len)) return NULL;
             return generic_version(f, owner, g, types[0..g.names.len], item);
         }
+        if (t && t.kind == TY_GENERIC && t.def_file && (g = generic_def_of(t.def_file, t.def_tok)) != NULL &&
+            g.kids.len && g.kids[0].kind == ast.FUNC && generic_count_ok(g, t.args.len)) {
+            // a #generic module's own function, given by its plain name
+            // there: its version for the module's types
+            return generic_version(f, t.def_file, g, t.args[0..t.args.len], item);
+        }
         if (!t || t.kind != TY_BASE || t.tag != TAG_NONE || t.elem || !t.file ||
             t.name == NO_TOKEN || t.def_file || t.quals) {
             return NULL;
@@ -800,7 +806,7 @@ static {
             defer cname.free();
             Type *pt;
             bool gives_back = false;
-            if (!xv || !receiver_target(xv, name, &cname, &pt, &gives_back)) {
+            if (!xv || !receiver_target(xv, name, &cname, &pt, &gives_back, f, v0.first_item)) {
                 str.Buf ts = {};
                 defer ts.free();
                 type_text(xv, &ts);

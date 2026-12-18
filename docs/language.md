@@ -536,14 +536,21 @@ age
 ```
 
 - T is worked out from the arguments, from where the result goes
-  (`int *p = mem.alloc(10);`), or from a receiver's other parameter
-  (`l.push(zero())` with `[int]list.List l`).
+  (`int *p = mem.alloc(10);`, a field in a `{ }` list: `World w =
+  {map.create_map(), 0};`), or from a receiver's other parameter
+  (`l.push(zero())` with `[int]list.List l`). Inside a generic, `-x`,
+  `c ? x : -x` and `c ? x : 0` with `x` a T are T.
   Whole numbers alone don't choose it when T has a default (or, inside
   a #generic module, the module's T): with `#generic T = double`,
   `point_mass(1, ...)` is the double one; `1.0f` keeps float.
 - A type parameter can be a function: `[T, Less] ...` then `Less(&a, &b)`
   in the body, `[int, by_age]sort.sort(v)` at the use (each version calls
-  it directly, inlinable).
+  it directly, inlinable). Inside a #generic module, its own function by
+  its plain name is its version for the module's types (`[Rod,
+  rod_before]sort.sort(rods)`).
+- A generic's body can call its T's module functions as receivers, a
+  #generic module's too (`[M] ... (*m).get_ptr(&k)` with M a
+  `[int, int]map.Map`: that map's version).
 - With T a std/vec vector, `v * 2`, `v.x`, `v.yx` are the vector's; with T
   a pointer, `p.x` is `p->x`.
 

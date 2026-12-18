@@ -67,7 +67,7 @@
   26:47        l                              [T]list *
   26:55      i                                size_t
   27:12  s                                    T
-  36:12  n <= 1 ? 1 : n * [T]fact(n - 1)      ?
+  36:12  n <= 1 ? 1 : n * [T]fact(n - 1)      T
   36:12    n <= 1                             int
   36:12      n                                T
   36:17      1                                int

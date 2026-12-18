@@ -63,6 +63,12 @@ static {
         }
         program.File *owner;
         ast.Node *def = generic_in(f, toks[i].text, true, &owner);
+        // a function of the module given in a generic's [ ] ([Rod,
+        // rod_before]sort.sort): its version for the module's types too
+        if (!def && i > 0 && (text.is_punct(&toks[i - 1], "[") || text.is_punct(&toks[i - 1], ",")) &&
+            (text.is_punct(&toks[i + 1], "]") || text.is_punct(&toks[i + 1], ","))) {
+            def = generic_in(f, toks[i].text, false, &owner);
+        }
         if (!def || !def.module_generic) return false;
         t.kind = TY_GENERIC;
         t.base = T_NAMED;

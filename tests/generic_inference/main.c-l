@@ -1,0 +1,77 @@
+// Generics' types worked out in more places (step 294):
+//   - a ?: whose arms are a generic's T, or T and a number; -T and +T;
+//     arms of one type spelled two ways ([T]vec3, [3, T]vec)
+//   - a #generic module's own function given to a generic by its plain
+//     name: its version for the module's types
+//   - a generic function calling, on its T, a #generic module's function
+//     (m.get_ptr() with M a [int, int]map.Map)
+//   - a call in a { } list: its result goes into its field (or item), so
+//     map.create_map()'s K and V come from the field's type
+#include <stdio.h>
+#import shape
+#import std/list
+#import std/map
+#import std/vec
+
+[L] size_t add_twice(L *l, int x) {
+    l.push(x);
+    l.push(x);
+    return l.len;
+}
+
+[M] int *get_or_add(M **m, int k) {
+    int *v = (*m).get_ptr(&k);
+    if (!v) {
+        (*m).insert(&k, &(int){0});
+        v = (*m).get_ptr(&k);
+    }
+    return v;
+}
+
+struct World {
+    [int, int]map.Map *ids;
+    int n;
+    [int, double]map.Map *masses;
+};
+
+int main(void) {
+    shape.Box b = {{{1, 2, 3}}};
+    vec.vec3 c = shape.corner(&b, 5);
+    vec.vec3 p = shape.pick((vec.vec3){{1, 1, 1}}, (vec.vec3){{1, 2, 3}}, false, 2);
+    printf("corner 5: %g %g %g; inside_y(5): %g, (-7): %g; pick: %g %g %g\n", c.x, c.y, c.z,
+           shape.inside_y(&b, 5), shape.inside_y(&b, -7), p.x, p.y, p.z);
+
+    [shape.Rod]list.List rods = {};
+    defer rods.free();
+    int order[5] = {4, 1, 3, 0, 2};
+    for (int i = 0; i < 5; i++) rods.push((shape.Rod){order[i], (float)i});
+    shape.order(&rods);
+    printf("rods sorted:");
+    for (size_t i = 0; i < rods.len; i++) printf(" %d", rods[i].i);
+    printf("\n");
+
+    [int]list.List a = {};
+    defer a.free();
+    size_t n = add_twice(&a, 7);
+    [int, int]map.Map *m = map.create_map();
+    defer m.free();
+    for (int k = 0; k < 100; k++) *get_or_add(&m, k % 10) += k;    // (it grows)
+    printf("add_twice: %zu (%d %d); get_or_add: %zu keys, 3 -> %d\n", n, a[0], a[1], m.count,
+           *get_or_add(&m, 3));
+
+    World w = {map.create_map(), 1, map.create_map()};
+    World v = {.n = 2, .ids = map.create_map()};
+    defer {
+        w.ids.free();
+        w.masses.free();
+        v.ids.free();
+    }
+    w.ids.insert(&(int){1}, &(int){2});
+    w.masses.insert(&(int){1}, &(double){2.5});
+    v.ids.insert(&(int){3}, &(int){4});
+    double mass = 0;
+    w.masses.get(&(int){1}, &mass);
+    printf("in { }: %zu, %g; designated: %zu, masses %s\n", w.ids.count, mass, v.ids.count,
+           v.masses ? "made" : "none");
+    return 0;
+}

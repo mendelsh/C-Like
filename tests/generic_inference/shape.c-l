@@ -1,0 +1,50 @@
+// A #generic module for main.c-l: its T worked out from a ?: whose arms
+// are T or a number, from a unary minus on a field, and its own function
+// given to a generic by its plain name ([Rod, rod_before]sort.sort).
+#module shape
+#generic T = float
+
+#import std/vec
+#import std/list
+#import std/sort
+
+inline [T]vec.vec3 v3(T x, T y, T z) {
+    return ([T]vec.vec3){{x, y, z}};
+}
+
+inline T clamp(T x, T lo, T hi) {
+    return x < lo ? lo : x > hi ? hi : x;
+}
+
+struct Box {
+    [T]vec.vec3 half;
+};
+
+// a corner (k's bits: + or - on each axis): c ? T : -T
+[T]vec.vec3 corner(const Box *b, int k) {
+    return v3(k & 1 ? b.half.x : -b.half.x, k & 2 ? b.half.y : -b.half.y, k & 4 ? b.half.z : 0);
+}
+
+// clamp(y, -h, h): -T
+T inside_y(const Box *b, T y) {
+    return clamp(y, -b.half.y, b.half.y);
+}
+
+// v - (c ? a : a * k): the ?: is a vector ([T]vec3 and [3, T]vec)
+[T]vec.vec3 pick([T]vec.vec3 v, [T]vec.vec3 a, bool c, T k) {
+    return v - (c ? a : a * k);
+}
+
+struct Rod {
+    int i;
+    T rest;
+};
+
+bool rod_before(const Rod *a, const Rod *b) {
+    return a.i < b.i;
+}
+
+// its own function given to a generic: rod_before's version for T
+void order([Rod]list.List *rods) {
+    [Rod, rod_before]sort.sort(*rods);
+}

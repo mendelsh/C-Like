@@ -1046,7 +1046,8 @@ static {
 
     // A { } list for type st (a struct, or an array of structs): marked if
     // one of its fields may take no room (the emitter leaves that field's
-    // item out); the lists inside it too.
+    // item out); the lists inside it too. A call in it gets its field's
+    // type as where its result goes (a generic's T from it).
     void room_list(Typer *w, ast.Node *items, Type *st) {
         while (items && items.kind == ast.PAREN && items.kids.len == 1) items = items.kids[0];
         if (!items || items.kind != ast.INIT_LIST || !st) return;
@@ -1056,6 +1057,7 @@ static {
             for (size_t i = 0; i < items.kids.len; i++) {
                 ast.Node *item = items.kids[i];
                 if (item.kind == ast.DESIGNATED) item = item.kids[0];
+                want(w, item, r.elem);                   // {f(), g()}: each call its item's type
                 room_list(w, item, r.elem);
             }
             return;
@@ -1096,7 +1098,10 @@ static {
                 at = k;
                 item = item.kids[0];
             }
-            if (at < count) room_list(w, item, field_types[at]);
+            if (at < count) {
+                want(w, item, field_types[at]);          // {map.create_map(), 0}: the field's type
+                room_list(w, item, field_types[at]);
+            }
             at++;
         }
     }
