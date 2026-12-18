@@ -1,0 +1,52 @@
+// needs: gpu
+// std/gfx: a camera's clip plane (cam.clip, an oblique near plane): a red
+// cube under y = 0 and a green one over it, seen from a camera under the
+// plane: with the clip, only the green one; a cube across the plane: only
+// its top half. A camera on the kept side: the plane isn't used.
+#import std/gfx
+#import std/vec
+#include <stdio.h>
+
+enum { W = 24, H = 12 };
+
+void show(const uint32_t px[..]) {
+    for (int y = 0; y < H; y++) {
+        for (int x = 0; x < W; x++) {
+            uint32_t p = px[(size_t)(y * W + x)];
+            putchar(p == 0xff000000u ? '.' : (p & 0xffu) > (p >> 8 & 0xffu) ? 'r' : 'g');
+        }
+        putchar('\n');
+    }
+    putchar('\n');
+}
+
+void two(gfx.Target pic, const gfx.Mesh *cube, const gfx.Camera *cam) {
+    gfx.Transform low = {.pos = {0, -0.7f, 0}}, high = {.pos = {0, 0.7f, 0}};
+    gfx.clear(pic, 0xff000000);
+    gfx.draw_mesh(pic, cube, cam, low, {1, 0, 0, 1});
+    gfx.draw_mesh(pic, cube, cam, high, {0, 1, 0, 1});
+}
+
+int main(void) {
+    defer gfx.close();
+    uint32_t px[W * H];
+    gfx.Target pic = gfx.picture(W, H, px);
+    gfx.Mesh cube = gfx.cube();
+    defer cube.free();
+    gfx.Camera cam = {.pos = {0, -0.3f, 5}, .target = {0, -0.3f, 0}};
+    two(pic, &cube, &cam);
+    show(px);
+    cam.clip = (vec.vec4){0, 1, 0, 0};                 // keep y >= 0
+    two(pic, &cube, &cam);
+    show(px);
+    // a cube across the plane (y -0.5 .. 0.5): its top half
+    gfx.Transform across = {.pos = {0, 0, 0}, .scale = {2, 2, 2}};
+    gfx.clear(pic, 0xff000000);
+    gfx.draw_mesh(pic, &cube, &cam, across, {0, 1, 0, 1});
+    show(px);
+    // the camera over the plane (on its kept side): not used
+    gfx.Camera over = {.pos = {0, 0.3f, 5}, .target = {0, 0.3f, 0}, .clip = {0, 1, 0, 0}};
+    two(pic, &cube, &over);
+    show(px);
+    return 0;
+}

@@ -131,7 +131,13 @@ float aspect(Target t) {
 /// A camera: at pos, looking at target, up its up (zeros: {0, 1, 0}),
 /// fov its angle top to bottom (radians; 0: 60 degrees), near and far
 /// what it sees between (0: 0.1 and 100). ortho > 0: parallel lines (a
-/// sun's view), ortho half the height it sees (fov not used).
+/// sun's view), ortho half the height it sees (fov not used). clip: a
+/// plane {nx, ny, nz, d} (world): where n . p + d < 0 nothing is drawn
+/// (zeros: none). Its near plane becomes that plane (an oblique near
+/// plane: every draw with this camera keeps it, no paint function needs
+/// to); the camera must be on the cut side (n . pos + d < 0: a reflection's
+/// camera, mirrored under the water, cutting what's under it), else it
+/// isn't used.
 struct Camera {
     vec.vec3 pos;
     vec.vec3 target;
@@ -139,6 +145,7 @@ struct Camera {
     float fov;
     float near, far;
     float ortho;
+    vec.vec4 clip;
 };
 
 /// World points into the camera's place (vec.look_at).
@@ -153,11 +160,28 @@ vec.mat4 view(const Camera *c) {
 vec.mat4 projection(const Camera *c, float aspect) {
     float fov = c.fov > 0 ? c.fov : math.PI_F / 3;
     float near = c.near > 0 ? c.near : 0.1f, far = c.far > 0 ? c.far : 100;
+    vec.mat4 m;
     if (c.ortho > 0) {
         float h = c.ortho, w = c.ortho * aspect;
-        return vec.ortho(-w, w, -h, h, near, far);
+        m = vec.ortho(-w, w, -h, h, near, far);
+    } else {
+        m = vec.perspective(fov, aspect, near, far);
     }
-    return vec.perspective(fov, aspect, near, far);
+    vec.vec4 cw = c.clip;
+    if (cw.x == 0 && cw.y == 0 && cw.z == 0) return m;
+    // the plane in the camera's place: (view^-1)^T cw
+    vec.mat4 back = vec.inverse(c.view());
+    vec.vec4 cp = {back.col[0] @ cw, back.col[1] @ cw, back.col[2] @ cw, back.col[3] @ cw};
+    if (cp.w >= 0) return m;                 // (the camera on the kept side: no oblique plane)
+    // Lengyel's oblique near plane (depth 0 .. 1): its third row the plane,
+    // scaled so the frustum's far corner on the plane's side stays on the
+    // far plane
+    float sx = cp.x > 0 ? 1.0f : cp.x < 0 ? -1.0f : 0.0f, sy = cp.y > 0 ? 1.0f : cp.y < 0 ? -1.0f : 0.0f;
+    vec.vec4 corner = {sx, sy, 1, 1};
+    vec.vec4 q = vec.inverse(m) @ corner;
+    float a = 1 / (cp @ q);
+    for (int j = 0; j < 4; j++) m.col[j].at[2] = cp.at[j] * a;
+    return m;
 }
 
 /// A rotation as angles (radians): around x, then y, then z (each the
