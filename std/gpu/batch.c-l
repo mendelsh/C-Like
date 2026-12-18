@@ -223,6 +223,9 @@ static {
         uint32_t clip[4];            // its pixels cut to this: x, y, w, h (w 0: none)
         bool indexed;                // n indices from slot index_slot (gpu.Draw.index)
         uint32_t index_slot;
+        void *mark_screen;           // gpu.mark: its section's window (screen.c-l's Screen; NULL: none),
+        int section;                 // the section (that frame's mark), and the frame
+        size_t mark_frame;
         bool depth_load;             // the depth as the draws before it left it (keep):
                                      // loaded, not cleared
         bool depth_cached;           // dimage is pic_depth's (kept for the next draw there)
@@ -656,10 +659,12 @@ static {
                                   NULL, 0, NULL);
         }
         si = 0;
+        Stamps stamps = stamps_start(st, cmd);   // (gpu.mark's sections: timed)
         Run *open = NULL;                        // the draw whose render pass is open
         for (size_t i = 0; i < st.runs.len; i++) {
             Run *run = &st.runs[i];
             Pipe *p = &pipes[run.pipe];
+            stamps_at(&stamps, cmd, run);
             if (open && run.draw && continues(open, run)) {   // in its pass: no barrier
                 VkDescriptorSet set = 0;
                 if (run.nb) set = set_of[si++];
@@ -726,6 +731,7 @@ static {
             }
         }
         if (open) picture_end(cmd, st, open);
+        stamps_at(&stamps, cmd, NULL);
         if (st.grab_image) {                     // the window's frame copied (gpu.grab), as shown
             VkImageMemoryBarrier ib = {};
             ib.sType = ST_IMAGE_MEMORY_BARRIER;

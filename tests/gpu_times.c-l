@@ -1,0 +1,113 @@
+// needs: window
+// gpu.mark / gpu.times (step 309): a frame's sections timed on the GPU.
+// Each frame: "heavy" (a texture drawn with a long loop a pixel), "light"
+// (a small triangle into the window), then no section (a draw not timed),
+// then "heavy" again (the same section: a second stretch). Read back later
+// (each frame: what's ready; at the end, frames shown until all are in):
+// each frame's two sections in order, named, heavy longer than light, each
+// frame given once in order. No marks: nothing to give; a 33rd section in
+// a frame: an error.
+#import std/window
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+#include <string.h>
+
+struct Point {
+    gpu.Place at;
+    vec.vec3 color;
+};
+
+Point corner(size_t i, const vec.vec3 pos[..], vec.vec3 color) {
+    return (Point){{pos[i].x, pos[i].y, pos[i].z, 1}, color};
+}
+
+vec.vec4 paint(Point p) {
+    return (vec.vec4){p.color.x, p.color.y, p.color.z, 1};
+}
+
+// a pixel's long sum (the heavy section's work)
+vec.vec4 paint_heavy(Point p, int steps) {
+    float a = p.color.x;
+    for (int i = 0; i < steps; i++) a = a * 0.999f + 0.001f * (float)(i & 7);
+    return (vec.vec4){a, p.color.y, p.color.z, 1};
+}
+
+enum { W = 160, H = 120, T = 256, FRAMES = 6 };
+
+vec.vec3 tri[3] = {{-0.3f, -0.3f, 0.5f}, {0.3f, -0.3f, 0.5f}, {0.0f, 0.3f, 0.5f}};
+vec.vec3 full[6] = {{-1, -1, 0.5f}, {1, -1, 0.5f}, {1, 1, 0.5f}, {-1, -1, 0.5f}, {1, 1, 0.5f}, {-1, 1, 0.5f}};
+
+bool draw_frame(window.Window *win, gpu.Texture tex) {
+    vec.vec3 c = {0.2f, 0.4f, 0.6f};
+    int steps = 400;
+    return gpu.mark(win, "heavy") &&
+           gpu.draw(tex, 6, corner, {gpu.INDEX, full, c}, paint_heavy, {gpu.CORNER, steps}) &&
+           gpu.mark(win, "light") && gpu.draw(win, 3, corner, {gpu.INDEX, tri, c}, paint, {gpu.CORNER}) &&
+           gpu.mark(win, "") &&
+           gpu.draw(win, 3, corner, {gpu.INDEX, tri, c}, paint, {gpu.CORNER}, {.keep = true}) &&
+           gpu.mark(win, "heavy") &&
+           gpu.draw(tex, 6, corner, {gpu.INDEX, full, c}, paint_heavy, {gpu.CORNER, steps}, {.keep = true});
+}
+
+int main() {
+    defer gpu.close();
+    window.Window *win = window.open("gpu_times", W, H);
+    if (!win) {
+        printf("no window: %s\n", window.why());
+        return 1;
+    }
+    defer win.close();
+    gpu.Texture tex = gpu.target(T, T);
+    if (!tex.id) {
+        printf("no target: %s\n", gpu.why());
+        return 1;
+    }
+    defer gpu.drop_texture(tex);
+    gpu.Time got[8];
+    win.next();
+    printf("nothing marked: %zu (why: '%s')\n", gpu.times(win, got), gpu.why());
+
+    size_t first = 0, last = 0;
+    int frames = 0, named = 0, heavier = 0, in_order = 1, two = 0, positive = 0;
+    for (int k = 0; k < FRAMES + 4 && win.next(); k++) {
+        for (;;) {
+            size_t f = 0, n = gpu.times(win, got, &f);
+            if (!n) {
+                if (gpu.why()[0]) printf("frame %d: %s\n", k, gpu.why());
+                break;
+            }
+            frames++;
+            in_order = in_order && f == (last ? last + 1 : first);
+            last = f;
+            two += n == 2;
+            named += n == 2 && strcmp(got[0].name, "heavy") == 0 && strcmp(got[1].name, "light") == 0;
+            heavier += n == 2 && got[0].ms > got[1].ms;
+            positive += n == 2 && got[0].ms > 0 && got[1].ms >= 0 && got[0].ms < 10000;
+        }
+        if (k < FRAMES) {
+            if (!draw_frame(win, tex)) printf("frame %d: %s\n", k, gpu.why());
+            if (!win.show()) printf("frame %d: %s\n", k, gpu.why());
+            if (k == 0) first = gpu.frame(win);
+        } else {
+            win.show();                          // (frames with no marks: the last ones' times come in)
+        }
+    }
+    printf("%d frames marked: %d given, each once in order %s; two sections %d, named heavy and light %d, "
+           "heavy longer %d, times sane %d\n",
+           FRAMES, frames, in_order ? "yes" : "NO", two, named, heavier, positive);
+    printf("again: %zu\n", gpu.times(win, got));
+
+    // too many sections in a frame
+    win.next();
+    bool ok = true;
+    char name[16];
+    int k = 0;
+    for (; k < 40 && ok; k++) {
+        snprintf(name, sizeof name, "s%d", k);
+        ok = gpu.mark(win, name[0..strlen(name)]);
+    }
+    printf("sections: number %d refused: %s\n", k, gpu.why());
+    win.show();
+    return 0;
+}

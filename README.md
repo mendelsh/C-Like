@@ -373,6 +373,9 @@ while (win.next()) {                               // its events; false once clo
 gpu.grab(win);                                     // before win.show(): this frame copied on the GPU as shown
 size_t f = gpu.grabbed(win, px);                   // a frame or two later: the oldest ready one (0: none
                                                    // yet; never waits; gpu.grabbed(win, px, true) waits)
+gpu.mark(win, "shadows");                          // a section of the frame: the draws after it timed
+gpu.Time t[8];                                     // (draws into textures too; "": none open)
+size_t n = gpu.times(win, t);                      // two frames later: t[i].name, t[i].ms (GPU time; never waits)
 ```
 
 The function needs no mark. Its arguments go in `{ }`, checked like a call's,

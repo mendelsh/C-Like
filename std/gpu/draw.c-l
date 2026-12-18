@@ -782,6 +782,7 @@ static {
             run.indexed = true;
             run.index_slot = (uint32_t)at;
         }
+        mark_run(&run);                          // (gpu.mark's section, if one is open)
         if (tex) {                               // a gpu.target: kept there between draws
             run.target_tex = tex;
             run.depth_load = run.depth && d.keep && tex_depth_drawn(tex);

@@ -38,6 +38,7 @@ static {
     typedef uint64_t VkDescriptorSet;
     typedef uint64_t VkCommandPool;
     typedef uint64_t VkFence;
+    typedef uint64_t VkQueryPool;
     typedef uint64_t VkSemaphore;
 
     struct VkApplicationInfo {
@@ -296,6 +297,19 @@ static {
         VkFlags flags;
     };
 
+    struct VkQueryPoolCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        int queryType;
+        uint32_t queryCount;
+        VkFlags pipelineStatistics;
+    };
+
+    #define ST_QUERY_POOL_CREATE_INFO 11
+    #define QUERY_TIMESTAMP 2
+    #define QUERY_RESULT_64 1
+
     // VkStructureType values
     #define ST_APPLICATION_INFO 0
     #define ST_INSTANCE_CREATE_INFO 1
@@ -432,6 +446,12 @@ static {
     typedef VkResult (*PfnWaitForFences)(VkDevice, uint32_t, const VkFence *, VkBool32, uint64_t);
     typedef VkResult (*PfnQueueSubmit)(VkQueue, uint32_t, const VkSubmitInfo *, VkFence);
     typedef VkResult (*PfnQueueWaitIdle)(VkQueue);
+    typedef VkResult (*PfnCreateQueryPool)(VkDevice, const VkQueryPoolCreateInfo *, const void *, VkQueryPool *);
+    typedef void (*PfnDestroyQueryPool)(VkDevice, VkQueryPool, const void *);
+    typedef void (*PfnCmdResetQueryPool)(VkCommandBuffer, VkQueryPool, uint32_t, uint32_t);
+    typedef void (*PfnCmdWriteTimestamp)(VkCommandBuffer, VkFlags, VkQueryPool, uint32_t);
+    typedef VkResult (*PfnGetQueryPoolResults)(VkDevice, VkQueryPool, uint32_t, uint32_t, size_t, void *,
+                                               VkDeviceSize, VkFlags);
 
     struct Vk {
         PfnGetInstanceProcAddr GetInstanceProcAddr;
@@ -485,6 +505,11 @@ static {
         PfnWaitForFences WaitForFences;
         PfnQueueSubmit QueueSubmit;
         PfnQueueWaitIdle QueueWaitIdle;
+        PfnCreateQueryPool CreateQueryPool;     // (gpu.mark's timestamps)
+        PfnDestroyQueryPool DestroyQueryPool;
+        PfnCmdResetQueryPool CmdResetQueryPool;
+        PfnCmdWriteTimestamp CmdWriteTimestamp;
+        PfnGetQueryPoolResults GetQueryPoolResults;
     };
 
     // A kernel made into a pipeline (once); a draw's: its corner and pixel

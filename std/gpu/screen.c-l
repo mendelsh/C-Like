@@ -25,6 +25,10 @@
 // frame on the GPU as it's shown; gpu.grabbed(win, px) a frame or two later
 // gives it, without waiting for the GPU (win.grab waits: the screen's
 // pixels now).
+// Its work timed (a profiler): gpu.mark(win, "shadows") starts a section of
+// the frame, each draw after it (into the window or a texture) counted in
+// it until the next mark (or show); gpu.times(win, out) a frame or two
+// later gives each section's GPU time, without waiting (as grabbed).
 // show with no draws: a black frame. A resized window's pictures are made
 // again at the next frame (win.w, win.h); a minimized one has none (draws
 // and show do nothing). (u, v), corners: as gpu.draw's into a picture.
@@ -42,6 +46,16 @@
 static {
 
     #define MAX_PICTURES 8
+    #define MARKS 32                 // a frame's sections at most (gpu.mark)
+    #define STAMPS 256               // ... and timestamps (two a stretch of a section's draws)
+
+    // A drawn frame's sections and times (gpu.times gives them).
+    struct FrameTimes {
+        size_t frame;                // (0: none)
+        int n;
+        char names[MARKS][32];
+        double ms[MARKS];
+    };
 
     // What std/gpu keeps for a window (its Window.gpu).
     struct Screen {
@@ -78,7 +92,116 @@ static {
         uint32_t grab_w[2], grab_h[2];
         int grab_format[2];
         size_t grab_given;           // the last frame gpu.grabbed gave
+        VkQueryPool stamps;          // gpu.mark's timestamps (0: none yet): STAMPS a frame on its way
+        char mark_names[2][MARKS][32];   // a frame's sections (each frame on its way)
+        int mark_count[2];
+        uint32_t stamps_used[2];     // its timestamps so far (pairs: a stretch of a section's draws)
+        signed char stamp_section[2][STAMPS / 2];   // each pair's section
+        size_t mark_frame[2];        // which frame (gpu.frame's once shown; 0 none)
+        size_t times_given;          // the last frame gpu.times gave
+        int section;                 // this frame's open section (-1: none)
+        FrameTimes kept[2];          // drawn frames' times, kept when their slot is used again
     };
+
+    // slot k's frame's times into out: 1, 0 (not ready yet), -1 (failed:
+    // why_text)
+    int times_collect(Screen *sc, int k, FrameTimes *out) {
+        uint64_t ticks[STAMPS];
+        uint32_t used = sc.stamps_used[k];
+        if (used) {
+            VkResult r = vk.GetQueryPoolResults(dev, sc.stamps, (uint32_t)k * STAMPS, used, sizeof ticks, ticks,
+                                               8, QUERY_RESULT_64);
+            if (r == 1) return 0;                // (VK_NOT_READY)
+            if (r) {
+                fail_vk("gpu.times: the GPU didn't give its timestamps", r);
+                return -1;
+            }
+        }
+        double ns[MARKS];
+        for (int i = 0; i < MARKS; i++) ns[i] = 0;
+        uint64_t mask = timestamp_bits >= 64 ? ~(uint64_t)0 : ((uint64_t)1 << timestamp_bits) - 1;
+        for (uint32_t p = 0; p + 1 < used; p += 2) {
+            int sect = sc.stamp_section[k][p / 2];
+            if (sect >= 0 && sect < MARKS) ns[sect] += (double)((ticks[p + 1] - ticks[p]) & mask) * timestamp_ns;
+        }
+        out.frame = sc.mark_frame[k];
+        out.n = sc.mark_count[k];
+        for (int i = 0; i < out.n; i++) {
+            memcpy(out.names[i], sc.mark_names[k][i], 32);
+            out.ms[i] = ns[i] / 1e6;
+        }
+        return 1;
+    }
+
+    // A batch's timestamps being recorded (submit_now): the window's pool,
+    // the next one, the section of the stretch open now (-1: none).
+    struct Stamps {
+        Screen *sc;
+        int slot;
+        uint32_t next, last;
+        int open;
+    };
+
+    Screen *marking;                 // the window whose frame has a section open (gpu.mark)
+
+    // A draw recorded now: in the open section, if there is one.
+    void mark_run(Run *run) {
+        if (!marking || marking.section < 0 || marking.gen != gen) return;
+        run.mark_screen = marking;
+        run.section = marking.section;
+        run.mark_frame = marking.frames;
+    }
+
+    // run's section, if it's timed in this frame's (else -1)
+    int section_of(const Run *run, Screen *sc) {
+        if (!run || !run.mark_screen || run.mark_screen != sc || run.mark_frame != sc.frames) return -1;
+        return run.section;
+    }
+
+    // st's runs' stretches of sections: two timestamps each, from the
+    // window's frame's (their place reset first)
+    Stamps stamps_start(State *st, VkCommandBuffer cmd) {
+        Stamps s = {};
+        s.open = -1;
+        Screen *sc = NULL;
+        for (size_t i = 0; i < st.runs.len && !sc; i++) {
+            Screen *m = st.runs[i].mark_screen;
+            if (m && m.gen == gen && m.stamps && st.runs[i].mark_frame == m.frames) sc = m;
+        }
+        if (!sc) return s;
+        uint32_t pairs = 0;
+        int was = -1;
+        for (size_t i = 0; i < st.runs.len; i++) {
+            int now = section_of(&st.runs[i], sc);
+            if (now >= 0 && now != was) pairs++;
+            was = now;
+        }
+        int slot = sc.slot;
+        if (!pairs || sc.stamps_used[slot] + 2 * pairs > STAMPS) return s;   // (too many: not timed)
+        s.sc = sc;
+        s.slot = slot;
+        s.next = (uint32_t)slot * STAMPS + sc.stamps_used[slot];
+        s.last = s.next + 2 * pairs;
+        vk.CmdResetQueryPool(cmd, sc.stamps, s.next, 2 * pairs);
+        sc.stamps_used[slot] += 2 * pairs;
+        return s;
+    }
+
+    // before run (NULL: after the last): a stretch ended, one begun
+    void stamps_at(Stamps *s, VkCommandBuffer cmd, const Run *run) {
+        if (!s.sc) return;
+        int now = section_of(run, s.sc);
+        if (now == s.open) return;
+        if (s.open >= 0 && s.next < s.last) {
+            vk.CmdWriteTimestamp(cmd, PIPE_STAGE_BOTTOM, s.sc.stamps, s.next++);
+        }
+        if (now >= 0 && s.next + 1 < s.last) {
+            uint32_t pair = (s.next - (uint32_t)s.slot * STAMPS) / 2;
+            s.sc.stamp_section[s.slot][pair] = (signed char)now;
+            vk.CmdWriteTimestamp(cmd, PIPE_STAGE_BOTTOM, s.sc.stamps, s.next++);
+        }
+        s.open = now;
+    }
 
     typedef [Screen *]list.List Screens;
     Screens screens;                 // (gpu.close frees their GPU things)
@@ -114,9 +237,11 @@ static {
             sc.grabs[k] = (Mem){};
             sc.grab_frame[k] = 0;
         }
+        if (marking == sc) marking = NULL;
         if (alive && sc.gen == gen) {
             vk.QueueWaitIdle(queue);
             chain_free(sc);
+            if (sc.stamps) vk.DestroyQueryPool(dev, sc.stamps, NULL);
             if (sc.surface) vkw.DestroySurfaceKHR(instance, sc.surface, NULL);
             for (int k = 0; k < 2; k++) {
                 if (sc.gots[k]) vkw.DestroySemaphore(dev, sc.gots[k], NULL);
@@ -126,6 +251,12 @@ static {
             }
         }
         sc.surface = 0;
+        sc.stamps = 0;
+        sc.mark_frame[0] = sc.mark_frame[1] = 0;
+        sc.kept[0].frame = sc.kept[1].frame = 0;
+        sc.mark_count[0] = sc.mark_count[1] = 0;
+        sc.stamps_used[0] = sc.stamps_used[1] = 0;
+        sc.section = -1;
         sc.gots[0] = sc.gots[1] = 0;
         mem.set_zero(sc.done, MAX_PICTURES);
         sc.chain = 0;
@@ -328,6 +459,11 @@ static {
         Batch *b = &sc.batches[sc.slot];         // (the frame before the last: done first)
         State *was = b.state;
         if (was && was.going && !wait(b)) return false;
+        if (sc.mark_frame[sc.slot] > sc.times_given && sc.stamps) {   // (its times kept: its slot is used now)
+            FrameTimes *old = &sc.kept[sc.kept[0].frame > sc.kept[1].frame ? 1 : 0];
+            if (times_collect(sc, sc.slot, old) <= 0) old.frame = 0;
+        }
+        sc.mark_frame[sc.slot] = 0;
         VkSemaphore got = sc.gots[sc.slot];
         VkResult r = vkw.AcquireNextImageKHR(dev, sc.chain, ~(uint64_t)0, got, 0, &sc.image);
         if (r == VK_OUT_OF_DATE) {               // resized as we asked: again
@@ -343,6 +479,9 @@ static {
         sc.acquired = true;
         sc.drawn = false;
         sc.depth_drawn = false;
+        sc.mark_count[sc.slot] = 0;              // (its marks: the frame before the last's, kept above)
+        sc.stamps_used[sc.slot] = 0;
+        sc.section = -1;
         State *st = state_of(b);
         if (!st) return fail("no memory");
         st.runs.len = 0;
@@ -519,7 +658,10 @@ bool show(window.Window *win) {
         sc.grab_asked = false;
     }
     sc.slot_frame[sc.slot] = sc.frames + 1;
+    if (sc.mark_count[sc.slot]) sc.mark_frame[sc.slot] = sc.frames + 1;
     bool ok = submit(b);
+    sc.section = -1;                             // (its sections end with it)
+    if (marking == sc) marking = NULL;
     st.wait_sem = st.signal_sem = 0;
     st.grab_image = 0;
     st.grab_buf = 0;
@@ -607,4 +749,98 @@ size_t grabbed(window.Window *win, uint32_t px[..], bool block = false) {
     }
     sc.grab_given = sc.grab_frame[k];
     return sc.grab_frame[k];
+}
+
+// A section of a frame and its GPU time (gpu.times).
+struct Time {
+    char name[32];               // as gpu.mark had it (31 bytes at most)
+    double ms;                   // its draws' time on the GPU, milliseconds
+};
+
+// Starts a section of win's frame (the one being drawn), named name: each
+// draw after it, into the window or a texture, until the next mark or
+// win.show(), is timed in it (gpu.times gives it); NULL or "": none open
+// (the draws after it aren't timed). A section's time is its draws' on the
+// GPU, not the gaps between them; a section can have several stretches
+// (marked again by name: the same section). Runs (gpu.add, gpu.run)
+// aren't counted. MARKS (32) sections a frame. false (gpu.why()) if it
+// can't: a GPU that can't time its work (a minimized window: true, nothing
+// timed).
+bool mark(window.Window *win, const char name[..]) {
+    why_text[0] = '\0';
+    Screen *sc = screen_of(win);
+    if (!sc) return false;
+    if (!frame_begin(sc, win)) return why_text[0] == '\0';
+    size_t len = 0;
+    while (name.ptr && len < name.len && name[len]) len++;
+    if (!len) {
+        sc.section = -1;
+        return true;
+    }
+    if (!timestamp_bits || !vk.CmdWriteTimestamp) return fail("gpu.mark: this GPU can't time its work");
+    if (!sc.stamps) {
+        VkQueryPoolCreateInfo qci = {};
+        qci.sType = ST_QUERY_POOL_CREATE_INFO;
+        qci.queryType = QUERY_TIMESTAMP;
+        qci.queryCount = 2 * STAMPS;
+        VkResult r = vk.CreateQueryPool(dev, &qci, NULL, &sc.stamps);
+        if (r) {
+            sc.stamps = 0;
+            return fail_vk("gpu.mark: the GPU has no timestamps for it", r);
+        }
+    }
+    if (len > 31) len = 31;
+    int slot = sc.slot, k = 0;
+    while (k < sc.mark_count[slot] &&
+           !(strncmp(sc.mark_names[slot][k], name.ptr, len) == 0 && sc.mark_names[slot][k][len] == '\0')) {
+        k++;
+    }
+    if (k == sc.mark_count[slot]) {              // (a new section)
+        if (k >= MARKS) return fail("gpu.mark: more than 32 sections in a frame");
+        memcpy(sc.mark_names[slot][k], name.ptr, len);
+        sc.mark_names[slot][k][len] = '\0';
+        sc.mark_count[slot]++;
+    }
+    sc.section = k;
+    marking = sc;
+    return true;
+}
+
+// The oldest frame with marks (gpu.mark) the GPU has drawn and gpu.times
+// hasn't given yet: its sections in order, each its name and time, into
+// out (up to out.len). Gives their count (0: none ready; or it failed:
+// gpu.why() not empty), frame its number (gpu.frame's once shown; NULL:
+// not wanted). It doesn't wait: marked at one frame, its times are there a
+// frame or two later; a frame not taken by the frame after next is gone.
+size_t times(window.Window *win, Time out[..], size_t *frame = NULL) {
+    why_text[0] = '\0';
+    Screen *sc = win.gpu;
+    if (!sc || sc.gen != gen || !ready || !sc.stamps) return 0;
+    FrameTimes now = {};
+    FrameTimes *give = NULL;
+    for (int i = 0; i < 2; i++) {                // (kept ones: older than those on their way)
+        FrameTimes *t = &sc.kept[i];
+        if (t.frame > sc.times_given && (!give || t.frame < give.frame)) give = t;
+    }
+    if (!give) {
+        int k = -1;
+        for (int i = 0; i < 2; i++) {
+            if (sc.mark_frame[i] > sc.times_given && (k < 0 || sc.mark_frame[i] < sc.mark_frame[k])) k = i;
+        }
+        if (k < 0) return 0;
+        State *st = sc.batches[k].state;
+        if (st && st.going && sc.slot_frame[k] == sc.mark_frame[k]) {   // (its frame still on its way)
+            if (vk.WaitForFences(dev, 1, &st.fence, 1, 0)) return 0;
+        }
+        if (times_collect(sc, k, &now) <= 0) return 0;
+        give = &now;
+    }
+    size_t n = (size_t)give.n;
+    for (size_t i = 0; i < n && i < out.len; i++) {
+        memcpy(out[i].name, give.names[i], 32);
+        out[i].ms = give.ms[i];
+    }
+    sc.times_given = give.frame;
+    if (frame) *frame = give.frame;
+    return n < out.len ? n : out.len;
 }

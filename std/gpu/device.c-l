@@ -48,6 +48,11 @@ static {
     // its most anisotropic samples (maxSamplerAnisotropy: byte 568, a float)
     float max_aniso;
     #define LIMIT_ANISOTROPY 568
+    // its queue's timestamps (gpu.mark): their bits (0: none), a tick's ns
+    // (timestampValidBits; timestampPeriod: byte 720, a float)
+    uint32_t timestamp_bits;
+    float timestamp_ns;
+    #define LIMIT_TIMESTAMP_PERIOD 720
     // slices go through the GPU's own memory (copied there and back in the
     // run: a discrete GPU, whose memory this program can't see fast); else
     // each is a buffer in memory both see (an integrated GPU, a CPU one)
@@ -271,6 +276,8 @@ static {
                 best_score = score;
                 staging = p.deviceType == TYPE_DISCRETE;
                 best_family = (uint32_t)fam;
+                timestamp_bits = fams[fam].timestampValidBits;
+                timestamp_ns = mem.load((const char *)props + LIMIT_TIMESTAMP_PERIOD);
                 can_draw = draws;
                 snprintf(device_name, sizeof device_name, "%.255s", p.deviceName);
             }
@@ -388,6 +395,11 @@ static {
         DEVICE_FN(WaitForFences);
         DEVICE_FN(QueueSubmit);
         DEVICE_FN(QueueWaitIdle);
+        DEVICE_FN(CreateQueryPool);
+        DEVICE_FN(DestroyQueryPool);
+        DEVICE_FN(CmdResetQueryPool);
+        DEVICE_FN(CmdWriteTimestamp);
+        DEVICE_FN(GetQueryPoolResults);
         DRAW_FN(CreateImage);
         DRAW_FN(DestroyImage);
         DRAW_FN(GetImageMemoryRequirements);
