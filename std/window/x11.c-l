@@ -71,6 +71,8 @@ static {
     typedef void (*XDestroyIC_f)(void *);
     typedef int (*XCloseIM_f)(void *);
     typedef int (*XFilterEvent_f)(void *, unsigned long);
+    typedef void (*XSetICFocus_f)(void *);
+    typedef char *(*XGetICValues_f)(void *, ...);
     typedef char *(*XSetLocaleModifiers_f)(const char *);
     typedef unsigned long (*XCreateFontCursor_f)(void *, unsigned);
     typedef int (*XFreeCursor_f)(void *, unsigned long);
@@ -134,6 +136,9 @@ static {
         XCloseIM_f CloseIM;
         XFilterEvent_f FilterEvent;
         XSetLocaleModifiers_f SetLocaleModifiers;
+        XSetICFocus_f SetICFocus;
+        XSetICFocus_f UnsetICFocus;
+        XGetICValues_f GetICValues;
     };
 
     Xlib xl;
@@ -247,6 +252,9 @@ static {
         XL_MAYBE(CloseIM, "XCloseIM");
         XL_MAYBE(FilterEvent, "XFilterEvent");
         XL_MAYBE(SetLocaleModifiers, "XSetLocaleModifiers");
+        XL_MAYBE(SetICFocus, "XSetICFocus");
+        XL_MAYBE(UnsetICFocus, "XUnsetICFocus");
+        XL_MAYBE(GetICValues, "XGetICValues");
         xl_ok = true;
         return true;
     #endif
@@ -496,6 +504,25 @@ static {
         if (!s.im) return;
         s.ic = xl.CreateIC(s.im, "inputStyle", 0x0008L | 0x0400L, "clientWindow", s.xwin, "focusWindow",
                            s.xwin, NULL);        // (XIMPreeditNothing | XIMStatusNothing)
+        long filter = 0;                         // (the events the input method wants: asked for too)
+        if (s.ic && xl.GetICValues && !xl.GetICValues(s.ic, "filterEvents", &filter, NULL) && filter) {
+            xl.SelectInput(s.dpy, s.xwin, X_INPUT_MASK | filter);
+        }
+    }
+
+    // Was this key event taken already (an input method's, sent back)?
+    // If not, it is now.
+    bool key_seen(Sys *s, int type, XEv *e) {
+        unsigned long time = ev_ulong(e, X_TIME);
+        int code = ev_int(e, X_CODE);
+        for (int i = 0; i < 8; i++) {
+            if (s.seen_type[i] == type && s.seen_code[i] == code && s.seen_time[i] == time) return true;
+        }
+        s.seen_type[s.seen_at] = type;
+        s.seen_code[s.seen_at] = code;
+        s.seen_time[s.seen_at] = time;
+        s.seen_at = (s.seen_at + 1) % 8;
+        return false;
     }
 
     // The X11 font cursor for shape (cursorfont.h's)
@@ -715,9 +742,14 @@ static {
         while (xl.Pending(s.dpy) > 0) {
             xl.NextEvent(s.dpy, &e);
             int type = ev_int(&e, 0);
-            if (s.ic && xl.FilterEvent && xl.FilterEvent(&e, 0)) continue;   // (the input method's: a dead key)
+            // (the input method's: a dead key, a compose; it may hold a key
+            // event back and send it later, or never: the keys held are
+            // taken from every key event as it comes, once; only typed text
+            // waits for the input method)
+            bool filtered = s.ic && xl.FilterEvent && xl.FilterEvent(&e, 0);
             if (type == X_KEY_PRESS || type == X_KEY_RELEASE) {
                 int k = x11_key(xl.LookupKeysym(&e, 0), xl.LookupKeysym(&e, 1));
+                bool fresh = !key_seen(s, type, &e);
                 // a key held down repeats as release + press at one time:
                 // not a release, a repeat (and its character again)
                 if (type == X_KEY_RELEASE && xl.Pending(s.dpy) > 0) {
@@ -726,16 +758,19 @@ static {
                     if (ev_int(&after, 0) == X_KEY_PRESS && ev_ulong(&after, X_TIME) == ev_ulong(&e, X_TIME) &&
                         ev_int(&after, X_CODE) == ev_int(&e, X_CODE)) {
                         xl.NextEvent(s.dpy, &after);
-                        if (s.ic && xl.FilterEvent && xl.FilterEvent(&after, 0)) continue;
+                        bool after_filtered = s.ic && xl.FilterEvent && xl.FilterEvent(&after, 0);
                         int at = key_place(k);
-                        if (at >= 0) s.again[at] = true;
-                        x11_text(win, s, &after);
+                        if (!key_seen(s, X_KEY_PRESS, &after) && at >= 0) s.again[at] = true;
+                        if (!after_filtered) x11_text(win, s, &after);
                         continue;
                     }
                 }
-                key_now(s, k, type == X_KEY_PRESS);
-                if (type == X_KEY_PRESS) x11_text(win, s, &e);
-            } else if (type == X_BUTTON_PRESS || type == X_BUTTON_RELEASE) {
+                if (fresh) key_now(s, k, type == X_KEY_PRESS);
+                if (type == X_KEY_PRESS && !filtered) x11_text(win, s, &e);
+                continue;
+            }
+            if (filtered) continue;
+            if (type == X_BUTTON_PRESS || type == X_BUTTON_RELEASE) {
                 int b = ev_int(&e, X_CODE);       // 1 left, 2 middle, 3 right (4, 5: the wheel)
                 if (type == X_BUTTON_PRESS && (b == 4 || b == 5)) win.wheel += b == 4 ? 1 : -1;
                 int bit = b == 1 ? 1 : b == 3 ? 2 : b == 2 ? 4 : 0;
@@ -796,8 +831,10 @@ static {
                     xl.UngrabPointer(s.dpy, 0);
                     s.held_mouse = false;
                 }
+                if (s.ic && xl.UnsetICFocus) xl.UnsetICFocus(s.ic);
             } else if (type == X_FOCUS_IN) {
                 s.away = false;
+                if (s.ic && xl.SetICFocus) xl.SetICFocus(s.ic);
             }
         }
     }

@@ -170,6 +170,8 @@ static {
         int cursor;                  // win.cursor's shape
         void *cursor_handle;         // (X11: its Cursor, 0 none yet; Win32: its HCURSOR)
         void *im, *ic;               // X11: its input method and context (typed text), or NULL
+        unsigned long seen_time[8];  // X11: the last key events taken (an input method can send one
+        int seen_code[8], seen_type[8], seen_at;   // back later: not taken twice)
         str.Buf clip;                // the text it copied (X11: given while it owns the clipboard)
         str.Buf drop_names;          // dropped paths, '\0' after each; drop_at: where each starts
         [size_t]list.List drop_at;
