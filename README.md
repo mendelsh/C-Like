@@ -336,6 +336,8 @@ gpu.draw(..., (gpu.Draw){.clear = 0xff000000, .depth = true, .keep = false,   //
                          .blend = gpu.BLEND_ALPHA, .shape = gpu.LINES});      // settings (0: default)
 gpu.Draw how = {.cull = gpu.CULL_BACK,             // front: counterclockwise as drawn (y up); CULL_FRONT
                 .depth_bias = 2, .slope_bias = 1.5f, .depth_clamp = true,   // shadow maps' casters
+                .depth_test = gpu.EQUAL,           // LESS (default), LESS_EQUAL, EQUAL (after a prepass),
+                                                   // GREATER, GREATER_EQUAL (reverse-Z: cleared to 0), ALWAYS
                 .index = idx, .instances = 100};   // n indices (gpu.INDEX: idx[k]), 100 copies:
 gpu.draw(t, 6, corner, {gpu.INDEX, gpu.INSTANCE, pos, places}, paint, {gpu.CORNER}, how);   // which copy
 

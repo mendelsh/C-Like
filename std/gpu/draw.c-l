@@ -200,12 +200,13 @@ static {
     // A draw's pipeline settings in one number: depth (1), blend (2, 4),
     // shape (8, 16); into a window (32), a target (64); depth not written
     // (128: see_through); its samples << 8 (a target's MSAA; 0: 1; 4 bits);
-    // cull << 12 (2 bits); depth clamped (16384); a depth bias (32768).
+    // cull << 12 (2 bits); depth clamped (16384); a depth bias (32768);
+    // (MODE_DEPTH_ONLY 65536); its depth test << 17 (3 bits).
     int draw_mode(const Draw *d) {
         if (!d) return 0;
         return (d.depth ? 1 : 0) | d.blend << 1 | d.shape << 3 | (d.see_through ? 128 : 0) |
                d.cull << 12 | (d.depth_clamp && has_depth_clamp ? 16384 : 0) |
-               (d.depth_bias != 0 || d.slope_bias != 0 ? 32768 : 0);
+               (d.depth_bias != 0 || d.slope_bias != 0 ? 32768 : 0) | d.depth_test << 17;
     }
 
     #define MODE_SAMPLES(mode) ((mode) >> 8 & 15)
@@ -338,7 +339,8 @@ static {
         dss.sType = ST_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
         dss.depthTestEnable = 1;
         dss.depthWriteEnable = mode & 128 ? 0 : 1;   // (see_through: tested, not written)
-        dss.depthCompareOp = COMPARE_LESS;
+        static const int compares[6] = {1, 3, 2, 4, 6, 7};   // (Vulkan's LESS, LESS_OR_EQUAL, EQUAL,
+        dss.depthCompareOp = compares[mode >> 17 & 7];       // GREATER, GREATER_OR_EQUAL, ALWAYS)
         dss.maxDepthBounds = 1;
         int dyn[3] = {DYNAMIC_VIEWPORT, DYNAMIC_SCISSOR, DYNAMIC_DEPTH_BIAS};
         VkPipelineDynamicStateCreateInfo ds = {};
@@ -581,9 +583,10 @@ static {
         uint32_t d_at = samples > 1 ? 2 : 1;
         VkClearValue clear[3] = {};
         for (int k = 0; k < 4; k++) clear[0].color[k] = (float)(run.clear >> (8 * k) & 255) / 255;
-        clear[d_at].color[0] = 1;
+        float far = run.depth_far0 ? 0.0f : 1.0f;   // (reverse-Z: 0 the farthest)
+        clear[d_at].color[0] = far;
         if (run.target_tex && tex_depth_only(run.target_tex)) {   // its depth alone, cleared to 1
-            clear[0].color[0] = 1;
+            clear[0].color[0] = far;
             VkRenderPassBeginInfo db = {};
             db.sType = ST_RENDER_PASS_BEGIN_INFO;
             db.renderPass = pass_for(1 | 16 | 32 | (run.depth_load ? 8 : 0), tex_format(run.target_tex));
@@ -699,6 +702,11 @@ static {
         Draw d = settings ? *settings : (Draw){};
         bool depth_only = tex && tex_depth_only(tex);
         if (depth_only) d.depth = true;          // (a depth target: what's drawn is its depth)
+        if (d.depth_test) d.depth = true;
+        if (d.depth_test < LESS || d.depth_test > ALWAYS) {
+            fail("gpu.draw: its .depth_test isn't one of gpu.LESS, LESS_EQUAL, EQUAL, GREATER, GREATER_EQUAL, ALWAYS");
+            return batch_fail(st);
+        }
         if (d.blend < 0 || d.blend > BLEND_ADD || d.shape < 0 || d.shape > POINTS || d.cull < 0 ||
             d.cull > CULL_FRONT) {
             fail("gpu.draw: its settings' blend, shape or cull isn't one of std/gpu's (gpu.BLEND_ALPHA, "
@@ -739,6 +747,7 @@ static {
         run.clear = d.clear;
         run.keep = d.keep;
         run.depth = d.depth;
+        run.depth_far0 = d.depth_test == GREATER || d.depth_test == GREATER_EQUAL;
         run.bias[0] = d.depth_bias;
         run.bias[1] = d.slope_bias;
         run.instances = d.instances;

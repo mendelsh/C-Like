@@ -1,0 +1,6 @@
+far red z 0.7, near green z 0.3: LESS green green; GREATER (reverse-Z) red red
+prepass then EQUAL: the same square white, another depth's not drawn
+the same square again: LESS blue, LESS_EQUAL white
+ALWAYS: a farther one over a nearer: red
+a reverse-Z depth target: drawn 0.70, elsewhere 0.00
+depth_test 9: refused (gpu.draw: its .depth_test isn't one of gpu.LESS, LESS_EQUAL, EQUAL, GREATER, GREATER_EQUAL, ALWAYS)

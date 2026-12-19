@@ -1,0 +1,109 @@
+// gpu.Draw.depth_test (step 312): which pixel stays. Two overlapping
+// squares, a far and a near one, drawn in both orders: LESS (the default)
+// keeps the smaller z, GREATER (reverse-Z) the larger (its depth cleared to
+// 0: else nothing would pass). A depth prepass, then EQUAL with
+// .see_through: the same square painted again, another (not at that
+// depth) not at all. The same square twice: LESS keeps the first, LESS_EQUAL
+// the second. ALWAYS: the last one drawn. A reverse-Z DEPTH target: cleared
+// to 0, a square's depth in it. A bad value refused.
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+#include <string.h>
+
+enum { W = 16, H = 16 };
+
+struct Corner {
+    vec.vec2 uv;
+    gpu.Place at;
+};
+
+vec.vec2 quad[6] = {{0, 0}, {1, 0}, {1, 1}, {0, 0}, {1, 1}, {0, 1}};
+
+// the square r (x0, y0, x1, y1 in -1 .. 1, y up) at depth z
+Corner square(size_t i, const vec.vec2 q[..], vec.vec4 r, float z) {
+    Corner c = {};
+    c.uv = q[i];
+    c.at = (gpu.Place){r.x + (r.z - r.x) * q[i].x, r.y + (r.w - r.y) * q[i].y, z, 1};
+    return c;
+}
+
+vec.vec4 color(Corner c, vec.vec4 col) {
+    return col;
+}
+
+vec.vec4 depth_of(Corner c, gpu.Texture t) {
+    return (vec.vec4){gpu.sample(t, c.uv).x, 0, 0, 1};
+}
+
+static uint32_t px[W * H];
+vec.vec4 left = {-1, -1, 0.5f, 1}, right = {-0.5f, -1, 1, 1};   // (overlapping from x -0.5 to 0.5)
+vec.vec4 red = {1, 0, 0, 1}, green = {0, 1, 0, 1}, blue = {0, 0, 1, 1}, white = {1, 1, 1, 1};
+
+bool square_at(vec.vec4 r, float z, vec.vec4 col, gpu.Draw how) {
+    return gpu.draw({W, H}, px, 6, square, {gpu.INDEX, quad, r, z}, color, {gpu.CORNER, col}, how);
+}
+
+// the middle pixel's color's name
+const char *middle(void) {
+    uint32_t p = px[(H / 2) * W + W / 2] & 0xffffff;
+    return p == 0x0000ff ? "red" : p == 0x00ff00 ? "green" : p == 0xff0000 ? "blue" : p == 0xffffff ? "white" :
+           p == 0 ? "black" : "other";
+}
+
+// what the overlap shows: the far (z 0.7, red) and near (z 0.3, green)
+// squares drawn with test, far first or near first
+const char *overlap(int test, bool far_first) {
+    gpu.Draw first = {.depth = true, .depth_test = test, .clear = 0xff000000u};   // (LESS, 0: .depth
+    gpu.Draw then = {.depth = true, .depth_test = test, .keep = true};             // turns it on)
+    if (far_first) {
+        square_at(left, 0.7f, red, first);
+        square_at(right, 0.3f, green, then);
+    } else {
+        square_at(right, 0.3f, green, first);
+        square_at(left, 0.7f, red, then);
+    }
+    return middle();
+}
+
+int main(void) {
+    defer gpu.close();
+    printf("far red z 0.7, near green z 0.3: LESS %s %s; GREATER (reverse-Z) %s %s\n", overlap(gpu.LESS, true),
+           overlap(gpu.LESS, false), overlap(gpu.GREATER, true), overlap(gpu.GREATER, false));
+
+    // a depth prepass (blue, its depth), then EQUAL, not written: the same
+    // square white, another at another depth red
+    square_at(left, 0.5f, blue, (gpu.Draw){.depth = true, .clear = 0xff000000u});
+    gpu.Draw eq = {.depth_test = gpu.EQUAL, .see_through = true, .keep = true};
+    square_at(left, 0.5f, white, eq);
+    square_at(right, 0.4f, red, eq);
+    uint32_t only_right = px[(H / 2) * W + W - 2];
+    printf("prepass then EQUAL: the same square %s, another depth's %s\n", middle(),
+           (only_right & 0xffffff) == 0 ? "not drawn" : "DRAWN");
+
+    // the same square twice: LESS keeps the first, LESS_EQUAL the second
+    square_at(left, 0.5f, blue, (gpu.Draw){.depth = true, .clear = 0xff000000u});
+    square_at(left, 0.5f, white, (gpu.Draw){.depth = true, .keep = true});
+    const char *l = middle();
+    square_at(left, 0.5f, white, (gpu.Draw){.depth_test = gpu.LESS_EQUAL, .keep = true});
+    printf("the same square again: LESS %s, LESS_EQUAL %s\n", l, middle());
+
+    // ALWAYS: the last drawn, nearer or not
+    square_at(left, 0.3f, green, (gpu.Draw){.depth = true, .clear = 0xff000000u});
+    square_at(right, 0.9f, red, (gpu.Draw){.depth_test = gpu.ALWAYS, .keep = true});
+    printf("ALWAYS: a farther one over a nearer: %s\n", middle());
+
+    // a reverse-Z depth target: cleared to 0, a square's 0.7 in it
+    gpu.Texture d = gpu.target(W, H, gpu.DEPTH);
+    gpu.draw(d, 6, square, {gpu.INDEX, quad, left, 0.7f}, color, {gpu.CORNER, red}, (gpu.Draw){.depth_test = gpu.GREATER});
+    vec.vec4 all = {-1, -1, 1, 1};
+    float z = 0.5f;
+    gpu.draw({W, H}, px, 6, square, {gpu.INDEX, quad, all, z}, depth_of, {gpu.CORNER, d});
+    printf("a reverse-Z depth target: drawn %.2f, elsewhere %.2f\n", (float)(px[(H / 2) * W + 2] & 255) / 255,
+           (float)(px[(H / 2) * W + W - 2] & 255) / 255);
+
+    bool ok = square_at(left, 0.5f, white, (gpu.Draw){.depth_test = 9});
+    printf("depth_test 9: %s (%s)\n", ok ? "drawn" : "refused", gpu.why());
+    gpu.drop_texture(d);
+    return 0;
+}

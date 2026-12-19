@@ -219,6 +219,7 @@ static {
         uint32_t pic, w, h;
         uint32_t clear;              // (gpu.Draw's settings)
         bool keep, depth;
+        bool depth_far0;             // its depth cleared to 0 (a GREATER test's: reverse-Z), not 1
         float bias[2];               // its depth bias: constant, slope (gpu.Draw's)
         uint32_t instances;          // (0, 1: one)
         uint32_t area[4];            // its part of the picture: x, y, w, h (w 0: all)

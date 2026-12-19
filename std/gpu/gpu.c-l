@@ -100,6 +100,11 @@ struct Draw {
     bool see_through;            // with .depth: hidden by what's nearer, but hides nothing
                                  // drawn after it (its depth not written: see-through
                                  // things, after the solid ones, back to front)
+    int depth_test;              // which pixel stays (any but LESS turns .depth on): LESS (0: the
+                                 // default, smaller z nearer), LESS_EQUAL, EQUAL (after a depth prepass,
+                                 // with .see_through: each pixel painted once), GREATER,
+                                 // GREATER_EQUAL (reverse-Z: larger z nearer, its depth cleared to
+                                 // 0; precise far away with a float depth), ALWAYS
     int cull;                    // CULL_BACK: triangles seen from behind skipped (front: their
                                  // corners counterclockwise as drawn, y up; glTF's, OpenGL's);
                                  // CULL_FRONT; 0: none (both sides drawn)
@@ -126,6 +131,9 @@ struct Area {
 };
 
 enum Cull { CULL_NONE = 0, CULL_BACK = 1, CULL_FRONT = 2 };
+
+// gpu.Draw.depth_test: a pixel drawn if its z is ... the depth there.
+enum DepthTest { LESS = 0, LESS_EQUAL = 1, EQUAL = 2, GREATER = 3, GREATER_EQUAL = 4, ALWAYS = 5 };
 
 enum Blend { BLEND_NONE = 0, BLEND_ALPHA = 1, BLEND_ADD = 2 };
 enum Shape { TRIANGLES = 0, LINES = 1, POINTS = 2 };
