@@ -1,0 +1,132 @@
+// Indirect draws (step 314): a draw's counts from GPU memory. Six squares
+// in a row (6 corners each); a gpu.run fills their gpu.DrawArgs in a stored
+// slice (the odd ones culled: instances 0; first_instance its number, its
+// color by gpu.INSTANCE), one gpu.draw with .indirect draws them: the even
+// ones there, the odd ones not. A count read on the GPU (.indirect_count,
+// written by a run: 2): only the first two. Indexed (.index and
+// .indirect_indexed): the squares from a shared index list. What can't be:
+// a slice not stored, both kinds, indexed counts without an index list.
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+#include <string.h>
+
+enum { W = 60, H = 10, N = 6 };
+
+struct Corner {
+    vec.vec3 color;
+    gpu.Place at;
+};
+
+static vec.vec2 corners[N * 6];                  // square i: x from i * 10 to i * 10 + 8 (pixels)
+static vec.vec2 four[N * 4];                     // (indexed: 4 corners each)
+static uint32_t square_index[6] = {0, 1, 2, 0, 2, 3};
+
+// corner i of the squares; its color by which copy (the square's number)
+Corner square(size_t i, const vec.vec2 p[..], uint32_t k) {
+    Corner c = {};
+    float hue = (float)(k + 1) / N;
+    c.color = (vec.vec3){hue, 1 - hue, 0.5f};
+    c.at = (gpu.Place){p[i].x / W * 2 - 1, 1 - p[i].y / H * 2, 0.5f, 1};
+    return c;
+}
+
+vec.vec4 paint(Corner c) {
+    return (vec.vec4){c.color.x, c.color.y, c.color.z, 1};
+}
+
+// the culling run: square i drawn if keep(i) (even ones; all: every one)
+void cull(size_t i, gpu.DrawArgs args[..], int all) {
+    args[i].count = 6;
+    args[i].first = (uint32_t)i * 6;
+    args[i].instances = all || i % 2 == 0 ? 1 : 0;
+    args[i].first_instance = (uint32_t)i;
+}
+
+void count_of(size_t i, uint32_t counts[..], uint32_t n) {
+    counts[0] = n;
+}
+
+void cull_indexed(size_t i, gpu.DrawIndexedArgs args[..]) {
+    args[i].count = 6;
+    args[i].first = 0;
+    args[i].offset = (int32_t)i * 4;                 // (square i's 4 corners)
+    args[i].instances = 1;
+    args[i].first_instance = (uint32_t)i;
+}
+
+static uint32_t px[W * H];
+
+// which squares show (a letter each: x drawn, . not) and in its color
+void shown(char out[N + 1], bool *colors_right) {
+    *colors_right = true;
+    for (int i = 0; i < N; i++) {
+        uint32_t p = px[5 * W + i * 10 + 4];
+        out[i] = p & 0xffffff ? 'x' : '.';
+        float hue = (float)(i + 1) / N;
+        if (p & 0xffffff) {
+            int r = (int)(p & 255), g = (int)(p >> 8 & 255);
+            *colors_right = *colors_right && r - (int)(hue * 255) < 3 && (int)(hue * 255) - r < 3 &&
+                            g - (int)((1 - hue) * 255) < 3 && (int)((1 - hue) * 255) - g < 3;
+        }
+    }
+    out[N] = '\0';
+}
+
+int main(void) {
+    defer gpu.close();
+    for (int i = 0; i < N; i++) {
+        float x0 = (float)i * 10, x1 = x0 + 8;
+        vec.vec2 q[6] = {{x0, 1}, {x1, 1}, {x1, 9}, {x0, 1}, {x1, 9}, {x0, 9}};
+        for (int k = 0; k < 6; k++) corners[i * 6 + k] = q[k];
+        vec.vec2 f[4] = {{x0, 1}, {x1, 1}, {x1, 9}, {x0, 9}};
+        for (int k = 0; k < 4; k++) four[i * 4 + k] = f[k];
+    }
+    static gpu.DrawArgs args[N];
+    static uint32_t counts[1];
+    gpu.store(args);
+    gpu.store(counts);
+    int even = 0, all = 1;
+    bool ok = gpu.run(N, cull, {gpu.INDEX, args, even});
+    if (!ok) printf("cull: %s\n", gpu.why());
+    gpu.Draw how = {.clear = 0xff000000u, .indirect = args};
+    ok = gpu.draw({W, H}, px, 0, square, {gpu.INDEX, corners, gpu.INSTANCE}, paint, {gpu.CORNER}, how);
+    char s[N + 1];
+    bool colors;
+    shown(s, &colors);
+    printf("culled on the GPU (odd ones: instances 0): %s, each its color (first_instance) %s%s\n", s,
+           colors ? "yes" : "NO", ok ? "" : gpu.why());
+
+    // a count the GPU wrote: 2 (of all six, each drawn)
+    uint32_t two = 2;
+    ok = gpu.run(N, cull, {gpu.INDEX, args, all}) && gpu.run(1, count_of, {gpu.INDEX, counts, two});
+    gpu.Draw counted = {.clear = 0xff000000u, .indirect = args, .indirect_count = counts};
+    ok = ok && gpu.draw({W, H}, px, 0, square, {gpu.INDEX, corners, gpu.INSTANCE}, paint, {gpu.CORNER}, counted);
+    shown(s, &colors);
+    printf("a count read on the GPU (2): %s%s\n", s, ok ? "" : gpu.why());
+
+    // indexed: one index list, each square's corners by its offset
+    static gpu.DrawIndexedArgs iargs[N];
+    gpu.store(iargs);
+    ok = gpu.run(N, cull_indexed, {gpu.INDEX, iargs});
+    gpu.Draw indexed = {.clear = 0xff000000u, .index = square_index, .indirect_indexed = iargs};
+    ok = ok && gpu.draw({W, H}, px, 0, square, {gpu.INDEX, four, gpu.INSTANCE}, paint, {gpu.CORNER}, indexed);
+    shown(s, &colors);
+    printf("indexed (one index list, offsets): %s, colors %s%s\n", s, colors ? "yes" : "NO", ok ? "" : gpu.why());
+
+    // what can't be
+    static gpu.DrawArgs loose[N];
+    ok = gpu.draw({W, H}, px, 0, square, {gpu.INDEX, corners, gpu.INSTANCE}, paint, {gpu.CORNER},
+                  (gpu.Draw){.indirect = loose});
+    printf("not stored: %s (%s)\n", ok ? "drawn" : "refused", gpu.why());
+    ok = gpu.draw({W, H}, px, 0, square, {gpu.INDEX, corners, gpu.INSTANCE}, paint, {gpu.CORNER},
+                  (gpu.Draw){.indirect = args, .indirect_indexed = iargs, .index = square_index});
+    printf("both kinds: %s (%s)\n", ok ? "drawn" : "refused", gpu.why());
+    ok = gpu.draw({W, H}, px, 0, square, {gpu.INDEX, corners, gpu.INSTANCE}, paint, {gpu.CORNER},
+                  (gpu.Draw){.indirect_indexed = iargs});
+    printf("indexed counts, no index list: %s (%s)\n", ok ? "drawn" : "refused", gpu.why());
+    gpu.drop(args);
+    gpu.drop(counts);
+    gpu.drop(iargs);
+    return 0;
+}

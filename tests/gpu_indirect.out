@@ -1,0 +1,6 @@
+culled on the GPU (odd ones: instances 0): x.x.x., each its color (first_instance) yes
+a count read on the GPU (2): xx....
+indexed (one index list, offsets): xxxxxx, colors yes
+not stored: refused (gpu.draw: its .indirect slice isn't stored (gpu.store it: a run fills it on the GPU))
+both kinds: refused (gpu.draw: .indirect or .indirect_indexed, not both)
+indexed counts, no index list: refused (gpu.draw: .indirect_indexed draws from an index list: give it .index too)

@@ -571,9 +571,35 @@ static {
         return true;
     }
 
+    // An indirect draw's stored slices' buffers into run (ind_buf, cnt_buf):
+    // NULL, or why not.
+    const char *indirect_buffers(Run *run) {
+        bool overlap;
+        int at = stored_at((void *)run.ind_ptr, run.ind_len, run.ind_stride, &overlap);
+        if (at < 0) {
+            return "gpu.draw: its .indirect slice isn't stored (gpu.store it: a run fills it on the GPU)";
+        }
+        if (stored[(size_t)at].size != run.ind_stride || stored[(size_t)at].gpu_size != run.ind_stride) {
+            return "gpu.draw: its .indirect slice is stored as another type (gpu.DrawArgs; with .index, "
+                   "gpu.DrawIndexedArgs)";
+        }
+        run.ind_buf = stored[(size_t)at].on.buf;
+        run.cnt_buf = 0;
+        if (run.cnt_ptr) {
+            at = stored_at((void *)run.cnt_ptr, run.cnt_len, sizeof(uint32_t), &overlap);
+            if (at < 0) return "gpu.draw: its .indirect_count slice isn't stored (gpu.store it)";
+            run.cnt_buf = stored[(size_t)at].on.buf;
+        }
+        return NULL;
+    }
+
     // run's picture on the GPU: an image (in its own memory), its view, its
     // depth's (depth: the picture's kept one), a framebuffer.
     bool picture_make(Run *run) {
+        if (run.ind_ptr) {                       // (an indirect draw: its stored slices' buffers)
+            const char *why = indirect_buffers(run);
+            if (why) return fail(why);
+        }
         if (run.screen) return screen_target(run);  // (a window's picture: screen.c-l)
         if (run.target_tex) return tex_target(run); // (a gpu.target: texture.c-l)
         VkImageCreateInfo ici = {};
@@ -740,6 +766,21 @@ static {
                             run.push);
         if (p.mode & 32768) vkd.CmdSetDepthBias(cmd, run.bias[0], 0, run.bias[1]);
         uint32_t copies = run.instances ? run.instances : 1;
+        if (run.ind_ptr) {                       // (its counts: the GPU's)
+            if (run.indexed) {
+                Slot *ix = &st.slots[run.index_slot];
+                vkd.CmdBindIndexBuffer(cmd, ix.on.buf, ix.shared ? ix.offset : 0, INDEX_TYPE_UINT32);
+            }
+            if (run.cnt_buf) {
+                (run.indexed ? vkd.CmdDrawIndexedIndirectCount : vkd.CmdDrawIndirectCount)(
+                    cmd, run.ind_buf, 0, run.cnt_buf, 0, (uint32_t)run.ind_len, run.ind_stride);
+            } else if (run.indexed) {
+                vkd.CmdDrawIndexedIndirect(cmd, run.ind_buf, 0, (uint32_t)run.ind_len, run.ind_stride);
+            } else {
+                vkd.CmdDrawIndirect(cmd, run.ind_buf, 0, (uint32_t)run.ind_len, run.ind_stride);
+            }
+            return;
+        }
         if (run.indexed) {
             Slot *ix = &st.slots[run.index_slot];
             vkd.CmdBindIndexBuffer(cmd, ix.on.buf, ix.shared ? ix.offset : 0, INDEX_TYPE_UINT32);
@@ -878,8 +919,43 @@ static {
         if (!record_params(st, &run, kv, args) || !record_params(st, &run, kf, args)) {
             return batch_fail(st);
         }
+        bool indirect = d.indirect.len || d.indirect_indexed.len;
+        if (indirect) {                          // (its counts: the GPU's, in stored slices)
+            if (d.indirect.len && d.indirect_indexed.len) {
+                fail("gpu.draw: .indirect or .indirect_indexed, not both");
+                return batch_fail(st);
+            }
+            if (d.indirect_indexed.len && !d.index.len) {
+                fail("gpu.draw: .indirect_indexed draws from an index list: give it .index too");
+                return batch_fail(st);
+            }
+            if (d.indirect.len && d.index.len) {
+                fail("gpu.draw: with .index, its counts are gpu.DrawIndexedArgs: .indirect_indexed");
+                return batch_fail(st);
+            }
+            run.ind_ptr = d.indirect.len ? (const void *)d.indirect.ptr : (const void *)d.indirect_indexed.ptr;
+            run.ind_len = d.indirect.len ? d.indirect.len : d.indirect_indexed.len;
+            run.ind_stride = d.indirect.len ? (uint32_t)sizeof(DrawArgs) : (uint32_t)sizeof(DrawIndexedArgs);
+            run.cnt_ptr = d.indirect_count.len ? (const void *)d.indirect_count.ptr : NULL;
+            run.cnt_len = d.indirect_count.len;
+            if (run.ind_len > 1 && !has_multi_draw) {
+                fail("gpu.draw: this GPU draws one indirect draw at a time (its .indirect: one item)");
+                return batch_fail(st);
+            }
+            if (run.cnt_ptr && !vkd.CmdDrawIndirectCount) {
+                fail("gpu.draw: this GPU can't read an indirect draw's count (.indirect_count): set the "
+                     "unwanted ones' instances to 0 instead");
+                return batch_fail(st);
+            }
+            const char *why = indirect_buffers(&run);
+            if (why) {
+                fail(why);
+                return batch_fail(st);
+            }
+            run.ind_buf = run.cnt_buf = 0;       // (found again when sent: stored slices can move)
+        }
         if (d.index.len) {                       // (n of them: the corners drawn)
-            if (d.index.len != n) {
+            if (d.index.len != n && !indirect) {
                 snprintf(why_text, sizeof why_text, "gpu.draw: %zu corners, but its settings' index has "
                          "%zu (n is how many indices)", n, d.index.len);
                 return batch_fail(st);

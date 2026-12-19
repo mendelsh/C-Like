@@ -34,6 +34,8 @@ static {
     bool has_bc;                     // ... BCn compressed textures (turned on)
     bool has_depth_clamp;            // ... depth clamped, not clipped (gpu.Draw.depth_clamp)
     bool has_image_write;            // ... images written by a run, any format (gpu.run(t, f, { }))
+    bool has_multi_draw;             // ... indirect draws: many at once, a first instance not 0
+    bool has_first_instance;
     // its largest group: items in all, and per axis (VkPhysicalDeviceLimits'
     // maxComputeWorkGroupInvocations and maxComputeWorkGroupSize: bytes 528
     // and 532 of VkPhysicalDeviceProperties on 64-bit, from vulkan_core.h)
@@ -317,6 +319,10 @@ static {
         on[FEATURE_DEPTH_CLAMP] = has[FEATURE_DEPTH_CLAMP];
         has_depth_clamp = has[FEATURE_DEPTH_CLAMP] != 0;
         on[FEATURE_IMAGE_WRITE] = has[FEATURE_IMAGE_WRITE];
+        on[FEATURE_MULTI_DRAW_INDIRECT] = has[FEATURE_MULTI_DRAW_INDIRECT];
+        on[FEATURE_FIRST_INSTANCE] = has[FEATURE_FIRST_INSTANCE];
+        has_multi_draw = has[FEATURE_MULTI_DRAW_INDIRECT] != 0;
+        has_first_instance = has[FEATURE_FIRST_INSTANCE] != 0;
         has_image_write = has[FEATURE_IMAGE_WRITE] != 0;
         char no_bc[8];
         has_bc = has[FEATURE_BC] != 0 && !env_var("CLC_GPU_NO_BC", no_bc);   // (tests: as a GPU without)
@@ -333,10 +339,14 @@ static {
             (PfnEnumerateDeviceExtensionProperties)vk.GetInstanceProcAddr(instance,
                                                                            "vkEnumerateDeviceExtensionProperties");
         can_present = can_surface && device_exts && has_extension(NULL, device_exts, phys, swap_ext[0]);
-        if (can_present) {
-            dci.enabledExtensionCount = 1;
-            dci.ppEnabledExtensionNames = swap_ext;
-        }
+        const char *exts[2];
+        uint32_t next = 0;
+        if (can_present) exts[next++] = swap_ext[0];
+        // indirect draws' count read on the GPU too (gpu.Draw.indirect_count), where it has it
+        bool has_count = device_exts && has_extension(NULL, device_exts, phys, "VK_KHR_draw_indirect_count");
+        if (has_count) exts[next++] = "VK_KHR_draw_indirect_count";
+        dci.enabledExtensionCount = next;
+        dci.ppEnabledExtensionNames = next ? exts : NULL;
         r = vk.CreateDevice(phys, &dci, NULL, &dev);
         if (r) return fail_vk("the GPU didn't open", r);
         if (can_surface) {
@@ -420,6 +430,12 @@ static {
         DRAW_FN(CmdSetScissor);
         DRAW_FN(CmdDraw);
         DRAW_FN(CmdDrawIndexed);
+        DRAW_FN(CmdDrawIndirect);
+        DRAW_FN(CmdDrawIndexedIndirect);
+        vkd.CmdDrawIndirectCount = has_count ? (PfnCmdDrawIndirectCount)vk.GetDeviceProcAddr(dev,
+                                               "vkCmdDrawIndirectCountKHR") : NULL;
+        vkd.CmdDrawIndexedIndirectCount = has_count ? (PfnCmdDrawIndirectCount)vk.GetDeviceProcAddr(dev,
+                                                      "vkCmdDrawIndexedIndirectCountKHR") : NULL;
         DRAW_FN(CmdBindIndexBuffer);
         DRAW_FN(CmdSetDepthBias);
         DRAW_FN(CmdCopyImageToBuffer);

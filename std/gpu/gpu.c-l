@@ -87,6 +87,22 @@ enum Arg {
 // 1 in 2D). In the pixel function: the pixel's place (x, y in pixels).
 typedef vec.vec4 Place;
 
+// An indirect draw's counts (gpu.Draw.indirect), as Vulkan reads them: a
+// gpu.run fills them (GPU-driven culling: no read-back). count corners
+// from first, instances copies from first_instance (gpu.INSTANCE counts
+// from it: which object); instances 0: not drawn.
+struct DrawArgs {
+    uint32_t count, instances, first, first_instance;
+};
+
+// ... with an index list (gpu.Draw.index and .indirect_indexed): count
+// indices from first, each plus offset.
+struct DrawIndexedArgs {
+    uint32_t count, instances, first;
+    int32_t offset;
+    uint32_t first_instance;
+};
+
 // gpu.draw's settings, its last part (optional; zero: the default):
 //     gpu.draw(..., paint, {gpu.CORNER}, (gpu.Draw){.depth = true, .clear = 0xff000000});
 struct Draw {
@@ -120,6 +136,14 @@ struct Draw {
     Area area;                   // only into this part of the picture (its w 0: all of it): -1 .. 1
                                  // spans the part; the rest stays (a clear clears all: .keep to
                                  // draw part after part, a shadow atlas's slots)
+    // indirect: the draw's counts from a stored slice (gpu.store) the GPU
+    // wrote (gpu.draw's n is ignored then: 0), one draw an item; with
+    // .index, .indirect_indexed instead; .indirect_count (stored): how many
+    // of them, its first item (else all; where the GPU has
+    // VK_KHR_draw_indirect_count)
+    const DrawArgs indirect[..];
+    const DrawIndexedArgs indirect_indexed[..];
+    const uint32_t indirect_count[..];
     Area clip;                   // no pixels outside this part (w 0: none cut), -1 .. 1 still the
                                  // whole picture (or area): a panel's contents cut at its edges;
                                  // past the picture's edges: cut there (nothing left: nothing drawn)

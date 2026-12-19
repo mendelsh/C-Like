@@ -72,7 +72,8 @@ static {
         bci.sType = ST_BUFFER_CREATE_INFO;
         bci.size = m.cap;
         bci.usage = BUFFER_USAGE_STORAGE | BUFFER_USAGE_TRANSFER_SRC | BUFFER_USAGE_TRANSFER_DST |
-                    BUFFER_USAGE_INDEX;              // (a slice is also a draw's index list)
+                    BUFFER_USAGE_INDEX | BUFFER_USAGE_INDIRECT;   // (a slice is also a draw's index
+                                                                  // list, its indirect draws)
         VkResult r = vk.CreateBuffer(dev, &bci, NULL, &m.buf);
         if (r) return fail_vk("the GPU: no buffer", r);
         VkMemoryRequirements req = {};
@@ -226,6 +227,12 @@ static {
         uint32_t clip[4];            // its pixels cut to this: x, y, w, h (w 0: none)
         bool indexed;                // n indices from slot index_slot (gpu.Draw.index)
         uint32_t index_slot;
+        const void *ind_ptr;         // gpu.Draw.indirect: its draws' counts there (a stored slice),
+        size_t ind_len;              // how many (at most), their size (16; 20: .indirect_indexed)
+        uint32_t ind_stride;
+        const void *cnt_ptr;         // ... .indirect_count: how many of them (its first; NULL: all)
+        size_t cnt_len;
+        VkBuffer ind_buf, cnt_buf;   // (found at submit: the stored slices' buffers)
         void *mark_screen;           // gpu.mark: its section's window (screen.c-l's Screen; NULL: none),
         int section;                 // the section (that frame's mark), and the frame
         size_t mark_frame;
@@ -653,9 +660,10 @@ static {
             pb.sType = ST_MEMORY_BARRIER;
             pb.srcAccessMask = ACCESS_SHADER_WRITE | ACCESS_TRANSFER_WRITE;
             pb.dstAccessMask = ACCESS_SHADER_READ | ACCESS_SHADER_WRITE | ACCESS_TRANSFER_READ |
-                               ACCESS_TRANSFER_WRITE;
+                               ACCESS_TRANSFER_WRITE | (draws ? ACCESS_INDIRECT_READ : 0);
             vk.CmdPipelineBarrier(cmd, PIPE_STAGE_COMPUTE | PIPE_STAGE_TRANSFER, PIPE_STAGE_COMPUTE |
-                                  PIPE_STAGE_TRANSFER | (draws ? PIPE_STAGE_VERTEX | PIPE_STAGE_FRAGMENT : 0),
+                                  PIPE_STAGE_TRANSFER | (draws ? PIPE_STAGE_VERTEX | PIPE_STAGE_FRAGMENT |
+                                                                 PIPE_STAGE_DRAW_INDIRECT : 0),
                                   0, 1, &pb, 0, NULL, 0, NULL);
         }
         if (staging) {                           // the slices to the GPU's memory

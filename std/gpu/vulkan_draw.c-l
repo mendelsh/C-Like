@@ -505,6 +505,10 @@ static {
     typedef void (*PfnCmdSetScissor)(VkCommandBuffer, uint32_t, uint32_t, const VkRect2D *);
     typedef void (*PfnCmdDraw)(VkCommandBuffer, uint32_t, uint32_t, uint32_t, uint32_t);
     typedef void (*PfnCmdDrawIndexed)(VkCommandBuffer, uint32_t, uint32_t, uint32_t, int32_t, uint32_t);
+    typedef void (*PfnCmdDrawIndirect)(VkCommandBuffer, VkBuffer, VkDeviceSize, uint32_t, uint32_t);
+    typedef void (*PfnCmdDrawIndexedIndirect)(VkCommandBuffer, VkBuffer, VkDeviceSize, uint32_t, uint32_t);
+    typedef void (*PfnCmdDrawIndirectCount)(VkCommandBuffer, VkBuffer, VkDeviceSize, VkBuffer, VkDeviceSize,
+                                            uint32_t, uint32_t);
     typedef void (*PfnCmdBindIndexBuffer)(VkCommandBuffer, VkBuffer, VkDeviceSize, int);
     typedef void (*PfnCmdSetDepthBias)(VkCommandBuffer, float, float, float);
     typedef void (*PfnCmdCopyImageToBuffer)(VkCommandBuffer, VkImage, int, VkBuffer, uint32_t,
@@ -538,6 +542,10 @@ static {
         PfnCmdSetScissor CmdSetScissor;
         PfnCmdDraw CmdDraw;
         PfnCmdDrawIndexed CmdDrawIndexed;
+        PfnCmdDrawIndirect CmdDrawIndirect;     // (gpu.Draw.indirect)
+        PfnCmdDrawIndexedIndirect CmdDrawIndexedIndirect;
+        PfnCmdDrawIndirectCount CmdDrawIndirectCount;   // (VK_KHR_draw_indirect_count; NULL: none)
+        PfnCmdDrawIndirectCount CmdDrawIndexedIndirectCount;
         PfnCmdBindIndexBuffer CmdBindIndexBuffer;
         PfnCmdSetDepthBias CmdSetDepthBias;
         PfnCmdCopyImageToBuffer CmdCopyImageToBuffer;

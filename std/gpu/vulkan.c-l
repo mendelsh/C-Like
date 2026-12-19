@@ -345,6 +345,9 @@ static {
     #define ACCESS_TRANSFER_WRITE 0x1000u
     #define BUFFER_USAGE_STORAGE 0x20u
     #define BUFFER_USAGE_INDEX 0x40u
+    #define BUFFER_USAGE_INDIRECT 0x100u
+    #define ACCESS_INDIRECT_READ 0x1u
+    #define PIPE_STAGE_DRAW_INDIRECT 0x2u
     #define DESCRIPTOR_STORAGE_BUFFER 7
     #define STAGE_COMPUTE 0x20u
     #define BIND_POINT_COMPUTE 1
@@ -380,6 +383,8 @@ static {
     #define FEATURE_BC 22                    // textureCompressionBC
     #define FEATURE_DEPTH_CLAMP 11           // depthClamp
     #define FEATURE_IMAGE_WRITE 32           // shaderStorageImageWriteWithoutFormat
+    #define FEATURE_MULTI_DRAW_INDIRECT 9    // multiDrawIndirect
+    #define FEATURE_FIRST_INSTANCE 10        // drawIndirectFirstInstance
     typedef void (*PfnGetPhysicalDeviceFeatures)(VkPhysicalDevice, uint32_t *);
     typedef VkResult (*PfnCreateDevice)(VkPhysicalDevice, const VkDeviceCreateInfo *, const void *,
                                         VkDevice *);
