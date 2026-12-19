@@ -1,0 +1,120 @@
+// needs: gpu
+// std/gfx/light's cascades (step 320): a camera looking along the ground
+// out to 60, 3 cascades; their cuts growing, each part of the view inside
+// its sphere; a near box's shadow and a far one's (40 away: a later
+// cascade) where the sun puts them, darker than the ground beside them;
+// past the shadows' distance, lit; the spheres moved by whole texels of
+// their maps (the camera moved a little: none moves by less).
+#import std/gfx
+#import std/gfx/light
+#import std/gpu
+#import std/vec
+#import std/math
+#include <stdio.h>
+
+enum { W = 192, H = 96 };
+static uint32_t px[W * H];
+
+const char *yes(bool b) {
+    return b ? "yes" : "NO";
+}
+
+// where world point p lands in the picture (x, y pixels)
+void on_screen(const gfx.Camera *cam, vec.vec3 p, int *x, int *y) {
+    vec.vec4 c = (cam.projection((float)W / H) @ cam.view()) @ (vec.vec4){p.x, p.y, p.z, 1};
+    *x = (int)((c.x / c.w * 0.5f + 0.5f) * W);
+    *y = (int)((0.5f - c.y / c.w * 0.5f) * H);
+}
+
+float bright(int x, int y) {
+    uint32_t p = px[y * W + x];
+    return (float)((p & 255) + (p >> 8 & 255) + (p >> 16 & 255)) / (3 * 255);
+}
+
+// where the shadow of point top falls on the ground (y 0)
+vec.vec3 shadow_of(vec.vec3 top, vec.vec3 sun) {
+    float t = -top.y / sun.y;
+    return top + sun * t;
+}
+
+int main(void) {
+    defer gfx.close();
+    gfx.Target pic = gfx.picture(W, H, px);
+    gfx.Mesh ground = gfx.plane(), box = gfx.cube();
+    defer ground.free();
+    defer box.free();
+    gfx.Camera cam = {.pos = {0, 2, 0}, .target = {0, 1.2f, -10}, .fov = 1.0f, .far = 100};
+    vec.vec3 sun_dir = vec.normalize((vec.vec3){0.6f, -1, 0.3f});
+    light.Sun suns[1] = {{.dir = sun_dir}};
+    light.Look grey = {.color = {0.8f, 0.8f, 0.8f, 1}};
+    light.Cascades cs = light.cascades(1024, 3);
+    defer cs.drop();
+    if (!cs.map.id) {
+        printf("no cascades: %s\n", gfx.why());
+        return 1;
+    }
+    float aspect = (float)W / H;
+    bool ok = light.fit(&cs, &cam, aspect, suns[0], 60);
+    printf("fit: %s; cut at %.1f %.1f %.1f %.1f; radii growing %s\n", yes(ok), cs.split[0], cs.split[1],
+           cs.split[2], cs.split[3], yes(cs.spheres[0].w < cs.spheres[1].w && cs.spheres[1].w < cs.spheres[2].w));
+    // each part's far middle and its corners' sides inside its sphere
+    bool inside = true;
+    vec.vec3 fwd = vec.normalize(cam.target - cam.pos);
+    for (int k = 0; k < 3; k++) {
+        vec.vec3 c = {cs.spheres[k].x, cs.spheres[k].y, cs.spheres[k].z};
+        vec.vec3 mid = cam.pos + fwd * ((cs.split[k] + cs.split[k + 1]) / 2);
+        inside = inside && vec.length(mid - c) < cs.spheres[k].w;
+    }
+    printf("each part's middle inside its sphere: %s\n", yes(inside));
+
+    [gfx.Angles]gfx.Transform under = {{0, 0, -50}, {0, 0, 0}, {200, 1, 200}};
+    [gfx.Angles]gfx.Transform near_box = {{0, 0.5f, -5}, {0, 0, 0}, {1, 1, 1}};
+    [gfx.Angles]gfx.Transform far_box = {{-3, 2, -40}, {0, 0, 0}, {4, 4, 4}};
+    ok = light.cast_all(&cs, &ground, under) && light.cast_all(&cs, &box, near_box) &&
+         light.cast_all(&cs, &box, far_box);
+    if (!ok) printf("cast: %s\n", gfx.why());
+    gfx.clear(pic, 0xff000000u);
+    gfx.draw_mesh_with(pic, &ground, &cam, under, light.shadowed_cascades, suns, cam.pos, grey, cs.map, cs.to_map,
+                       cs.spheres);
+    gfx.draw_mesh_with(pic, &box, &cam, near_box, light.shadowed_cascades, suns, cam.pos, grey, cs.map, cs.to_map,
+                       cs.spheres);
+    gfx.draw_mesh_with(pic, &box, &cam, far_box, light.shadowed_cascades, suns, cam.pos, grey, cs.map, cs.to_map,
+                       cs.spheres);
+
+    // the near box's shadow: from its top's middle, half way down its length
+    vec.vec3 ns = (shadow_of((vec.vec3){0, 1, -5}, sun_dir) + (vec.vec3){0, 0, -5}) * 0.5f;
+    vec.vec3 fs = (shadow_of((vec.vec3){-3, 4, -40}, sun_dir) + (vec.vec3){-3, 0, -40}) * 0.5f;
+    int x, y, lx, ly;
+    on_screen(&cam, ns, &x, &y);
+    on_screen(&cam, ns + (vec.vec3){-2.5f, 0, 0}, &lx, &ly);
+    printf("the near box's shadow darker than the ground beside it: %s\n", yes(bright(x, y) < bright(lx, ly) * 0.6f));
+    on_screen(&cam, fs, &x, &y);
+    on_screen(&cam, fs + (vec.vec3){-6, 0, 0}, &lx, &ly);
+    float d = vec.length(fs - cam.pos);
+    printf("the far box's shadow (%.0f away: cascade %d) darker: %s\n", d, d > cs.split[2] ? 3 : d > cs.split[1] ? 2 : 1,
+           yes(bright(x, y) < bright(lx, ly) * 0.6f));
+    vec.vec4 none_k[3];
+    for (int k = 0; k < 3; k++) none_k[k] = cs.spheres[k];
+    float beyond = light.cascade_seen((vec.vec3){0, 0, -300}, cs.map, cs.to_map, none_k);
+    printf("outside every cascade's sphere (300 away; on the CPU, no map read): lit %s\n", yes(beyond == 1));
+
+    // moved a little: each sphere by whole texels of its map
+    gfx.Camera moved = cam;
+    moved.pos = moved.pos + (vec.vec3){0.013f, 0, 0.007f};
+    moved.target = moved.target + (vec.vec3){0.013f, 0, 0.007f};
+    vec.vec4 before[3];
+    for (int k = 0; k < 3; k++) before[k] = cs.spheres[k];
+    light.fit(&cs, &moved, aspect, suns[0], 60);
+    vec.vec3 up = math.abs(sun_dir.y) > 0.99f ? (vec.vec3){0, 0, 1} : (vec.vec3){0, 1, 0};
+    vec.vec3 right = vec.normalize(vec.cross(sun_dir, up)), up2 = vec.cross(right, sun_dir);
+    bool whole = true;
+    for (int k = 0; k < 3; k++) {
+        float texel = 2 * cs.spheres[k].w / 1024;
+        vec.vec3 dv = (vec.vec3){cs.spheres[k].x - before[k].x, cs.spheres[k].y - before[k].y,
+                                 cs.spheres[k].z - before[k].z};
+        float mx = vec.dot(dv, right) / texel, my = vec.dot(dv, up2) / texel;
+        whole = whole && math.abs(mx - math.round(mx)) < 0.01f && math.abs(my - math.round(my)) < 0.01f;
+    }
+    printf("moved a little: each sphere by whole texels %s\n", yes(whole));
+    return 0;
+}

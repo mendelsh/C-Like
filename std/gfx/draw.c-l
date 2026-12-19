@@ -214,6 +214,10 @@ Prepared prepared;
               (m.color.len ? HAS_COLOR : 0);
     p.one_color = one_color;
     p.how = (gpu.Draw){.keep = true, .depth = true};
+    p.how.area = t.area;                         // (the target's settings, if any)
+    p.how.depth_bias = t.depth_bias;
+    p.how.slope_bias = t.slope_bias;
+    p.how.cull = t.cull;
     p.how.index = m.index;                       // (the corner function gets each index: a corner
                                                  // shared by its triangles runs about once)
     if (t.blend) {                               // (see-through: gfx.blended)

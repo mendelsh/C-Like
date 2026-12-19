@@ -84,6 +84,12 @@ struct Target {
     gpu.Texture tex;             // a gpu.target (id 0: none)
     int w, h;                    // the picture's or the texture's size (a window's: its own)
     bool blend;                  // its draws over what's behind by their alpha (gfx.blended)
+    // its draws' settings (gpu.Draw's; zeros: none): only into area (a
+    // shadow atlas's tile; the camera's aspect then the area's), a depth
+    // bias (a shadow map's casters), culling
+    gpu.Area area;
+    float depth_bias, slope_bias;
+    int cull;
 };
 
 /// Into window win's frame (win.show() puts it on the screen).
@@ -124,6 +130,7 @@ Target blended(Target t) {
 
 /// Its width / height now (a window's changes with its size).
 float aspect(Target t) {
+    if (t.area.w && t.area.h) return (float)t.area.w / (float)t.area.h;
     int w = t.win ? t.win.w : t.w, h = t.win ? t.win.h : t.h;
     return w > 0 && h > 0 ? (float)w / (float)h : 1;
 }

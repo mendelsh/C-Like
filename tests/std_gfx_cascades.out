@@ -1,0 +1,6 @@
+fit: yes; cut at 0.1 5.6 15.3 60.0; radii growing yes
+each part's middle inside its sphere: yes
+the near box's shadow darker than the ground beside it: yes
+the far box's shadow (39 away: cascade 3) darker: yes
+outside every cascade's sphere (300 away; on the CPU, no map read): lit yes
+moved a little: each sphere by whole texels yes

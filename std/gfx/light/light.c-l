@@ -27,12 +27,32 @@
 //
 // A place outside the area isn't shadowed. A bigger map, or a smaller
 // area, gives sharper shadows; the edges are softened (3 x 3 places read).
+//
+// Cascades: the sun's shadow following the camera, sharp near it and
+// reaching far (one map can't be both): the camera's view cut into n
+// parts by distance, each its own map (a tile of one gpu.DEPTH texture),
+// nearer ones covering less. Each frame:
+//
+//     light.Cascades cs = light.cascades(2048, 3);       // (once; defer cs.drop())
+//     light.fit(&cs, &cam, gfx.aspect(screen), suns[0], 60);   // shadows to 60 away
+//     light.cast_all(&cs, &floor, under);                // each mesh that casts one
+//     gfx.draw_mesh_with(screen, &m, &cam, at, light.shadowed_cascades, suns, cam.pos, look,
+//                        cs.map, cs.to_map, cs.spheres);
+//
+// fit cuts the distance between them (part log, part even), puts a sphere
+// around each part (its size the same however the camera turns) and moves
+// it by whole texels of its map (no shimmering as the camera moves); casters
+// up to twice a sphere's radius toward the sun are in its map. Read by
+// light.cascade_seen(world, map, to_map, spheres) in any paint function
+// (pbr's: its seen): the first sphere holding the place, its map compared
+// at 4 places (each 2 x 2 by the GPU: soft edges); outside all, lit.
 #module light
 
 #import std/gfx
 #import std/gpu
 #import std/vec
 #import std/mem
+#import std/math
 
 /// A light from far away (the sun): dir is where its light goes (any
 /// length but 0); color (zeros: white) times strength (0: 1).
@@ -200,4 +220,158 @@ static vec.vec4 lit(gfx.Corner c, const Sun suns[..], vec.vec3 eye, Look look, f
         }
     }
     return (vec.vec4){out.x, out.y, out.z, base.w};
+}
+
+// --- cascades: the sun's shadow near and far ---
+
+#define MAX_CASCADES 4
+
+/// A sun's cascaded shadow maps (light.cascades): map their depths (a
+/// gpu.DEPTH texture, n tiles of size x size side by side), each one's
+/// camera (from), to_map (world to tile k's -1 .. 1) and the sphere it
+/// covers (spheres: center, radius), nearest first.
+struct Cascades {
+    gpu.Texture map;
+    int n, size;
+    gfx.Camera from[MAX_CASCADES];
+    vec.mat4 to_map[..];         // (n, on the heap: given to paint functions)
+    vec.vec4 spheres[..];
+    float split[MAX_CASCADES + 1];   // (the camera's distances they're cut at)
+};
+
+/// n cascades (1 to 4) of size x size each. Its map's id is 0 if it can't
+/// be (gfx.why(), gpu.why()). cs.drop() when done.
+Cascades cascades(int size, int n) {
+    Cascades cs = {};
+    if (n < 1 || n > MAX_CASCADES || size < 16) return cs;
+    cs.map = gpu.target((size_t)(size * n), (size_t)size, gpu.DEPTH);
+    if (!cs.map.id) return cs;
+    vec.mat4 *m = mem.zero((size_t)n);
+    vec.vec4 *sp = mem.zero((size_t)n);
+    if (!m || !sp) {
+        mem.free(m);
+        mem.free(sp);
+        gpu.drop_texture(cs.map);
+        cs.map = (gpu.Texture){};
+        return cs;
+    }
+    cs.to_map = m[0..(size_t)n];
+    cs.spheres = sp[0..(size_t)n];
+    cs.n = n;
+    cs.size = size;
+    return cs;
+}
+
+void drop(Cascades *cs) {
+    if (cs.map.id) gpu.drop_texture(cs.map);
+    mem.free(cs.to_map.ptr);
+    mem.free(cs.spheres.ptr);
+    *cs = (Cascades){};
+}
+
+/// Aims cs's cascades at what camera cam (a target of aspect) sees out to
+/// distance (0: its far), the sun's light coming as sun.dir, and clears
+/// the map: then cast the meshes (cast_all, cast_cascade). false (gfx.why())
+/// if it can't.
+bool fit(Cascades *cs, const gfx.Camera *cam, float aspect, Sun sun, float distance) {
+    if (!cs.map.id) return false;
+    float near = cam.near > 0 ? cam.near : 0.1f, far = cam.far > 0 ? cam.far : 100;
+    if (distance > 0 && distance < far) far = distance;
+    float fov = cam.fov > 0 ? cam.fov : math.PI_F / 3;
+    float ty = math.tan(fov / 2), tx = ty * (aspect > 0 ? aspect : 1);
+    vec.mat4 back = vec.inverse(cam.view());     // (the camera's place to the world)
+    vec.vec3 dir = vec.normalize(sun.dir);
+    vec.vec3 up = math.abs(dir.y) > 0.99f ? (vec.vec3){0, 0, 1} : (vec.vec3){0, 1, 0};
+    vec.vec3 right = vec.normalize(vec.cross(dir, up)), up2 = vec.cross(right, dir);
+    for (int k = 0; k <= cs.n; k++) {            // (part log, part even: 0.75 log)
+        float t = (float)k / (float)cs.n;
+        float lg = near * ((far / near) ^^ t), ev = near + (far - near) * t;
+        cs.split[k] = 0.75f * lg + 0.25f * ev;
+    }
+    for (int k = 0; k < cs.n; k++) {
+        // the part's 8 corners, in the world (an ortho camera's: a box)
+        vec.vec3 c[8];
+        for (int i = 0; i < 8; i++) {
+            float d = i < 4 ? cs.split[k] : cs.split[k + 1];
+            float hx = cam.ortho > 0 ? cam.ortho * aspect : d * tx, hy = cam.ortho > 0 ? cam.ortho : d * ty;
+            vec.vec4 p = {(i & 1) ? hx : -hx, (i & 2) ? hy : -hy, -d, 1};
+            vec.vec4 w = back @ p;
+            c[i] = (vec.vec3){w.x, w.y, w.z};
+        }
+        vec.vec3 center = {0, 0, 0};
+        for (int i = 0; i < 8; i++) center = center + c[i] * 0.125f;
+        float r = 0;
+        for (int i = 0; i < 8; i++) r = math.max(r, vec.length(c[i] - center));
+        r = math.ceil(r * 16) / 16;              // (steady as the camera turns)
+        float texel = 2 * r / (float)cs.size;    // (moved by whole texels: no shimmering)
+        float cx = vec.dot(center, right), cy = vec.dot(center, up2);
+        center = center + right * (math.floor(cx / texel) * texel - cx) + up2 * (math.floor(cy / texel) * texel - cy);
+        float reach = r * 2;                     // (casters toward the sun, outside the sphere)
+        cs.from[k] = (gfx.Camera){.pos = center - dir * (r + reach), .target = center, .up = up2, .ortho = r,
+                                  .near = 0.0001f, .far = 2 * r + reach};
+        cs.to_map[k] = cs.from[k].projection(1) @ cs.from[k].view();
+        cs.spheres[k] = (vec.vec4){center.x, center.y, center.z, r};
+    }
+    gfx.Target t = gfx.texture(cs.map);
+    return gfx.clear(t, 0xffffffffu);            // (its depths 1: nothing in the way)
+}
+
+/// Mesh m (placed by tr) cast into cascade k's map.
+[R] bool cast_cascade(Cascades *cs, int k, const gfx.Mesh *m, [R]gfx.Transform tr) {
+    if (k < 0 || k >= cs.n) return false;
+    gfx.Target t = gfx.texture(cs.map);
+    t.area = (gpu.Area){(uint32_t)(k * cs.size), 0, (uint32_t)cs.size, (uint32_t)cs.size};
+    t.depth_bias = 1.5f;                         // (no acne: a little toward the far side)
+    t.slope_bias = 2;
+    return gfx.draw_mesh_with(t, m, &cs.from[k], tr, depth);
+}
+
+/// Mesh m cast into every cascade it reaches (its bounds against each
+/// one's map: m.bounds(), worked out each call).
+[R] bool cast_all(Cascades *cs, const gfx.Mesh *m, [R]gfx.Transform tr) {
+    gfx.Bounds b = m.bounds().moved(tr.matrix());
+    vec.vec3 dir = cs.n ? vec.normalize(cs.from[0].target - cs.from[0].pos) : (vec.vec3){0, -1, 0};
+    bool ok = true;
+    for (int k = 0; k < cs.n && ok; k++) {
+        // (its map's box: the sphere across, from the sun's side to past it)
+        vec.vec3 c = {cs.spheres[k].x, cs.spheres[k].y, cs.spheres[k].z};
+        float r = cs.spheres[k].w;
+        vec.vec3 to = b.center - c;
+        float along = vec.dot(to, dir);
+        vec.vec3 side = to - dir * along;
+        if (vec.length(side) > r + b.radius || along > r + b.radius || along < -3 * r - b.radius) continue;
+        ok = cast_cascade(cs, k, m, tr);
+    }
+    return ok;
+}
+
+/// How much of the sun reaches world (0 .. 1) as cascades say (their map,
+/// to_map, spheres: a Cascades' map, to_map, spheres): the first sphere
+/// holding it, its tile compared at 4 places; outside them all, 1. Any
+/// paint function calls it (pbr.light_surface's seen).
+float cascade_seen(vec.vec3 world, gpu.Shadow map, const vec.mat4 to_map[..], const vec.vec4 spheres[..]) {
+    int k = -1;
+    for (int i = 0; i < (int)spheres.len && k < 0; i++) {
+        vec.vec3 c = {spheres[i].x, spheres[i].y, spheres[i].z};
+        if (vec.length(world - c) < spheres[i].w * 0.98f) k = i;
+    }
+    if (k < 0) return 1;
+    vec.vec4 p = to_map[k] @ (vec.vec4){world.x, world.y, world.z, 1};
+    float n = (float)spheres.len, side = (float)map.h;
+    float texel = 1 / side;
+    float u = p.x * 0.5f + 0.5f, v = 0.5f - p.y * 0.5f;
+    u = math.min(math.max(u, 1.5f * texel), 1 - 1.5f * texel);   // (inside its tile: not the next one's)
+    float sum = 0;
+    for (int j = 0; j < 4; j++) {
+        float du = (j & 1) ? 0.5f : -0.5f, dv = (j & 2) ? 0.5f : -0.5f;
+        sum += gpu.shadow(map, (vec.vec2){((float)k + u + du * texel) / n, v + dv * texel}, p.z);
+    }
+    return sum / 4;
+}
+
+/// As shade, with the first sun's light where cascades (cs.map,
+/// cs.to_map, cs.spheres) say nothing is in the way.
+vec.vec4 shadowed_cascades(gfx.Corner c, const Sun suns[..], vec.vec3 eye, Look look, gpu.Shadow map,
+                           const vec.mat4 to_map[..], const vec.vec4 spheres[..]) {
+    return lit(c, suns, eye, look, cascade_seen(c.world, map, to_map, spheres));
 }
