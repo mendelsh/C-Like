@@ -1,0 +1,191 @@
+// gpu.run(t, f, {gpu.X, gpu.Y, ...}) (step 311): f once per pixel of a
+// target, its value that pixel's, on the GPU. A gradient into an RGBA
+// target; a float into a FLOAT one; each pixel its 8 x 8 group's average
+// (the group's memory, gpu.wait_group); a level from the one before; a
+// cube's face; in order with draws (a draw, a run reading it, a draw
+// reading the run's); read back by a draw into memory. What can't be: an
+// sRGB target, a run reading what it writes, a slice written.
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+#include <string.h>
+#include <math.h>
+
+enum { W = 64, H = 48 };
+
+struct Corner {
+    vec.vec2 uv;
+    gpu.Place at;
+};
+
+vec.vec2 quad[6] = {{0, 0}, {1, 0}, {1, 1}, {0, 0}, {1, 1}, {0, 1}};
+
+Corner whole(size_t i, const vec.vec2 q[..]) {
+    Corner c = {};
+    c.uv = q[i];
+    c.at = (gpu.Place){q[i].x * 2 - 1, 1 - q[i].y * 2, 0.5f, 1};
+    return c;
+}
+
+vec.vec4 copy(Corner c, gpu.Texture t) {
+    return gpu.sample(t, c.uv);
+}
+
+vec.vec4 color(Corner c, vec.vec4 col) {
+    return col;
+}
+
+// a FLOAT texture's value, scaled into red (x * y up to 2961: / 4096)
+vec.vec4 scaled(Corner c, gpu.Texture t) {
+    return (vec.vec4){gpu.sample(t, c.uv).x / 4096, 0, 0, 1};
+}
+
+vec.vec4 look(Corner c, gpu.Cube cube, vec.vec3 dir) {
+    return gpu.sample_dir_level(cube, dir, 0);
+}
+
+// the runs' functions
+vec.vec4 gradient(int x, int y, int w, int h) {
+    return (vec.vec4){((float)x + 0.5f) / (float)w, ((float)y + 0.5f) / (float)h, 0.5f, 1};
+}
+
+float product(int x, int y) {
+    return (float)(x * y);
+}
+
+// its group's average of src's red (src's pixel x, y: nearest)
+vec.vec4 group_mean(int x, int y, int lx, int ly, gpu.Texture src, int w, int h, float tile[..]) {
+    vec.vec2 uv = {((float)x + 0.5f) / (float)w, ((float)y + 0.5f) / (float)h};
+    tile[ly * 8 + lx] = gpu.sample(src, uv).x;
+    gpu.wait_group();
+    float s = 0;
+    for (int k = 0; k < 64; k++) s += tile[k];
+    return (vec.vec4){s / 64, 0, 0, 1};
+}
+
+// a pixel of level k from the 2 x 2 of level k - 1 (blended at their corner)
+vec.vec4 down(int x, int y, gpu.Texture before, int w, int h) {
+    return gpu.sample(before, (vec.vec2){((float)x + 0.5f) / (float)w, ((float)y + 0.5f) / (float)h});
+}
+
+vec.vec4 solid(int x, int y, vec.vec4 c) {
+    return c;
+}
+
+vec.vec4 brighter(int x, int y, gpu.Texture src, int w, int h) {
+    vec.vec4 v = gpu.sample(src, (vec.vec2){((float)x + 0.5f) / (float)w, ((float)y + 0.5f) / (float)h});
+    return (vec.vec4){v.x, v.y + 0.5f, v.z, 1};
+}
+
+vec.vec4 bad_write(int x, int y, float out[..]) {
+    return (vec.vec4){out[0], 0, 0, 1};
+}
+
+float red(uint32_t p) {
+    return (float)(p & 255) / 255;
+}
+
+float green(uint32_t p) {
+    return (float)(p >> 8 & 255) / 255;
+}
+
+const char *yes(bool b) {
+    return b ? "yes" : "NO";
+}
+
+static uint32_t px[W * H];
+
+// t read back into px (nearest: its pixels as they are)
+void read_back(gpu.Texture t, size_t w, size_t h) {
+    t.nearest = true;
+    gpu.draw({w, h}, px[0..w * h], 6, whole, {gpu.INDEX, quad}, copy, {gpu.CORNER, t});
+}
+
+int main(void) {
+    defer gpu.close();
+    int w = W, h = H;
+
+    // a gradient
+    gpu.Texture t = gpu.target(W, H);
+    bool ok = gpu.run(t, gradient, {gpu.X, gpu.Y, w, h});
+    if (!ok) printf("gradient: %s\n", gpu.why());
+    read_back(t, W, H);
+    int right = 0;
+    for (int y = 0; y < H; y++) {
+        for (int x = 0; x < W; x++) {
+            uint32_t p = px[y * W + x];
+            right += fabsf(red(p) - ((float)x + 0.5f) / W) < 0.01f && fabsf(green(p) - ((float)y + 0.5f) / H) < 0.01f;
+        }
+    }
+    printf("a gradient run into a %d x %d target: %d of %d pixels right\n", W, H, right, W * H);
+
+    // a float into a FLOAT target
+    gpu.Texture f = gpu.target(W, H, gpu.FLOAT);
+    ok = gpu.run(f, product, {gpu.X, gpu.Y});
+    if (!ok) printf("product: %s\n", gpu.why());
+    f.nearest = true;
+    gpu.draw({W, H}, px, 6, whole, {gpu.INDEX, quad}, scaled, {gpu.CORNER, f});
+    int floats = 0;
+    for (int y = 0; y < H; y++) {
+        for (int x = 0; x < W; x++) floats += fabsf(red(px[y * W + x]) * 4096 - (float)(x * y)) < 12;
+    }
+    printf("a float run into a FLOAT target (x * y): %d of %d right\n", floats, W * H);
+
+    // each pixel its group's average: group memory
+    gpu.Texture g = gpu.target(W, H);
+    gpu.Texture src = t;
+    src.nearest = true;
+    ok = gpu.run(g, group_mean, {gpu.X, gpu.Y, gpu.LOCAL, gpu.LOCAL_Y, src, w, h, gpu.GROUP_MEM});
+    if (!ok) printf("group_mean: %s\n", gpu.why());
+    read_back(g, W, H);
+    int groups = 0;
+    for (int y = 0; y < H; y++) {
+        for (int x = 0; x < W; x++) {
+            float want = ((float)(x / 8 * 8) + 4) / W;   // (the 8 columns' middle)
+            groups += fabsf(red(px[y * W + x]) - want) < 0.01f;
+        }
+    }
+    printf("each pixel its 8 x 8 group's average (group memory): %d of %d right\n", groups, W * H);
+
+    // a level from the one before
+    gpu.Texture lv = gpu.target_levels(16, 16, gpu.RGBA, 2);
+    vec.vec4 half = {0.5f, 0.25f, 1, 1};
+    ok = gpu.run(lv, solid, {gpu.X, gpu.Y, half});
+    int w1 = 8, h1 = 8;
+    ok = ok && gpu.run(lv.level(1), down, {gpu.X, gpu.Y, lv.level(0), w1, h1});
+    if (!ok) printf("levels: %s\n", gpu.why());
+    read_back(lv.level(1), 8, 8);
+    int same = 0;
+    for (int i = 0; i < 64; i++) same += fabsf(red(px[i]) - 0.5f) < 0.01f && fabsf(green(px[i]) - 0.25f) < 0.01f;
+    printf("level 1 (8 x 8) run from level 0: %d of 64 right\n", same);
+
+    // a cube's face
+    gpu.Texture cube = gpu.cube(8);
+    vec.vec4 sky = {0, 0.5f, 1, 1};
+    ok = gpu.run(cube.face(2), solid, {gpu.X, gpu.Y, sky});
+    vec.vec3 up = {0, 1, 0};
+    gpu.draw({1, 1}, px[0..1], 6, whole, {gpu.INDEX, quad}, look, {gpu.CORNER, cube, up});
+    printf("a cube's +y face run: looking up %s%s\n", fabsf(green(px[0]) - 0.5f) < 0.01f ? "its color" : "NO",
+           ok ? "" : gpu.why());
+
+    // in order with draws: drawn red, a run reading it, drawn from the run's
+    gpu.Texture a = gpu.target(W, H), b = gpu.target(W, H);
+    vec.vec4 r = {1, 0, 0, 1};
+    ok = gpu.draw(a, 6, whole, {gpu.INDEX, quad}, color, {gpu.CORNER, r}) &&
+         gpu.run(b, brighter, {gpu.X, gpu.Y, a, w, h});
+    read_back(b, W, H);
+    int ordered = 0;
+    for (int i = 0; i < W * H; i++) ordered += red(px[i]) > 0.99f && fabsf(green(px[i]) - 0.5f) < 0.01f;
+    printf("a draw, a run reading it, read back: %d of %d right%s\n", ordered, W * H, ok ? "" : gpu.why());
+
+    // what can't be
+    gpu.Texture s = gpu.target(W, H, gpu.SRGB);
+    ok = gpu.run(s, gradient, {gpu.X, gpu.Y, w, h});
+    printf("an sRGB target: %s (%s)\n", ok ? "written" : "refused", gpu.why());
+    ok = gpu.run(b, brighter, {gpu.X, gpu.Y, b, w, h});
+    printf("reading what it writes: %s (%s)\n", ok ? "written" : "refused", gpu.why());
+    static float one[1];
+    ok = gpu.run(b, bad_write, {gpu.X, gpu.Y, one});
+    printf("a slice written: %s (%s)\n", ok ? "written" : "refused", gpu.why());
+    return 0;
+}

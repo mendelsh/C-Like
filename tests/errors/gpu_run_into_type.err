@@ -1,0 +1,1 @@
+tests/errors/gpu_run_into_type.c-l:5:16: error: gpu.run(t, level_of, { }): level_of gives the pixel's value: a vec.vec4 (red, green, blue, alpha) or a float (a one-channel texture's)

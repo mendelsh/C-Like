@@ -1,0 +1,1 @@
+tests/errors/gpu_add_into.c-l:7:17: error: a run into a texture is gpu.run(t, f, {gpu.X, gpu.Y, ...}) (sent with the draws into textures, in order), not a batch's add

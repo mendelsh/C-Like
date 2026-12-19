@@ -1,0 +1,9 @@
+#import std/gpu
+#import std/vec
+vec.vec4 red(int x, int y) { return (vec.vec4){1, 0, 0, 1}; }
+int main() {
+    gpu.Texture t = gpu.target(8, 8);
+    gpu.Batch b = {};
+    gpu.add(&b, t, red, {gpu.X, gpu.Y});
+    return 0;
+}

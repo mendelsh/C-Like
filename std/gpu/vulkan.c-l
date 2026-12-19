@@ -379,6 +379,7 @@ static {
     #define FEATURE_ANISOTROPY 19            // samplerAnisotropy
     #define FEATURE_BC 22                    // textureCompressionBC
     #define FEATURE_DEPTH_CLAMP 11           // depthClamp
+    #define FEATURE_IMAGE_WRITE 32           // shaderStorageImageWriteWithoutFormat
     typedef void (*PfnGetPhysicalDeviceFeatures)(VkPhysicalDevice, uint32_t *);
     typedef VkResult (*PfnCreateDevice)(VkPhysicalDevice, const VkDeviceCreateInfo *, const void *,
                                         VkDevice *);

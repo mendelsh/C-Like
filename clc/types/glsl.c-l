@@ -3987,6 +3987,11 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
     out.add(") in;\n");
     out.add(g.structs);
     out.add(bufs);
+    if (c.into) {                                // gpu.run(t, f, { }): t's pixels (its format std/gpu's)
+        out.add("layout(binding = ");
+        out.add_uint(binding);
+        out.add(") uniform writeonly image2D cl_into;\n");
+    }
     out.add("layout(push_constant) uniform P {\n    layout(offset = 0) uint n;\n");
     if (dims > 1) out.add("    layout(offset = 4) uint n_y;\n");
     if (dims > 2) out.add("    layout(offset = 8) uint n_z;\n");
@@ -4008,10 +4013,17 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
     }
     out.len--;                                   // (the f_: its whole name)
     out.len--;
+    if (c.into) out.add(c.into == 1 ? "vec4 cl_v = vec4(" : "vec4 cl_v = vec4(float(");
     gl_func_name(m, func, m.tokens[func.name].text, (const int[..]){}, &kernel_bind, out);
     out.push('(');
     out.add(args);
-    out.add(");\n}\n");
+    if (!c.into) {
+        out.add(");\n}\n");
+        return true;
+    }
+    out.add(c.into == 1 ? "));\n" : ")), 0.0, 0.0, 1.0);\n");
+    out.add(g.has_wait ? "    if (cl_i < cl_p.n && cl_y < cl_p.n_y) imageStore(cl_into, ivec2(int(cl_i), int(cl_y)), cl_v);\n}\n" :
+                         "    imageStore(cl_into, ivec2(int(cl_i), int(cl_y)), cl_v);\n}\n");
     return true;
 }
 

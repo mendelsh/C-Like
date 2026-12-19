@@ -315,6 +315,9 @@ gpu.load(pos);                                     // copies it back now
 gpu.drop(pos);                                     // frees the GPU's copy
 
 gpu.run(n, sum, {gpu.INDEX, gpu.LOCAL, v, sums, gpu.GROUP_MEM}, 128);  // groups of 128
+gpu.run(hdr, bloom, {gpu.X, gpu.Y, src, w, h});     // into a target (or t.level(k), c.face(f)): each pixel
+                                                   // bloom's value (a vec4; a float: red); with the draws
+                                                   // into targets, in order; not waited for; slices const
 // in sum: tile[li] = v[i]; gpu.wait_group(); ...  (tile: the group's own memory)
 sum(i, 0, v, sums, one, gpu.ALONE);                // a plain CPU call: a group of one
 

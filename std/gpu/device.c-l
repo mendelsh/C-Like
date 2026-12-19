@@ -33,6 +33,7 @@ static {
     bool has_aniso;                  // ... anisotropic filtering (turned on: mipmapped textures)
     bool has_bc;                     // ... BCn compressed textures (turned on)
     bool has_depth_clamp;            // ... depth clamped, not clipped (gpu.Draw.depth_clamp)
+    bool has_image_write;            // ... images written by a run, any format (gpu.run(t, f, { }))
     // its largest group: items in all, and per axis (VkPhysicalDeviceLimits'
     // maxComputeWorkGroupInvocations and maxComputeWorkGroupSize: bytes 528
     // and 532 of VkPhysicalDeviceProperties on 64-bit, from vulkan_core.h)
@@ -315,6 +316,8 @@ static {
         on[FEATURE_BC] = has[FEATURE_BC];
         on[FEATURE_DEPTH_CLAMP] = has[FEATURE_DEPTH_CLAMP];
         has_depth_clamp = has[FEATURE_DEPTH_CLAMP] != 0;
+        on[FEATURE_IMAGE_WRITE] = has[FEATURE_IMAGE_WRITE];
+        has_image_write = has[FEATURE_IMAGE_WRITE] != 0;
         char no_bc[8];
         has_bc = has[FEATURE_BC] != 0 && !env_var("CLC_GPU_NO_BC", no_bc);   // (tests: as a GPU without)
         has_float64 = has[FEATURE_FLOAT64] != 0;
@@ -464,6 +467,10 @@ static {
             int kind = k.params[a].kind;
             if (kind != 1 && kind != 2 && kind != 5 && kind != 6 && kind != 7) continue;
             if (at < 32) types[at] = kind >= 5 ? DESCRIPTOR_IMAGE_SAMPLER : DESCRIPTOR_STORAGE_BUFFER;
+            at++;
+        }
+        if (k.needs & NEEDS_IMAGE_OUT) {         // (the texture it writes: last)
+            if (at < 32) types[at] = DESCRIPTOR_STORAGE_IMAGE;
             at++;
         }
         return at;

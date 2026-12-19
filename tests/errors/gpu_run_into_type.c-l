@@ -1,0 +1,7 @@
+#import std/gpu
+int level_of(int x, int y) { return x + y; }
+int main() {
+    gpu.Texture t = gpu.target(8, 8);
+    gpu.run(t, level_of, {gpu.X, gpu.Y});
+    return 0;
+}

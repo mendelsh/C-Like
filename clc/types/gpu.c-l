@@ -86,6 +86,8 @@ static {
         [ast.Node *]list.List done;      // checked already
         bool failed;
         const char *call;                // what puts it there (NULL: gpu.run)
+        int into;                        // gpu.run(t, f, { }): f's value into t's pixel (1 a
+                                         // vec4, 2 a float); 0: a plain run
     };
 
     // An error at token i of g, and a note at gpu.run with the chain.
@@ -648,6 +650,15 @@ static {
         ast.Node *items = n.kids[at + 2];
         TText head = {};
         defer head.text.free();
+        if (form < 0) {                          // gpu.run(t, f, { }): run_into(t, &kernel, { })
+            tt_add(&head, ", ");
+            gpu_write_kernel(&head, m, func, spv, args, leaves, push_size, dims, needs, local, 0);
+            tw_set(w, callee.first, "cl_module_std_gpu_run_into");
+            wrap_typed(w, count.last, NULL, &head);
+            for (size_t i = fn.first; i <= fn.last + 1; i++) tw_set(w, i, "");   // f and its ,
+            gpu_write_items(w, items, m, func, true);
+            return;
+        }
         gpu_write_kernel(&head, m, func, spv, args, leaves, push_size, dims, needs, local, 0);
         tt_add(&head, ", ");
         if (form == GPU_RUN) {
@@ -1674,6 +1685,14 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
     ast.Node *count = n.kids[at], *fn = n.kids[at + 1], *items = n.kids[at + 2];
     ast.Node *group = n.kids.len == at + 4 ? n.kids[at + 3] : NULL;     // , 256 / {16, 16}
     int dims = 1;                                // n; {w, h}: 2; {w, h, d}: 3
+    Type *count_type = count.kind == ast.INIT_LIST ? NULL : expr_type(w, count);
+    bool into = count_type && !unknown(count_type) && gl_is_texture(count_type);   // gpu.run(t, f, { })
+    if (into && form != GPU_RUN) {
+        error_w(w, count.first, "a run into a texture is gpu.run(t, f, {gpu.X, gpu.Y, ...}) (sent with the "
+                "draws into textures, in order), not a batch's add");
+        return true;
+    }
+    if (into) dims = 2;
     if (count.kind == ast.INIT_LIST) {
         dims = (int)count.kids.len;
         bool plain = dims == 2 || dims == 3;
@@ -1732,6 +1751,23 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
                  (int)fname.len, fname.ptr, item.names.len, items.kids.len);
         error_w(w, items.first, msg);
         return true;
+    }
+    int into_kind = 0;                           // (f's value: 1 a vec4, 2 a float)
+    if (into) {
+        Type *ft = gl_sub(item_type(m, item, item.name, true));
+        str.Buf vb = {};
+        defer vb.free();
+        size_t vn = 0, vc = 0;
+        const char *sc = ft ? gl_scalar(ft) : NULL;
+        if (ft && gl_vec(ft, &vb, &vn, &vc) && str.eq(vb, "vec4")) into_kind = 1;
+        else if (sc && strcmp(sc, "float") == 0) into_kind = 2;
+        if (!into_kind) {
+            snprintf(msg, sizeof msg, "gpu.run(t, %.*s, { }): %.*s gives the pixel's value: a vec.vec4 "
+                     "(red, green, blue, alpha) or a float (a one-channel texture's)", (int)fname.len,
+                     fname.ptr, (int)fname.len, fname.ptr);
+            error_w(w, fn.first, msg);
+            return true;
+        }
     }
     bool used[3] = {};                          // gpu.X, Y, Z given
     for (size_t k = 0; k < items.kids.len; k++) {
@@ -1799,7 +1835,7 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
     for (int d = 0; d < dims && dims > 1; d++) {
         if (used[d]) continue;
         snprintf(msg, sizeof msg, "gpu.run: the sizes are %s, so the { } needs gpu.%s too (where "
-                 "that index goes in %.*s)", dims == 2 ? "{w, h}" : "{w, h, d}",
+                 "that index goes in %.*s)", into ? "a texture's (its pixels)" : dims == 2 ? "{w, h}" : "{w, h, d}",
                  d == 0 ? "X" : d == 1 ? "Y" : "Z", (int)fname.len, fname.ptr);
         error_w(w, items.first, msg);
         return true;
@@ -1812,6 +1848,7 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
     }
     c.w = w;
     c.at = callee.kind == ast.MEMBER ? callee.name : callee.first;
+    c.into = into_kind;
     gpu_check_func(&c, m, item, fname);
     if (c.failed) return true;
     // the GLSL (step 2b: made into SPIR-V)
@@ -1852,6 +1889,7 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
     if (group) {                                 // (written: not C's)
         for (size_t i = group.first - 1; i <= group.last; i++) tw_set(w, i, "");   // , and it
     }
-    gpu_write_launch(w, n, form, m, item, spv, args, leaves, push_size, dims, needs, local);
+    gpu_write_launch(w, n, into ? -1 : form, m, item, spv, args, leaves, push_size, dims,
+                     needs | (into ? 8 : 0), local);
     return true;
 }

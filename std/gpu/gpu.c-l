@@ -250,6 +250,7 @@ struct Kernel {
 #define NEEDS_FLOAT64 1
 #define NEEDS_INT64 2
 #define NEEDS_WHOLE_GROUPS 4             // it waits (gpu.wait_group): n is whole groups
+#define NEEDS_IMAGE_OUT 8                // gpu.run(t, f, { }): it writes a texture (its last binding)
 
 // Why the last gpu.run didn't run ("" if it did).
 const char *why(void) {

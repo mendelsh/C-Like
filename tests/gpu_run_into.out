@@ -1,0 +1,9 @@
+a gradient run into a 64 x 48 target: 3072 of 3072 pixels right
+a float run into a FLOAT target (x * y): 3072 of 3072 right
+each pixel its 8 x 8 group's average (group memory): 3072 of 3072 right
+level 1 (8 x 8) run from level 0: 64 of 64 right
+a cube's +y face run: looking up its color
+a draw, a run reading it, read back: 3072 of 3072 right
+an sRGB target: refused (gpu.run(t, ...): this GPU's runs can't write that format (gpu.SRGB: none can; write a gpu.RGBA or gpu.HALF one, or draw into it))
+reading what it writes: refused (gpu.run(t, ...): it reads the texture (or the part of it) it writes (read another part: t.level(k), t.face(f); or another texture))
+a slice written: refused (gpu.run(t, ...): its slices are only read (const): what a run into a texture writes is its pixels)

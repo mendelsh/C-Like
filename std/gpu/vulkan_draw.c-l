@@ -467,6 +467,10 @@ static {
     #define QUEUE_IGNORED (~0u)
     #define ST_SAMPLER_CREATE_INFO 31
     #define DESCRIPTOR_IMAGE_SAMPLER 1           // VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER
+    #define DESCRIPTOR_STORAGE_IMAGE 3
+    #define LAYOUT_GENERAL 1
+    #define IMAGE_USAGE_STORAGE 0x8u
+    #define FEATURE_STORAGE_IMAGE 0x2u               // (a format's: written by a run)
     #define IMAGE_USAGE_SAMPLED 0x4u
     #define LAYOUT_SHADER_READ 5
     #define FILTER_NEAREST 0

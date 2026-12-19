@@ -239,6 +239,8 @@ static {
                                      // pipe NO_PIPE: only its clear
         void *target_tex;            // a texture's draw (texture.c-l's Tex; gpu.target)
         uint32_t target_part;        // ... into its part (level * layers + face) + 1 (0: a plain target)
+        void *into_tex;              // a run into a texture (gpu.run(t, f, { }): Tex), its level, face
+        uint32_t into_level, into_layer;
         VkImage dimage;              // its depth (depth only)
         VkDeviceMemory dimage_mem;
         VkImageView dview;
@@ -249,6 +251,7 @@ static {
     typedef [Run]list.List Runs;
 
     #define TEX_SLOT 0xffffffffu
+    #define IMAGE_SLOT 0xfffffffeu               // (a run's texture written: texs[tex[b]], tex_view[b])
     #define NO_PIPE ((size_t)-1)
 
     // What a Batch has (Batch.state).
@@ -554,10 +557,11 @@ static {
             if (!picture_make(&st.runs[i])) return false;
         }
         // a descriptor set per run (its buffers)
-        uint32_t total = 0, images = 0, with = 0;
+        uint32_t total = 0, images = 0, written = 0, with = 0;
         for (size_t i = 0; i < st.runs.len; i++) {
             for (uint32_t b = 0; b < st.runs[i].nb; b++) {
                 if (st.runs[i].slot[b] == TEX_SLOT) images++;
+                else if (st.runs[i].slot[b] == IMAGE_SLOT) written++;
                 else total++;
             }
             with += st.runs[i].nb > 0;
@@ -569,13 +573,16 @@ static {
         }
         if (!set_of) return fail("no memory");
         if (with) {
-            VkDescriptorPoolSize sizes[2] = {{DESCRIPTOR_STORAGE_BUFFER, total},
-                                             {DESCRIPTOR_IMAGE_SAMPLER, images}};
+            VkDescriptorPoolSize sizes[3];
+            uint32_t ns = 0;
+            if (total) sizes[ns++] = (VkDescriptorPoolSize){DESCRIPTOR_STORAGE_BUFFER, total};
+            if (images) sizes[ns++] = (VkDescriptorPoolSize){DESCRIPTOR_IMAGE_SAMPLER, images};
+            if (written) sizes[ns++] = (VkDescriptorPoolSize){DESCRIPTOR_STORAGE_IMAGE, written};
             VkDescriptorPoolCreateInfo dpi = {};
             dpi.sType = ST_DESCRIPTOR_POOL_CREATE_INFO;
             dpi.maxSets = with;
-            dpi.poolSizeCount = total && images ? 2 : 1;
-            dpi.pPoolSizes = total ? &sizes[0] : &sizes[1];
+            dpi.poolSizeCount = ns;
+            dpi.pPoolSizes = sizes;
             r = vk.CreateDescriptorPool(dev, &dpi, NULL, &st.dpool);
             if (r) return fail_vk("the GPU: no descriptor pool", r);
         }
@@ -594,16 +601,17 @@ static {
             VkDescriptorImageInfo image_infos[32];
             VkWriteDescriptorSet writes[32];
             for (uint32_t b = 0; b < run.nb; b++) {
-                if (run.slot[b] == TEX_SLOT) {   // a texture: its view, its sampler
-                    image_infos[b] = (VkDescriptorImageInfo){samplers[run.mode[b]],
+                if (run.slot[b] == TEX_SLOT || run.slot[b] == IMAGE_SLOT) {   // a texture: its view, its
+                    bool out = run.slot[b] == IMAGE_SLOT;                      // sampler (written: none)
+                    image_infos[b] = (VkDescriptorImageInfo){out ? 0 : samplers[run.mode[b]],
                                                              tex_view(&texs[run.tex[b]], run.tex_view[b]),
-                                                             LAYOUT_SHADER_READ};
+                                                             out ? LAYOUT_GENERAL : LAYOUT_SHADER_READ};
                     VkWriteDescriptorSet w = {};
                     w.sType = ST_WRITE_DESCRIPTOR_SET;
                     w.dstSet = set_of[si];
                     w.dstBinding = b;
                     w.descriptorCount = 1;
-                    w.descriptorType = DESCRIPTOR_IMAGE_SAMPLER;
+                    w.descriptorType = out ? DESCRIPTOR_STORAGE_IMAGE : DESCRIPTOR_IMAGE_SAMPLER;
                     w.pImageInfo = &image_infos[b];
                     writes[b] = w;
                     continue;
@@ -704,6 +712,19 @@ static {
                 open = run;
                 continue;
             }
+            VkImageMemoryBarrier into = {};      // a run into a texture: its part written
+            if (run.into_tex) {                  // (all of it: what it had isn't kept)
+                into.sType = ST_IMAGE_MEMORY_BARRIER;
+                into.srcAccessMask = ACCESS_SHADER_READ;
+                into.dstAccessMask = ACCESS_SHADER_WRITE;
+                into.oldLayout = LAYOUT_UNDEFINED;
+                into.newLayout = LAYOUT_GENERAL;
+                into.srcQueueFamilyIndex = QUEUE_IGNORED;
+                into.dstQueueFamilyIndex = QUEUE_IGNORED;
+                into.image = ((Tex *)run.into_tex).image;
+                into.subresourceRange = (VkImageSubresourceRange){ASPECT_COLOR, run.into_level, 1, run.into_layer, 1};
+                vk.CmdPipelineBarrier(cmd, PIPE_STAGE_ALL, PIPE_STAGE_COMPUTE, 0, 0, NULL, 0, NULL, 1, &into);
+            }
             vk.CmdBindPipeline(cmd, BIND_POINT_COMPUTE, p.pipeline);
             if (run.nb) {
                 vk.CmdBindDescriptorSets(cmd, BIND_POINT_COMPUTE, p.layout, 0, 1, &set_of[si], 0, NULL);
@@ -735,6 +756,13 @@ static {
                         }
                     }
                 }
+            }
+            if (run.into_tex) {                  // (read by what comes after)
+                into.srcAccessMask = ACCESS_SHADER_WRITE;
+                into.dstAccessMask = ACCESS_SHADER_READ;
+                into.oldLayout = LAYOUT_GENERAL;
+                into.newLayout = LAYOUT_SHADER_READ;
+                vk.CmdPipelineBarrier(cmd, PIPE_STAGE_COMPUTE, PIPE_STAGE_ALL, 0, 0, NULL, 0, NULL, 1, &into);
             }
         }
         if (open) picture_end(cmd, st, open);

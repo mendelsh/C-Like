@@ -98,6 +98,7 @@ static {
         VkDeviceMemory pdmems[16];
         VkImageView pdviews[16];
         uint32_t pdepth_at[16];
+        bool storage;                // a run can write it (gpu.run(t, f, { }): its format can be)
     };
 
     #define PART_VIEW 1                  // (Run.view: a part's view, PART_VIEW + its index)
@@ -897,6 +898,12 @@ static {
         ici.samples = SAMPLES_1;
         ici.tiling = TILING_OPTIMAL;
         ici.usage = IMAGE_USAGE_SAMPLED | (x.depth_only ? IMAGE_USAGE_DEPTH_ATTACHMENT : IMAGE_USAGE_COLOR_ATTACHMENT);
+        if (!x.depth_only && samples == 1 && vkd.GetPhysicalDeviceFormatProperties) {   // (written by runs
+            VkFormatProperties fp = {};                                                 // too, if it can be)
+            vkd.GetPhysicalDeviceFormatProperties(phys, x.format, &fp);
+            x.storage = (fp.optimalTilingFeatures & FEATURE_STORAGE_IMAGE) != 0;
+            if (x.storage) ici.usage |= IMAGE_USAGE_STORAGE;
+        }
         ici.initialLayout = LAYOUT_UNDEFINED;
         if (!image_make(&ici, aspect, &x.image, &x.mem, &x.view)) return t;
         if (cube) {                              // (its whole view: a cube's, all its levels)
@@ -1192,6 +1199,79 @@ bool draw_texture(Texture t, const Kernel *kv, const Kernel *kf, size_t n, void 
         slots_clear(st);
         return false;
     }
+    return st.runs.len < TEX_MAX || flush_textures();
+}
+
+// What clc writes gpu.run(t, f, {gpu.X, gpu.Y, ...}) as (t a gpu.target,
+// or a part: t.level(k), c.face(f)): f once per pixel of it, on the GPU,
+// its value (a vec4, or a float: red) that pixel's; recorded with the
+// draws into targets (in order with them; sent before anything else goes
+// to the GPU), not waited for. Its slices are only read (const). false
+// (gpu.why()) if it can't.
+bool run_into(Texture t, const Kernel *k, void **args) {
+    why_text[0] = '\0';
+    Tex *x = tex_of(&t);
+    if (!x || !x.target) return fail("gpu.run(t, ...): t isn't a texture to draw into (gpu.target)");
+    if (!x.storage) {
+        return fail(x.depth_only ? "gpu.run(t, ...): a gpu.DEPTH target isn't written by runs (draw into it)" :
+                    x.samples > 1 ? "gpu.run(t, ...): an MSAA target isn't written by runs (draw into it)" :
+                    "gpu.run(t, ...): this GPU's runs can't write that format (gpu.SRGB: none can; "
+                    "write a gpu.RGBA or gpu.HALF one, or draw into it)");
+    }
+    if (!has_image_write) return fail("gpu.run(t, ...): this GPU's runs can't write textures");
+    for (int a = 0; a < k.count; a++) {
+        if (k.params[a].kind == 1) {
+            return fail("gpu.run(t, ...): its slices are only read (const): what a run into a texture "
+                        "writes is its pixels");
+        }
+    }
+    uint32_t w = x.w, h = x.h, level = 0, layer = 0, part = 0;
+    int lv = (int)t.part_level - 1, fc = (int)t.part_face - 1;
+    if (x.part_views) {
+        if (x.cube && fc < 0) return fail("gpu.run into a cube: into one face of it, c.face(f)");
+        if (lv < 0) lv = 0;
+        if (fc < 0) fc = 0;
+        if (lv >= (int)x.levels || fc >= (int)x.layers) {
+            return fail("gpu.run(t, ...): a texture's part (t.level(k), t.face(f)) past its levels or faces");
+        }
+        level = (uint32_t)lv;
+        layer = (uint32_t)fc;
+        part = level * x.layers + layer + 1;
+        w = x.w >> level ? x.w >> level : 1;
+        h = x.h >> level ? x.h >> level : 1;
+    } else if (lv > 0 || fc >= 0) {
+        return fail("gpu.run(t, ...): a part (t.level(k), t.face(f)) of a target with no levels or faces");
+    }
+    bool before_ok;
+    State *st = tex_recording(&before_ok);
+    if (!before_ok || !st) return false;
+    bool ok = add_launch(tex_pending, k, w, h, 1, args);
+    Run *run = ok ? &st.runs[st.runs.len - 1] : NULL;
+    if (ok && run.nb >= 32) ok = fail("more than 32 slices and textures in one gpu.run");
+    uint32_t me = (uint32_t)(x - &texs[0]);
+    for (uint32_t b = 0; ok && b < run.nb; b++) {   // (not reading what it writes)
+        if (run.slot[b] != TEX_SLOT || run.tex[b] != me) continue;
+        uint16_t v = run.tex_view[b];
+        if (!v || !part || (v < LEVEL_VIEW && (uint32_t)(v - PART_VIEW) + 1 == part) ||
+            (v >= LEVEL_VIEW && (uint32_t)(v - LEVEL_VIEW) == level)) {
+            ok = fail("gpu.run(t, ...): it reads the texture (or the part of it) it writes (read another "
+                      "part: t.level(k), t.face(f); or another texture)");
+        }
+    }
+    if (!ok) {
+        tex_pending = NULL;                      // (this one failed: the ones before it lost too)
+        st.runs.len = 0;
+        slots_clear(st);
+        return false;
+    }
+    run.into_tex = x;
+    run.into_level = level;
+    run.into_layer = layer;
+    run.slot[run.nb] = IMAGE_SLOT;               // (its last binding: the kernel's)
+    run.tex[run.nb] = me;
+    run.tex_view[run.nb] = part ? (uint16_t)(PART_VIEW + part - 1) : 0;
+    run.nb++;
+    mark_run(run);                               // (gpu.mark's section, if one is open)
     return st.runs.len < TEX_MAX || flush_textures();
 }
 
