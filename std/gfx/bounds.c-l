@@ -1,0 +1,203 @@
+// std/gfx: bounds and the camera's view (one module: the folder std/gfx,
+// see gfx.c-l). What a camera can see, to skip what it can't (culling):
+//
+//     gfx.Bounds b = m.bounds();                     // around a mesh's points: a box and a sphere
+//     gfx.Bounds w = b.moved(gfx.matrix(&tr));       // where it is in the world
+//     gfx.Frustum f = cam.frustum(gfx.aspect(t));    // what the camera sees: 6 planes
+//     if (gfx.visible(&f, w)) gfx.draw_mesh(t, &m, &cam, tr);
+//
+//     uint32_t keep[N];
+//     size_t n = gfx.cull(&f, world_bounds, keep);   // many at once: the visible ones' indices
+//
+// A frustum's planes point inward (n . p + d >= 0: inside), each its normal
+// of length 1; from the camera's projection and view, its clip plane
+// (Camera.clip) the near one then. visible tests the sphere, then the box
+// (a box out of sight past one plane: not visible; near a corner of the
+// frustum a box can pass that is just outside: drawn, never the other
+// way). gfx.sees_sphere(f, center, r) takes values: GPU code can call it
+// (a gpu.run culling for indirect draws, gpu.Draw.indirect).
+#module gfx
+
+#import std/vec
+#import std/math
+
+/// What surrounds a set of points: the box lo .. hi (each axis), and the
+/// sphere around that box (center, radius).
+struct Bounds {
+    vec.vec3 lo, hi;
+    vec.vec3 center;
+    float radius;
+};
+
+/// The camera's view: 6 planes {nx, ny, nz, d} (left, right, bottom, top,
+/// near, far), n . p + d >= 0 inside, |n| = 1.
+struct Frustum {
+    vec.vec4 planes[6];
+};
+
+static {
+
+    Bounds from_box(vec.vec3 lo, vec.vec3 hi) {
+        Bounds b = {};
+        b.lo = lo;
+        b.hi = hi;
+        b.center = (lo + hi) * 0.5f;
+        b.radius = vec.length(hi - lo) * 0.5f;
+        return b;
+    }
+
+    // row i of m (a plane: the clip-space bound it makes)
+    vec.vec4 row(vec.mat4 m, int i) {
+        return (vec.vec4){m.col[0].at[i], m.col[1].at[i], m.col[2].at[i], m.col[3].at[i]};
+    }
+
+    vec.vec4 unit(vec.vec4 p) {
+        float l = math.sqrt(p.x * p.x + p.y * p.y + p.z * p.z);
+        return l > 0 ? p * (1 / l) : p;
+    }
+
+}
+
+/// The bounds of points (none: all zeros).
+Bounds bounds_of(const vec.vec3 pos[..]) {
+    if (!pos.len) return (Bounds){};
+    vec.vec3 lo = pos[0], hi = pos[0];
+    for (size_t i = 1; i < pos.len; i++) {
+        vec.vec3 p = pos[i];
+        lo = (vec.vec3){p.x < lo.x ? p.x : lo.x, p.y < lo.y ? p.y : lo.y, p.z < lo.z ? p.z : lo.z};
+        hi = (vec.vec3){p.x > hi.x ? p.x : hi.x, p.y > hi.y ? p.y : hi.y, p.z > hi.z ? p.z : hi.z};
+    }
+    return from_box(lo, hi);
+}
+
+/// The bounds of m's points (its own place: b.moved(matrix) for the world's).
+Bounds bounds(const Mesh *m) {
+    return bounds_of(m.pos);
+}
+
+/// b where matrix m puts it (gfx.matrix(&tr): a mesh's place in the world):
+/// the box around b's box moved (its axes the world's: a turned box gets
+/// bigger), the sphere's center moved, its radius times m's largest scale.
+Bounds moved(Bounds b, vec.mat4 m) {
+    vec.vec3 c = (b.lo + b.hi) * 0.5f, e = (b.hi - b.lo) * 0.5f;
+    vec.vec3 nc = {0, 0, 0}, ne = {0, 0, 0};
+    for (int i = 0; i < 3; i++) {               // (Arvo: each axis the column's |values| times e)
+        float ci = m.col[3].at[i], ei = 0;
+        for (int j = 0; j < 3; j++) {
+            ci += m.col[j].at[i] * c.at[j];
+            ei += math.abs(m.col[j].at[i]) * e.at[j];
+        }
+        nc.at[i] = ci;
+        ne.at[i] = ei;
+    }
+    Bounds out = from_box(nc - ne, nc + ne);
+    vec.vec4 sc = m @ (vec.vec4){b.center.x, b.center.y, b.center.z, 1};
+    float s = 0;
+    for (int j = 0; j < 3; j++) {
+        float l = math.sqrt(m.col[j].x * m.col[j].x + m.col[j].y * m.col[j].y + m.col[j].z * m.col[j].z);
+        if (l > s) s = l;
+    }
+    out.center = (vec.vec3){sc.x, sc.y, sc.z};
+    float r = b.radius * s;
+    if (r < out.radius) out.radius = r;      // (the smaller sphere of the two: both hold it all)
+    return out;
+}
+
+/// The frustum of projection times view (any: vec.perspective's, ortho's,
+/// a light's), depth 0 .. 1 (Vulkan's).
+Frustum frustum_of(vec.mat4 view_projection) {
+    vec.mat4 m = view_projection;
+    vec.vec4 r0 = row(m, 0), r1 = row(m, 1), r2 = row(m, 2), r3 = row(m, 3);
+    Frustum f = {};
+    f.planes[0] = unit(r3 + r0);
+    f.planes[1] = unit(r3 - r0);
+    f.planes[2] = unit(r3 + r1);
+    f.planes[3] = unit(r3 - r1);
+    f.planes[4] = unit(r2);                      // (depth 0: the near plane, or the clip plane)
+    f.planes[5] = unit(r3 - r2);
+    return f;
+}
+
+/// What camera c sees in a target this wide per high (gfx.aspect(t)).
+Frustum frustum(const Camera *c, float aspect) {
+    return frustum_of(c.projection(aspect) @ c.view());
+}
+
+/// Is the sphere (center, radius) at least partly inside f? A value, not
+/// a pointer: GPU code calls it too.
+bool sees_sphere(Frustum f, vec.vec3 center, float radius) {
+    for (int k = 0; k < 6; k++) {
+        vec.vec4 p = f.planes[k];
+        if (p.x * center.x + p.y * center.y + p.z * center.z + p.w < -radius) return false;
+    }
+    return true;
+}
+
+/// Is the box lo .. hi at least partly inside f (as far as its planes
+/// tell: past one plane, not)?
+bool sees_box(Frustum f, vec.vec3 lo, vec.vec3 hi) {
+    for (int k = 0; k < 6; k++) {
+        vec.vec4 p = f.planes[k];
+        vec.vec3 far = {p.x > 0 ? hi.x : lo.x, p.y > 0 ? hi.y : lo.y, p.z > 0 ? hi.z : lo.z};
+        if (p.x * far.x + p.y * far.y + p.z * far.z + p.w < 0) return false;
+    }
+    return true;
+}
+
+/// Could f see b (its sphere, then its box)?
+bool visible(const Frustum *f, Bounds b) {
+    return sees_sphere(*f, b.center, b.radius) && sees_box(*f, b.lo, b.hi);
+}
+
+/// The ones of all f could see: their indices into keep (up to keep.len),
+/// in order; how many. (Each sphere against the planes first, most out
+/// past one of them; the box only for those left.)
+size_t cull(const Frustum *f, const Bounds all[..], uint32_t keep[..]) {
+    size_t n = 0;
+    vec.vec4 pl[6];
+    for (int k = 0; k < 6; k++) pl[k] = f.planes[k];
+    for (size_t i = 0; i < all.len && n < keep.len; i++) {
+        const Bounds *b = &all[i];
+        vec.vec3 c = b.center;
+        float r = -b.radius;
+        if (pl[0].x * c.x + pl[0].y * c.y + pl[0].z * c.z + pl[0].w < r ||
+            pl[1].x * c.x + pl[1].y * c.y + pl[1].z * c.z + pl[1].w < r ||
+            pl[2].x * c.x + pl[2].y * c.y + pl[2].z * c.z + pl[2].w < r ||
+            pl[3].x * c.x + pl[3].y * c.y + pl[3].z * c.z + pl[3].w < r ||
+            pl[4].x * c.x + pl[4].y * c.y + pl[4].z * c.z + pl[4].w < r ||
+            pl[5].x * c.x + pl[5].y * c.y + pl[5].z * c.z + pl[5].w < r) {
+            continue;
+        }
+        bool in = true;
+        for (int k = 0; k < 6 && in; k++) {
+            vec.vec4 p = pl[k];
+            float e = p.x * (p.x > 0 ? b.hi.x : b.lo.x) + p.y * (p.y > 0 ? b.hi.y : b.lo.y) +
+                      p.z * (p.z > 0 ? b.hi.z : b.lo.z) + p.w;
+            in = e >= 0;
+        }
+        if (in) keep[n++] = (uint32_t)i;
+    }
+    return n;
+}
+
+/// As cull, for spheres alone (x, y, z, radius each: packed, 16 bytes):
+/// the 6 planes without a branch between them, one a sphere (the fastest;
+/// a sphere's test only).
+size_t cull_spheres(const Frustum *f, const vec.vec4 spheres[..], uint32_t keep[..]) {
+    float px[6], py[6], pz[6], pw[6];
+    for (int k = 0; k < 6; k++) {
+        px[k] = f.planes[k].x;
+        py[k] = f.planes[k].y;
+        pz[k] = f.planes[k].z;
+        pw[k] = f.planes[k].w;
+    }
+    size_t n = 0;
+    for (size_t i = 0; i < spheres.len && n < keep.len; i++) {
+        float x = spheres[i].x, y = spheres[i].y, z = spheres[i].z, r = -spheres[i].w;
+        bool in = true;
+        for (int k = 0; k < 6; k++) in = in & (px[k] * x + py[k] * y + pz[k] * z + pw[k] >= r);
+        keep[n] = (uint32_t)i;                   // (written each time, kept if in: no branch)
+        n += in;
+    }
+    return n;
+}

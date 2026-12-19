@@ -1,0 +1,108 @@
+// std/gfx's bounds and frustums (step 316): a cube's bounds, moved (turned
+// 45 degrees, scaled, moved); a camera's frustum: spheres in it, past each
+// side, beyond its far plane, behind it, just over its top edge and just
+// past it (its top plane where the fov says); a box the sphere test lets
+// pass but the box test doesn't; 20000 random bounds culled at once (and
+// their spheres, cull_spheres), the same as one by one; a clip plane (Camera.clip: a reflection's) the near
+// plane; an ortho camera; gfx.sees_sphere on the GPU, the same as here.
+#import std/gfx
+#import std/vec
+#import std/math
+#import std/gpu
+#import std/random
+#include <stdio.h>
+
+const char *yes(bool b) {
+    return b ? "yes" : "no";
+}
+
+bool sphere(const gfx.Frustum *f, float x, float y, float z, float r) {
+    return gfx.sees_sphere(*f, (vec.vec3){x, y, z}, r);
+}
+
+void on_gpu(size_t i, gfx.Frustum f, const vec.vec4 s[..], uint32_t out[..]) {
+    out[i] = gfx.sees_sphere(f, (vec.vec3){s[i].x, s[i].y, s[i].z}, s[i].w) ? 1 : 0;
+}
+
+int main(void) {
+    defer gpu.close();
+    gfx.Mesh cube = gfx.cube();
+    defer cube.free();
+    gfx.Bounds b = cube.bounds();
+    printf("a cube: lo (%.2f, %.2f, %.2f) hi (%.2f, %.2f, %.2f), radius %.3f\n", b.lo.x, b.lo.y, b.lo.z, b.hi.x,
+           b.hi.y, b.hi.z, b.radius);
+    [gfx.Angles]gfx.Transform tr = {{10, 0, 0}, {0, math.PI_F / 4, 0}, {2, 2, 2}};
+    gfx.Bounds w = b.moved(gfx.matrix(&tr));
+    printf("turned 45 degrees about y, scaled 2, moved to x 10: lo (%.2f, %.2f, %.2f) hi (%.2f, %.2f, %.2f), "
+           "center (%.2f, %.2f, %.2f), radius %.3f\n", w.lo.x, w.lo.y, w.lo.z, w.hi.x, w.hi.y, w.hi.z, w.center.x,
+           w.center.y, w.center.z, w.radius);
+
+    // a camera at z 5 looking at the origin, 60 degrees, square
+    gfx.Camera cam = {.pos = {0, 0, 5}, .target = {0, 0, 0}, .fov = math.PI_F / 3, .near = 0.1f, .far = 100};
+    gfx.Frustum f = cam.frustum(1);
+    printf("in front %s; past left %s, right %s, bottom %s, top %s; beyond far %s; behind %s\n",
+           yes(sphere(&f, 0, 0, 0, 1)), yes(sphere(&f, -10, 0, 0, 1)), yes(sphere(&f, 10, 0, 0, 1)),
+           yes(sphere(&f, 0, -10, 0, 1)), yes(sphere(&f, 0, 10, 0, 1)), yes(sphere(&f, 0, 0, -200, 1)),
+           yes(sphere(&f, 0, 0, 10, 1)));
+    // at the origin (5 away) the top edge is at y 5 tan 30 = 2.887; a sphere
+    // of 0.3 at y 3.2 is 0.271 from the plane (cos 30 of 0.313): it sees it;
+    // at y 3.3, 0.358: it doesn't
+    printf("just over the top edge (0.27 from it, r 0.3): %s; further (0.36): %s\n", yes(sphere(&f, 0, 3.2f, 0, 0.3f)),
+           yes(sphere(&f, 0, 3.3f, 0, 0.3f)));
+    // a box beside the frustum's corner: its sphere reaches in, the box doesn't
+    gfx.Bounds corner = {{3.05f, 3.05f, -0.1f}, {3.6f, 3.6f, 0.1f}, {3.325f, 3.325f, 0}, 0.4f};
+    printf("a box by the corner: sphere %s, box %s, visible %s\n", yes(gfx.sees_sphere(f, corner.center, corner.radius)),
+           yes(gfx.sees_box(f, corner.lo, corner.hi)), yes(gfx.visible(&f, corner)));
+
+    // many at once, the same as one by one
+    enum { N = 20000 };
+    static gfx.Bounds all[N];
+    static uint32_t keep[N];
+    random.Rand rng = random.seeded(7);
+    for (int i = 0; i < N; i++) {
+        vec.vec3 c = {rng.f32() * 120 - 60, rng.f32() * 120 - 60, rng.f32() * 130 - 120};
+        vec.vec3 e = {0.1f + rng.f32() * 3, 0.1f + rng.f32() * 3, 0.1f + rng.f32() * 3};
+        vec.vec3 two[2] = {c - e, c + e};
+        all[i] = gfx.bounds_of(two);
+    }
+    size_t n = gfx.cull(&f, all, keep);
+    size_t one = 0, same = 1, k = 0;
+    for (int i = 0; i < N; i++) {
+        if (!gfx.visible(&f, all[i])) continue;
+        one++;
+        same = same && k < n && keep[k] == (uint32_t)i;
+        k++;
+    }
+    printf("%d bounds culled at once: %zu visible, the same as one by one %s\n", N, n, yes(n == one && same));
+    static vec.vec4 packed[N];
+    for (int i = 0; i < N; i++) packed[i] = (vec.vec4){all[i].center.x, all[i].center.y, all[i].center.z, all[i].radius};
+    size_t ns = gfx.cull_spheres(&f, packed, keep), sone = 0;
+    same = 1;
+    for (int i = 0; i < N; i++) {
+        if (!gfx.sees_sphere(f, all[i].center, all[i].radius)) continue;
+        same = same && sone < ns && keep[sone] == (uint32_t)i;
+        sone++;
+    }
+    printf("their spheres culled at once (cull_spheres): %zu, the same as one by one %s\n", ns, yes(ns == sone && same));
+
+    // a clip plane (y 0, keeping above): the near plane then
+    gfx.Camera under = {.pos = {0, -2, 5}, .target = {0, -2, 0}, .clip = {0, 1, 0, 0}};
+    gfx.Frustum fu = under.frustum(1);
+    printf("a camera under a clip plane at y 0: a sphere above %s, below %s\n", yes(sphere(&fu, 0, 1, 0, 0.5f)),
+           yes(sphere(&fu, 0, -3, 0, 0.5f)));
+    // ortho: a box 10 high (ortho 5) seen along -y from above
+    gfx.Camera sun = {.pos = {0, 20, 0}, .target = {0, 0, 0}, .up = {0, 0, -1}, .ortho = 5, .near = 1, .far = 50};
+    gfx.Frustum fs = sun.frustum(1);
+    printf("ortho 5: at x 4.5 %s, at x 6 %s, under its far plane %s\n", yes(sphere(&fs, 4.5f, 0, 0, 0.4f)),
+           yes(sphere(&fs, 6, 0, 0, 0.4f)), yes(sphere(&fs, 0, -40, 0, 1)));
+
+    // on the GPU: the same answers
+    static vec.vec4 spheres[N];
+    static uint32_t gpu_in[N];
+    for (int i = 0; i < N; i++) spheres[i] = (vec.vec4){all[i].center.x, all[i].center.y, all[i].center.z, all[i].radius};
+    bool ok = gpu.run(N, on_gpu, {gpu.INDEX, f, spheres, gpu_in});
+    size_t agree = 0;
+    for (int i = 0; i < N; i++) agree += gpu_in[i] == (gfx.sees_sphere(f, all[i].center, all[i].radius) ? 1u : 0u);
+    printf("gfx.sees_sphere on the GPU: %zu of %d the same%s\n", agree, N, ok ? "" : gpu.why());
+    return 0;
+}

@@ -1,0 +1,10 @@
+a cube: lo (-0.50, -0.50, -0.50) hi (0.50, 0.50, 0.50), radius 0.866
+turned 45 degrees about y, scaled 2, moved to x 10: lo (8.59, -1.00, -1.41) hi (11.41, 1.00, 1.41), center (10.00, 0.00, 0.00), radius 1.732
+in front yes; past left no, right no, bottom no, top no; beyond far no; behind no
+just over the top edge (0.27 from it, r 0.3): yes; further (0.36): no
+a box by the corner: sphere yes, box no, visible no
+20000 bounds culled at once: 5624 visible, the same as one by one yes
+their spheres culled at once (cull_spheres): 6121, the same as one by one yes
+a camera under a clip plane at y 0: a sphere above yes, below no
+ortho 5: at x 4.5 yes, at x 6 no, under its far plane no
+gfx.sees_sphere on the GPU: 20000 of 20000 the same
