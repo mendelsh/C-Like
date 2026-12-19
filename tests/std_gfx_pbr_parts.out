@@ -1,0 +1,9 @@
+ggx head on = 1 / (pi a2): yes
+fresnel: head on f0 yes, grazing white yes
+smith (height-correlated): yes
+a point: toward it yes, 1 / d² (2 then 4: a quarter, range's fade aside) yes, past its range none yes
+a spot: under it lit yes, to the side dark yes
+direct: from the front lit yes, from behind none yes
+light_surface(surface_of(...)): the same picture as pbr.shade yes
+its own material (wet: roughness 0.1): a brighter highlight yes
+lit by its own loop (incoming, direct): the same yes

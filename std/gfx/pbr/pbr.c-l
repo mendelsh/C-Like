@@ -27,6 +27,19 @@
 // KHR_lights_punctual's; the file's own: pbr.lights(&g, place, out), each
 // frame if it's animated.
 //
+// Its pieces, for a program's own lighting or materials (GPU code calls
+// them): pbr.surface_of (glTF's material at a pixel: a pbr.Surface),
+// pbr.light_surface (it lit), and below them pbr.incoming (a light as it
+// reaches a place), pbr.direct (one light's Cook-Torrance), pbr.ambient
+// (the sky's), pbr.ggx, pbr.smith, pbr.fresnel, pbr.env_brdf. pbr.shade is
+// light_surface(surface_of(...)):
+//
+//     vec.vec4 mine(gfx.Corner c, ...) {
+//         pbr.Surface s = pbr.surface_of(c, look, base, normal, metal, occl, emis, uvs);
+//         s.roughness = wet ? 0.1f : s.roughness;          // a material of its own
+//         return pbr.light_surface(s, lights, sky, eye, 1);
+//     }
+//
 // The model: Cook-Torrance (GGX's distribution, Smith's correlated
 // visibility, Schlick's Fresnel) for each light, Lambert's diffuse; the
 // normal map through a tangent frame from the pixel's derivatives
@@ -130,6 +143,27 @@ Look look_of(const model.Part *p) {
     return l;
 }
 
+/// A surface at a pixel, ready to light (pbr.surface_of: glTF's material
+/// there; or a program's own material function's): where it is, its
+/// normal (the normal map's; zeros: none, drawn unlit), its color and
+/// alpha, metallic and roughness (0.045 .. 1), occlusion (1: none), the
+/// light it gives.
+struct Surface {
+    vec.vec3 world;
+    vec.vec3 normal;
+    vec.vec3 albedo;
+    float alpha;
+    float metallic, roughness, occlusion;
+    vec.vec3 emitted;
+};
+
+/// A light as it reaches a place: the direction toward it (unit), its
+/// color there (after fall-off, a spot's cone).
+struct Incoming {
+    vec.vec3 dir;
+    vec.vec3 color;
+};
+
 static {
 
     vec.vec3 sky_at(Sky s, vec.vec3 d) {
@@ -139,112 +173,175 @@ static {
         return c * s.strength;
     }
 
-    // Karis' fit of the split-sum environment BRDF (no table).
-    vec.vec3 env_brdf(vec.vec3 f0, float rough, float nv) {
-        vec.vec4 c0 = {-1, -0.0275f, -0.572f, 0.022f}, c1 = {1, 0.0425f, 1.04f, -0.04f};
-        vec.vec4 r = c0 * rough + c1;
-        float a004 = math.min(r.x * r.x, 2.0f ^^ (-9.28f * nv)) * r.x + r.y;
-        float ax = a004 * -1.04f + r.z, ay = a004 * 1.04f + r.w;
-        return f0 * ax + (vec.vec3){ay, ay, ay};
-    }
-
-    // The color of corner c (its surface's look and textures), lit by suns
-    // (the first one's light times seen) and the sky, seen from eye.
     // Where texture k (base color, normal, metallic-roughness, occlusion,
     // emissive) reads: uvs[k] (none: c.uv).
     vec.vec2 uv_for(gfx.Corner c, const gfx.UV uvs[..], size_t k) {
         return k < uvs.len ? gfx.uv_at(c, uvs[k]) : c.uv;
     }
 
-    vec.vec4 light_it(gfx.Corner c, const Light suns[..], const Sky sky_[..], vec.vec3 eye, Look look,
-                      gpu.Texture base, gpu.Texture normal, gpu.Texture metal, gpu.Texture occl,
-                      gpu.Texture emis, const gfx.UV uvs[..], float seen) {
-        vec.vec2 base_uv = uv_for(c, uvs, 0), normal_uv = uv_for(c, uvs, 1), metal_uv = uv_for(c, uvs, 2);
-        vec.vec4 b = look.base_color * c.color * gpu.sample(base, base_uv);
-        if (look.alpha == 1 && b.w < look.cutoff) gpu.discard();   // MASK: a cut-out's hole
-        if (look.alpha != 2) b.w = 1;            // (OPAQUE, MASK: solid; BLEND: kept)
-        vec.vec3 albedo = {b.x, b.y, b.z};
-        vec.vec4 mr = gpu.sample(metal, metal_uv);
-        float rough = math.min(math.max(look.roughness * mr.y, 0.045f), 1.0f);
-        float metallic = math.min(math.max(look.metallic * mr.z, 0.0f), 1.0f);
-        float ao = 1 + (gpu.sample(occl, uv_for(c, uvs, 3)).x - 1) * look.occlusion;
-        vec.vec4 e = gpu.sample(emis, uv_for(c, uvs, 4));
-        vec.vec3 emitted = look.emissive * (vec.vec3){e.x, e.y, e.z};
-        if (c.normal.x == 0 && c.normal.y == 0 && c.normal.z == 0) {   // (no normals: unlit)
-            return (vec.vec4){albedo.x + emitted.x, albedo.y + emitted.y, albedo.z + emitted.z, b.w};
-        }
-        vec.vec3 n = vec.normalize(c.normal);
-        // the normal map: a tangent frame from how place and uv change to the next pixels
-        vec.vec4 tn4 = gpu.sample(normal, normal_uv);
-        // (its z made from x, y: a 2-channel map (gpu.RG8, BC5) has none)
-        float tx = tn4.x * 2 - 1, ty = tn4.y * 2 - 1;
-        vec.vec3 tn = {tx * look.normal_scale, ty * look.normal_scale,
-                       math.sqrt(math.max(1 - tx * tx - ty * ty, 0.0f))};
-        vec.vec3 dpx = gpu.ddx(c.world), dpy = gpu.ddy(c.world);
-        vec.vec2 dux = gpu.ddx(normal_uv), duy = gpu.ddy(normal_uv);
-        float det = dux.x * duy.y - duy.x * dux.y;
-        if (det > 1e-12f || det < -1e-12f) {
-            vec.vec3 t = (dpx * duy.y - dpy * dux.y) * (1 / det);
-            t = t - n * vec.dot(n, t);
-            if (vec.dot(t, t) > 1e-12f) {
-                t = vec.normalize(t);
-                vec.vec3 bt = vec.cross(n, t);
-                n = vec.normalize(t * tn.x + bt * tn.y + n * tn.z);
-            }
-        }
-        vec.vec3 v = vec.normalize(eye - c.world);
-        float nv = math.max(vec.dot(n, v), 1e-4f);
-        vec.vec3 f0 = (vec.vec3){0.04f, 0.04f, 0.04f} * (1 - metallic) + albedo * metallic;
-        vec.vec3 diffuse = albedo * (1 - metallic);
-        float a = rough * rough, a2 = a * a;
-        vec.vec3 out = emitted;
-        for (size_t i = 0; i < suns.len; i++) {
-            vec.vec3 col = suns[i].color;
-            if (col.x == 0 && col.y == 0 && col.z == 0) col = (vec.vec3){1, 1, 1};
-            col = col * (suns[i].strength > 0 ? suns[i].strength : 3.0f);
-            if (i == 0) col = col * seen;
-            vec.vec3 l = vec.normalize(suns[i].dir) * -1.0f;
-            if (suns[i].kind != SUN) {           // a point, a spot: from its place, falling off
-                vec.vec3 to = suns[i].pos - c.world;
-                float d2 = math.max(vec.dot(to, to), 1e-8f);
-                vec.vec3 from = to * (1 / math.sqrt(d2));
-                float fall = 1 / d2;
-                if (suns[i].range > 0) {         // (glTF's: to 0 at range)
-                    float q = d2 / (suns[i].range * suns[i].range);
-                    fall *= math.min(math.max(1 - q * q, 0.0f), 1.0f);
-                }
-                if (suns[i].kind == SPOT) {      // (its cones: smooth between them)
-                    float outer = suns[i].outer > 0 ? suns[i].outer : math.PI_F / 4;
-                    float co = math.cos(outer), ci = math.cos(math.min(suns[i].inner, outer));
-                    float t = (vec.dot(l, from) - co) / math.max(ci - co, 0.001f);
-                    t = math.min(math.max(t, 0.0f), 1.0f);
-                    fall *= t * t;
-                }
-                col = col * fall;
-                l = from;
-            }
-            float nl = vec.dot(n, l);
-            if (nl <= 0) continue;
-            vec.vec3 h = vec.normalize(l + v);
-            float nh = math.max(vec.dot(n, h), 0.0f), vh = math.max(vec.dot(v, h), 0.0f);
-            float dd = nh * nh * (a2 - 1) + 1;
-            float d = a2 / (math.PI_F * dd * dd);
-            float vis = 0.5f / (nl * math.sqrt(nv * nv * (1 - a2) + a2) + nv * math.sqrt(nl * nl * (1 - a2) + a2));
-            vec.vec3 f = f0 + ((vec.vec3){1, 1, 1} - f0) * ((1 - vh) ^^ 5.0f);
-            vec.vec3 spec = f * (d * vis);
-            vec.vec3 kd = ((vec.vec3){1, 1, 1} - f) * diffuse * (1 / math.PI_F);
-            out = out + (kd + spec) * col * nl;
-        }
-        if (sky_.len) {                          // the sky: light from all around, and its reflection
-            vec.vec3 r = n * (2 * vec.dot(n, v)) - v;
-            vec.vec3 avg = (sky_[0].up + sky_[0].horizon * 2 + sky_[0].down) * (sky_[0].strength / 4);
-            vec.vec3 refl = sky_at(sky_[0], r);
-            refl = refl + (avg - refl) * rough;  // (rougher: blurrier, toward its average)
-            out = out + diffuse * sky_at(sky_[0], n) * ao + refl * env_brdf(f0, rough, nv) * ao;
-        }
-        return (vec.vec4){out.x, out.y, out.z, b.w};
-    }
+}
 
+// --- the pieces (GPU code: a program's own lighting, clustered lights,
+// its own materials, call them) ---
+
+/// GGX's (Trowbridge-Reitz) distribution of microfacet normals: how many
+/// face the half vector (nh: n . h), a2 the roughness to the fourth.
+float ggx(float nh, float a2) {
+    float dd = nh * nh * (a2 - 1) + 1;
+    return a2 / (math.PI_F * dd * dd);
+}
+
+/// Smith's height-correlated visibility (its masking and shadowing over 4
+/// nl nv, folded in): nl = n . l, nv = n . v, a2 as ggx's.
+float smith(float nl, float nv, float a2) {
+    return 0.5f / (nl * math.sqrt(nv * nv * (1 - a2) + a2) + nv * math.sqrt(nl * nl * (1 - a2) + a2));
+}
+
+/// Schlick's Fresnel: f0 (head-on reflection) toward white at grazing (vh
+/// = v . h).
+vec.vec3 fresnel(vec.vec3 f0, float vh) {
+    return f0 + ((vec.vec3){1, 1, 1} - f0) * ((1 - vh) ^^ 5.0f);
+}
+
+/// The split-sum environment BRDF (Karis' fit, no table): what reflected
+/// light from all around a surface of f0, rough, at nv adds up to.
+vec.vec3 env_brdf(vec.vec3 f0, float rough, float nv) {
+    vec.vec4 c0 = {-1, -0.0275f, -0.572f, 0.022f}, c1 = {1, 0.0425f, 1.04f, -0.04f};
+    vec.vec4 r = c0 * rough + c1;
+    float a004 = math.min(r.x * r.x, 2.0f ^^ (-9.28f * nv)) * r.x + r.y;
+    float ax = a004 * -1.04f + r.z, ay = a004 * 1.04f + r.w;
+    return f0 * ax + (vec.vec3){ay, ay, ay};
+}
+
+/// A surface's head-on reflection (f0: 0.04 for non-metals, its color for
+/// metals) and its diffuse color.
+vec.vec3 f0_of(Surface s) {
+    return (vec.vec3){0.04f, 0.04f, 0.04f} * (1 - s.metallic) + s.albedo * s.metallic;
+}
+
+/// Light l as it reaches world: toward it, its color (white if zeros)
+/// times strength (0: 3), a point's or spot's falling off as 1 / d² (to 0
+/// at range), a spot's in its cones.
+Incoming incoming(Light l, vec.vec3 world) {
+    vec.vec3 col = l.color;
+    if (col.x == 0 && col.y == 0 && col.z == 0) col = (vec.vec3){1, 1, 1};
+    col = col * (l.strength > 0 ? l.strength : 3.0f);
+    vec.vec3 dir = vec.normalize(l.dir) * -1.0f;
+    if (l.kind != SUN) {                         // a point, a spot: from its place, falling off
+        vec.vec3 to = l.pos - world;
+        float d2 = math.max(vec.dot(to, to), 1e-8f);
+        vec.vec3 from = to * (1 / math.sqrt(d2));
+        float fall = 1 / d2;
+        if (l.range > 0) {                       // (glTF's: to 0 at range)
+            float q = d2 / (l.range * l.range);
+            fall *= math.min(math.max(1 - q * q, 0.0f), 1.0f);
+        }
+        if (l.kind == SPOT) {                    // (its cones: smooth between them)
+            float outer = l.outer > 0 ? l.outer : math.PI_F / 4;
+            float co = math.cos(outer), ci = math.cos(math.min(l.inner, outer));
+            float t = (vec.dot(dir, from) - co) / math.max(ci - co, 0.001f);
+            t = math.min(math.max(t, 0.0f), 1.0f);
+            fall *= t * t;
+        }
+        col = col * fall;
+        dir = from;
+    }
+    return (Incoming){dir, col};
+}
+
+/// What one light adds to surface s seen along v (toward the eye, unit):
+/// light of color from direction l (toward it, unit), Cook-Torrance (ggx,
+/// smith, fresnel) and Lambert's diffuse; none from behind it.
+vec.vec3 direct(Surface s, vec.vec3 v, vec.vec3 l, vec.vec3 color) {
+    vec.vec3 n = s.normal;
+    float nl = vec.dot(n, l);
+    if (nl <= 0) return (vec.vec3){0, 0, 0};
+    float nv = math.max(vec.dot(n, v), 1e-4f);
+    float a = s.roughness * s.roughness, a2 = a * a;
+    vec.vec3 h = vec.normalize(l + v);
+    float nh = math.max(vec.dot(n, h), 0.0f), vh = math.max(vec.dot(v, h), 0.0f);
+    vec.vec3 f = fresnel(f0_of(s), vh);
+    vec.vec3 spec = f * (ggx(nh, a2) * smith(nl, nv, a2));
+    vec.vec3 kd = ((vec.vec3){1, 1, 1} - f) * (s.albedo * (1 - s.metallic)) * (1 / math.PI_F);
+    return (kd + spec) * color * nl;
+}
+
+/// What the sky adds to s seen along v: its light from all around
+/// (diffuse) and its reflection (blurred toward its average as s is
+/// rougher), times s's occlusion.
+vec.vec3 ambient(Surface s, vec.vec3 v, Sky sky) {
+    vec.vec3 n = s.normal;
+    float nv = math.max(vec.dot(n, v), 1e-4f);
+    vec.vec3 r = n * (2 * vec.dot(n, v)) - v;
+    vec.vec3 avg = (sky.up + sky.horizon * 2 + sky.down) * (sky.strength / 4);
+    vec.vec3 refl = sky_at(sky, r);
+    refl = refl + (avg - refl) * s.roughness;
+    return (s.albedo * (1 - s.metallic)) * sky_at(sky, n) * s.occlusion +
+           refl * env_brdf(f0_of(s), s.roughness, nv) * s.occlusion;
+}
+
+/// The surface of corner c: its look and textures (base, normal,
+/// metallic-roughness, occlusion, emissive), each read where uvs says
+/// (fewer: the rest at c.uv); the normal map through a tangent frame from
+/// the pixel's derivatives (in a pixel function). glTF's MASK: no pixel
+/// where alpha is under the cutoff (gpu.discard).
+Surface surface_of(gfx.Corner c, Look look, gpu.Texture base, gpu.Texture normal, gpu.Texture metal,
+                   gpu.Texture occl, gpu.Texture emis, const gfx.UV uvs[..]) {
+    vec.vec2 base_uv = uv_for(c, uvs, 0), normal_uv = uv_for(c, uvs, 1), metal_uv = uv_for(c, uvs, 2);
+    vec.vec4 b = look.base_color * c.color * gpu.sample(base, base_uv);
+    if (look.alpha == 1 && b.w < look.cutoff) gpu.discard();   // MASK: a cut-out's hole
+    if (look.alpha != 2) b.w = 1;                // (OPAQUE, MASK: solid; BLEND: kept)
+    Surface s = {};
+    s.world = c.world;
+    s.albedo = (vec.vec3){b.x, b.y, b.z};
+    s.alpha = b.w;
+    vec.vec4 mr = gpu.sample(metal, metal_uv);
+    s.roughness = math.min(math.max(look.roughness * mr.y, 0.045f), 1.0f);
+    s.metallic = math.min(math.max(look.metallic * mr.z, 0.0f), 1.0f);
+    s.occlusion = 1 + (gpu.sample(occl, uv_for(c, uvs, 3)).x - 1) * look.occlusion;
+    vec.vec4 e = gpu.sample(emis, uv_for(c, uvs, 4));
+    s.emitted = look.emissive * (vec.vec3){e.x, e.y, e.z};
+    if (c.normal.x == 0 && c.normal.y == 0 && c.normal.z == 0) return s;   // (no normals: unlit)
+    vec.vec3 n = vec.normalize(c.normal);
+    // the normal map: a tangent frame from how place and uv change to the next pixels
+    vec.vec4 tn4 = gpu.sample(normal, normal_uv);
+    // (its z made from x, y: a 2-channel map (gpu.RG8, BC5) has none)
+    float tx = tn4.x * 2 - 1, ty = tn4.y * 2 - 1;
+    vec.vec3 tn = {tx * look.normal_scale, ty * look.normal_scale, math.sqrt(math.max(1 - tx * tx - ty * ty, 0.0f))};
+    vec.vec3 dpx = gpu.ddx(c.world), dpy = gpu.ddy(c.world);
+    vec.vec2 dux = gpu.ddx(normal_uv), duy = gpu.ddy(normal_uv);
+    float det = dux.x * duy.y - duy.x * dux.y;
+    if (det > 1e-12f || det < -1e-12f) {
+        vec.vec3 t = (dpx * duy.y - dpy * dux.y) * (1 / det);
+        t = t - n * vec.dot(n, t);
+        if (vec.dot(t, t) > 1e-12f) {
+            t = vec.normalize(t);
+            vec.vec3 bt = vec.cross(n, t);
+            n = vec.normalize(t * tn.x + bt * tn.y + n * tn.z);
+        }
+    }
+    s.normal = n;
+    return s;
+}
+
+/// Surface s lit by lights (suns, points, spots; the first one's light
+/// times seen: 1, or a shadow map's) and the sky (an array of one; empty:
+/// none), seen from eye: its color (linear light; alpha s's). No normal:
+/// its color and emission as they are.
+vec.vec4 light_surface(Surface s, const Light lights[..], const Sky sky_[..], vec.vec3 eye, float seen) {
+    vec.vec3 n = s.normal;
+    if (n.x == 0 && n.y == 0 && n.z == 0) {
+        return (vec.vec4){s.albedo.x + s.emitted.x, s.albedo.y + s.emitted.y, s.albedo.z + s.emitted.z, s.alpha};
+    }
+    vec.vec3 v = vec.normalize(eye - s.world);
+    vec.vec3 out = s.emitted;
+    for (size_t i = 0; i < lights.len; i++) {
+        Incoming in = incoming(lights[i], s.world);
+        if (i == 0) in.color = in.color * seen;
+        out = out + direct(s, v, in.dir, in.color);
+    }
+    if (sky_.len) out = out + ambient(s, v, sky_[0]);
+    return (vec.vec4){out.x, out.y, out.z, s.alpha};
 }
 
 /// The paint function: corner c with its look and textures (base, normal,
@@ -257,7 +354,7 @@ static {
 vec.vec4 shade(gfx.Corner c, const Light suns[..], const Sky sky_[..], vec.vec3 eye, Look look,
                gpu.Texture base, gpu.Texture normal, gpu.Texture metal, gpu.Texture occl, gpu.Texture emis,
                const gfx.UV uvs[..]) {
-    return light_it(c, suns, sky_, eye, look, base, normal, metal, occl, emis, uvs, 1);
+    return light_surface(surface_of(c, look, base, normal, metal, occl, emis, uvs), suns, sky_, eye, 1);
 }
 
 /// As shade, the first light's where shadow map map (std/gfx/light's
@@ -278,7 +375,7 @@ vec.vec4 shadowed(gfx.Corner c, const Light suns[..], const Sky sky_[..], vec.ve
         }
         seen = sum / 9;
     }
-    return light_it(c, suns, sky_, eye, look, base, normal, metal, occl, emis, uvs, seen);
+    return light_surface(surface_of(c, look, base, normal, metal, occl, emis, uvs), suns, sky_, eye, seen);
 }
 
 // --- tone mapping: the scene in linear light (a HALF target), then onto

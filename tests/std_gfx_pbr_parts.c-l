@@ -1,0 +1,132 @@
+// needs: gpu
+// std/gfx/pbr's pieces (step 317): on the CPU, each against its formula
+// (ggx head on: 1 / (pi a2); fresnel: f0 head on, white at grazing; smith;
+// a point's light 1 / d², none past its range; a spot's dark outside its
+// cone; one light's direct light from the front and none from behind). On
+// the GPU: a pixel function of its own, light_surface(surface_of(...)),
+// draws the same picture as pbr.shade; one that changes the surface (wet:
+// smooth) shows a sharper highlight; one that lights it itself (incoming
+// and direct for each light) the same as light_surface.
+#import std/gfx
+#import std/gfx/pbr
+#import std/gpu
+#import std/vec
+#import std/math
+#include <stdio.h>
+#include <string.h>
+
+enum { W = 48, H = 48 };
+static uint32_t px[W * H], ref[W * H];
+
+const char *yes(bool b) {
+    return b ? "yes" : "NO";
+}
+
+bool near(float a, float b) {
+    return math.abs(a - b) <= 1e-4f * math.max(1.0f, math.abs(b));
+}
+
+// pbr.shade made of its pieces
+vec.vec4 own(gfx.Corner c, const pbr.Light suns[..], const pbr.Sky sky_[..], vec.vec3 eye, pbr.Look look,
+             gpu.Texture base, gpu.Texture normal, gpu.Texture metal, gpu.Texture occl, gpu.Texture emis,
+             const gfx.UV uvs[..]) {
+    pbr.Surface s = pbr.surface_of(c, look, base, normal, metal, occl, emis, uvs);
+    return pbr.light_surface(s, suns, sky_, eye, 1);
+}
+
+// wet: as smooth as glass
+vec.vec4 wet(gfx.Corner c, const pbr.Light suns[..], const pbr.Sky sky_[..], vec.vec3 eye, pbr.Look look,
+             gpu.Texture base, gpu.Texture normal, gpu.Texture metal, gpu.Texture occl, gpu.Texture emis,
+             const gfx.UV uvs[..]) {
+    pbr.Surface s = pbr.surface_of(c, look, base, normal, metal, occl, emis, uvs);
+    s.roughness = 0.1f;
+    return pbr.light_surface(s, suns, sky_, eye, 1);
+}
+
+// lit by its own loop: incoming and direct for each light
+vec.vec4 by_hand(gfx.Corner c, const pbr.Light suns[..], const pbr.Sky sky_[..], vec.vec3 eye, pbr.Look look,
+                 gpu.Texture base, gpu.Texture normal, gpu.Texture metal, gpu.Texture occl, gpu.Texture emis,
+                 const gfx.UV uvs[..]) {
+    pbr.Surface s = pbr.surface_of(c, look, base, normal, metal, occl, emis, uvs);
+    vec.vec3 v = vec.normalize(eye - s.world);
+    vec.vec3 out = s.emitted;
+    for (size_t i = 0; i < suns.len; i++) {
+        pbr.Incoming in = pbr.incoming(suns[i], s.world);
+        out = out + pbr.direct(s, v, in.dir, in.color);
+    }
+    return (vec.vec4){out.x, out.y, out.z, s.alpha};
+}
+
+int main(void) {
+    defer gfx.close();
+    // the pieces, on the CPU
+    float a2 = 0.25f * 0.25f;
+    printf("ggx head on = 1 / (pi a2): %s\n", yes(near(pbr.ggx(1, a2), 1 / (math.PI_F * a2))));
+    vec.vec3 f0 = {0.04f, 0.04f, 0.04f};
+    vec.vec3 head = pbr.fresnel(f0, 1), graze = pbr.fresnel(f0, 0);
+    printf("fresnel: head on f0 %s, grazing white %s\n", yes(near(head.x, 0.04f)), yes(near(graze.x, 1)));
+    float nl = 0.8f, nv = 0.6f;
+    float want = 0.5f / (nl * math.sqrt(nv * nv * (1 - a2) + a2) + nv * math.sqrt(nl * nl * (1 - a2) + a2));
+    printf("smith (height-correlated): %s\n", yes(near(pbr.smith(nl, nv, a2), want)));
+    pbr.Light point = {.kind = pbr.POINT, .pos = {0, 0, 0}, .strength = 4, .range = 10};
+    pbr.Incoming at2 = pbr.incoming(point, (vec.vec3){2, 0, 0}), at4 = pbr.incoming(point, (vec.vec3){4, 0, 0});
+    pbr.Incoming past = pbr.incoming(point, (vec.vec3){11, 0, 0});
+    printf("a point: toward it %s, 1 / d² (2 then 4: a quarter, range's fade aside) %s, past its range none %s\n",
+           yes(near(at2.dir.x, -1)), yes(at4.color.x < at2.color.x / 3.9f && at4.color.x > at2.color.x / 4.4f),
+           yes(past.color.x == 0));
+    pbr.Light spot = {.kind = pbr.SPOT, .pos = {0, 5, 0}, .dir = {0, -1, 0}, .outer = 0.3f, .inner = 0.2f};
+    printf("a spot: under it lit %s, to the side dark %s\n", yes(pbr.incoming(spot, (vec.vec3){0, 0, 0}).color.x > 0),
+           yes(pbr.incoming(spot, (vec.vec3){4, 0, 0}).color.x == 0));
+    pbr.Surface s = {.normal = {0, 0, 1}, .albedo = {0.5f, 0.5f, 0.5f}, .roughness = 0.5f, .occlusion = 1};
+    vec.vec3 v = {0, 0, 1}, white = {1, 1, 1};
+    vec.vec3 front = pbr.direct(s, v, (vec.vec3){0, 0, 1}, white), behind = pbr.direct(s, v, (vec.vec3){0, 0, -1}, white);
+    printf("direct: from the front lit %s, from behind none %s\n", yes(front.x > 0), yes(behind.x == 0));
+
+    // on the GPU: its pieces the same as pbr.shade
+    gfx.Target pic = gfx.picture(W, H, px);
+    gfx.Mesh ball = gfx.sphere(32);
+    defer ball.free();
+    gfx.Camera cam = {.pos = {0, 0, 2}};
+    gfx.Transform here = {};
+    pbr.Frame f = {};
+    defer f.free();
+    uint32_t white_px[1] = {0xffffffffu}, flat_px[1] = {0xffff8080u};
+    gpu.Texture tw = gpu.texture(white_px, 1, 1), flat = gpu.texture(flat_px, 1, 1);
+    defer gpu.drop_texture(tw);
+    defer gpu.drop_texture(flat);
+    pbr.Light lights[2] = {{.dir = {-1, -0.5f, -1}}, {.kind = pbr.POINT, .pos = {-1.5f, 0, 1}, .strength = 2}};
+    pbr.Sky sky[1] = {pbr.sky()};
+    gfx.UV plain[1] = {};
+    pbr.Look look = {{0.6f, 0.3f, 0.2f, 1}, 0, 0.6f, 1, 1, {0, 0, 0}};
+    gfx.Target hdr = pbr.begin(&f, pic);
+    gfx.draw_mesh_with(hdr, &ball, &cam, here, pbr.shade, lights, sky, cam.pos, look, tw, flat, tw, tw, tw, plain);
+    pbr.end(&f, pic, 1);
+    memcpy(ref, px, sizeof px);
+    hdr = pbr.begin(&f, pic);
+    bool ok = gfx.draw_mesh_with(hdr, &ball, &cam, here, own, lights, sky, cam.pos, look, tw, flat, tw, tw, tw, plain);
+    pbr.end(&f, pic, 1);
+    printf("light_surface(surface_of(...)): the same picture as pbr.shade %s%s\n", yes(memcmp(px, ref, sizeof px) == 0),
+           ok ? "" : gfx.why());
+
+    // wet: a sharper, brighter highlight (its brightest blue: the highlight's
+    // white over a surface of little blue)
+    uint32_t peak_dry = 0, peak_wet = 0;
+    for (int i = 0; i < W * H; i++) peak_dry = (ref[i] >> 16 & 255) > peak_dry ? ref[i] >> 16 & 255 : peak_dry;
+    hdr = pbr.begin(&f, pic);
+    gfx.draw_mesh_with(hdr, &ball, &cam, here, wet, lights, sky, cam.pos, look, tw, flat, tw, tw, tw, plain);
+    pbr.end(&f, pic, 1);
+    for (int i = 0; i < W * H; i++) peak_wet = (px[i] >> 16 & 255) > peak_wet ? px[i] >> 16 & 255 : peak_wet;
+    printf("its own material (wet: roughness 0.1): a brighter highlight %s\n", yes(peak_wet > peak_dry + 10));
+
+    // lit by hand (no sky: the same as light_surface with none)
+    const pbr.Sky none[..] = sky[0..0];
+    hdr = pbr.begin(&f, pic);
+    gfx.draw_mesh_with(hdr, &ball, &cam, here, own, lights, none, cam.pos, look, tw, flat, tw, tw, tw, plain);
+    pbr.end(&f, pic, 1);
+    memcpy(ref, px, sizeof px);
+    hdr = pbr.begin(&f, pic);
+    gfx.draw_mesh_with(hdr, &ball, &cam, here, by_hand, lights, none, cam.pos, look, tw, flat, tw, tw, tw, plain);
+    pbr.end(&f, pic, 1);
+    printf("lit by its own loop (incoming, direct): the same %s\n", yes(memcmp(px, ref, sizeof px) == 0));
+    return 0;
+}
