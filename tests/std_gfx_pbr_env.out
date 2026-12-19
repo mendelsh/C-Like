@@ -1,0 +1,8 @@
+.hdr written and read: yes (128 x 64, within RGBE's 1/128 of a pixel's brightest)
+a run-length row: 8 x 1, (1.00, 0.50, 0.25) each 
+texture_floats: 3.0 and 0.25 read back (x 0.25) as 0.75, 0.063
+diffuse (harmonics): up the sky's yes, sideways their mean yes, down the ground's yes; levels 3
+specular: sharp up the sky yes, down the ground yes; roughest at the horizon between yes
+the diffuse cube: up as the harmonics yes, down yes
+a mirror ball: blue on top yes, brown below yes
+a dull white ball: bluish on top yes, brighter on top than below yes

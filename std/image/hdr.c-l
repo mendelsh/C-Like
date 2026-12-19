@@ -1,0 +1,182 @@
+// std/image: Radiance .hdr files (RGBE: light past 1, an environment's,
+// a sky photo's), as float red, green, blue (3 a pixel, row 0 the top;
+// linear light, 1.0 as bright as the file means).
+//
+//     size_t w, h;
+//     float px[..] = image.load_hdr("sky.hdr", &w, &h);   // ptr NULL: image.why()
+//     defer mem.free(px.ptr);
+//     image.save_hdr("out.hdr", px, w, h);                // false if it can't
+//
+// Read: 32-bit_rle_rgbe, -Y h +X w (the usual: rows from the top), each
+// row flat or run-length (the new kind: its 4 channels one after another).
+// Not: XYZE, other orientations, the old run-length kind (rare). Written:
+// flat rows (every reader takes them).
+#module image
+
+#import std/file
+#import std/mem
+#include <stdio.h>
+#include <string.h>
+#include <math.h>
+
+static {
+
+    float[..] fail_hdr(const char *what) {
+        snprintf(why_text, sizeof why_text, "image: %s", what);
+        return (float[..]){};
+    }
+
+    // RGBE's 4 bytes as 3 floats (stb_image's: m * 2^(e - 136))
+    void rgbe_to(const uint8_t *e, float *out) {
+        if (!e[3]) {
+            out[0] = out[1] = out[2] = 0;
+            return;
+        }
+        float f = ldexpf(1.0f, (int)e[3] - 136);
+        out[0] = (float)e[0] * f;
+        out[1] = (float)e[1] * f;
+        out[2] = (float)e[2] * f;
+    }
+
+    void to_rgbe(const float *c, uint8_t *e) {
+        float m = c[0] > c[1] ? c[0] : c[1];
+        if (c[2] > m) m = c[2];
+        if (!(m >= 1e-32f)) {                    // (also NaN, negative: black)
+            e[0] = e[1] = e[2] = e[3] = 0;
+            return;
+        }
+        int ex;
+        float k = frexpf(m, &ex) * 256 / m;
+        for (int i = 0; i < 3; i++) e[i] = (uint8_t)(c[i] > 0 ? c[i] * k : 0);
+        e[3] = (uint8_t)(ex + 128);
+    }
+
+}
+
+/// A .hdr file's pixels from its bytes: w x h of them, 3 floats each
+/// (red, green, blue; row 0 the top). ptr NULL (image.why()) if it isn't
+/// one this reads. Yours to free (mem.free(px.ptr)).
+float[..] read_hdr(const uint8_t bytes[..], size_t *w, size_t *h) {
+    *w = *h = 0;
+    size_t n = bytes.len, at = 0;
+    if (n < 11 || (memcmp(bytes.ptr, "#?RADIANCE", 10) != 0 && memcmp(bytes.ptr, "#?RGBE", 6) != 0)) {
+        return fail_hdr("not a .hdr file (no #?RADIANCE)");
+    }
+    bool rgbe = false;
+    for (;;) {                                   // the header: lines up to an empty one
+        size_t end = at;
+        while (end < n && bytes[end] != '\n') end++;
+        if (end >= n) return fail_hdr(".hdr: its header has no end");
+        size_t len = end - at;
+        if (!len) {
+            at = end + 1;
+            break;
+        }
+        if (len >= 22 && memcmp(bytes.ptr + at, "FORMAT=32-bit_rle_rgbe", 22) == 0) rgbe = true;
+        if (len >= 7 && memcmp(bytes.ptr + at, "FORMAT=", 7) == 0 && !rgbe) {
+            return fail_hdr(".hdr: a format other than 32-bit_rle_rgbe (XYZE)");
+        }
+        at = end + 1;
+    }
+    char line[64];                               // -Y h +X w
+    size_t end = at;
+    while (end < n && bytes[end] != '\n' && end - at < sizeof line - 1) end++;
+    if (end >= n || bytes[end] != '\n') return fail_hdr(".hdr: no size line");
+    memcpy(line, bytes.ptr + at, end - at);
+    line[end - at] = '\0';
+    at = end + 1;
+    long hh = 0, ww = 0;
+    char extra;
+    if (sscanf(line, "-Y %ld +X %ld%c", &hh, &ww, &extra) != 2) {
+        return fail_hdr(".hdr: only -Y h +X w (rows from the top, left to right)");
+    }
+    if (hh < 1 || ww < 1 || hh > 65536 || ww > 65536 || (uint64_t)hh * (uint64_t)ww > (1u << 28)) {
+        return fail_hdr(".hdr: a size past 65536 a side or 2^28 pixels");
+    }
+    size_t W = (size_t)ww, H = (size_t)hh;
+    float px[..] = [float]mem.alloc(W * H * 3)[0..W * H * 3];
+    uint8_t *row = mem.alloc_bytes(W * 4);
+    if (!px.ptr || !row) {
+        mem.free(px.ptr);
+        mem.free(row);
+        return fail_hdr("no memory");
+    }
+    defer mem.free(row);
+    for (size_t y = 0; y < H; y++) {
+        bool rle = W >= 8 && W < 32768 && at + 4 <= n && bytes[at] == 2 && bytes[at + 1] == 2 && !(bytes[at + 2] & 0x80);
+        if (rle) {                               // (each channel's runs, one after another)
+            if (((size_t)bytes[at + 2] << 8 | bytes[at + 3]) != W) {
+                mem.free(px.ptr);
+                return fail_hdr(".hdr: a row's run-length width isn't the picture's");
+            }
+            at += 4;
+            for (size_t ch = 0; ch < 4; ch++) {
+                size_t x = 0;
+                while (x < W) {
+                    if (at >= n) {
+                        mem.free(px.ptr);
+                        return fail_hdr(".hdr: cut short");
+                    }
+                    size_t count = bytes[at++];
+                    if (count > 128) {           // a run: count - 128 of one byte
+                        count -= 128;
+                        if (!count || x + count > W || at >= n) {
+                            mem.free(px.ptr);
+                            return fail_hdr(".hdr: a bad run");
+                        }
+                        uint8_t v = bytes[at++];
+                        for (size_t k = 0; k < count; k++) row[(x + k) * 4 + ch] = v;
+                    } else {                     // count bytes as they are
+                        if (!count || x + count > W || at + count > n) {
+                            mem.free(px.ptr);
+                            return fail_hdr(".hdr: a bad run");
+                        }
+                        for (size_t k = 0; k < count; k++) row[(x + k) * 4 + ch] = bytes[at++];
+                    }
+                    x += count;
+                }
+            }
+        } else {                                 // flat: 4 bytes a pixel
+            if (at + W * 4 > n) {
+                mem.free(px.ptr);
+                return fail_hdr(".hdr: cut short");
+            }
+            for (size_t x = 0; x < W; x++) {
+                if (bytes[at + x * 4] == 1 && bytes[at + x * 4 + 1] == 1 && bytes[at + x * 4 + 2] == 1) {
+                    mem.free(px.ptr);
+                    return fail_hdr(".hdr: the old run-length kind (not read)");
+                }
+            }
+            memcpy(row, bytes.ptr + at, W * 4);
+            at += W * 4;
+        }
+        for (size_t x = 0; x < W; x++) rgbe_to(row + x * 4, &px[(y * W + x) * 3]);
+    }
+    *w = W;
+    *h = H;
+    return px;
+}
+
+/// A .hdr file's pixels from path (as read_hdr).
+float[..] load_hdr(const char path[..], size_t *w, size_t *h) {
+    *w = *h = 0;
+    char bytes[..] = file.read_all(path);
+    if (!bytes.ptr) return fail_hdr("can't read the file");
+    defer mem.free(bytes.ptr);
+    return read_hdr(((const uint8_t *)bytes.ptr)[0..bytes.len], w, h);
+}
+
+/// px (w x h, 3 floats a pixel, row 0 the top) as a .hdr file at path
+/// (flat rows). false if it can't.
+bool save_hdr(const char path[..], const float px[..], size_t w, size_t h) {
+    if (!w || !h || px.len < w * h * 3) return false;
+    char head[128];
+    int hl = snprintf(head, sizeof head, "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y %zu +X %zu\n", h, w);
+    size_t total = (size_t)hl + w * h * 4;
+    uint8_t *out = mem.alloc_bytes(total);
+    if (!out) return false;
+    defer mem.free(out);
+    memcpy(out, head, (size_t)hl);
+    for (size_t i = 0; i < w * h; i++) to_rgbe(&px[i * 3], out + (size_t)hl + i * 4);
+    return file.write_all(path, ((const char *)out)[0..total]);
+}

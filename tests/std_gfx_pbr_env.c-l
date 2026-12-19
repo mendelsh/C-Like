@@ -1,0 +1,165 @@
+// needs: gpu
+// Image-based light (step 318): .hdr files (written, read back; a
+// run-length row made by hand); gpu.texture_floats (values past 1 kept); a
+// panorama of a blue sky over brown ground made an environment: its
+// diffuse light (spherical harmonics) up the sky's, sideways their mean,
+// down the ground's; its specular cube's sharp level the sky above and the
+// ground below, its roughest blended at the horizon; its diffuse cube the
+// harmonics' on the GPU; a mirror ball (pbr.shade_env) blue on top and
+// brown below; a dull white one bluish on top. Values within a few
+// percent (half floats, 8-bit pictures; the harmonics smooth the horizon).
+#import std/gfx
+#import std/gfx/pbr
+#import std/image
+#import std/gpu
+#import std/vec
+#import std/math
+#import std/mem
+#include <stdio.h>
+#include <string.h>
+
+enum { PW = 128, PH = 64, W = 48, H = 48 };
+static float pano[PW * PH * 3];
+static uint32_t px[W * H];
+vec.vec3 sky_c = {0.2f, 0.4f, 1.0f}, ground_c = {0.3f, 0.2f, 0.1f};
+
+const char *yes(bool b) {
+    return b ? "yes" : "NO";
+}
+
+bool close3(vec.vec3 a, vec.vec3 b, float tol) {
+    return math.abs(a.x - b.x) <= tol && math.abs(a.y - b.y) <= tol && math.abs(a.z - b.z) <= tol;
+}
+
+struct Corner {
+    vec.vec2 uv;
+    gpu.Place at;
+};
+
+vec.vec2 quad[6] = {{0, 0}, {1, 0}, {1, 1}, {0, 0}, {1, 1}, {0, 1}};
+
+Corner whole(size_t i, const vec.vec2 q[..]) {
+    Corner c = {};
+    c.uv = q[i];
+    c.at = (gpu.Place){q[i].x * 2 - 1, 1 - q[i].y * 2, 0.5f, 1};
+    return c;
+}
+
+// pixel i: the cube along dirs[i] at lod
+vec.vec4 look(Corner c, gpu.Cube cube, const vec.vec3 dirs[..], float lod) {
+    int i = (int)(c.uv.x * (float)dirs.len);
+    if (i >= (int)dirs.len) i = (int)dirs.len - 1;
+    return gpu.sample_dir_level(cube, dirs[i], lod);
+}
+
+vec.vec4 scaled(Corner c, gpu.Texture t, float k) {
+    vec.vec4 v = gpu.sample(t, c.uv) * k;
+    return (vec.vec4){v.x, v.y, v.z, 1};
+}
+
+vec.vec3 rgb(uint32_t p) {
+    return (vec.vec3){(float)(p & 255) / 255, (float)(p >> 8 & 255) / 255, (float)(p >> 16 & 255) / 255};
+}
+
+int main(void) {
+    defer gfx.close();
+    for (int y = 0; y < PH; y++) {
+        for (int x = 0; x < PW; x++) {
+            vec.vec3 c = y < PH / 2 ? sky_c : ground_c;
+            pano[(y * PW + x) * 3] = c.x;
+            pano[(y * PW + x) * 3 + 1] = c.y;
+            pano[(y * PW + x) * 3 + 2] = c.z;
+        }
+    }
+
+    // .hdr: written and read back; a run-length row
+    bool saved = image.save_hdr("build/std_gfx_pbr_env.hdr", pano, PW, PH);
+    size_t w, h;
+    float back[..] = image.load_hdr("build/std_gfx_pbr_env.hdr", &w, &h);
+    bool same = back.ptr && w == PW && h == PH;
+    for (size_t i = 0; same && i < back.len; i++) {   // (RGBE: 8 bits of the pixel's brightest channel)
+        size_t p0 = i / 3 * 3;
+        float top = math.max(math.max(pano[p0], pano[p0 + 1]), pano[p0 + 2]);
+        same = math.abs(back[i] - pano[i]) <= top / 128;
+    }
+    mem.free(back.ptr);
+    printf(".hdr written and read: %s (%zu x %zu, within RGBE's 1/128 of a pixel's brightest)\n", yes(saved && same), w, h);
+    uint8_t rle[64];
+    const char *head = "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 8\n";
+    size_t n = strlen(head);
+    memcpy(rle, head, n);
+    uint8_t row[12] = {2, 2, 0, 8, 128 + 8, 128, 128 + 8, 64, 128 + 8, 32, 128 + 8, 129};
+    memcpy(rle + n, row, 12);
+    float rl[..] = image.read_hdr(rle[0..n + 12], &w, &h);
+    printf("a run-length row: %zu x %zu, (%.2f, %.2f, %.2f) each %s\n", w, h, rl.ptr ? rl[21] : -1,
+           rl.ptr ? rl[22] : -1, rl.ptr ? rl[23] : -1, rl.ptr ? "" : image.why());
+    mem.free(rl.ptr);
+
+    // gpu.texture_floats: past 1 kept (3.0 and 0.25, read times 0.25)
+    float two[6] = {3, 3, 3, 0.25f, 0.25f, 0.25f};
+    gpu.Texture ft = gpu.texture_floats(two, 2, 1, 3);
+    ft.nearest = true;
+    float quarter = 0.25f;
+    gpu.draw({2, 1}, px[0..2], 6, whole, {gpu.INDEX, quad}, scaled, {gpu.CORNER, ft, quarter});
+    printf("texture_floats: 3.0 and 0.25 read back (x 0.25) as %.2f, %.3f\n", rgb(px[0]).x, rgb(px[1]).x);
+    gpu.drop_texture(ft);
+
+    // the environment
+    pbr.Env env = pbr.environment(pano, PW, PH, 64);
+    defer env.drop();
+    if (!env.specular.id) {
+        printf("no environment: %s\n", gpu.why());
+        return 1;
+    }
+    vec.vec3 up = pbr.diffuse_at(&env, (vec.vec3){0, 1, 0}), side = pbr.diffuse_at(&env, (vec.vec3){1, 0, 0});
+    vec.vec3 down = pbr.diffuse_at(&env, (vec.vec3){0, -1, 0});
+    printf("diffuse (harmonics): up the sky's %s, sideways their mean %s, down the ground's %s; levels %.0f\n",
+           yes(close3(up, sky_c, 0.08f)), yes(close3(side, (sky_c + ground_c) * 0.5f, 0.03f)),
+           yes(close3(down, ground_c, 0.08f)), env.levels);
+    vec.vec3 dirs[3] = {{0, 1, 0}, {0, -1, 0}, {1, 0.001f, 0}};
+    float sharp = 0;
+    gpu.draw({3, 1}, px[0..3], 6, whole, {gpu.INDEX, quad}, look, {gpu.CORNER, env.specular, dirs, sharp});
+    vec.vec3 s_up = rgb(px[0]), s_down = rgb(px[1]);
+    float rough = env.levels;
+    gpu.draw({3, 1}, px[0..3], 6, whole, {gpu.INDEX, quad}, look, {gpu.CORNER, env.specular, dirs, rough});
+    vec.vec3 r_side = rgb(px[2]);
+    printf("specular: sharp up the sky %s, down the ground %s; roughest at the horizon between %s\n",
+           yes(close3(s_up, sky_c, 0.02f)), yes(close3(s_down, ground_c, 0.02f)),
+           yes(r_side.z > ground_c.z + 0.1f && r_side.z < sky_c.z - 0.1f));
+    gpu.draw({3, 1}, px[0..3], 6, whole, {gpu.INDEX, quad}, look, {gpu.CORNER, env.diffuse, dirs, sharp});
+    printf("the diffuse cube: up as the harmonics %s, down %s\n", yes(close3(rgb(px[0]), up, 0.02f)),
+           yes(close3(rgb(px[1]), down, 0.02f)));
+
+    // balls lit by it
+    gfx.Target pic = gfx.picture(W, H, px);
+    gfx.Mesh ball = gfx.sphere(32);
+    defer ball.free();
+    gfx.Camera cam = {.pos = {0, 0, 2.5f}};
+    gfx.Transform here = {};
+    pbr.Frame f = {};
+    defer f.free();
+    uint32_t white_px[1] = {0xffffffffu}, flat_px[1] = {0xffff8080u};
+    gpu.Texture tw = gpu.texture(white_px, 1, 1), flat = gpu.texture(flat_px, 1, 1);
+    defer gpu.drop_texture(tw);
+    defer gpu.drop_texture(flat);
+    pbr.Light none_l[1] = {};
+    gfx.UV plain[1] = {};
+    pbr.Look mirror = {{1, 1, 1, 1}, 1, 0.05f, 1, 1, {0, 0, 0}};
+    gfx.Target hdr = pbr.begin(&f, pic);
+    bool ok = gfx.draw_mesh_with(hdr, &ball, &cam, here, pbr.shade_env, none_l[0..0], env.specular, env.diffuse,
+                                 env.levels, cam.pos, mirror, tw, flat, tw, tw, tw, plain);
+    pbr.end(&f, pic, 1);
+    vec.vec3 top = rgb(px[(H / 2 - 5) * W + W / 2]), bottom = rgb(px[(H / 2 + 5) * W + W / 2]);
+    printf("a mirror ball: blue on top %s, brown below %s%s\n", yes(top.z > top.x + 0.2f),
+           yes(bottom.x > bottom.z + 0.1f), ok ? "" : gfx.why());
+    pbr.Look dull = {{1, 1, 1, 1}, 0, 1, 1, 1, {0, 0, 0}};
+    hdr = pbr.begin(&f, pic);
+    gfx.draw_mesh_with(hdr, &ball, &cam, here, pbr.shade_env, none_l[0..0], env.specular, env.diffuse,
+                       env.levels, cam.pos, dull, tw, flat, tw, tw, tw, plain);
+    pbr.end(&f, pic, 1);
+    top = rgb(px[(H / 2 - 5) * W + W / 2]);
+    bottom = rgb(px[(H / 2 + 5) * W + W / 2]);
+    printf("a dull white ball: bluish on top %s, brighter on top than below %s\n", yes(top.z > top.x + 0.1f),
+           yes(top.z > bottom.z + 0.1f));
+    return 0;
+}

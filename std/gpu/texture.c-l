@@ -1546,6 +1546,119 @@ Texture texture_levels(int format, size_t w, size_t h, const uint8_t levels[..][
     return t;
 }
 
+static {
+
+    // float f as a 16-bit float (round to nearest even; past 65504:
+    // infinity; NaN kept)
+    uint16_t to_half(float f) {
+        uint32_t x;
+        memcpy(&x, &f, 4);
+        uint32_t sign = x >> 16 & 0x8000u, e = x >> 23 & 0xffu, m = x & 0x7fffffu;
+        if (e == 0xff) return (uint16_t)(sign | 0x7c00u | (m ? 0x200u : 0));
+        int he = (int)e - 127 + 15;
+        if (he >= 31) return (uint16_t)(sign | 0x7c00u);
+        if (he <= 0) {                           // (a small one: subnormal, or 0)
+            if (he < -10) return (uint16_t)sign;
+            m |= 0x800000u;
+            uint32_t shift = (uint32_t)(14 - he);
+            uint32_t hm = m >> shift, rest = m & ((1u << shift) - 1), half = 1u << (shift - 1);
+            if (rest > half || (rest == half && (hm & 1))) hm++;
+            return (uint16_t)(sign | hm);
+        }
+        uint32_t hm = m >> 13, rest = m & 0x1fffu;
+        uint32_t out = sign | (uint32_t)he << 10 | hm;
+        if (rest > 0x1000u || (rest == 0x1000u && (hm & 1))) out++;   // (a carry into e: right too)
+        return (uint16_t)out;
+    }
+
+}
+
+// A texture of float pixels (light past 1: an HDR picture, an
+// environment's; image.load_hdr's): channels 3 (red, green, blue; alpha
+// 1) or 4 a pixel, row 0 the top; kept as 16-bit floats (gpu.HALF's:
+// read by gpu.sample, blended). On the CPU gpu.sample of it is all 0 (as
+// a target's). Its id is 0 if it can't be (gpu.why()).
+Texture texture_floats(const float px[..], size_t w, size_t h, int channels = 4) {
+    Texture t = {};
+    why_text[0] = '\0';
+    if (channels != 3 && channels != 4) {
+        fail("gpu.texture_floats: 3 or 4 channels a pixel");
+        return t;
+    }
+    if (!w || !h || w > 16384 || h > 16384 || px.len != w * h * (size_t)channels) {
+        snprintf(why_text, sizeof why_text, "gpu.texture_floats: %zu floats for %zu x %zu pixels of %d "
+                 "(1 to 16384 a side)", px.len, w, h, channels);
+        return t;
+    }
+    if (!start()) return t;
+    Tex x = {};
+    x.w = (uint32_t)w;
+    x.h = (uint32_t)h;
+    x.format = FORMAT_RGBA16F;
+    VkImageCreateInfo ici = {};
+    ici.sType = ST_IMAGE_CREATE_INFO;
+    ici.imageType = IMAGE_2D;
+    ici.format = x.format;
+    ici.extent = (VkExtent3D){x.w, x.h, 1};
+    ici.mipLevels = 1;
+    ici.arrayLayers = 1;
+    ici.samples = SAMPLES_1;
+    ici.tiling = TILING_OPTIMAL;
+    ici.usage = IMAGE_USAGE_SAMPLED | IMAGE_USAGE_TRANSFER_DST | IMAGE_USAGE_TRANSFER_SRC;
+    ici.initialLayout = LAYOUT_UNDEFINED;
+    Mem stage = {};
+    size_t bytes = w * h * 8;
+    bool ok = image_make(&ici, ASPECT_COLOR, &x.image, &x.mem, &x.view) && mem_get(MEM_UP, bytes, &stage);
+    if (ok) {
+        uint16_t *to = stage.map;
+        for (size_t i = 0; i < w * h; i++) {
+            const float *p = &px[i * (size_t)channels];
+            to[i * 4] = to_half(p[0]);
+            to[i * 4 + 1] = to_half(p[1]);
+            to[i * 4 + 2] = to_half(p[2]);
+            to[i * 4 + 3] = to_half(channels == 4 ? p[3] : 1.0f);
+        }
+    }
+    ok = ok && once_begin();
+    if (ok) {
+        VkImageMemoryBarrier ib = {};
+        ib.sType = ST_IMAGE_MEMORY_BARRIER;
+        ib.dstAccessMask = ACCESS_TRANSFER_WRITE;
+        ib.oldLayout = LAYOUT_UNDEFINED;
+        ib.newLayout = LAYOUT_TRANSFER_DST;
+        ib.srcQueueFamilyIndex = QUEUE_IGNORED;
+        ib.dstQueueFamilyIndex = QUEUE_IGNORED;
+        ib.image = x.image;
+        ib.subresourceRange = (VkImageSubresourceRange){ASPECT_COLOR, 0, 1, 0, 1};
+        vk.CmdPipelineBarrier(copy_cmd, PIPE_STAGE_HOST, PIPE_STAGE_TRANSFER, 0, 0, NULL, 0, NULL, 1, &ib);
+        VkBufferImageCopy region = {};
+        region.imageSubresource = (VkImageSubresourceLayers){ASPECT_COLOR, 0, 0, 1};
+        region.imageExtent = (VkExtent3D){x.w, x.h, 1};
+        vkd.CmdCopyBufferToImage(copy_cmd, stage.buf, x.image, LAYOUT_TRANSFER_DST, 1, &region);
+        ib.srcAccessMask = ACCESS_TRANSFER_WRITE;
+        ib.dstAccessMask = ACCESS_SHADER_READ;
+        ib.oldLayout = LAYOUT_TRANSFER_DST;
+        ib.newLayout = LAYOUT_SHADER_READ;
+        vk.CmdPipelineBarrier(copy_cmd, PIPE_STAGE_TRANSFER, PIPE_STAGE_VERTEX | PIPE_STAGE_FRAGMENT |
+                              PIPE_STAGE_COMPUTE, 0, 0, NULL, 0, NULL, 1, &ib);
+        ok = once_end();
+    }
+    if (stage.buf) mem_put(&stage);
+    if (!ok) {
+        if (x.view) vkd.DestroyImageView(dev, x.view, NULL);
+        if (x.image) vkd.DestroyImage(dev, x.image, NULL);
+        if (x.mem) vk.FreeMemory(dev, x.mem, NULL);
+        if (!why_text[0]) fail("gpu.texture_floats: no memory for it");
+        return t;
+    }
+    x.levels = 1;
+    x.used = true;
+    t.id = tex_add(&x);
+    t.w = x.w;
+    t.h = x.h;
+    return t;
+}
+
 // t's format as it is on the GPU (gpu.RGBA, SRGB, R8, ..., BC5): a
 // compressed one asked for on a GPU without BCn: its uncompressed one;
 // -1 if t isn't there.
