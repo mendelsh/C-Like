@@ -105,6 +105,8 @@ static {
         program.File *file;              // (where, for errors)
         size_t tok;
         size_t bindings;                 // set: the binding after its own
+        int outs;                        // the pixel function's colors: 0 one (a vec4); 2 .. 4 a
+        Type *ret;                       // struct's fields (gpu.targets: MRT), ret that struct
     };
 
     // Is t std/gpu's Place (a typedef of it, ...)?
@@ -146,6 +148,13 @@ static {
             t = typedef_of(t);
         }
         return false;
+    }
+
+    // Is t std/gpu's Targets (gpu.targets(a, b, ...): a draw into several)?
+    bool gl_is_targets(const Type *t) {
+        Type *r = real(t);
+        return r && r.def_file && r.def_file.in_std && str.eq(r.def_file.module, "gpu") &&
+               r.def_tok != NO_TOKEN && str.eq(r.def_file.tokens[r.def_tok].text, "Targets");
     }
 
     // Is t std/gpu's Texture (a sampler2D in GLSL: given, not copied)?
@@ -3612,6 +3621,44 @@ static void gl_draw_main(Glsl *g, program.File *m, ast.Node *func, const GBind *
         out.add(");\n");
         out.add(to_out);
         out.add("    gl_PointSize = 1.0;\n");          // (gpu.POINTS: a pixel each)
+    } else if (d.outs >= 2) {                    // several targets: a struct's fields, in order
+        str.Buf tb = {}, dims = {};
+        defer {
+            tb.free();
+            dims.free();
+        }
+        gl_type(g, m, func.name, d.ret, &tb, &dims);
+        for (int k = 0; k < d.outs; k++) {
+            out.add("layout(location = ");
+            out.add_uint((size_t)k);
+            out.add(") out vec4 cl_color_");
+            out.add_uint((size_t)k);
+            out.add(";\n");
+        }
+        out.add("void main() {\n    uint cl_i = uint(gl_FragCoord.x), cl_y = uint(gl_FragCoord.y);\n    ");
+        out.add(ct);
+        out.add(" cl_c;\n");
+        out.add(to_in);
+        out.add("    ");
+        out.add(tb);
+        out.add(" cl_r = ");
+        gl_func_name(m, func, m.tokens[func.name].text, (const int[..]){}, bind, out);
+        out.push('(');
+        out.add(args);
+        out.add(");\n");
+        Type *r = real(d.ret);
+        str.Str fname;
+        Type *ft;
+        for (int k = 0; k < d.outs && gl_field(r, (size_t)k, &fname, &ft); k++) {
+            const char *sc = gl_scalar(ft);
+            bool one = sc && strcmp(sc, "float") == 0;
+            out.add("    cl_color_");
+            out.add_uint((size_t)k);
+            out.add(one ? " = vec4(cl_r.v_" : " = cl_r.v_");
+            out.add(fname);
+            out.add(one ? ", 0.0, 0.0, 1.0);\n" : ";\n");
+        }
+        if (g.push.len) out.add("    if (cl_p.n == 0u) cl_color_0 = vec4(0);\n");
     } else {
         out.add("layout(location = 0) out vec4 cl_color;\n");
         out.add("void main() {\n    uint cl_i = uint(gl_FragCoord.x), cl_y = uint(gl_FragCoord.y);\n    ");

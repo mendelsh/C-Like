@@ -1,0 +1,144 @@
+// gpu.draw(gpu.targets(a, b, c), ...) (step 313): one draw writing three
+// targets at once (MRT): a color (RGBA), a normal (HALF: past 0 .. 1) and an
+// id (FLOAT, from a float field), the pixel function giving a struct of
+// them. A square drawn, a nearer one over half of it, a farther one after
+// (hidden by the first's depth, the first target's): each target read back
+// has the nearest square's values, the clear's outside. Then a plain draw
+// into one of them, a target dropped and the draw again with a new one.
+// What can't be: a count that doesn't match, different sizes, a DEPTH
+// target, a draw reading one of its targets.
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+#include <string.h>
+#include <math.h>
+
+enum { W = 16, H = 16 };
+
+struct Corner {
+    vec.vec2 uv;
+    gpu.Place at;
+};
+
+struct Out {
+    vec.vec4 color;
+    vec.vec4 normal;
+    float id;
+};
+
+struct Two {
+    vec.vec4 a, b;
+};
+
+vec.vec2 quad[6] = {{0, 0}, {1, 0}, {1, 1}, {0, 0}, {1, 1}, {0, 1}};
+
+Corner square(size_t i, const vec.vec2 q[..], vec.vec4 r, float z) {
+    Corner c = {};
+    c.uv = q[i];
+    c.at = (gpu.Place){r.x + (r.z - r.x) * q[i].x, r.y + (r.w - r.y) * q[i].y, z, 1};
+    return c;
+}
+
+Out gbuffer(Corner c, vec.vec4 col, vec.vec3 n, float id) {
+    return (Out){col, (vec.vec4){n.x, n.y, n.z, 1}, id};
+}
+
+Two two(Corner c) {
+    return (Two){(vec.vec4){1, 1, 1, 1}, (vec.vec4){1, 1, 1, 1}};
+}
+
+vec.vec4 color(Corner c, vec.vec4 col) {
+    return col;
+}
+
+// t's pixel, its red scaled (an id, a normal's x past 1)
+vec.vec4 scaled(Corner c, gpu.Texture t, float k) {
+    vec.vec4 v = gpu.sample(t, c.uv);
+    return (vec.vec4){v.x * k, v.y * k, v.z * k, 1};
+}
+
+Two reads(Corner c, gpu.Texture t) {
+    vec.vec4 v = gpu.sample(t, c.uv);
+    return (Two){v, v};
+}
+
+static uint32_t px[W * H];
+vec.vec4 all = {-1, -1, 1, 1}, left = {-1, -1, 0, 1};
+
+// t's middle-left and middle-right pixels, red, green, blue as 0 .. 1 * scale
+void read_back(gpu.Texture t, float k, float out[6]) {
+    t.nearest = true;
+    gpu.draw({W, H}, px, 6, square, {gpu.INDEX, quad, all, 0.5f}, scaled, {gpu.CORNER, t, k});
+    uint32_t a = px[(H / 2) * W + 2], b = px[(H / 2) * W + W - 3];
+    for (int i = 0; i < 3; i++) {
+        out[i] = (float)(a >> (8 * i) & 255) / 255 / k;
+        out[3 + i] = (float)(b >> (8 * i) & 255) / 255 / k;
+    }
+}
+
+const char *yes(bool b) {
+    return b ? "yes" : "NO";
+}
+
+bool near(float a, float b) {
+    return fabsf(a - b) < 0.02f;
+}
+
+int main(void) {
+    defer gpu.close();
+    gpu.Texture col = gpu.target(W, H), nor = gpu.target(W, H, gpu.HALF), ids = gpu.target(W, H, gpu.FLOAT);
+    gpu.Targets ts = gpu.targets(col, nor, ids);
+    vec.vec4 red = {1, 0, 0, 1}, green = {0, 1, 0, 1}, blue = {0, 0, 1, 1};
+    vec.vec3 up = {0, 2, 0}, side = {1.5f, 0, 0}, back = {0, 0, 1};
+    float one = 1, two_id = 2, three = 3;
+    // all of it at z 0.5 (red, up, 1); the left half nearer (green, side, 2);
+    // all of it farther after (blue, back, 3): hidden
+    bool ok = gpu.draw(ts, 6, square, {gpu.INDEX, quad, all, 0.5f}, gbuffer, {gpu.CORNER, red, up, one},
+                       (gpu.Draw){.depth = true, .clear = 0xff000000u});
+    ok = ok && gpu.draw(ts, 6, square, {gpu.INDEX, quad, left, 0.3f}, gbuffer, {gpu.CORNER, green, side, two_id},
+                        (gpu.Draw){.depth = true, .keep = true});
+    ok = ok && gpu.draw(ts, 6, square, {gpu.INDEX, quad, all, 0.8f}, gbuffer, {gpu.CORNER, blue, back, three},
+                        (gpu.Draw){.depth = true, .keep = true});
+    if (!ok) printf("drawing: %s\n", gpu.why());
+    float c[6], n[6], id[6];
+    read_back(col, 1, c);
+    read_back(nor, 0.25f, n);                         // (2 at most: scaled into 0 .. 1)
+    read_back(ids, 0.25f, id);
+    printf("three targets in one draw: color left green %s, right red %s\n",
+           yes(near(c[0], 0) && near(c[1], 1)), yes(near(c[3], 1) && near(c[4], 0)));
+    printf("  normal left (1.5, 0, 0) %s, right (0, 2, 0) %s\n", yes(near(n[0], 1.5f) && near(n[1], 0)),
+           yes(near(n[3], 0) && near(n[4], 2)));
+    printf("  id left 2 %s, right 1 %s (the farther one hidden in all three)\n", yes(near(id[0], 2)),
+           yes(near(id[3], 1)));
+
+    // a plain draw into one of them
+    vec.vec4 white = {1, 1, 1, 1};
+    ok = gpu.draw(col, 6, square, {gpu.INDEX, quad, all, 0.5f}, color, {gpu.CORNER, white});
+    read_back(col, 1, c);
+    printf("a plain draw into the color one after: %s\n", yes(ok && near(c[0], 1) && near(c[1], 1)));
+
+    // one dropped, a new one in its place
+    gpu.drop_texture(ids);
+    ids = gpu.target(W, H, gpu.FLOAT);
+    ts = gpu.targets(col, nor, ids);
+    ok = gpu.draw(ts, 6, square, {gpu.INDEX, quad, all, 0.5f}, gbuffer, {gpu.CORNER, red, up, three},
+                  (gpu.Draw){.depth = true});
+    read_back(ids, 0.25f, id);
+    printf("a target dropped, a new one drawn with the others: %s\n", yes(ok && near(id[3], 3)));
+
+    // what can't be
+    ok = gpu.draw(ts, 6, square, {gpu.INDEX, quad, all, 0.5f}, two, {gpu.CORNER});
+    printf("2 colors into 3 targets: %s (%s)\n", ok ? "drawn" : "refused", gpu.why());
+    gpu.Texture small = gpu.target(8, 8);
+    ok = gpu.draw(gpu.targets(col, small), 6, square, {gpu.INDEX, quad, all, 0.5f}, two, {gpu.CORNER});
+    printf("different sizes: %s (%s)\n", ok ? "drawn" : "refused", gpu.why());
+    gpu.Texture depth = gpu.target(W, H, gpu.DEPTH);
+    ok = gpu.draw(gpu.targets(col, depth), 6, square, {gpu.INDEX, quad, all, 0.5f}, two, {gpu.CORNER});
+    printf("a DEPTH target: %s (%s)\n", ok ? "drawn" : "refused", gpu.why());
+    ok = gpu.draw(gpu.targets(col, nor), 6, square, {gpu.INDEX, quad, all, 0.5f}, two, {gpu.CORNER});
+    printf("two of them, two colors: %s\n", ok ? "drawn" : gpu.why());
+    gpu.Texture other = gpu.target(W, H);
+    ok = gpu.draw(gpu.targets(other, nor), 6, square, {gpu.INDEX, quad, all, 0.5f}, reads, {gpu.CORNER, nor});
+    printf("reading one of its targets: %s (%s)\n", ok ? "drawn" : "refused", gpu.why());
+    return 0;
+}

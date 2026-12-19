@@ -365,6 +365,8 @@ gpu.draw(atlas, ..., (gpu.Draw){.area = {0, 0, 1024, 1024}, .keep = true});  // 
 gpu.Texture b = gpu.target_levels(w, h, gpu.HALF, 0); // mip levels (0: all), each drawn alone: b.level(k)
 gpu.draw(b.level(k), ..., down, {gpu.CORNER, b.level(k - 1)});   // reading the level before (not its own)
 gpu.sample_level(b, uv, 2.5f);                     // from level 2.5 (blended); b.level(k).w: its size
+struct G { vec.vec4 color, normal; float id; };     // several targets in one draw (MRT): a field each
+gpu.draw(gpu.targets(col, nor, ids), n, corner, {...}, gbuf, {...}, how);   // G gbuf(...); the first's depth
 gpu.Texture env = gpu.cube(256, gpu.HALF, 0);       // six faces (+x -x +y -y +z -z), levels: draw env.face(f),
 vec.vec4 sky(Point p, gpu.Cube c) { return gpu.sample_dir(c, p.dir); }   // env.level(k).face(f); read along dir
 

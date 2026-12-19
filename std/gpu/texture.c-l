@@ -101,11 +101,33 @@ static {
         bool storage;                // a run can write it (gpu.run(t, f, { }): its format can be)
     };
 
+    // Several targets drawn at once (gpu.targets): their framebuffers (with
+    // the first one's depth, and without), made at their first draw, freed
+    // with any of them.
+    struct MrtFb {
+        void *texs[4];
+        uint32_t n;
+        int depth;
+        VkFramebuffer fb;
+    };
+    [MrtFb]list.List mrt_fbs;
+
     #define PART_VIEW 1                  // (Run.view: a part's view, PART_VIEW + its index)
     #define LEVEL_VIEW 0x8000            // (a cube's level k: LEVEL_VIEW + k)
 
     // x's GPU parts, freed.
     void tex_free(Tex *x) {
+        for (size_t i = 0; i < mrt_fbs.len;) {   // (its draws with others: their framebuffers)
+            bool has = false;
+            for (uint32_t k = 0; k < mrt_fbs[i].n; k++) has = has || mrt_fbs[i].texs[k] == x;
+            if (!has) {
+                i++;
+                continue;
+            }
+            vkd.DestroyFramebuffer(dev, mrt_fbs[i].fb, NULL);
+            mrt_fbs[i] = mrt_fbs[mrt_fbs.len - 1];
+            mrt_fbs.len--;
+        }
         uint32_t parts = x.levels * x.layers;
         for (uint32_t i = 0; x.part_views && i < parts; i++) {
             if (x.part_fbs && x.part_fbs[2 * i]) vkd.DestroyFramebuffer(dev, x.part_fbs[2 * i], NULL);
@@ -278,6 +300,53 @@ static {
     bool tex_target(Run *run) {
         Tex *x = run.target_tex;
         if (run.target_part) return tex_part_target(run, x);
+        if (run.mrt_n > 1) {                     // several targets: their framebuffer (the first's depth)
+            int d = run.depth ? 1 : 0;
+            for (size_t i = 0; i < mrt_fbs.len; i++) {
+                MrtFb *m = &mrt_fbs[i];
+                bool same = m.n == run.mrt_n && m.depth == d;
+                for (uint32_t k = 0; same && k < m.n; k++) same = m.texs[k] == run.mrt[k];
+                if (same) {
+                    run.fb = m.fb;
+                    return true;
+                }
+            }
+            if (d && !x.dimage) {
+                VkImageCreateInfo ici = {};
+                ici.sType = ST_IMAGE_CREATE_INFO;
+                ici.imageType = IMAGE_2D;
+                ici.format = depth_format;
+                ici.extent = (VkExtent3D){x.w, x.h, 1};
+                ici.mipLevels = 1;
+                ici.arrayLayers = 1;
+                ici.samples = SAMPLES_1;
+                ici.tiling = TILING_OPTIMAL;
+                ici.usage = IMAGE_USAGE_DEPTH_ATTACHMENT;
+                ici.initialLayout = LAYOUT_UNDEFINED;
+                if (!image_make(&ici, ASPECT_DEPTH, &x.dimage, &x.dmem, &x.dview)) return false;
+            }
+            VkImageView views[5] = {};
+            for (uint32_t k = 0; k < run.mrt_n; k++) views[k] = ((Tex *)run.mrt[k]).view;
+            if (d) views[run.mrt_n] = x.dview;
+            VkFramebufferCreateInfo fci = {};
+            fci.sType = ST_FRAMEBUFFER_CREATE_INFO;
+            fci.renderPass = pass_for(d | 16 | 64, run.mrt_format);
+            if (!fci.renderPass) return false;
+            fci.attachmentCount = run.mrt_n + (uint32_t)d;
+            fci.pAttachments = views;
+            fci.width = x.w;
+            fci.height = x.h;
+            fci.layers = 1;
+            MrtFb m = {};
+            for (uint32_t k = 0; k < run.mrt_n; k++) m.texs[k] = run.mrt[k];
+            m.n = run.mrt_n;
+            m.depth = d;
+            VkResult r = vkd.CreateFramebuffer(dev, &fci, NULL, &m.fb);
+            if (r) return fail_vk("the GPU: no framebuffer for several targets", r);
+            mrt_fbs.push(m);
+            run.fb = m.fb;
+            return true;
+        }
         if (x.depth_only) {                      // (its image is the depth)
             if (!x.fbs[1]) {
                 VkFramebufferCreateInfo fci = {};
@@ -425,6 +494,7 @@ static {
             mem.free(x.blocks);
         }
         texs = list.free(texs);
+        mrt_fbs = list.free(mrt_fbs);            // (alive: freed with their textures above)
         for (int k = 0; k < SAMPLER_MODES; k++) {
             if (alive && samplers[k]) vkd.DestroySampler(dev, samplers[k], NULL);
             samplers[k] = 0;
@@ -1195,6 +1265,77 @@ bool draw_texture(Texture t, const Kernel *kv, const Kernel *kf, size_t n, void 
     }
     if (!ok) {
         tex_pending = NULL;                      // (this one failed: the ones before it lost too)
+        st.runs.len = 0;
+        slots_clear(st);
+        return false;
+    }
+    return st.runs.len < TEX_MAX || flush_textures();
+}
+
+// Targets a draw writes at once (MRT): 2 to 4, the same size, each a
+// plain gpu.target (not DEPTH, not MSAA, no levels or faces): gpu.draw(
+// gpu.targets(color, normals), ...) with a pixel function that gives a
+// struct of one vec4 (or float) a target, in order. The depth (.depth) is
+// the first one's.
+Targets targets(Texture first, Texture second, Texture third = {}, Texture fourth = {}) {
+    Targets ts = {};
+    ts.t[0] = first;
+    ts.t[1] = second;
+    ts.t[2] = third;
+    ts.t[3] = fourth;
+    ts.n = fourth.id ? 4 : third.id ? 3 : 2;
+    return ts;
+}
+
+// What clc writes gpu.draw(gpu.targets(...), n, corner, { ... }, paint, {
+// ... }) as: as draw_texture, into all of them (paint's outputs: kf.needs'
+// bits 8 ..).
+bool draw_targets(Targets ts, const Kernel *kv, const Kernel *kf, size_t n, void **args,
+                  const Draw *settings) {
+    why_text[0] = '\0';
+    int outs = kf.needs >> 8 & 7;
+    if (ts.n < 2 || ts.n > 4) return fail("gpu.targets: 2 to 4 targets");
+    if (outs != ts.n) {
+        snprintf(why_text, sizeof why_text, "gpu.draw into %d targets: the pixel function gives %d colors",
+                 ts.n, outs);
+        return false;
+    }
+    Tex *xs[4];
+    int formats[4];
+    for (int k = 0; k < ts.n; k++) {
+        xs[k] = tex_of(&ts.t[k]);
+        Tex *x = xs[k];
+        if (!x || !x.target || x.depth_only || x.samples > 1 || x.part_views || ts.t[k].part_level ||
+            ts.t[k].part_face) {
+            return fail("gpu.targets: each a plain gpu.target (not gpu.DEPTH, not MSAA, no levels or faces)");
+        }
+        if (x.w != xs[0].w || x.h != xs[0].h) return fail("gpu.targets: all the same size");
+        for (int j = 0; j < k; j++) {
+            if (xs[j] == x) return fail("gpu.targets: a target given twice");
+        }
+        formats[k] = x.format;
+    }
+    bool before_ok;
+    State *st = tex_recording(&before_ok);
+    if (!before_ok || !st) return false;
+    mrt_now.n = ts.n;
+    for (int k = 0; k < ts.n; k++) mrt_now.texs[k] = xs[k];
+    mrt_now.format = format_set(formats, ts.n);
+    bool ok = add_draw_to(st, kv, kf, xs[0].w, xs[0].h, NULL, NULL, xs[0], 0, n, args, settings);
+    mrt_now = (MrtDraw){};
+    if (ok) {                                    // (not reading what it draws into)
+        const Run *run = &st.runs[st.runs.len - 1];
+        for (uint32_t b = 0; b < run.nb && ok; b++) {
+            if (run.slot[b] != TEX_SLOT) continue;
+            for (int k = 0; k < ts.n; k++) {
+                if (run.tex[b] == (uint32_t)(xs[k] - &texs[0])) {
+                    ok = fail("gpu.draw: it reads one of the targets it draws into");
+                }
+            }
+        }
+    }
+    if (!ok) {
+        tex_pending = NULL;
         st.runs.len = 0;
         slots_clear(st);
         return false;

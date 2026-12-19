@@ -1,0 +1,10 @@
+three targets in one draw: color left green yes, right red yes
+  normal left (1.5, 0, 0) yes, right (0, 2, 0) yes
+  id left 2 yes, right 1 yes (the farther one hidden in all three)
+a plain draw into the color one after: yes
+a target dropped, a new one drawn with the others: yes
+2 colors into 3 targets: refused (gpu.draw into 3 targets: the pixel function gives 2 colors)
+different sizes: refused (gpu.targets: all the same size)
+a DEPTH target: refused (gpu.targets: each a plain gpu.target (not gpu.DEPTH, not MSAA, no levels or faces))
+two of them, two colors: drawn
+reading one of its targets: refused (gpu.draw: it reads one of the targets it draws into)

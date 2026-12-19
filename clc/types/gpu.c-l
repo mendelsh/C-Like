@@ -1371,7 +1371,7 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
     // into batch b; gpu.draw(win, ...), gpu.draw(t, ...) (a gpu.target: as a
     // window's, to_texture)
     int form = -1;
-    bool to_texture = false;
+    bool to_texture = false, to_targets = false;
     if (callee.kind == ast.NAME) {
         str.Str cname = w.toks[callee.first].text;
         if (cname.len < 4 || !str.eq(cname[cname.len - 4..cname.len], "draw") ||
@@ -1384,6 +1384,10 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
         if (first && gl_is_texture(first)) {     // gpu.draw(t, ...): into a gpu.target
             form = GPU_WINDOW;
             to_texture = true;
+        }
+        if (first && !unknown(first) && gl_is_targets(first)) {   // gpu.draw(gpu.targets(a, b), ...)
+            form = GPU_WINDOW;
+            to_targets = true;
         }
     } else if (callee.kind == ast.MEMBER && str.eq(w.toks[callee.name].text, "draw") &&
                gpu_imported(w.f)) {
@@ -1491,9 +1495,32 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
     str.Buf vb = {};
     defer vb.free();
     size_t vn = 0, vc = 0;
-    if (ft && !unknown(ft) && !(gl_vec(ft, &vb, &vn, &vc) && str.eq(vb, "vec4"))) {
+    int outs = 0;                                // (gpu.targets: its struct's fields)
+    if (to_targets && ft && !unknown(ft)) {
+        Type *fr = real(ft);
+        str.Str fld;
+        Type *fty;
+        size_t k = 0;
+        bool fine = gl_is_struct(ft);
+        for (; fine && gl_field(fr, k, &fld, &fty); k++) {
+            str.Buf eb = {};
+            defer eb.free();
+            size_t en = 0, ec = 0;
+            const char *sc = gl_scalar(fty);
+            fine = (gl_vec(fty, &eb, &en, &ec) && str.eq(eb, "vec4")) || (sc && strcmp(sc, "float") == 0);
+        }
+        if (!fine || k < 2 || k > 4) {
+            snprintf(msg, sizeof msg, "gpu.draw into gpu.targets(...): %.*s (the pixel function) must give "
+                     "a struct of 2 to 4 fields, each a vec.vec4 (or a float): one a target, in order",
+                     (int)fname.len, fname.ptr);
+            error_w(w, ff.first, msg);
+            return true;
+        }
+        outs = (int)k;
+    } else if (ft && !unknown(ft) && !(gl_vec(ft, &vb, &vn, &vc) && str.eq(vb, "vec4"))) {
         snprintf(msg, sizeof msg, "gpu.draw: %.*s (the pixel function) must give its color, a "
-                 "vec.vec4 of 0 .. 1 (red, green, blue, alpha)", (int)fname.len, fname.ptr);
+                 "vec.vec4 of 0 .. 1 (red, green, blue, alpha)%s", (int)fname.len, fname.ptr,
+                 gl_is_struct(ft) ? " (a struct of colors: draw into gpu.targets(a, b, ...))" : "");
         error_w(w, ff.first, msg);
         return true;
     }
@@ -1533,10 +1560,10 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
     static const size_t one[3] = {1, 1, 1};
     size_t push_v = 0, push_f = 0;
     int needs_v = 0, needs_f = 0;
-    GlDraw dv = {1, 0, 4, ct, mv, kv.name, 0};
+    GlDraw dv = {1, 0, 4, ct, mv, kv.name, 0, 0, NULL};
     gl_bind = bind_v;
     if (!gpu_glsl(&c, mv, kv, axv, 1, one, &glv, &argv, &leafv, &push_v, &needs_v, &dv)) return true;
-    GlDraw df = {2, dv.bindings, (push_v + 3) & ~(size_t)3, ct, mv, kv.name, 0};
+    GlDraw df = {2, dv.bindings, (push_v + 3) & ~(size_t)3, ct, mv, kv.name, 0, outs, ft};
     gl_bind = bind_f;
     if (!gpu_glsl(&c, mf, kf, axf, 1, one, &glf, &argf, &leaff, &push_f, &needs_f, &df)) return true;
     if (push_f > 128) {
@@ -1566,7 +1593,7 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
         tw_set(w, callee.first, "cl_module_std_gpu_draw_now");
     } else if (form == GPU_WINDOW) {             // draw_window(win, &kv, &kf, n, ...)
         tw_set(w, callee.first, to_texture ? "cl_module_std_gpu_draw_texture" :
-                                             "cl_module_std_gpu_draw_window");
+                                to_targets ? "cl_module_std_gpu_draw_targets" : "cl_module_std_gpu_draw_window");
     } else if (form == GPU_ADD) {
         tw_set(w, callee.first, "cl_module_std_gpu_add_draw");
     } else {                                     // b.draw(...): add_draw(&(b), ...)
@@ -1595,7 +1622,7 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
     gpu_write_kernel(&head, mv, kv, spv_v, argv, leafv, push_v, 1, needs_v, one, 0);
     tt_add(&head, ", ");
     gl_bind = bind_f;
-    gpu_write_kernel(&head, mf, kf, spv_f, argf, leaff, push_f, 1, needs_f, one, iv.kids.len);
+    gpu_write_kernel(&head, mf, kf, spv_f, argf, leaff, push_f, 1, needs_f | outs << 8, one, iv.kids.len);
     tt_add(&head, ", ");
     if (to_window) {                             // after win's ,: the kernels
         wrap_typed(w, count.first, &head, NULL);

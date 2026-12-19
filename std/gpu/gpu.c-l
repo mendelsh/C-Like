@@ -189,6 +189,12 @@ struct Texture {
 // one read). Give it a gpu.Texture (a DEPTH target).
 typedef Texture Shadow;
 
+// Several targets a draw writes at once (gpu.targets(a, b, ...): MRT).
+struct Targets {
+    Texture t[4];
+    int n;
+};
+
 // A cube (gpu.cube: six square faces, +x, -x, +y, -y, +z, -z) as GPU code
 // reads it: a parameter of this type is read by gpu.sample_dir(c, dir)
 // (the color seen looking along dir from its middle) and

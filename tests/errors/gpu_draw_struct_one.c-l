@@ -1,0 +1,11 @@
+#import std/gpu
+#import std/vec
+struct Two { vec.vec4 a, b; };
+gpu.Place corner(size_t i, const vec.vec2 p[..]) { return (gpu.Place){p[i].x, p[i].y, 0, 1}; }
+Two paint(uint32_t k) { return (Two){(vec.vec4){1, 1, 1, 1}, (vec.vec4){0, 0, 0, 1}}; }
+int main() {
+    gpu.Texture t = gpu.target(4, 4);
+    vec.vec2 p[3] = {{0, 0}, {1, 0}, {0, 1}};
+    gpu.draw(t, 3, corner, {gpu.INDEX, p}, paint, {gpu.X});
+    return 0;
+}

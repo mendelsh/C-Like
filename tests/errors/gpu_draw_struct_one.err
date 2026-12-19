@@ -1,0 +1,1 @@
+tests/errors/gpu_draw_struct_one.c-l:9:44: error: gpu.draw: paint (the pixel function) must give its color, a vec.vec4 of 0 .. 1 (red, green, blue, alpha) (a struct of colors: draw into gpu.targets(a, b, ...))

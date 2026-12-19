@@ -72,6 +72,40 @@ static {
     typedef [Pass]list.List Passes;
     Passes passes;
 
+    // Several targets' formats at once (gpu.targets: MRT), each set made a
+    // number: MRT_FORMAT + its place (a pass's and a pipeline's format then;
+    // kind 64).
+    struct FormatSet {
+        int n;
+        int formats[4];
+    };
+    [FormatSet]list.List format_sets;
+    #define MRT_FORMAT 0x40000000
+
+    int format_set(const int formats[4], int n) {
+        for (size_t i = 0; i < format_sets.len; i++) {
+            FormatSet *fs = &format_sets[i];
+            bool same = fs.n == n;
+            for (int k = 0; same && k < n; k++) same = fs.formats[k] == formats[k];
+            if (same) return MRT_FORMAT + (int)i;
+        }
+        FormatSet fs = {};
+        fs.n = n;
+        for (int k = 0; k < n; k++) fs.formats[k] = formats[k];
+        format_sets.push(fs);
+        return MRT_FORMAT + (int)(format_sets.len - 1);
+    }
+
+    // The draw being recorded into several targets (draw_targets sets it
+    // around add_draw_to): its textures (texture.c-l's Tex), their formats'
+    // number.
+    struct MrtDraw {
+        int n;
+        void *texs[4];
+        int format;
+    };
+    MrtDraw mrt_now;
+
     VkRenderPass pass_for(int kind, int format) {
         for (size_t i = 0; i < passes.len; i++) {
             if (passes[i].kind == kind && passes[i].format == format) return passes[i].pass;
@@ -118,6 +152,63 @@ static {
         }
         uint32_t samples = (uint32_t)kind >> 8;
         bool ms = samples > 1;
+        if (kind & 64) {                         // several targets (MRT): their colors, then a depth
+            FormatSet fs = format_sets[(size_t)(format - MRT_FORMAT)];
+            VkAttachmentDescription mat[5] = {};
+            VkAttachmentReference refs[4];
+            for (int k = 0; k < fs.n; k++) {
+                mat[k].format = fs.formats[k];
+                mat[k].samples = SAMPLES_1;
+                mat[k].loadOp = keep ? LOAD_LOAD : LOAD_CLEAR;
+                mat[k].storeOp = STORE_STORE;
+                mat[k].stencilLoadOp = LOAD_DONT_CARE;
+                mat[k].stencilStoreOp = STORE_DONT_CARE;
+                mat[k].initialLayout = keep ? LAYOUT_SHADER_READ : LAYOUT_UNDEFINED;
+                mat[k].finalLayout = LAYOUT_SHADER_READ;
+                refs[k] = (VkAttachmentReference){(uint32_t)k, LAYOUT_COLOR_ATTACHMENT};
+            }
+            uint32_t md = (uint32_t)fs.n;
+            mat[md].format = depth_format;
+            mat[md].samples = SAMPLES_1;
+            mat[md].loadOp = depth_load ? LOAD_LOAD : LOAD_CLEAR;
+            mat[md].storeOp = STORE_STORE;
+            mat[md].stencilLoadOp = LOAD_DONT_CARE;
+            mat[md].stencilStoreOp = STORE_DONT_CARE;
+            mat[md].initialLayout = depth_load ? LAYOUT_DEPTH_ATTACHMENT : LAYOUT_UNDEFINED;
+            mat[md].finalLayout = LAYOUT_DEPTH_ATTACHMENT;
+            VkAttachmentReference mdref = {md, LAYOUT_DEPTH_ATTACHMENT};
+            VkSubpassDescription msub = {};
+            msub.pipelineBindPoint = BIND_POINT_GRAPHICS;
+            msub.colorAttachmentCount = md;
+            msub.pColorAttachments = refs;
+            if (depth) msub.pDepthStencilAttachment = &mdref;
+            VkFlags mstages = PIPE_STAGE_COLOR_OUT | (depth ? PIPE_STAGE_EARLY_TESTS | PIPE_STAGE_LATE_TESTS : 0);
+            VkFlags mwrites = ACCESS_COLOR_WRITE | ACCESS_COLOR_READ |
+                              (depth ? ACCESS_DEPTH_READ | ACCESS_DEPTH_WRITE : 0);
+            VkFlags mshaders = PIPE_STAGE_VERTEX | PIPE_STAGE_FRAGMENT;
+            VkSubpassDependency mdeps[2] = {
+                {SUBPASS_EXTERNAL, 0, mstages | PIPE_STAGE_TRANSFER | mshaders | PIPE_STAGE_COMPUTE, mstages,
+                 ACCESS_TRANSFER_WRITE | ACCESS_SHADER_WRITE | (depth ? ACCESS_DEPTH_WRITE : 0), mwrites, 0},
+                {0, SUBPASS_EXTERNAL, PIPE_STAGE_COLOR_OUT, mshaders | PIPE_STAGE_COMPUTE, ACCESS_COLOR_WRITE,
+                 ACCESS_SHADER_READ, 0},
+            };
+            VkRenderPassCreateInfo mpi = {};
+            mpi.sType = ST_RENDER_PASS_CREATE_INFO;
+            mpi.attachmentCount = md + (depth ? 1 : 0);
+            mpi.pAttachments = mat;
+            mpi.subpassCount = 1;
+            mpi.pSubpasses = &msub;
+            mpi.dependencyCount = 2;
+            mpi.pDependencies = mdeps;
+            Pass mm = {kind, format, 0};
+            VkResult mr = vkd.CreateRenderPass(dev, &mpi, NULL, &mm.pass);
+            if (mr) {
+                fail_vk("the GPU: no render pass for drawing into several targets", mr);
+                return 0;
+            }
+            passes.push(mm);
+            return mm.pass;
+        }
         VkAttachmentDescription at[3] = {};
         at[0].format = format;
         at[0].samples = SAMPLES_1;
@@ -195,6 +286,7 @@ static {
     void passes_close(bool alive) {
         for (size_t i = 0; alive && i < passes.len; i++) vkd.DestroyRenderPass(dev, passes[i].pass, NULL);
         passes = list.free(passes);
+        format_sets = list.free(format_sets);
     }
 
     // A draw's pipeline settings in one number: depth (1), blend (2, 4),
@@ -214,6 +306,7 @@ static {
 
     #define MODE_WINDOW 32
     #define MODE_TEXTURE 64
+    #define MODE_MRT (1 << 20)                   // (several targets: format a FormatSet's)
 
     // The pipeline for a draw: corner function kv, pixel function kf, its
     // settings' mode (draw_mode, MODE_WINDOW), the picture's format; made
@@ -229,7 +322,7 @@ static {
         // (keep or not: the same to a pipeline)
         VkRenderPass pass = pass_for((mode & 1) | (mode & MODE_WINDOW ? 4 : 0) |
                                      (mode & MODE_TEXTURE ? 16 : 0) | (mode & MODE_DEPTH_ONLY ? 32 : 0) |
-                                     MODE_SAMPLES(mode) << 8, format);
+                                     (mode & MODE_MRT ? 64 : 0) | MODE_SAMPLES(mode) << 8, format);
         if (!pass) return NULL;
         Pipe p = {};
         p.mode = mode;
@@ -331,10 +424,12 @@ static {
             bl.srcAlphaBlendFactor = BLEND_ONE;
             bl.dstAlphaBlendFactor = blend == BLEND_ALPHA ? BLEND_ONE_MINUS_SRC_ALPHA : BLEND_ONE;
         }
+        VkPipelineColorBlendAttachmentState bls[4] = {bl, bl, bl, bl};   // (MRT: each target the same)
         VkPipelineColorBlendStateCreateInfo cb = {};
         cb.sType = ST_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-        cb.attachmentCount = mode & MODE_DEPTH_ONLY ? 0 : 1;      // (a depth target: no color)
-        cb.pAttachments = &bl;
+        cb.attachmentCount = mode & MODE_DEPTH_ONLY ? 0 :          // (a depth target: no color)
+                             mode & MODE_MRT ? (uint32_t)format_sets[(size_t)(format - MRT_FORMAT)].n : 1;
+        cb.pAttachments = bls;
         VkPipelineDepthStencilStateCreateInfo dss = {};
         dss.sType = ST_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
         dss.depthTestEnable = 1;
@@ -547,8 +642,10 @@ static {
     // picture's draws aren't: each is copied out after.
     bool continues(const Run *a, const Run *b) {
         if (!a.draw || !b.draw || !b.keep || b.pipe == NO_PIPE) return false;
-        bool same = (a.target_tex && a.target_tex == b.target_tex && a.target_part == b.target_part) ||
+        bool same = (a.target_tex && a.target_tex == b.target_tex && a.target_part == b.target_part &&
+                     a.mrt_n == b.mrt_n && a.mrt_format == b.mrt_format) ||
                     (a.screen && a.screen == b.screen);
+        for (uint32_t k = 1; same && k < a.mrt_n; k++) same = a.mrt[k] == b.mrt[k];
         return same && a.depth == b.depth && a.w == b.w && a.h == b.h;
     }
 
@@ -581,8 +678,10 @@ static {
         // texture's between, not cleared)
         uint32_t samples = run.target_tex ? tex_samples(run.target_tex) : 1;
         uint32_t d_at = samples > 1 ? 2 : 1;
-        VkClearValue clear[3] = {};
+        if (run.mrt_n > 1) d_at = run.mrt_n;     // (several targets: each cleared the same)
+        VkClearValue clear[5] = {};
         for (int k = 0; k < 4; k++) clear[0].color[k] = (float)(run.clear >> (8 * k) & 255) / 255;
+        for (uint32_t k = 1; k < run.mrt_n; k++) clear[k] = clear[0];
         float far = run.depth_far0 ? 0.0f : 1.0f;   // (reverse-Z: 0 the farthest)
         clear[d_at].color[0] = far;
         if (run.target_tex && tex_depth_only(run.target_tex)) {   // its depth alone, cleared to 1
@@ -601,8 +700,8 @@ static {
         rb.sType = ST_RENDER_PASS_BEGIN_INFO;
         rb.renderPass = pass_for((run.depth ? 1 : 0) | (run.keep ? 2 : 0) | (run.screen ? 4 : 0) |
                                  (run.depth && run.depth_load ? 8 : 0) | (run.target_tex ? 16 : 0) |
-                                 (samples > 1 ? (int)samples << 8 : 0),
-                                 run.screen ? screen_format(run) :
+                                 (run.mrt_n > 1 ? 64 : 0) | (samples > 1 ? (int)samples << 8 : 0),
+                                 run.screen ? screen_format(run) : run.mrt_n > 1 ? run.mrt_format :
                                  run.target_tex ? tex_format(run.target_tex) : FORMAT_RGBA8);
         rb.framebuffer = run.fb;
         rb.renderArea = (VkRect2D){{0, 0}, {run.w, run.h}};
@@ -730,11 +829,12 @@ static {
             return batch_fail(st);
         }
         if (!st.runs.len) st.rec_gen = gen;
-        int format = screen ? screen_format_of(screen) : tex ? tex_format(tex) : FORMAT_RGBA8;
+        int format = mrt_now.n ? mrt_now.format : screen ? screen_format_of(screen) : tex ? tex_format(tex) :
+                     FORMAT_RGBA8;
         int samples = tex ? (int)tex_samples(tex) : 1;
         Pipe *p = pipe_for_draw(kv, kf, draw_mode(&d) | (screen ? MODE_WINDOW : 0) |
                                 (tex ? MODE_TEXTURE : 0) | (depth_only ? MODE_DEPTH_ONLY : 0) |
-                                (samples > 1 ? samples << 8 : 0), format);
+                                (mrt_now.n ? MODE_MRT : 0) | (samples > 1 ? samples << 8 : 0), format);
         if (!p) return batch_fail(st);
         Run run = {};
         run.draw = true;
@@ -796,6 +896,9 @@ static {
         if (tex) {                               // a gpu.target: kept there between draws
             run.target_tex = tex;
             run.target_part = part;
+            for (int k = 0; k < mrt_now.n; k++) run.mrt[k] = mrt_now.texs[k];
+            run.mrt_n = (uint32_t)mrt_now.n;
+            run.mrt_format = mrt_now.format;
             run.depth_load = run.depth && d.keep && tex_depth_drawn(tex, part);
             if (run.depth) tex_note_depth(tex, part);
             st.runs.push(run);

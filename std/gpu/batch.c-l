@@ -240,6 +240,9 @@ static {
                                      // pipe NO_PIPE: only its clear
         void *target_tex;            // a texture's draw (texture.c-l's Tex; gpu.target)
         uint32_t target_part;        // ... into its part (level * layers + face) + 1 (0: a plain target)
+        void *mrt[4];                // several targets at once (gpu.targets): all of them (target_tex
+        uint32_t mrt_n;              // the first), how many (0: one), their formats' number
+        int mrt_format;
         void *into_tex;              // a run into a texture (gpu.run(t, f, { }): Tex), its level, face
         uint32_t into_level, into_layer;
         VkImage dimage;              // its depth (depth only)
