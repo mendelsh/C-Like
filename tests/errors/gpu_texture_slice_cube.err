@@ -1,0 +1,2 @@
+tests/errors/gpu_texture_slice_cube.c-l:4:31: error: can't run on the GPU: a slice of gpu.Shadow or gpu.Cube (a gpu.Texture slice is of plain textures)
+tests/errors/gpu_texture_slice_cube.c-l:9:5: note: on the GPU because of this gpu.draw: paint

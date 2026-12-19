@@ -1,0 +1,13 @@
+#import std/gpu
+#import std/vec
+gpu.Place corner(size_t i, const vec.vec2 p[..]) { return (gpu.Place){p[i].x, p[i].y, 0, 1}; }
+vec.vec4 first(const gpu.Texture texs[..]) { return gpu.sample(texs[0], (vec.vec2){0, 0}); }
+vec.vec4 paint(const gpu.Texture texs[..]) { return first(texs); }
+int main() {
+    static uint32_t img[16];
+    static uint32_t one[1] = {0xffffffffu};
+    gpu.Texture t[1] = {gpu.texture(one, 1, 1)};
+    vec.vec2 p[3] = {{0, 0}, {1, 0}, {0, 1}};
+    gpu.draw({4, 4}, img, 3, corner, {gpu.INDEX, p}, paint, {t});
+    return 0;
+}

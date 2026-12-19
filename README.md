@@ -365,6 +365,8 @@ gpu.draw(atlas, ..., (gpu.Draw){.area = {0, 0, 1024, 1024}, .keep = true});  // 
 gpu.Texture b = gpu.target_levels(w, h, gpu.HALF, 0); // mip levels (0: all), each drawn alone: b.level(k)
 gpu.draw(b.level(k), ..., down, {gpu.CORNER, b.level(k - 1)});   // reading the level before (not its own)
 gpu.sample_level(b, uv, 2.5f);                     // from level 2.5 (blended); b.level(k).w: its size
+vec.vec4 lit(Corner c, const gpu.Texture texs[..]) { return gpu.sample(texs[c.mat], c.uv); }   // many
+                                                   // textures, any index (up to 256; texs.len, texs[i].w)
 gpu.store(args);                                   // gpu.DrawArgs {count, instances, first, first_instance}
 gpu.run(n, cull, {gpu.INDEX, args, ...});          // the GPU decides what draws (instances 0: not)
 gpu.draw(t, 0, corner, {...}, paint, {...}, (gpu.Draw){.indirect = args, .indirect_count = counts});

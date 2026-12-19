@@ -183,6 +183,8 @@ static {
         [str.Str]list.List const_names;  // const globals written
         program.File *kfile;             // the kernel
         ast.Node *kernel;
+        bool has_texarr;                 // its gpu.Texture slice (one at most): its name token
+        size_t texarr_tok;               // (sampler2D v_name[TEXARR_MAX]; cl_p.cl_len_name)
         // the kernel's buffers: its slice parameters
         [size_t]list.List buf_param;     // their name tokens (in kfile)
         // 0: plain; else its items are read and written through cl_get_v_a /
@@ -839,6 +841,14 @@ static {
     }
 
     // Is node n (in t's file) the kernel's buffer? Its index, else -1.
+    // Is n the kernel's gpu.Texture slice parameter?
+    bool gl_is_texarr(Glsl *g, Typer *t, ast.Node *n) {
+        while (n.kind == ast.PAREN && n.kids.len == 1) n = n.kids[0];
+        if (!g.has_texarr || n.kind != ast.NAME || t.f != g.kfile) return false;
+        Var *v = find_var(t, t.toks[n.first].text);
+        return v && v.tok == g.texarr_tok;
+    }
+
     int gl_buffer(Glsl *g, Typer *t, ast.Node *n) {
         while (n.kind == ast.PAREN && n.kids.len == 1) n = n.kids[0];
         if (n.kind != ast.NAME) return -1;
@@ -1596,6 +1606,12 @@ static {
                     arr.free();
                     off.free();
                     len.free();
+                }
+                if (r.elem && gl_is_texture(r.elem)) {
+                    gl_error(g, t.f, k < args.len ? args[k].first : n.first,
+                             "a gpu.Texture slice is read in the function gpu.run or gpu.draw calls "
+                             "(texs[i]), not given to another (give that one texs[i])");
+                    return;
                 }
                 if (k >= args.len || !gl_slice_ref(g, t, args[k], &buf, &arr, &off, &len)) {
                     if (!g.c.failed) {
@@ -2571,6 +2587,17 @@ static {
                 gl_zero(g, t.f, n.first, at.elem, b);
                 return;
             }
+            if (gl_is_texarr(g, t, n.kids[0])) {   // a texture slice: its own (any index)
+                str.Str an = g.kfile.tokens[g.texarr_tok].text;
+                b.add("v_");
+                b.add(an);
+                b.add("[nonuniformEXT(min(uint(");
+                gl_expr(g, t, n.kids[1], b);
+                b.add("), cl_p.cl_len_");
+                b.add(an);
+                b.add(" - 1u))]");
+                return;
+            }
             int k = gl_buffer(g, t, n.kids[0]);
             if (k >= 0 && g.buf_three[k]) {
                 b.add("cl_get_v_");
@@ -2600,6 +2627,11 @@ static {
                 b.add("uint(textureSize(");
                 gl_expr(g, t, n.kids[0], b);
                 b.add(str.eq(f, "w") ? ", 0).x)" : ", 0).y)");
+                return;
+            }
+            if (str.eq(f, "len") && gl_is_texarr(g, t, n.kids[0])) {   // a texture slice's length
+                b.add("cl_p.cl_len_");
+                b.add(g.kfile.tokens[g.texarr_tok].text);
                 return;
             }
             size_t bp = gl_bound_param(g, t, n.kids[0]);
@@ -3112,6 +3144,11 @@ static {
             Type *r = real(pt);
             if (r && r.kind == TY_SLICE) {
                 if (kernel) continue;            // a buffer
+                if (r.elem && gl_is_texture(r.elem)) {
+                    gl_error(g, f, p, "a gpu.Texture slice is read in the function gpu.run or gpu.draw "
+                             "calls (texs[i]), not given to another (give that one texs[i])");
+                    return;
+                }
                 if (!(k < bind.len && bind[k] != -1)) {
                     gl_error(g, f, p, "a slice given to a function the kernel calls that clc "
                              "can't follow (a clc bug?)");
@@ -3600,6 +3637,7 @@ static void gl_draw_main(Glsl *g, program.File *m, ast.Node *func, const GBind *
                          int needs, str.Str bufs, str.Str helpers, str.Str args, str.Str ct,
                          str.Str io, str.Str to_out, str.Str to_in, str.Buf *out) {
     out.add("#version 450\n");
+    if (g.has_texarr) out.add("#extension GL_EXT_nonuniform_qualifier : require\n");
     if (needs & 2) out.add("#extension GL_ARB_gpu_shader_int64 : require\n");
     out.add(g.structs);
     out.add(bufs);
@@ -3768,6 +3806,40 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
             if (args.len) args.add(", ");
             args.add("v_");
             args.add(pn);
+            continue;
+        }
+        if (r && r.kind == TY_SLICE && r.elem && gl_is_texture(r.elem)) {   // textures: a binding of
+            str.Str pn = m.tokens[p].text;                                   // TEXARR_MAX, its length
+            if (gl_is_shadow(r.elem) || gl_is_cube(r.elem)) {
+                gl_error(&g, m, p, "a slice of gpu.Shadow or gpu.Cube (a gpu.Texture slice is of plain "
+                         "textures)");
+                break;
+            }
+            if (g.has_texarr) {
+                gl_error(&g, m, p, "one gpu.Texture slice a function (gpu.run, gpu.draw)");
+                break;
+            }
+            g.has_texarr = true;
+            g.texarr_tok = p;
+            info.kind = 8;
+            args_out.push(info);
+            bufs.add("layout(binding = ");
+            bufs.add_uint(binding++);
+            bufs.add(") uniform sampler2D v_");
+            bufs.add(pn);
+            bufs.add("[256];\n");
+            g.push_end = (g.push_end + 3) / 4 * 4;
+            GpuArg len_arg = {};
+            len_arg.kind = 4;
+            len_arg.offset = g.push_end;
+            len_arg.arg = k;
+            args_out.push(len_arg);
+            g.push.add("    layout(offset = ");
+            g.push.add_uint(g.push_end);
+            g.push.add(") uint cl_len_");
+            g.push.add(pn);
+            g.push.add(";\n");
+            g.push_end += 4;
             continue;
         }
         if (r && r.kind == TY_SLICE) {           // a buffer (not an argument)
@@ -4020,6 +4092,7 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
         return true;
     }                // (whole groups: std/gpu checks n)
     out.add("#version 450\n");
+    if (g.has_texarr) out.add("#extension GL_EXT_nonuniform_qualifier : require\n");
     if (*needs & 2) out.add("#extension GL_ARB_gpu_shader_int64 : require\n");
     out.add("layout(local_size_x = ");          // the group's size
     out.add_uint(local[0]);
@@ -4118,6 +4191,7 @@ bool gpu_reduce_glsl(GpuCheck *c, program.File *f, size_t tok, Type *t, int op, 
     *needs = gl_needs(&g, bufs);
     out.clear();
     out.add("#version 450\n");
+    if (g.has_texarr) out.add("#extension GL_EXT_nonuniform_qualifier : require\n");
     if (*needs & 2) out.add("#extension GL_ARB_gpu_shader_int64 : require\n");
     out.add("layout(local_size_x = ");
     out.add_uint(group);

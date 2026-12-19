@@ -34,6 +34,7 @@ static {
     bool has_bc;                     // ... BCn compressed textures (turned on)
     bool has_depth_clamp;            // ... depth clamped, not clipped (gpu.Draw.depth_clamp)
     bool has_image_write;            // ... images written by a run, any format (gpu.run(t, f, { }))
+    bool has_texture_arrays;         // ... a gpu.Texture slice indexed in GPU code (descriptor indexing)
     bool has_multi_draw;             // ... indirect draws: many at once, a first instance not 0
     bool has_first_instance;
     // its largest group: items in all, and per axis (VkPhysicalDeviceLimits'
@@ -233,6 +234,7 @@ static {
         INSTANCE_FN(GetPhysicalDeviceQueueFamilyProperties);
         INSTANCE_FN(GetPhysicalDeviceMemoryProperties);
         INSTANCE_FN(GetPhysicalDeviceFeatures);
+        INSTANCE_FN(GetPhysicalDeviceFeatures2);
         INSTANCE_FN(CreateDevice);
         INSTANCE_FN(GetDeviceProcAddr);
         VkPhysicalDevice devs[16];
@@ -339,9 +341,31 @@ static {
             (PfnEnumerateDeviceExtensionProperties)vk.GetInstanceProcAddr(instance,
                                                                            "vkEnumerateDeviceExtensionProperties");
         can_present = can_surface && device_exts && has_extension(NULL, device_exts, phys, swap_ext[0]);
-        const char *exts[2];
+        const char *exts[3];
         uint32_t next = 0;
         if (can_present) exts[next++] = swap_ext[0];
+        // textures indexed by any value (gpu.Texture slices): descriptor indexing, where the GPU has it
+        VkDescriptorIndexingFeatures indexing = {};
+        indexing.sType = ST_DESCRIPTOR_INDEXING_FEATURES;
+        has_texture_arrays = false;
+        if (device_exts && vk.GetPhysicalDeviceFeatures2 &&
+            has_extension(NULL, device_exts, phys, "VK_EXT_descriptor_indexing")) {
+            VkDescriptorIndexingFeatures got = {};
+            got.sType = ST_DESCRIPTOR_INDEXING_FEATURES;
+            VkPhysicalDeviceFeatures2 f2 = {};
+            f2.sType = ST_FEATURES_2;
+            f2.pNext = &got;
+            vk.GetPhysicalDeviceFeatures2(phys, &f2);
+            if (got.on[INDEXING_NONUNIFORM_SAMPLED] && got.on[INDEXING_PARTIALLY_BOUND] &&
+                has[FEATURE_SAMPLED_ARRAY_DYNAMIC]) {
+                indexing.on[INDEXING_NONUNIFORM_SAMPLED] = 1;
+                indexing.on[INDEXING_PARTIALLY_BOUND] = 1;
+                on[FEATURE_SAMPLED_ARRAY_DYNAMIC] = 1;
+                exts[next++] = "VK_EXT_descriptor_indexing";
+                dci.pNext = &indexing;
+                has_texture_arrays = true;
+            }
+        }
         // indirect draws' count read on the GPU too (gpu.Draw.indirect_count), where it has it
         bool has_count = device_exts && has_extension(NULL, device_exts, phys, "VK_KHR_draw_indirect_count");
         if (has_count) exts[next++] = "VK_KHR_draw_indirect_count";
@@ -481,8 +505,11 @@ static {
     uint32_t binding_types(const Kernel *k, int *types, uint32_t at) {
         for (int a = 0; a < k.count; a++) {
             int kind = k.params[a].kind;
-            if (kind != 1 && kind != 2 && kind != 5 && kind != 6 && kind != 7) continue;
-            if (at < 32) types[at] = kind >= 5 ? DESCRIPTOR_IMAGE_SAMPLER : DESCRIPTOR_STORAGE_BUFFER;
+            if (kind != 1 && kind != 2 && kind != 5 && kind != 6 && kind != 7 && kind != 8) continue;
+            if (at < 32) {
+                types[at] = kind == 8 ? DESCRIPTOR_IMAGE_SAMPLER | DESCRIPTOR_ARRAY :   // (a texture slice)
+                            kind >= 5 ? DESCRIPTOR_IMAGE_SAMPLER : DESCRIPTOR_STORAGE_BUFFER;
+            }
             at++;
         }
         if (k.needs & NEEDS_IMAGE_OUT) {         // (the texture it writes: last)
@@ -490,6 +517,42 @@ static {
             at++;
         }
         return at;
+    }
+
+    // A set layout of n bindings of types (binding_types'; an array one:
+    // TEXARR_MAX, partially bound) for stages.
+    bool set_layout_make(const int *types, uint32_t n, VkFlags stages, VkDescriptorSetLayout *out) {
+        VkDescriptorSetLayoutBinding binds[32];
+        VkFlags flags[32];
+        bool arrays = false;
+        for (uint32_t b = 0; b < n; b++) {
+            VkDescriptorSetLayoutBinding one = {};
+            one.binding = b;
+            one.descriptorType = types[b] & ~DESCRIPTOR_ARRAY;
+            one.descriptorCount = types[b] & DESCRIPTOR_ARRAY ? TEXARR_MAX : 1;
+            one.stageFlags = stages;
+            binds[b] = one;
+            flags[b] = types[b] & DESCRIPTOR_ARRAY ? BINDING_PARTIALLY_BOUND : 0;
+            arrays = arrays || (types[b] & DESCRIPTOR_ARRAY);
+        }
+        VkBindingFlagsCreateInfo bf = {};
+        bf.sType = ST_BINDING_FLAGS_CREATE_INFO;
+        bf.bindingCount = n;
+        bf.pBindingFlags = flags;
+        VkDescriptorSetLayoutCreateInfo dli = {};
+        dli.sType = ST_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+        dli.pNext = arrays ? &bf : NULL;
+        dli.bindingCount = n;
+        dli.pBindings = binds;
+        if (arrays && !has_texture_arrays) {
+            return fail("a gpu.Texture slice: this GPU can't index textures in GPU code (no descriptor indexing)");
+        }
+        VkResult r = vk.CreateDescriptorSetLayout(dev, &dli, NULL, out);
+        if (r) {
+            *out = 0;
+            return fail_vk("the GPU: no descriptor set layout", r);
+        }
+        return true;
     }
 
     // Kernel k's code as a shader module.
@@ -527,22 +590,8 @@ static {
         }
         if (!module_for(k, &p.module)) return NULL;
         VkResult r;
-        VkDescriptorSetLayoutBinding binds[32];
-        for (uint32_t b = 0; b < p.buffers; b++) {
-            VkDescriptorSetLayoutBinding one = {};
-            one.binding = b;
-            one.descriptorType = types[b];
-            one.descriptorCount = 1;
-            one.stageFlags = STAGE_COMPUTE;
-            binds[b] = one;
-        }
-        VkDescriptorSetLayoutCreateInfo dli = {};
-        dli.sType = ST_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-        dli.bindingCount = p.buffers;
-        dli.pBindings = binds;
-        r = vk.CreateDescriptorSetLayout(dev, &dli, NULL, &p.set_layout);
-        if (r) {
-            fail_vk("the GPU: no descriptor set layout", r);
+        if (!set_layout_make(types, p.buffers, STAGE_COMPUTE, &p.set_layout)) {
+            vk.DestroyShaderModule(dev, p.module, NULL);
             return NULL;
         }
         VkPushConstantRange range = {};

@@ -250,6 +250,8 @@ static {
         void *mrt[4];                // several targets at once (gpu.targets): all of them (target_tex
         uint32_t mrt_n;              // the first), how many (0: one), their formats' number
         int mrt_format;
+        TexRef *arr;                 // its gpu.Texture slice's textures (st.owned), how many
+        uint32_t arr_n;
         void *into_tex;              // a run into a texture (gpu.run(t, f, { }): Tex), its level, face
         uint32_t into_level, into_layer;
         VkImage dimage;              // its depth (depth only)
@@ -263,6 +265,15 @@ static {
 
     #define TEX_SLOT 0xffffffffu
     #define IMAGE_SLOT 0xfffffffeu               // (a run's texture written: texs[tex[b]], tex_view[b])
+    #define TEXARR_SLOT 0xfffffffdu              // (a gpu.Texture slice: the run's arr)
+
+    // A texture of a gpu.Texture slice, as bound: its place in texs, its
+    // view, its sampler.
+    struct TexRef {
+        uint32_t id;
+        uint16_t view;
+        unsigned char mode;
+    };
     #define NO_PIPE ((size_t)-1)
 
     // What a Batch has (Batch.state).
@@ -458,6 +469,36 @@ static {
                 }
                 continue;
             }
+            if (pa.kind == 8) {                  // a gpu.Texture slice: each its view and sampler
+                if (run.nb >= 32) return fail("more than 32 slices and textures in one gpu.run");
+                if (run.arr) return fail("one gpu.Texture slice a gpu.run or gpu.draw");
+                if (!has_texture_arrays) {
+                    return fail("a gpu.Texture slice: this GPU can't index textures in GPU code (no "
+                                "descriptor indexing)");
+                }
+                const AnySlice *sv = args[pa.arg];
+                const Texture *ts = sv.ptr;
+                if (!sv.len || sv.len > TEXARR_MAX) return fail("a gpu.Texture slice: 1 to 256 textures");
+                TexRef *refs = [TexRef]mem.alloc(sv.len);
+                if (!refs) return fail("no memory");
+                st.owned.push((void *)refs);
+                for (size_t i = 0; i < sv.len; i++) {
+                    if (!tex_of(&ts[i])) {
+                        return fail("a gpu.Texture slice with a texture that isn't there (gpu.texture failed, "
+                                    "or it was dropped)");
+                    }
+                    int view = tex_view_for(&ts[i], 5);
+                    if (view < 0) return false;
+                    refs[i] = (TexRef){ts[i].id - 1, (uint16_t)view,
+                                       (unsigned char)mode_of(&ts[i], texs[ts[i].id - 1].levels)};
+                    if (!sampler_for(refs[i].mode)) return false;
+                }
+                run.slot[run.nb] = TEXARR_SLOT;
+                run.arr = refs;
+                run.arr_n = (uint32_t)sv.len;
+                run.nb++;
+                continue;
+            }
             if (pa.kind == 5 || pa.kind == 6 || pa.kind == 7) {   // a texture: its picture and sampler
                 if (run.nb >= 32) return fail("more than 32 slices and textures in one gpu.run");   // (6: a
                 const Texture *t = args[pa.arg];                                                    // gpu.Shadow; 7:
@@ -572,6 +613,7 @@ static {
         for (size_t i = 0; i < st.runs.len; i++) {
             for (uint32_t b = 0; b < st.runs[i].nb; b++) {
                 if (st.runs[i].slot[b] == TEX_SLOT) images++;
+                else if (st.runs[i].slot[b] == TEXARR_SLOT) images += TEXARR_MAX;
                 else if (st.runs[i].slot[b] == IMAGE_SLOT) written++;
                 else total++;
             }
@@ -611,7 +653,27 @@ static {
             VkDescriptorBufferInfo infos[32];
             VkDescriptorImageInfo image_infos[32];
             VkWriteDescriptorSet writes[32];
+            VkDescriptorImageInfo *arr_infos = NULL;     // (its texture slice's)
+            defer mem.free(arr_infos);
             for (uint32_t b = 0; b < run.nb; b++) {
+                if (run.slot[b] == TEXARR_SLOT) {
+                    arr_infos = [VkDescriptorImageInfo]mem.alloc(run.arr_n);
+                    if (!arr_infos) return fail("no memory");
+                    for (uint32_t i = 0; i < run.arr_n; i++) {
+                        arr_infos[i] = (VkDescriptorImageInfo){samplers[run.arr[i].mode],
+                                                               tex_view(&texs[run.arr[i].id], run.arr[i].view),
+                                                               LAYOUT_SHADER_READ};
+                    }
+                    VkWriteDescriptorSet w = {};
+                    w.sType = ST_WRITE_DESCRIPTOR_SET;
+                    w.dstSet = set_of[si];
+                    w.dstBinding = b;
+                    w.descriptorCount = run.arr_n;
+                    w.descriptorType = DESCRIPTOR_IMAGE_SAMPLER;
+                    w.pImageInfo = arr_infos;
+                    writes[b] = w;
+                    continue;
+                }
                 if (run.slot[b] == TEX_SLOT || run.slot[b] == IMAGE_SLOT) {   // a texture: its view, its
                     bool out = run.slot[b] == IMAGE_SLOT;                      // sampler (written: none)
                     image_infos[b] = (VkDescriptorImageInfo){out ? 0 : samplers[run.mode[b]],

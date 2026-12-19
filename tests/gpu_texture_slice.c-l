@@ -1,0 +1,119 @@
+// A gpu.Texture slice indexed in GPU code (step 315): four textures of
+// different sizes and colors in one slice. One draw of four copies, each
+// reading texs[its copy] (an index that differs within the draw); one quad
+// whose pixels pick their texture by column (one that differs pixel to
+// pixel); texs.len and texs[i].w in GPU code; an index past the end read
+// as the last; a gpu.run reading them. What can't be: an empty slice, more
+// than 256, a draw reading a target it draws into through its slice.
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+#include <string.h>
+
+enum { W = 40, H = 10 };
+
+struct Corner {
+    vec.vec2 uv;
+    float which;
+    gpu.Place at;
+};
+
+vec.vec2 quad[6] = {{0, 0}, {1, 0}, {1, 1}, {0, 0}, {1, 1}, {0, 1}};
+
+// copy k: a square at x from k * 10 (pixels)
+Corner copies(size_t i, const vec.vec2 q[..], uint32_t k) {
+    Corner c = {};
+    c.uv = q[i];
+    c.which = (float)k;
+    float x = ((float)k * 10 + 1 + q[i].x * 8) / W * 2 - 1;
+    c.at = (gpu.Place){x, 1 - (1 + q[i].y * 8) / H * 2, 0.5f, 1};
+    return c;
+}
+
+Corner whole(size_t i, const vec.vec2 q[..]) {
+    Corner c = {};
+    c.uv = q[i];
+    c.at = (gpu.Place){q[i].x * 2 - 1, 1 - q[i].y * 2, 0.5f, 1};
+    return c;
+}
+
+vec.vec4 by_copy(Corner c, const gpu.Texture texs[..]) {
+    return gpu.sample(texs[(int)(c.which + 0.5f)], c.uv);
+}
+
+// column x's texture: x / 10, past the end clamped (x / 10 + add)
+vec.vec4 by_column(Corner c, uint32_t x, const gpu.Texture texs[..], uint32_t add) {
+    return gpu.sample(texs[x / 10 + add], c.uv);
+}
+
+// each texture's width / 8 and the count / 8 in red, green
+vec.vec4 sizes(Corner c, uint32_t x, const gpu.Texture texs[..]) {
+    return (vec.vec4){(float)texs[x / 10].w / 8, (float)texs.len / 8, 0, 1};
+}
+
+void read_red(size_t i, const gpu.Texture texs[..], float out[..]) {
+    out[i] = gpu.sample(texs[i], (vec.vec2){0.5f, 0.5f}).x;
+}
+
+static uint32_t px[W * H];
+
+// the four squares' (or columns') middle pixels' colors
+void row(uint32_t out[4]) {
+    for (int k = 0; k < 4; k++) out[k] = px[5 * W + k * 10 + 5] & 0xffffff;
+}
+
+const char *yes(bool b) {
+    return b ? "yes" : "NO";
+}
+
+int main(void) {
+    defer gpu.close();
+    uint32_t colors[4] = {0xff0000ffu, 0xff00ff00u, 0xffff0000u, 0xffffffffu};
+    size_t sides[4] = {2, 4, 8, 1};
+    gpu.Texture texs[4];
+    static uint32_t pic[64];
+    for (int k = 0; k < 4; k++) {
+        for (size_t i = 0; i < sides[k] * sides[k]; i++) pic[i] = colors[k];
+        texs[k] = gpu.texture(pic[0..sides[k] * sides[k]], sides[k], sides[k]);
+    }
+    uint32_t got[4];
+    bool ok = gpu.draw({W, H}, px, 6, copies, {gpu.INDEX, quad, gpu.INSTANCE}, by_copy, {gpu.CORNER, texs},
+                       (gpu.Draw){.instances = 4, .clear = 0xff000000u});
+    row(got);
+    int right = 0;
+    for (int k = 0; k < 4; k++) right += got[k] == (colors[k] & 0xffffff);
+    printf("four copies, each its texture (texs[copy]): %d of 4%s\n", right, ok ? "" : gpu.why());
+
+    uint32_t zero = 0, ten = 10;
+    ok = gpu.draw({W, H}, px, 6, whole, {gpu.INDEX, quad}, by_column, {gpu.CORNER, gpu.X, texs, zero});
+    row(got);
+    right = 0;
+    for (int k = 0; k < 4; k++) right += got[k] == (colors[k] & 0xffffff);
+    printf("each pixel its column's texture: %d of 4%s\n", right, ok ? "" : gpu.why());
+    ok = gpu.draw({W, H}, px, 6, whole, {gpu.INDEX, quad}, by_column, {gpu.CORNER, gpu.X, texs, ten});
+    row(got);
+    printf("an index past the end: the last one's %s\n", yes(ok && got[0] == 0xffffff && got[3] == 0xffffff));
+
+    ok = gpu.draw({W, H}, px, 6, whole, {gpu.INDEX, quad}, sizes, {gpu.CORNER, gpu.X, texs});
+    row(got);
+    printf("texs[i].w / 8 in red, texs.len / 8 in green: (%u, %u) (%u, %u) (%u, %u) (%u, %u)\n", got[0] & 255,
+           got[0] >> 8 & 255, got[1] & 255, got[1] >> 8 & 255, got[2] & 255, got[2] >> 8 & 255, got[3] & 255,
+           got[3] >> 8 & 255);
+
+    static float red[4];
+    ok = gpu.run(4, read_red, {gpu.INDEX, texs, red});
+    printf("a gpu.run reading them: red %.0f %.0f %.0f %.0f%s\n", red[0], red[1], red[2], red[3], ok ? "" : gpu.why());
+
+    // what can't be
+    ok = gpu.draw({W, H}, px, 6, whole, {gpu.INDEX, quad}, by_column, {gpu.CORNER, gpu.X, texs[0..0], zero});
+    printf("an empty slice: %s (%s)\n", ok ? "drawn" : "refused", gpu.why());
+    static gpu.Texture many[300];
+    for (int i = 0; i < 300; i++) many[i] = texs[0];
+    ok = gpu.draw({W, H}, px, 6, whole, {gpu.INDEX, quad}, by_column, {gpu.CORNER, gpu.X, many, zero});
+    printf("300 textures: %s (%s)\n", ok ? "drawn" : "refused", gpu.why());
+    gpu.Texture target = gpu.target(W, H);
+    gpu.Texture with[2] = {texs[0], target};
+    ok = gpu.draw(target, 6, whole, {gpu.INDEX, quad}, by_column, {gpu.CORNER, gpu.X, with, zero});
+    printf("drawing into a target its slice has: %s (%s)\n", ok ? "drawn" : "refused", gpu.why());
+    return 0;
+}

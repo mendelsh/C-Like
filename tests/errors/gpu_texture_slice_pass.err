@@ -1,0 +1,2 @@
+tests/errors/gpu_texture_slice_pass.c-l:5:59: error: can't run on the GPU: a gpu.Texture slice is read in the function gpu.run or gpu.draw calls (texs[i]), not given to another (give that one texs[i])
+tests/errors/gpu_texture_slice_pass.c-l:11:5: note: on the GPU because of this gpu.draw: paint

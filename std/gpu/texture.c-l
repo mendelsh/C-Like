@@ -242,6 +242,26 @@ static {
         return PART_VIEW + (level < 0 ? 0 : level) * (int)x.layers + (face < 0 ? 0 : face);
     }
 
+    // Does run read x's part (+ 1; 0: all of it) of level level, through a
+    // texture or a texture slice (view 0: all of it; a part's; a cube
+    // level's)?
+    bool run_reads(const Run *run, const Tex *x, uint32_t part, uint32_t level) {
+        uint32_t me = (uint32_t)(x - &texs[0]);
+        for (uint32_t b = 0; b < run.nb; b++) {
+            uint32_t n = run.slot[b] == TEX_SLOT ? 1 : run.slot[b] == TEXARR_SLOT ? run.arr_n : 0;
+            for (uint32_t i = 0; i < n; i++) {
+                uint32_t id = run.slot[b] == TEX_SLOT ? run.tex[b] : run.arr[i].id;
+                uint16_t v = run.slot[b] == TEX_SLOT ? run.tex_view[b] : run.arr[i].view;
+                if (id != me) continue;
+                if (!v || !part || (v < LEVEL_VIEW && (uint32_t)(v - PART_VIEW) + 1 == part) ||
+                    (v >= LEVEL_VIEW && (uint32_t)(v - LEVEL_VIEW) == level)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     VkImageView tex_view(const Tex *x, uint16_t view) {
         if (!view) return x.view;
         if (view >= LEVEL_VIEW) return x.level_views[view - LEVEL_VIEW];
@@ -1249,19 +1269,9 @@ bool draw_texture(Texture t, const Kernel *kv, const Kernel *kf, size_t n, void 
     State *st = tex_recording(&before_ok);
     if (!before_ok || !st) return false;
     bool ok = add_draw_to(st, kv, kf, w, h, NULL, NULL, x, part, n, args, settings);
-    if (ok) {                                    // (not reading what it draws into)
-        const Run *run = &st.runs[st.runs.len - 1];
-        uint32_t me = (uint32_t)(x - &texs[0]);
-        for (uint32_t b = 0; b < run.nb && ok; b++) {
-            if (run.slot[b] != TEX_SLOT || run.tex[b] != me) continue;
-            uint16_t v = run.tex_view[b];
-            bool same = !v || !part || (v < LEVEL_VIEW && (uint32_t)(v - PART_VIEW) + 1 == part) ||
-                        (v >= LEVEL_VIEW && (uint32_t)(v - LEVEL_VIEW) == (part - 1) / x.layers);
-            if (same) {
-                ok = fail("gpu.draw: it reads the texture (or the part of it) it draws into (read another "
-                          "part: t.level(k), t.face(f); or another texture)");
-            }
-        }
+    if (ok && run_reads(&st.runs[st.runs.len - 1], x, part, part ? (part - 1) / x.layers : 0)) {
+        ok = fail("gpu.draw: it reads the texture (or the part of it) it draws into (read another "
+                  "part: t.level(k), t.face(f); or another texture)");
     }
     if (!ok) {
         tex_pending = NULL;                      // (this one failed: the ones before it lost too)
@@ -1323,16 +1333,8 @@ bool draw_targets(Targets ts, const Kernel *kv, const Kernel *kf, size_t n, void
     mrt_now.format = format_set(formats, ts.n);
     bool ok = add_draw_to(st, kv, kf, xs[0].w, xs[0].h, NULL, NULL, xs[0], 0, n, args, settings);
     mrt_now = (MrtDraw){};
-    if (ok) {                                    // (not reading what it draws into)
-        const Run *run = &st.runs[st.runs.len - 1];
-        for (uint32_t b = 0; b < run.nb && ok; b++) {
-            if (run.slot[b] != TEX_SLOT) continue;
-            for (int k = 0; k < ts.n; k++) {
-                if (run.tex[b] == (uint32_t)(xs[k] - &texs[0])) {
-                    ok = fail("gpu.draw: it reads one of the targets it draws into");
-                }
-            }
-        }
+    for (int k = 0; ok && k < ts.n; k++) {       // (not reading what it draws into)
+        if (run_reads(&st.runs[st.runs.len - 1], xs[k], 0, 0)) ok = fail("gpu.draw: it reads one of the targets it draws into");
     }
     if (!ok) {
         tex_pending = NULL;
@@ -1390,14 +1392,9 @@ bool run_into(Texture t, const Kernel *k, void **args) {
     Run *run = ok ? &st.runs[st.runs.len - 1] : NULL;
     if (ok && run.nb >= 32) ok = fail("more than 32 slices and textures in one gpu.run");
     uint32_t me = (uint32_t)(x - &texs[0]);
-    for (uint32_t b = 0; ok && b < run.nb; b++) {   // (not reading what it writes)
-        if (run.slot[b] != TEX_SLOT || run.tex[b] != me) continue;
-        uint16_t v = run.tex_view[b];
-        if (!v || !part || (v < LEVEL_VIEW && (uint32_t)(v - PART_VIEW) + 1 == part) ||
-            (v >= LEVEL_VIEW && (uint32_t)(v - LEVEL_VIEW) == level)) {
-            ok = fail("gpu.run(t, ...): it reads the texture (or the part of it) it writes (read another "
-                      "part: t.level(k), t.face(f); or another texture)");
-        }
+    if (ok && run_reads(run, x, part, level)) {  // (not reading what it writes)
+        ok = fail("gpu.run(t, ...): it reads the texture (or the part of it) it writes (read another "
+                  "part: t.level(k), t.face(f); or another texture)");
     }
     if (!ok) {
         tex_pending = NULL;                      // (this one failed: the ones before it lost too)

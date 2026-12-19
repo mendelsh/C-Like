@@ -348,24 +348,8 @@ static {
             }
         }
         if (!module_for(kv, &p.module) || !module_for(kf, &p.module2)) return NULL;
-        VkDescriptorSetLayoutBinding binds[32];
-        for (uint32_t b = 0; b < p.buffers; b++) {
-            VkDescriptorSetLayoutBinding one = {};
-            one.binding = b;
-            one.descriptorType = types[b];
-            one.descriptorCount = 1;
-            one.stageFlags = STAGE_VERTEX | STAGE_FRAGMENT;
-            binds[b] = one;
-        }
-        VkDescriptorSetLayoutCreateInfo dli = {};
-        dli.sType = ST_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-        dli.bindingCount = p.buffers;
-        dli.pBindings = binds;
-        VkResult r = vk.CreateDescriptorSetLayout(dev, &dli, NULL, &p.set_layout);
-        if (r) {
-            fail_vk("the GPU: no descriptor set layout", r);
-            return NULL;
-        }
+        if (!set_layout_make(types, p.buffers, STAGE_VERTEX | STAGE_FRAGMENT, &p.set_layout)) return NULL;
+        VkResult r;
         // one range for both (the pixel function's values after the
         // corner function's)
         unsigned push = kv.push_size > kf.push_size ? kv.push_size : kf.push_size;

@@ -165,6 +165,40 @@ static {
         const void *pImmutableSamplers;
     };
 
+    // descriptor indexing (VK_EXT_descriptor_indexing: a gpu.Texture slice's
+    // binding): its features (20 of them; 4 shaderSampledImageArrayNonUniformIndexing,
+    // 17 descriptorBindingPartiallyBound), the features' query, a layout's
+    // bindings' flags
+    struct VkDescriptorIndexingFeatures {
+        int sType;
+        void *pNext;
+        uint32_t on[20];
+    };
+
+    struct VkPhysicalDeviceFeatures2 {
+        int sType;
+        void *pNext;
+        uint32_t features[55];       // (FEATURE_COUNT: VkPhysicalDeviceFeatures' 55)
+    };
+
+    struct VkBindingFlagsCreateInfo {
+        int sType;
+        const void *pNext;
+        uint32_t bindingCount;
+        const VkFlags *pBindingFlags;
+    };
+
+    #define ST_FEATURES_2 1000059000
+    #define ST_DESCRIPTOR_INDEXING_FEATURES 1000161001
+    #define ST_BINDING_FLAGS_CREATE_INFO 1000161000
+    #define INDEXING_NONUNIFORM_SAMPLED 4
+    #define INDEXING_PARTIALLY_BOUND 17
+    #define BINDING_PARTIALLY_BOUND 0x4u
+    #define FEATURE_SAMPLED_ARRAY_DYNAMIC 34     // shaderSampledImageArrayDynamicIndexing
+    #define TEXARR_MAX 256                       // a gpu.Texture slice's binding: up to this many
+    #define DESCRIPTOR_ARRAY 0x100               // (binding_types: an array binding of TEXARR_MAX)
+    typedef void (*PfnGetPhysicalDeviceFeatures2)(VkPhysicalDevice, VkPhysicalDeviceFeatures2 *);
+
     struct VkDescriptorSetLayoutCreateInfo {
         int sType;
         const void *pNext;
@@ -468,6 +502,7 @@ static {
         PfnGetPhysicalDeviceQueueFamilyProperties GetPhysicalDeviceQueueFamilyProperties;
         PfnGetPhysicalDeviceMemoryProperties GetPhysicalDeviceMemoryProperties;
         PfnGetPhysicalDeviceFeatures GetPhysicalDeviceFeatures;
+        PfnGetPhysicalDeviceFeatures2 GetPhysicalDeviceFeatures2;   // (Vulkan 1.1; NULL: none)
         PfnCreateDevice CreateDevice;
         PfnGetDeviceProcAddr GetDeviceProcAddr;
         PfnDestroyDevice DestroyDevice;

@@ -1,0 +1,8 @@
+four copies, each its texture (texs[copy]): 4 of 4
+each pixel its column's texture: 4 of 4
+an index past the end: the last one's yes
+texs[i].w / 8 in red, texs.len / 8 in green: (64, 128) (128, 128) (255, 128) (32, 128)
+a gpu.run reading them: red 1 0 0 1
+an empty slice: refused (a gpu.Texture slice: 1 to 256 textures)
+300 textures: refused (a gpu.Texture slice: 1 to 256 textures)
+drawing into a target its slice has: refused (gpu.draw: it reads the texture (or the part of it) it draws into (read another part: t.level(k), t.face(f); or another texture))
