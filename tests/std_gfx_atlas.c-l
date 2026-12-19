@@ -1,0 +1,103 @@
+// needs: gpu
+// std/gfx/light's shadow atlas (step 321) with pbr's lights: a box on the
+// ground, lit by a point light in front of it (6 tiles), then by a spot
+// from its side (1 tile): each one's shadow on the ground where the
+// light's rays past the box put it, dark; the ground beside it lit. The
+// atlas's tiles: their places; a point when too few are left: none (no
+// shadow); outside a spot's view: lit.
+#import std/gfx
+#import std/gfx/light
+#import std/gfx/pbr
+#import std/gpu
+#import std/vec
+#import std/math
+#include <stdio.h>
+
+enum { W = 96, H = 96 };
+static uint32_t px[W * H];
+
+const char *yes(bool b) {
+    return b ? "yes" : "NO";
+}
+
+void on_screen(const gfx.Camera *cam, vec.vec3 p, int *x, int *y) {
+    vec.vec4 c = (cam.projection((float)W / H) @ cam.view()) @ (vec.vec4){p.x, p.y, p.z, 1};
+    *x = (int)((c.x / c.w * 0.5f + 0.5f) * W);
+    *y = (int)((0.5f - c.y / c.w * 0.5f) * H);
+}
+
+float bright(const gfx.Camera *cam, vec.vec3 p) {
+    int x, y;
+    on_screen(cam, p, &x, &y);
+    uint32_t q = px[y * W + x];
+    return (float)((q & 255) + (q >> 8 & 255) + (q >> 16 & 255)) / (3 * 255);
+}
+
+int main(void) {
+    defer gfx.close();
+    gfx.Target pic = gfx.picture(W, H, px);
+    gfx.Mesh ground = gfx.plane(), box = gfx.cube();
+    defer ground.free();
+    defer box.free();
+    [gfx.Angles]gfx.Transform under = {{0, 0, 0}, {0, 0, 0}, {20, 1, 20}};
+    [gfx.Angles]gfx.Transform on = {{0, 0.5f, 0}, {0, 0, 0}, {1, 1, 1}};
+    // (from high above: the ground behind the box in sight, not hidden by it)
+    gfx.Camera cam = {.pos = {0, 12, 3}, .target = {0, 0, -0.5f}};
+    light.Atlas a = light.atlas(2048, 256);
+    defer a.release();
+    if (!a.map.id) {
+        printf("no atlas: %s\n", gpu.why());
+        return 1;
+    }
+    printf("an atlas of 2048 in tiles of 256: %d tiles; tile 9 at (%.3f, %.3f), %.3f across\n", a.tiles,
+           a.rects[9].x, a.rects[9].y, a.rects[9].z);
+    pbr.Frame f = {};
+    defer f.free();
+    uint32_t white_px[1] = {0xffffffffu}, flat_px[1] = {0xffff8080u};
+    gpu.Texture tw = gpu.texture(white_px, 1, 1), flat = gpu.texture(flat_px, 1, 1);
+    defer gpu.drop_texture(tw);
+    defer gpu.drop_texture(flat);
+    gfx.UV plain[1] = {};
+    pbr.Sky no_sky[1] = {};
+    pbr.Look grey = {{0.8f, 0.8f, 0.8f, 1}, 0, 0.8f, 1, 1, {0, 0, 0}};
+
+    for (int kind = 0; kind < 2; kind++) {
+        a.restart();
+        pbr.Light lights[1] = {};
+        light.Tiles tiles[1];
+        vec.vec3 dark, lit;
+        if (kind == 0) {                         // a point in front: the shadow behind
+            lights[0] = (pbr.Light){.kind = pbr.POINT, .pos = {0, 3, 2}, .strength = 20};
+            tiles[0] = light.point_tiles(&a, lights[0].pos, 30);
+            dark = (vec.vec3){0, 0, -1.3f};      // (between the box and z -1.75)
+            lit = (vec.vec3){2, 0, -1.3f};
+        } else {                                 // a spot from the side: the shadow to -x
+            lights[0] = (pbr.Light){.kind = pbr.SPOT, .pos = {3, 3, 0}, .dir = {-1, -1, 0}, .strength = 30,
+                                    .outer = 0.6f};
+            tiles[0] = light.spot_tiles(&a, lights[0].pos, lights[0].dir, 0.6f, 30);
+            dark = (vec.vec3){-1.2f, 0, 0};      // (between the box and x -2.25)
+            lit = (vec.vec3){-1.2f, 0, 1.2f};
+        }
+        bool ok = light.cast_tiles(&a, tiles[0], &ground, under) && light.cast_tiles(&a, tiles[0], &box, on);
+        gfx.Target hdr = pbr.begin(&f, pic);
+        ok = ok && gfx.draw_mesh_with(hdr, &ground, &cam, under, pbr.shade_atlas, lights, no_sky[0..0], cam.pos,
+                                      grey, tw, flat, tw, tw, tw, plain, a.map, a.to_map, a.rects, tiles);
+        ok = ok && gfx.draw_mesh_with(hdr, &box, &cam, on, pbr.shade_atlas, lights, no_sky[0..0], cam.pos, grey,
+                                      tw, flat, tw, tw, tw, plain, a.map, a.to_map, a.rects, tiles);
+        pbr.end(&f, pic, 1);
+        float d = bright(&cam, dark), l = bright(&cam, lit);
+        printf("%s (%d tile%s from %d): its shadow dark %s, beside it lit %s%s\n", kind ? "a spot" : "a point",
+               tiles[0].count, tiles[0].count > 1 ? "s" : "", tiles[0].first, yes(d < 0.05f), yes(l > 0.2f),
+               ok ? "" : gfx.why());
+    }
+
+    // too few tiles left: none (no shadow); outside a spot's view: lit
+    light.Atlas small = light.atlas(512, 256);
+    defer small.release();
+    light.Tiles p = light.point_tiles(&small, (vec.vec3){0, 3, 0}, 10);
+    light.Tiles s = light.spot_tiles(&small, (vec.vec3){0, 3, 0}, (vec.vec3){0, -1, 0}, 0.3f, 10);
+    printf("4 tiles: a point gets %d, a spot then %d\n", p.count, s.count);
+    float out = light.atlas_seen((vec.vec3){5, 0, 0}, (vec.vec3){0, 3, 0}, small.map, small.to_map, small.rects, s);
+    printf("outside the spot's view (on the CPU, no map read): lit %s\n", yes(out == 1));
+    return 0;
+}

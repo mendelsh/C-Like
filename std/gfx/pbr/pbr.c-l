@@ -54,6 +54,7 @@
 
 #import std/gfx
 #import std/gfx/model
+#import std/gfx/light
 #import std/gltf
 #import std/gpu
 #import std/vec
@@ -376,6 +377,31 @@ vec.vec4 shadowed(gfx.Corner c, const Light suns[..], const Sky sky_[..], vec.ve
         seen = sum / 9;
     }
     return light_surface(surface_of(c, look, base, normal, metal, occl, emis, uvs), suns, sky_, eye, seen);
+}
+
+/// As shade, each light's shadow from an atlas (std/gfx/light's: its map,
+/// to_map, rects) where tiles[i] (light i's: light.spot_tiles,
+/// point_tiles; count 0, or past tiles.len: none) say.
+vec.vec4 shade_atlas(gfx.Corner c, const Light lights[..], const Sky sky_[..], vec.vec3 eye, Look look,
+                     gpu.Texture base, gpu.Texture normal, gpu.Texture metal, gpu.Texture occl, gpu.Texture emis,
+                     const gfx.UV uvs[..], gpu.Shadow map, const vec.mat4 to_map[..], const vec.vec4 rects[..],
+                     const light.Tiles tiles[..]) {
+    Surface s = surface_of(c, look, base, normal, metal, occl, emis, uvs);
+    vec.vec3 n = s.normal;
+    if (n.x == 0 && n.y == 0 && n.z == 0) {
+        return (vec.vec4){s.albedo.x + s.emitted.x, s.albedo.y + s.emitted.y, s.albedo.z + s.emitted.z, s.alpha};
+    }
+    vec.vec3 v = vec.normalize(eye - s.world);
+    vec.vec3 out = s.emitted;
+    for (size_t i = 0; i < lights.len; i++) {
+        Incoming in = incoming(lights[i], s.world);
+        if (i < tiles.len && tiles[i].count > 0) {
+            in.color = in.color * light.atlas_seen(s.world, lights[i].pos, map, to_map, rects, tiles[i]);
+        }
+        out = out + direct(s, v, in.dir, in.color);
+    }
+    if (sky_.len) out = out + ambient(s, v, sky_[0]);
+    return (vec.vec4){out.x, out.y, out.z, s.alpha};
 }
 
 // --- tone mapping: the scene in linear light (a HALF target), then onto

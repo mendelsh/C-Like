@@ -1,0 +1,5 @@
+an atlas of 2048 in tiles of 256: 64 tiles; tile 9 at (0.125, 0.125), 0.125 across
+a point (6 tiles from 0): its shadow dark yes, beside it lit yes
+a spot (1 tile from 0): its shadow dark yes, beside it lit yes
+4 tiles: a point gets 0, a spot then 1
+outside the spot's view (on the CPU, no map read): lit yes

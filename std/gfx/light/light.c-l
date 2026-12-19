@@ -46,6 +46,21 @@
 // light.cascade_seen(world, map, to_map, spheres) in any paint function
 // (pbr's: its seen): the first sphere holding the place, its map compared
 // at 4 places (each 2 x 2 by the GPU: soft edges); outside all, lit.
+//
+// An atlas: shadows of spot and point lights (pbr's), many in one
+// gpu.DEPTH texture of square tiles; a spot takes one tile, a point six
+// (a camera each way). Each frame:
+//
+//     light.Atlas a = light.atlas(4096, 512);            // 64 tiles (once; defer a.release())
+//     a.restart();                                       // cleared, its tiles free again
+//     light.Tiles t = light.spot_tiles(&a, pos, dir, outer, range);   // (point_tiles: 6)
+//     light.cast_tiles(&a, t, &m, tr);                   // each caster
+//     ... light.atlas_seen(world, light_pos, a.map, a.to_map, a.rects, t) in a paint
+//     function, or pbr.shade_atlas with each light's tiles
+//
+// A tile's light sees through a perspective camera (a spot's cone, a
+// point's 90 degrees each way and a little more: soft edges stay in the
+// tile); out of its view, lit.
 #module light
 
 #import std/gfx
@@ -374,4 +389,158 @@ float cascade_seen(vec.vec3 world, gpu.Shadow map, const vec.mat4 to_map[..], co
 vec.vec4 shadowed_cascades(gfx.Corner c, const Sun suns[..], vec.vec3 eye, Look look, gpu.Shadow map,
                            const vec.mat4 to_map[..], const vec.vec4 spheres[..]) {
     return lit(c, suns, eye, look, cascade_seen(c.world, map, to_map, spheres));
+}
+
+// --- an atlas: spot and point lights' shadows ---
+
+/// A shadow atlas (light.atlas): map side x side depths cut into square
+/// tiles of tile; each tile's camera (from), to_map (world to its -1 .. 1)
+/// and rect (its place in map: u, v, its width, height: 0 .. 1).
+struct Atlas {
+    gpu.Texture map;
+    int side, tile, tiles, used;
+    gfx.Camera from[..];
+    vec.mat4 to_map[..];
+    vec.vec4 rects[..];
+};
+
+/// A light's tiles in an atlas (spot_tiles: one; point_tiles: six, +x,
+/// -x, +y, -y, +z, -z); count 0: none (the atlas full: no shadow).
+struct Tiles {
+    int first, count;
+};
+
+/// An atlas side x side with tiles of tile (side a multiple of it). Its
+/// map's id is 0 if it can't be. a.release() when done.
+Atlas atlas(int side, int tile) {
+    Atlas a = {};
+    if (tile < 16 || side < tile || side % tile) return a;
+    int n = (side / tile) * (side / tile);
+    a.map = gpu.target((size_t)side, (size_t)side, gpu.DEPTH);
+    if (!a.map.id) return a;
+    gfx.Camera *f = mem.zero((size_t)n);
+    vec.mat4 *m = mem.zero((size_t)n);
+    vec.vec4 *r = mem.zero((size_t)n);
+    if (!f || !m || !r) {
+        mem.free(f);
+        mem.free(m);
+        mem.free(r);
+        gpu.drop_texture(a.map);
+        a.map = (gpu.Texture){};
+        return a;
+    }
+    a.from = f[0..(size_t)n];
+    a.to_map = m[0..(size_t)n];
+    a.rects = r[0..(size_t)n];
+    a.side = side;
+    a.tile = tile;
+    a.tiles = n;
+    int across = side / tile;
+    for (int i = 0; i < n; i++) {
+        a.rects[i] = (vec.vec4){(float)(i % across) / (float)across, (float)(i / across) / (float)across,
+                                1 / (float)across, 1 / (float)across};
+    }
+    return a;
+}
+
+void release(Atlas *a) {
+    if (a.map.id) gpu.drop_texture(a.map);
+    mem.free(a.from.ptr);
+    mem.free(a.to_map.ptr);
+    mem.free(a.rects.ptr);
+    *a = (Atlas){};
+}
+
+/// Its tiles free again and its map cleared (each frame, before the
+/// lights take theirs). false (gfx.why()) if it can't.
+bool restart(Atlas *a) {
+    a.used = 0;
+    if (!a.map.id) return false;
+    gfx.Target t = gfx.texture(a.map);
+    return gfx.clear(t, 0xffffffffu);
+}
+
+static {
+
+    Tiles take(Atlas *a, int n) {
+        if (a.used + n > a.tiles) return (Tiles){0, 0};
+        Tiles t = {a.used, n};
+        a.used += n;
+        return t;
+    }
+
+    void aim_tile(Atlas *a, int k, vec.vec3 pos, vec.vec3 dir, float fov, float range) {
+        dir = vec.normalize(dir);
+        vec.vec3 up = math.abs(dir.y) > 0.99f ? (vec.vec3){0, 0, 1} : (vec.vec3){0, 1, 0};
+        float far = range > 0 ? range : 50;
+        a.from[k] = (gfx.Camera){.pos = pos, .target = pos + dir, .up = up, .fov = fov, .near = far / 2000,
+                                 .far = far};
+        a.to_map[k] = a.from[k].projection(1) @ a.from[k].view();
+    }
+
+}
+
+/// A spot light's tile (at pos, its light along dir, its cone outer
+/// radians from it; range: how far it reaches, 0: 50): aimed, ready for
+/// cast_tiles. Its count 0 if the atlas is full.
+Tiles spot_tiles(Atlas *a, vec.vec3 pos, vec.vec3 dir, float outer, float range) {
+    Tiles t = take(a, 1);
+    if (t.count) aim_tile(a, t.first, pos, dir, math.min(2 * (outer > 0 ? outer : math.PI_F / 4) * 1.05f, 3.0f), range);
+    return t;
+}
+
+/// A point light's six tiles (at pos; range as spot_tiles'): +x, -x, +y,
+/// -y, +z, -z, each a little over 90 degrees.
+Tiles point_tiles(Atlas *a, vec.vec3 pos, float range) {
+    Tiles t = take(a, 6);
+    vec.vec3 dirs[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    for (int i = 0; i < t.count; i++) aim_tile(a, t.first + i, pos, dirs[i], math.PI_F / 2 * 1.1f, range);
+    return t;
+}
+
+/// Mesh m (placed by tr) cast into a light's tiles t.
+[R] bool cast_tiles(Atlas *a, Tiles t, const gfx.Mesh *m, [R]gfx.Transform tr) {
+    bool ok = true;
+    for (int i = 0; i < t.count && ok; i++) {
+        int k = t.first + i;
+        gfx.Target g = gfx.texture(a.map);
+        vec.vec4 r = a.rects[k];
+        g.area = (gpu.Area){(uint32_t)(r.x * (float)a.side + 0.5f), (uint32_t)(r.y * (float)a.side + 0.5f),
+                            (uint32_t)a.tile, (uint32_t)a.tile};
+        g.depth_bias = 2;
+        g.slope_bias = 2.5f;
+        ok = gfx.draw_mesh_with(g, m, &a.from[k], tr, depth);
+    }
+    return ok;
+}
+
+/// How much of a light at light_pos reaches world (0 .. 1) as its tiles
+/// in an atlas say (map, to_map, rects: an Atlas's): a point's (6 tiles)
+/// the face its way, a spot's its one; compared at 4 places. Out of the
+/// tile's view (or no tiles), 1. Any paint function calls it.
+float atlas_seen(vec.vec3 world, vec.vec3 light_pos, gpu.Shadow map, const vec.mat4 to_map[..],
+                 const vec.vec4 rects[..], Tiles t) {
+    if (t.count <= 0) return 1;
+    int k = t.first;
+    if (t.count == 6) {                          // (a point: the face along the major axis)
+        vec.vec3 d = world - light_pos;
+        float ax = math.abs(d.x), ay = math.abs(d.y), az = math.abs(d.z);
+        if (ax >= ay && ax >= az) k += d.x > 0 ? 0 : 1;
+        else if (ay >= az) k += d.y > 0 ? 2 : 3;
+        else k += d.z > 0 ? 4 : 5;
+    }
+    vec.vec4 p = to_map[k] @ (vec.vec4){world.x, world.y, world.z, 1};
+    if (p.w <= 0) return 1;
+    vec.vec3 q = (vec.vec3){p.x, p.y, p.z} * (1 / p.w);
+    if (q.x < -1 || q.x > 1 || q.y < -1 || q.y > 1 || q.z > 1) return 1;
+    vec.vec4 r = rects[k];
+    float texel = 1 / ((float)map.w * r.z);      // (a texel, in the tile's 0 .. 1)
+    float u = math.min(math.max(q.x * 0.5f + 0.5f, 1.5f * texel), 1 - 1.5f * texel);
+    float v = math.min(math.max(0.5f - q.y * 0.5f, 1.5f * texel), 1 - 1.5f * texel);
+    float sum = 0;
+    for (int j = 0; j < 4; j++) {
+        float du = (j & 1) ? 0.5f : -0.5f, dv = (j & 2) ? 0.5f : -0.5f;
+        sum += gpu.shadow(map, (vec.vec2){r.x + (u + du * texel) * r.z, r.y + (v + dv * texel) * r.w}, q.z);
+    }
+    return sum / 4;
 }
