@@ -634,6 +634,7 @@ static {
             VkDescriptorPoolCreateInfo dpi = {};
             dpi.sType = ST_DESCRIPTOR_POOL_CREATE_INFO;
             dpi.maxSets = with;
+            dpi.flags = images >= TEXARR_MAX ? POOL_UPDATE_AFTER_BIND : 0;   // (a texture slice's set)
             dpi.poolSizeCount = ns;
             dpi.pPoolSizes = sizes;
             r = vk.CreateDescriptorPool(dev, &dpi, NULL, &st.dpool);

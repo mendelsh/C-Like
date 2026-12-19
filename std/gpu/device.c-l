@@ -357,9 +357,10 @@ static {
             f2.pNext = &got;
             vk.GetPhysicalDeviceFeatures2(phys, &f2);
             if (got.on[INDEXING_NONUNIFORM_SAMPLED] && got.on[INDEXING_PARTIALLY_BOUND] &&
-                has[FEATURE_SAMPLED_ARRAY_DYNAMIC]) {
+                got.on[INDEXING_SAMPLED_AFTER_BIND] && has[FEATURE_SAMPLED_ARRAY_DYNAMIC]) {
                 indexing.on[INDEXING_NONUNIFORM_SAMPLED] = 1;
                 indexing.on[INDEXING_PARTIALLY_BOUND] = 1;
+                indexing.on[INDEXING_SAMPLED_AFTER_BIND] = 1;
                 on[FEATURE_SAMPLED_ARRAY_DYNAMIC] = 1;
                 exts[next++] = "VK_EXT_descriptor_indexing";
                 dci.pNext = &indexing;
@@ -532,7 +533,7 @@ static {
             one.descriptorCount = types[b] & DESCRIPTOR_ARRAY ? TEXARR_MAX : 1;
             one.stageFlags = stages;
             binds[b] = one;
-            flags[b] = types[b] & DESCRIPTOR_ARRAY ? BINDING_PARTIALLY_BOUND : 0;
+            flags[b] = types[b] & DESCRIPTOR_ARRAY ? BINDING_PARTIALLY_BOUND | BINDING_UPDATE_AFTER_BIND : 0;
             arrays = arrays || (types[b] & DESCRIPTOR_ARRAY);
         }
         VkBindingFlagsCreateInfo bf = {};
@@ -542,6 +543,7 @@ static {
         VkDescriptorSetLayoutCreateInfo dli = {};
         dli.sType = ST_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
         dli.pNext = arrays ? &bf : NULL;
+        dli.flags = arrays ? LAYOUT_UPDATE_AFTER_BIND_POOL : 0;
         dli.bindingCount = n;
         dli.pBindings = binds;
         if (arrays && !has_texture_arrays) {

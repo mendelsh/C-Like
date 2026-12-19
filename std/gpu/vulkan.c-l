@@ -194,6 +194,10 @@ static {
     #define INDEXING_NONUNIFORM_SAMPLED 4
     #define INDEXING_PARTIALLY_BOUND 17
     #define BINDING_PARTIALLY_BOUND 0x4u
+    #define BINDING_UPDATE_AFTER_BIND 0x1u       // (its limits the large ones: Intel's plain samplers
+    #define LAYOUT_UPDATE_AFTER_BIND_POOL 0x2u   // a stage are 64)
+    #define POOL_UPDATE_AFTER_BIND 0x2u
+    #define INDEXING_SAMPLED_AFTER_BIND 11       // descriptorBindingSampledImageUpdateAfterBind
     #define FEATURE_SAMPLED_ARRAY_DYNAMIC 34     // shaderSampledImageArrayDynamicIndexing
     #define TEXARR_MAX 256                       // a gpu.Texture slice's binding: up to this many
     #define DESCRIPTOR_ARRAY 0x100               // (binding_types: an array binding of TEXARR_MAX)
