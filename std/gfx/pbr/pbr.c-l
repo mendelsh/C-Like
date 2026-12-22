@@ -519,23 +519,30 @@ vec.vec3 tone(vec.vec3 x, int tone) {
 /// How pbr.finish ends a frame: exposure (0: 1), its tone map (Tone;
 /// ACES by default), bloom (std/gfx/post's: b.out; id 0: none) mixed in by
 /// bloom_mix (0: 0.04; light spreading around what's bright, as a lens
-/// does).
+/// does), auto_exposure (std/gfx/post's: e.now; id 0: none: the picture's
+/// average then its key, times exposure).
 struct Finish {
     float exposure;
     int tone;
     gpu.Texture bloom;
     float bloom_mix;
+    gpu.Texture auto_exposure;
 };
 
 /// (The finish: bloom mixed in, exposure, the tone map, then sRGB.)
-vec.vec4 finish_pixel(Screen s, gpu.Texture hdr, gpu.Texture bloom, vec.vec4 how) {
+vec.vec4 finish_pixel(Screen s, gpu.Texture hdr, gpu.Texture bloom, gpu.Texture adapted, vec.vec4 how) {
     vec.vec4 c = gpu.sample(hdr, s.uv);
     vec.vec3 x = (vec.vec3){c.x, c.y, c.z};
     if (how.z > 0) {
         vec.vec4 b = gpu.sample_level(bloom, s.uv, 0);
         x = x * (1 - how.z) + (vec.vec3){b.x, b.y, b.z} * how.z;
     }
-    vec.vec3 y = tone(x * how.x, (int)how.y);
+    float exposure = how.x;
+    if (how.w > 0) {                             // (auto: the adapted average (log2) to the key)
+        vec.vec4 a = gpu.sample_level(adapted, (vec.vec2){0.5f, 0.5f}, 0);
+        exposure *= a.y / (2.0f ^^ a.x);
+    }
+    vec.vec3 y = tone(x * exposure, (int)how.y);
     return (vec.vec4){to_srgb(y.x), to_srgb(y.y), to_srgb(y.z), 1};
 }
 
@@ -545,12 +552,17 @@ vec.vec4 finish_pixel(Screen s, gpu.Texture hdr, gpu.Texture bloom, vec.vec4 how
 bool finish(Frame *f, gfx.Target t, Finish how) {
     if (!f.hdr.id) return false;
     gpu.Texture bloom = how.bloom.id ? how.bloom : f.hdr;   // (none: never read)
+    gpu.Texture adapted = how.auto_exposure.id ? how.auto_exposure : f.hdr;
     vec.vec4 h = {how.exposure > 0 ? how.exposure : 1, (float)how.tone,
-                  how.bloom.id ? (how.bloom_mix > 0 ? how.bloom_mix : 0.04f) : 0, 0};
+                  how.bloom.id ? (how.bloom_mix > 0 ? how.bloom_mix : 0.04f) : 0, how.auto_exposure.id ? 1.0f : 0};
     gpu.Draw d = {.clear = 0xff000000u};
-    if (t.win) return gpu.draw(t.win, 6, screen_corner, {gpu.INDEX}, finish_pixel, {gpu.CORNER, f.hdr, bloom, h}, d);
-    if (t.tex.id) return gpu.draw(t.tex, 6, screen_corner, {gpu.INDEX}, finish_pixel, {gpu.CORNER, f.hdr, bloom, h}, d);
-    return gpu.draw({t.w, t.h}, t.px, 6, screen_corner, {gpu.INDEX}, finish_pixel, {gpu.CORNER, f.hdr, bloom, h}, d);
+    if (t.win) {
+        return gpu.draw(t.win, 6, screen_corner, {gpu.INDEX}, finish_pixel, {gpu.CORNER, f.hdr, bloom, adapted, h}, d);
+    }
+    if (t.tex.id) {
+        return gpu.draw(t.tex, 6, screen_corner, {gpu.INDEX}, finish_pixel, {gpu.CORNER, f.hdr, bloom, adapted, h}, d);
+    }
+    return gpu.draw({t.w, t.h}, t.px, 6, screen_corner, {gpu.INDEX}, finish_pixel, {gpu.CORNER, f.hdr, bloom, adapted, h}, d);
 }
 
 /// The frame onto t: times exposure (1: as drawn), ACES, sRGB (pbr.finish

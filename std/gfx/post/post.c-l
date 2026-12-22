@@ -18,8 +18,17 @@
 // spread wide and narrow at once, as bright on average as the picture
 // itself. Mixed in by the finish (pbr.Finish.bloom_mix: 0.04 by default).
 // No threshold: everything blooms a little, the brightest the most.
+//
+// Auto exposure (post.Exposure, post.exposure(&e, f.hdr, dt) each frame:
+// pbr.Finish.auto_exposure = e.now): the picture's average log brightness
+// measured on the GPU and followed over time; FXAA (post.fxaa(ldr, screen):
+// after the tone map, pbr.finish into a gpu.target); an upscale
+// (post.upscale(small, screen, sharpness): a render scale's picture blended
+// up and sharpened, AMD's RCAS; it doesn't sharpen where a channel's
+// neighbors reach 0 or 1: no clipping).
 #module post
 
+#import std/gfx
 #import std/gpu
 #import std/vec
 #import std/math
@@ -132,3 +141,202 @@ void drop(Bloom *b) {
     *b = (Bloom){};
 }
 
+// --- auto exposure: the picture's average brightness, followed over time ---
+
+/// A frame's exposure, set by how bright its picture is (as an eye or a
+/// camera adapts): post.exposure measures it on the GPU (its average log
+/// brightness) and moves toward it (speed: how fast, 0: 1.5 a second); the
+/// finish reads it (pbr.Finish.auto_exposure = e.now), the picture's
+/// average then as bright as key (0: 0.18, middle grey) times the
+/// finish's exposure. Nothing read back: the CPU never waits for it.
+struct Exposure {
+    float speed, key;
+    gpu.Texture now;             // (1 x 1: the adapted average's log2, and the key)
+    gpu.Texture other;           // (last frame's: the two take turns)
+    gpu.Texture measure;         // (64 x 64 levels down to 1 x 1)
+    bool started;
+};
+
+static {
+
+    float brightness(vec.vec4 c) {
+        return c.x * 0.2126f + c.y * 0.7152f + c.z * 0.0722f;
+    }
+
+    // pixel x, y of the 64 x 64 measure: the log2 brightness of src's
+    // pixels around its place (4 x 4 of them, spread over its share)
+    float log_brightness(int x, int y, gpu.Texture src) {
+        float sum = 0;
+        for (int j = 0; j < 4; j++) {
+            for (int i = 0; i < 4; i++) {
+                vec.vec2 uv = {((float)x + ((float)i + 0.5f) / 4) / 64, ((float)y + ((float)j + 0.5f) / 4) / 64};
+                sum += math.log2(math.max(brightness(gpu.sample_level(src, uv, 0)), 1e-5f));
+            }
+        }
+        return sum / 16;
+    }
+
+    // a level from the one before: its 2 x 2's average
+    float average_2x2(int x, int y, gpu.Texture before) {
+        vec.vec2 t = {1 / (float)before.w, 1 / (float)before.h};
+        float s = 0;
+        for (int j = 0; j < 2; j++) {
+            for (int i = 0; i < 2; i++) {
+                s += gpu.sample_level(before, (vec.vec2){((float)(2 * x + i) + 0.5f) * t.x, ((float)(2 * y + j) + 0.5f) * t.y}, 0).x;
+            }
+        }
+        return s / 4;
+    }
+
+    // the adapted value: last frame's moved toward the measured one by
+    // 1 - e^(-dt speed) (all of the way the first time); its key in green
+    vec.vec4 adapt(int x, int y, gpu.Texture last, gpu.Texture measured, float k, float key) {
+        float m = gpu.sample_level(measured, (vec.vec2){0.5f, 0.5f}, 0).x;
+        float l = gpu.sample_level(last, (vec.vec2){0.5f, 0.5f}, 0).x;
+        return (vec.vec4){l + (m - l) * k, key, 0, 1};
+    }
+
+}
+
+/// Measures picture src (the scene's HDR picture: f.hdr) and moves e
+/// toward it by dt seconds' worth: then the finish's auto_exposure = e.now.
+/// false (gpu.why()) if it can't.
+bool exposure(Exposure *e, gpu.Texture src, float dt) {
+    if (!e.measure.id) {
+        e.measure = gpu.target_levels(64, 64, gpu.HALF, 0);
+        e.now = gpu.target(1, 1, gpu.HALF);
+        e.other = gpu.target(1, 1, gpu.HALF);
+        if (!e.measure.id || !e.now.id || !e.other.id) {
+            e.drop_exposure();
+            return false;
+        }
+        e.started = false;
+    }
+    bool ok = gpu.run(e.measure, log_brightness, {gpu.X, gpu.Y, src});
+    for (int k = 1; k < 7 && ok; k++) ok = gpu.run(e.measure.level(k), average_2x2, {gpu.X, gpu.Y, e.measure.level(k - 1)});
+    float speed = e.speed > 0 ? e.speed : 1.5f, key = e.key > 0 ? e.key : 0.18f;
+    float k = e.started ? 1 - math.exp(-math.max(dt, 0.0f) * speed) : 1;
+    gpu.Texture last = e.now;                    // (this frame's into the other one)
+    e.now = e.other;
+    e.other = last;
+    ok = ok && gpu.run(e.now, adapt, {gpu.X, gpu.Y, last, e.measure.level(6), k, key});
+    e.started = ok;
+    return ok;
+}
+
+/// e's textures freed.
+void drop_exposure(Exposure *e) {
+    if (e.measure.id) gpu.drop_texture(e.measure);
+    if (e.now.id) gpu.drop_texture(e.now);
+    if (e.other.id) gpu.drop_texture(e.other);
+    float speed = e.speed, key = e.key;
+    *e = (Exposure){};
+    e.speed = speed;
+    e.key = key;
+}
+
+// --- FXAA: jagged edges smoothed, after the tone map ---
+
+static {
+
+    float luma_of(vec.vec4 c) {
+        return c.x * 0.299f + c.y * 0.587f + c.z * 0.114f;
+    }
+
+    struct Corner {
+        vec.vec2 uv;
+        gpu.Place at;
+    };
+
+    Corner whole(size_t i) {
+        float xs[6] = {-1, 1, 1, -1, 1, -1}, ys[6] = {-1, -1, 1, -1, 1, 1};
+        Corner c = {};
+        c.uv = (vec.vec2){(xs[i] + 1) / 2, (1 - ys[i]) / 2};
+        c.at = (gpu.Place){xs[i], ys[i], 0, 1};
+        return c;
+    }
+
+    // Lottes' FXAA (its lite form): the edge's direction from the 4
+    // diagonal neighbors' brightness, two then four taps along it; the
+    // four's if it stays within the neighbors' range, else the two's
+    vec.vec4 fxaa_pixel(Corner c, gpu.Texture src) {
+        vec.vec2 t = {1 / (float)src.w, 1 / (float)src.h};
+        vec.vec2 uv = c.uv;
+        vec.vec4 m = gpu.sample_level(src, uv, 0);
+        float nw = luma_of(gpu.sample_level(src, (vec.vec2){uv.x - t.x, uv.y - t.y}, 0));
+        float ne = luma_of(gpu.sample_level(src, (vec.vec2){uv.x + t.x, uv.y - t.y}, 0));
+        float sw = luma_of(gpu.sample_level(src, (vec.vec2){uv.x - t.x, uv.y + t.y}, 0));
+        float se = luma_of(gpu.sample_level(src, (vec.vec2){uv.x + t.x, uv.y + t.y}, 0));
+        float lm = luma_of(m);
+        float lo = math.min(lm, math.min(math.min(nw, ne), math.min(sw, se)));
+        float hi = math.max(lm, math.max(math.max(nw, ne), math.max(sw, se)));
+        vec.vec2 dir = {-((nw + ne) - (sw + se)), (nw + sw) - (ne + se)};
+        float reduce = math.max((nw + ne + sw + se) * (0.25f / 8), 1.0f / 128);
+        float rcp = 1 / (math.min(math.abs(dir.x), math.abs(dir.y)) + reduce);
+        dir = (vec.vec2){math.min(math.max(dir.x * rcp, -8.0f), 8.0f) * t.x,
+                         math.min(math.max(dir.y * rcp, -8.0f), 8.0f) * t.y};
+        vec.vec4 a = (gpu.sample_level(src, uv + dir * (1.0f / 3 - 0.5f), 0) +
+                      gpu.sample_level(src, uv + dir * (2.0f / 3 - 0.5f), 0)) * 0.5f;
+        vec.vec4 b = a * 0.5f + (gpu.sample_level(src, uv + dir * -0.5f, 0) + gpu.sample_level(src, uv + dir * 0.5f, 0)) * 0.25f;
+        float lb = luma_of(b);
+        vec.vec4 o = lb < lo || lb > hi ? a : b;
+        return (vec.vec4){o.x, o.y, o.z, 1};
+    }
+
+    // AMD's RCAS on a picture blended up: the pixel and its 4 neighbors
+    // (dst's pixels apart), each channel's lobe from their range, the
+    // smallest kept (no ringing), times the sharpness
+    vec.vec4 upscale_pixel(Corner c, gpu.Texture src, vec.vec2 dst_texel, float sharp) {
+        vec.vec4 e = gpu.sample_level(src, c.uv, 0);
+        vec.vec4 b = gpu.sample_level(src, (vec.vec2){c.uv.x, c.uv.y - dst_texel.y}, 0);
+        vec.vec4 d = gpu.sample_level(src, (vec.vec2){c.uv.x - dst_texel.x, c.uv.y}, 0);
+        vec.vec4 f = gpu.sample_level(src, (vec.vec2){c.uv.x + dst_texel.x, c.uv.y}, 0);
+        vec.vec4 h = gpu.sample_level(src, (vec.vec2){c.uv.x, c.uv.y + dst_texel.y}, 0);
+        float lobe = -0.1875f;                   // (RCAS' limit: 0.25 - 1 / 16)
+        for (int ch = 0; ch < 3; ch++) {
+            float vb = ch == 0 ? b.x : ch == 1 ? b.y : b.z, vd = ch == 0 ? d.x : ch == 1 ? d.y : d.z;
+            float ve = ch == 0 ? e.x : ch == 1 ? e.y : e.z, vf = ch == 0 ? f.x : ch == 1 ? f.y : f.z;
+            float vh = ch == 0 ? h.x : ch == 1 ? h.y : h.z;
+            float mn = math.min(vb, math.min(vd, math.min(ve, math.min(vf, vh))));
+            float mx = math.max(vb, math.max(vd, math.max(ve, math.max(vf, vh))));
+            float hit_min = mn / (4 * mx + 1e-5f), hit_max = (1 - mx) / (4 * mn - 4 - 1e-5f);
+            lobe = math.max(lobe, math.max(-hit_min, hit_max));
+        }
+        lobe = math.min(lobe, 0.0f) * sharp;
+        vec.vec4 o = ((b + d + f + h) * lobe + e) * (1 / (4 * lobe + 1));
+        return (vec.vec4){math.min(math.max(o.x, 0.0f), 1.0f), math.min(math.max(o.y, 0.0f), 1.0f),
+                          math.min(math.max(o.z, 0.0f), 1.0f), 1};
+    }
+
+    float target_w(gfx.Target t) {
+        return (float)(t.win ? (int)t.win.w : t.w);
+    }
+
+    float target_h(gfx.Target t) {
+        return (float)(t.win ? (int)t.win.h : t.h);
+    }
+
+}
+
+/// src (a picture after its tone map: pbr.finish into a gpu.target) onto
+/// dst (a window's frame, a picture) with its jagged edges smoothed (FXAA:
+/// from the picture alone, no samples). false (gpu.why()) if it can't.
+bool fxaa(gpu.Texture src, gfx.Target dst) {
+    gpu.Draw how = {.clear = 0xff000000u};
+    if (dst.win) return gpu.draw(dst.win, 6, whole, {gpu.INDEX}, fxaa_pixel, {gpu.CORNER, src}, how);
+    if (dst.tex.id) return gpu.draw(dst.tex, 6, whole, {gpu.INDEX}, fxaa_pixel, {gpu.CORNER, src}, how);
+    return gpu.draw({dst.w, dst.h}, dst.px, 6, whole, {gpu.INDEX}, fxaa_pixel, {gpu.CORNER, src}, how);
+}
+
+/// src (a smaller picture: a render scale's) onto dst at its size: blended
+/// up, then sharpened (AMD's RCAS; sharpness 0 .. 1, 0: none, 1: the most).
+/// Not FSR's EASU (its edge-directed blending up). false (gpu.why()) if it
+/// can't.
+bool upscale(gpu.Texture src, gfx.Target dst, float sharpness) {
+    vec.vec2 texel = {1 / math.max(target_w(dst), 1.0f), 1 / math.max(target_h(dst), 1.0f)};
+    float sharp = math.min(math.max(sharpness, 0.0f), 1.0f);
+    gpu.Draw how = {.clear = 0xff000000u};
+    if (dst.win) return gpu.draw(dst.win, 6, whole, {gpu.INDEX}, upscale_pixel, {gpu.CORNER, src, texel, sharp}, how);
+    if (dst.tex.id) return gpu.draw(dst.tex, 6, whole, {gpu.INDEX}, upscale_pixel, {gpu.CORNER, src, texel, sharp}, how);
+    return gpu.draw({dst.w, dst.h}, dst.px, 6, whole, {gpu.INDEX}, upscale_pixel, {gpu.CORNER, src, texel, sharp}, how);
+}

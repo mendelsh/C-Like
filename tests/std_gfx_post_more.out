@@ -1,0 +1,4 @@
+auto exposure: bright and dark scenes finished alike (0.55, 0.55) yes; without it far apart (0.99, 0.23) yes
+a second later (speed 1.5): part of the way (0.29: between 0.01 and 0.55) yes
+FXAA: in-between pixels on the edge, 0 before, 112 after yes; a flat place as it was yes
+upscale: beside the step (0.40, 0.60), sharpened about 0.375, 0.625 yes: apart yes; flat sides kept (0.30, 0.70) yes

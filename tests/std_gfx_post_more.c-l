@@ -1,0 +1,130 @@
+// needs: gpu
+// std/gfx/post's exposure, FXAA and upscale (step 323). Auto exposure: a
+// bright scene (4) and a dark one (0.05), each adapted to: finished about
+// as bright as each other (without it, far apart); from the bright one to
+// the dark one a second (speed 1.5: 1 - e^-1.5 of the way, in log2):
+// part of the way (darker than adapted, brighter than not at all). FXAA: a hard diagonal edge gets in-between
+// pixels, a flat place stays as it was. Upscale (32 to 64, RCAS): a step
+// blended up, its pixels beside it pushed apart by the sharpening, the flat
+// sides as they were.
+#import std/gfx
+#import std/gfx/pbr
+#import std/gfx/post
+#import std/gpu
+#import std/vec
+#import std/math
+#include <stdio.h>
+
+enum { W = 64, H = 64 };
+static uint32_t px[W * H];
+
+const char *yes(bool b) {
+    return b ? "yes" : "NO";
+}
+
+struct Corner {
+    vec.vec2 uv;
+    gpu.Place at;
+};
+
+vec.vec2 quad[6] = {{0, 0}, {1, 0}, {1, 1}, {0, 0}, {1, 1}, {0, 1}};
+vec.vec2 tri[3] = {{0.1f, 0.9f}, {0.9f, 0.9f}, {0.9f, 0.13f}};   // (a slanted edge across)
+
+Corner flat(size_t i, const vec.vec2 q[..]) {
+    Corner c = {};
+    c.uv = q[i];
+    c.at = (gpu.Place){q[i].x * 2 - 1, 1 - q[i].y * 2, 0.5f, 1};
+    return c;
+}
+
+vec.vec4 light_of(Corner c, float v) {
+    return (vec.vec4){v, v, v, 1};
+}
+
+// a grey step across x: 0.3 left of the middle, 0.7 right (mid-tones,
+// every channel: RCAS doesn't sharpen where any channel's neighbors reach
+// 0 or 1, not to clip)
+vec.vec4 step_at(int x, int y, int w) {
+    float v = x < w / 2 ? 0.3f : 0.7f;
+    return (vec.vec4){v, v, v, 1};
+}
+
+float red(int x, int y) {
+    return (float)(px[y * W + x] & 255) / 255;
+}
+
+int main(void) {
+    defer gfx.close();
+    gfx.Target pic = gfx.picture(W, H, px);
+    pbr.Frame f = {};
+    defer f.free();
+    post.Exposure e = {};
+    defer e.drop_exposure();
+
+    // auto exposure: each scene adapted to
+    float scene[2] = {4, 0.05f}, fixed_out[2], auto_out[2];
+    for (int k = 0; k < 2; k++) {
+        pbr.begin(&f, pic);
+        gpu.draw(f.hdr, 6, flat, {gpu.INDEX, quad}, light_of, {gpu.CORNER, scene[k]}, (gpu.Draw){.keep = true});
+        pbr.finish(&f, pic, (pbr.Finish){});
+        fixed_out[k] = red(W / 2, H / 2);
+        e.started = false;                       // (all the way: as the first frame)
+        post.exposure(&e, f.hdr, 0.016f);
+        pbr.finish(&f, pic, (pbr.Finish){.auto_exposure = e.now});
+        auto_out[k] = red(W / 2, H / 2);
+    }
+    printf("auto exposure: bright and dark scenes finished alike (%.2f, %.2f) %s; without it far apart (%.2f, %.2f) %s\n",
+           auto_out[0], auto_out[1], yes(math.abs(auto_out[0] - auto_out[1]) < 0.03f), fixed_out[0], fixed_out[1],
+           yes(fixed_out[0] - fixed_out[1] > 0.5f));
+    // from the bright scene to the dark one, a tenth of a second
+    pbr.begin(&f, pic);
+    gpu.draw(f.hdr, 6, flat, {gpu.INDEX, quad}, light_of, {gpu.CORNER, scene[0]}, (gpu.Draw){.keep = true});
+    e.started = false;
+    post.exposure(&e, f.hdr, 0.016f);
+    pbr.begin(&f, pic);
+    gpu.draw(f.hdr, 6, flat, {gpu.INDEX, quad}, light_of, {gpu.CORNER, scene[1]}, (gpu.Draw){.keep = true});
+    pbr.finish(&f, pic, (pbr.Finish){.auto_exposure = e.now});
+    float stuck = red(W / 2, H / 2);             // (still the bright one's exposure)
+    post.exposure(&e, f.hdr, 1);
+    pbr.finish(&f, pic, (pbr.Finish){.auto_exposure = e.now});
+    float partway = red(W / 2, H / 2);
+    printf("a second later (speed 1.5): part of the way (%.2f: between %.2f and %.2f) %s\n", partway, stuck,
+           auto_out[1], yes(partway > stuck + 0.02f && partway < auto_out[1] - 0.02f));
+
+    // FXAA: a hard slanted edge
+    gpu.Texture ldr = gpu.target(W, H);
+    vec.vec4 white = {1, 1, 1, 1};
+    gpu.draw(ldr, 3, flat, {gpu.INDEX, tri}, light_of, {gpu.CORNER, white.x}, (gpu.Draw){.clear = 0xff000000u});
+    gfx.Target ldr_t = gfx.texture(ldr);
+    (void)ldr_t;
+    int hard = 0, soft = 0;
+    static uint32_t before[W * H];
+    vec.vec2 whole_q[6] = {{0, 0}, {1, 0}, {1, 1}, {0, 0}, {1, 1}, {0, 1}};
+    (void)whole_q;
+    post.upscale(ldr, gfx.picture(W, H, before), 0);   // (the same size, unsharpened: a copy)
+    post.fxaa(ldr, pic);
+    for (int i = 0; i < W * H; i++) {
+        float a = (float)(before[i] & 255) / 255, b = (float)(px[i] & 255) / 255;
+        hard += a > 0.1f && a < 0.9f;
+        soft += b > 0.1f && b < 0.9f;
+    }
+    printf("FXAA: in-between pixels on the edge, %d before, %d after %s; a flat place as it was %s\n", hard, soft,
+           yes(soft > hard + 10), yes(px[5 * W + 5] == before[5 * W + 5] && px[60 * W + 60] == before[60 * W + 60]));
+
+    // upscale: a step, 32 to 64 (blended up: softened; sharpened: the
+    // pixels beside it pushed apart again)
+    gpu.Texture small = gpu.target(32, 32);
+    int sw = 32;
+    gpu.run(small, step_at, {gpu.X, gpu.Y, sw});
+    post.upscale(small, pic, 0);
+    float lo0 = red(W / 2 - 1, H / 2), hi0 = red(W / 2, H / 2);
+    post.upscale(small, pic, 1);
+    float lo1 = red(W / 2 - 1, H / 2), hi1 = red(W / 2, H / 2);
+    printf("upscale: beside the step (%.2f, %.2f), sharpened about 0.375, 0.625 %s: apart %s; flat sides kept (%.2f, %.2f) %s\n",
+           lo0, hi0, yes(math.abs(lo1 - 0.375f) < 0.01f && math.abs(hi1 - 0.625f) < 0.01f),
+           yes(lo1 < lo0 - 0.02f && hi1 > hi0 + 0.02f), red(2, 2), red(W - 3, 2),
+           yes(math.abs(red(2, 2) - 0.3f) < 0.01f && math.abs(red(W - 3, 2) - 0.7f) < 0.01f));
+    gpu.drop_texture(ldr);
+    gpu.drop_texture(small);
+    return 0;
+}
