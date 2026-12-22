@@ -1,0 +1,6 @@
+Neutral: 0.5 as 0.460
+each tone map: 0 near 0, 1000 near 1 and not past it: yes
+AgX: rising with the light (flat past 16, its top), grey kept grey: yes
+bloom (4 levels): light around the square yes, less further away yes; without it none yes
+the bloom as bright on average as the picture (within 10%): yes
+one pixel 10000 bright: its bloom held down (Karis), under a tenth of its light yes

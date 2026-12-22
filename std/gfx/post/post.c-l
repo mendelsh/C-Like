@@ -1,0 +1,134 @@
+// std/gfx/post: passes over a frame's picture after the scene is drawn
+// (std/gfx's third layer: built on std/gpu's runs into textures).
+//
+//     #import std/gfx/post
+//
+//     post.Bloom b = {};                           // (defer b.drop())
+//     gfx.Target hdr = pbr.begin(&f, screen);
+//     ... the scene into hdr ...
+//     post.bloom(&b, f.hdr);                       // b.out: the light spread around what's bright
+//     pbr.finish(&f, screen, (pbr.Finish){.tone = pbr.AGX, .bloom = b.out});
+//
+// Bloom (as a camera's lens spreads bright light; Jimenez's, Call of Duty
+// 2014): the picture halved again and again (a mip chain of half floats,
+// each level from the one before by a 13-tap filter; the first with
+// Karis' average: one very bright pixel doesn't flicker), then from the
+// smallest up, each level its own plus the one below blended up (a tent
+// filter): b.out (half the picture's size) has the picture's light
+// spread wide and narrow at once, as bright on average as the picture
+// itself. Mixed in by the finish (pbr.Finish.bloom_mix: 0.04 by default).
+// No threshold: everything blooms a little, the brightest the most.
+#module post
+
+#import std/gpu
+#import std/vec
+#import std/math
+
+/// A frame's bloom (post.bloom makes it, again if the picture's size
+/// changes): out its result (half the picture's size; id 0: none yet).
+struct Bloom {
+    gpu.Texture out;
+    gpu.Texture down;            // (its chain: down's levels, up's levels; out is up)
+    int w, h, levels;
+};
+
+static {
+
+    float luma(vec.vec4 c) {
+        return c.x * 0.2126f + c.y * 0.7152f + c.z * 0.0722f;
+    }
+
+    vec.vec4 at(gpu.Texture t, vec.vec2 uv, float dx, float dy, vec.vec2 texel) {
+        return gpu.sample_level(t, (vec.vec2){uv.x + dx * texel.x, uv.y + dy * texel.y}, 0);
+    }
+
+    // pixel x, y of a level w x h from src (twice its size: 13 taps)
+    vec.vec4 down13(int x, int y, gpu.Texture src, int w, int h, int karis) {
+        vec.vec2 uv = {((float)x + 0.5f) / (float)w, ((float)y + 0.5f) / (float)h};
+        vec.vec2 tx = {1 / (float)src.w, 1 / (float)src.h};
+        vec.vec4 a = at(src, uv, -2, -2, tx), b = at(src, uv, 0, -2, tx), c = at(src, uv, 2, -2, tx);
+        vec.vec4 d = at(src, uv, -2, 0, tx), e = at(src, uv, 0, 0, tx), f = at(src, uv, 2, 0, tx);
+        vec.vec4 g = at(src, uv, -2, 2, tx), hh = at(src, uv, 0, 2, tx), i = at(src, uv, 2, 2, tx);
+        vec.vec4 j = at(src, uv, -1, -1, tx), k = at(src, uv, 1, -1, tx);
+        vec.vec4 l = at(src, uv, -1, 1, tx), m = at(src, uv, 1, 1, tx);
+        if (karis == 0) {
+            vec.vec4 o = e * 0.125f + (a + c + g + i) * 0.03125f + (b + d + f + hh) * 0.0625f + (j + k + l + m) * 0.125f;
+            return (vec.vec4){o.x, o.y, o.z, 1};
+        }
+        // Karis' average: each of its 5 boxes weighted by 1 / (1 + its
+        // brightness) (a lone bright pixel can't fill the level)
+        vec.vec4 g0 = (j + k + l + m) * 0.25f, g1 = (a + b + d + e) * 0.25f, g2 = (b + c + e + f) * 0.25f;
+        vec.vec4 g3 = (d + e + g + hh) * 0.25f, g4 = (e + f + hh + i) * 0.25f;
+        float w0 = 0.5f / (1 + luma(g0)), w1 = 0.125f / (1 + luma(g1)), w2 = 0.125f / (1 + luma(g2));
+        float w3 = 0.125f / (1 + luma(g3)), w4 = 0.125f / (1 + luma(g4));
+        vec.vec4 o = (g0 * w0 + g1 * w1 + g2 * w2 + g3 * w3 + g4 * w4) * (1 / (w0 + w1 + w2 + w3 + w4));
+        return (vec.vec4){o.x, o.y, o.z, 1};
+    }
+
+    // pixel x, y of up level k (w x h): down's own level plus the level
+    // below (half its size) blended up (a 3 x 3 tent), times scale
+    vec.vec4 up_tent(int x, int y, gpu.Texture own, gpu.Texture below, int w, int h, float scale) {
+        vec.vec2 uv = {((float)x + 0.5f) / (float)w, ((float)y + 0.5f) / (float)h};
+        vec.vec2 tx = {1 / (float)below.w, 1 / (float)below.h};
+        vec.vec4 t = at(below, uv, 0, 0, tx) * 4 +
+                     (at(below, uv, 0, -1, tx) + at(below, uv, -1, 0, tx) + at(below, uv, 1, 0, tx) +
+                      at(below, uv, 0, 1, tx)) * 2 +
+                     at(below, uv, -1, -1, tx) + at(below, uv, 1, -1, tx) + at(below, uv, -1, 1, tx) +
+                     at(below, uv, 1, 1, tx);
+        vec.vec4 o = (at(own, uv, 0, 0, tx) + t * (1.0f / 16)) * scale;
+        return (vec.vec4){o.x, o.y, o.z, 1};
+    }
+
+    vec.vec4 copy_of(int x, int y, gpu.Texture src) {
+        vec.vec4 c = gpu.sample_level(src, (vec.vec2){((float)x + 0.5f) / (float)src.w, ((float)y + 0.5f) / (float)src.h}, 0);
+        return (vec.vec4){c.x, c.y, c.z, 1};
+    }
+
+}
+
+/// Bloom of picture src (a scene's HDR picture: pbr.Frame's f.hdr) into
+/// b.out: its chain made (again) for src's size, then its runs (on the
+/// GPU, with the draws: not waited for). false (gpu.why()) if it can't.
+bool bloom(Bloom *b, gpu.Texture src) {
+    int w = (int)src.w / 2, h = (int)src.h / 2;
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    if (!b.out.id || b.w != w || b.h != h) {
+        b.drop();
+        int levels = 1;
+        for (int s = w < h ? w : h; s > 8 && levels < 7; s /= 2) levels++;
+        b.down = gpu.target_levels((size_t)w, (size_t)h, gpu.HALF, levels);
+        b.out = gpu.target_levels((size_t)w, (size_t)h, gpu.HALF, levels);
+        if (!b.down.id || !b.out.id) {
+            b.drop();
+            return false;
+        }
+        b.w = w;
+        b.h = h;
+        b.levels = levels;
+    }
+    bool ok = true;
+    int karis = 1;
+    ok = gpu.run(b.down, down13, {gpu.X, gpu.Y, src, w, h, karis});
+    karis = 0;
+    for (int k = 1; k < b.levels && ok; k++) {
+        int lw = w >> k ? w >> k : 1, lh = h >> k ? h >> k : 1;
+        ok = gpu.run(b.down.level(k), down13, {gpu.X, gpu.Y, b.down.level(k - 1), lw, lh, karis});
+    }
+    int last = b.levels - 1;
+    ok = ok && gpu.run(b.out.level(last), copy_of, {gpu.X, gpu.Y, b.down.level(last)});
+    for (int k = last - 1; k >= 0 && ok; k--) {
+        int lw = w >> k ? w >> k : 1, lh = h >> k ? h >> k : 1;
+        float scale = k == 0 ? 1 / (float)b.levels : 1;   // (out as bright as the picture, on average)
+        ok = gpu.run(b.out.level(k), up_tent, {gpu.X, gpu.Y, b.down.level(k), b.out.level(k + 1), lw, lh, scale});
+    }
+    return ok;
+}
+
+/// b's textures freed.
+void drop(Bloom *b) {
+    if (b.out.id) gpu.drop_texture(b.out);
+    if (b.down.id) gpu.drop_texture(b.down);
+    *b = (Bloom){};
+}
+

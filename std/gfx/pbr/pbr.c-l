@@ -458,21 +458,105 @@ float to_srgb(float v) {
     return v <= 0.0031308f ? v * 12.92f : 1.055f * (v ^^ (1 / 2.4f)) - 0.055f;
 }
 
-/// (The tone map: exposure, ACES (Narkowicz's fit), then sRGB.)
-vec.vec4 tone_map(Screen s, gpu.Texture hdr, float exposure) {
-    vec.vec4 c = gpu.sample(hdr, s.uv);
-    vec.vec3 x = (vec.vec3){c.x, c.y, c.z} * exposure;
+/// How pbr.finish maps the scene's light (past 1) onto the screen's 0 .. 1:
+/// ACES (Narkowicz's fit: contrasty, warm in the highlights), AGX (AgX:
+/// highlights toward white without hue shifts; Blender's default), NEUTRAL
+/// (Khronos' PBR Neutral: base colors kept as they are up to 0.8, then
+/// compressed), CLAMP (none: past 1 cut).
+enum Tone { ACES, AGX, NEUTRAL, CLAMP };
+
+/// (ACES, Narkowicz's fit: linear in, linear out.)
+vec.vec3 tone_aces(vec.vec3 x) {
     vec.vec3 y = (x * (x * 2.51f + 0.03f)) / (x * (x * 2.43f + 0.59f) + 0.14f);
+    return (vec.vec3){math.min(math.max(y.x, 0.0f), 1.0f), math.min(math.max(y.y, 0.0f), 1.0f),
+                      math.min(math.max(y.z, 0.0f), 1.0f)};
+}
+
+/// (AgX: its inset to log2 space, a sigmoid (the default look's
+/// polynomial), its outset; linear in, linear out (Wrensch's fit).)
+vec.vec3 tone_agx(vec.vec3 c) {
+    vec.vec3 v = {0.842479062f * c.x + 0.078433600f * c.y + 0.079223745f * c.z,
+                  0.042328242f * c.x + 0.878468636f * c.y + 0.079166127f * c.z,
+                  0.042375655f * c.x + 0.078433600f * c.y + 0.879142974f * c.z};
+    float lo = -12.47393f, hi = 4.026069f;
+    float e[3] = {v.x, v.y, v.z};
+    for (int i = 0; i < 3; i++) {
+        float x = (math.min(math.max(math.log2(math.max(e[i], 1e-10f)), lo), hi) - lo) / (hi - lo);
+        float x2 = x * x, x4 = x2 * x2;
+        e[i] = 15.5f * x4 * x2 - 40.14f * x4 * x + 31.96f * x4 - 6.868f * x2 * x + 0.4298f * x2 + 0.1191f * x -
+               0.00232f;
+    }
+    vec.vec3 o = {1.196879005f * e[0] - 0.098020881f * e[1] - 0.099029744f * e[2],
+                  -0.052896852f * e[0] + 1.151903130f * e[1] - 0.098961177f * e[2],
+                  -0.052971636f * e[0] - 0.098043450f * e[1] + 1.151073673f * e[2]};
+    return (vec.vec3){math.max(o.x, 0.0f) ^^ 2.2f, math.max(o.y, 0.0f) ^^ 2.2f, math.max(o.z, 0.0f) ^^ 2.2f};
+}
+
+/// (Khronos' PBR Neutral: linear in, linear out.)
+vec.vec3 tone_neutral(vec.vec3 c) {
+    float start = 0.8f - 0.04f, desat = 0.15f;
+    float x = math.min(c.x, math.min(c.y, c.z));
+    float offset = x < 0.08f ? x - 6.25f * x * x : 0.04f;
+    c = c - (vec.vec3){offset, offset, offset};
+    float peak = math.max(c.x, math.max(c.y, c.z));
+    if (peak < start) return c;
+    float d = 1 - start;
+    float np = 1 - d * d / (peak + d - start);
+    c = c * (np / peak);
+    float g = 1 - 1 / (desat * (peak - np) + 1);
+    return c * (1 - g) + (vec.vec3){np, np, np} * g;
+}
+
+/// Linear light x through tone map tone (Tone), still linear (0 .. 1).
+vec.vec3 tone(vec.vec3 x, int tone) {
+    if (tone == AGX) return tone_agx(x);
+    if (tone == NEUTRAL) return tone_neutral(x);
+    if (tone == CLAMP) return (vec.vec3){math.min(math.max(x.x, 0.0f), 1.0f), math.min(math.max(x.y, 0.0f), 1.0f),
+                                         math.min(math.max(x.z, 0.0f), 1.0f)};
+    return tone_aces(x);
+}
+
+/// How pbr.finish ends a frame: exposure (0: 1), its tone map (Tone;
+/// ACES by default), bloom (std/gfx/post's: b.out; id 0: none) mixed in by
+/// bloom_mix (0: 0.04; light spreading around what's bright, as a lens
+/// does).
+struct Finish {
+    float exposure;
+    int tone;
+    gpu.Texture bloom;
+    float bloom_mix;
+};
+
+/// (The finish: bloom mixed in, exposure, the tone map, then sRGB.)
+vec.vec4 finish_pixel(Screen s, gpu.Texture hdr, gpu.Texture bloom, vec.vec4 how) {
+    vec.vec4 c = gpu.sample(hdr, s.uv);
+    vec.vec3 x = (vec.vec3){c.x, c.y, c.z};
+    if (how.z > 0) {
+        vec.vec4 b = gpu.sample_level(bloom, s.uv, 0);
+        x = x * (1 - how.z) + (vec.vec3){b.x, b.y, b.z} * how.z;
+    }
+    vec.vec3 y = tone(x * how.x, (int)how.y);
     return (vec.vec4){to_srgb(y.x), to_srgb(y.y), to_srgb(y.z), 1};
 }
 
-/// The frame onto t (a window's frame or a picture): f's HDR picture
-/// times exposure (1: as drawn), tone mapped, in sRGB. false (gpu.why())
-/// if it can't.
-bool end(Frame *f, gfx.Target t, float exposure) {
+/// The frame onto t (a window's frame or a picture): f's HDR picture as how
+/// says (exposure, tone map, bloom), in sRGB. false (gpu.why()) if it
+/// can't.
+bool finish(Frame *f, gfx.Target t, Finish how) {
     if (!f.hdr.id) return false;
-    gpu.Draw how = {.clear = 0xff000000u};
-    if (t.win) return gpu.draw(t.win, 6, screen_corner, {gpu.INDEX}, tone_map, {gpu.CORNER, f.hdr, exposure}, how);
-    if (t.tex.id) return gpu.draw(t.tex, 6, screen_corner, {gpu.INDEX}, tone_map, {gpu.CORNER, f.hdr, exposure}, how);
-    return gpu.draw({t.w, t.h}, t.px, 6, screen_corner, {gpu.INDEX}, tone_map, {gpu.CORNER, f.hdr, exposure}, how);
+    gpu.Texture bloom = how.bloom.id ? how.bloom : f.hdr;   // (none: never read)
+    vec.vec4 h = {how.exposure > 0 ? how.exposure : 1, (float)how.tone,
+                  how.bloom.id ? (how.bloom_mix > 0 ? how.bloom_mix : 0.04f) : 0, 0};
+    gpu.Draw d = {.clear = 0xff000000u};
+    if (t.win) return gpu.draw(t.win, 6, screen_corner, {gpu.INDEX}, finish_pixel, {gpu.CORNER, f.hdr, bloom, h}, d);
+    if (t.tex.id) return gpu.draw(t.tex, 6, screen_corner, {gpu.INDEX}, finish_pixel, {gpu.CORNER, f.hdr, bloom, h}, d);
+    return gpu.draw({t.w, t.h}, t.px, 6, screen_corner, {gpu.INDEX}, finish_pixel, {gpu.CORNER, f.hdr, bloom, h}, d);
+}
+
+/// The frame onto t: times exposure (1: as drawn), ACES, sRGB (pbr.finish
+/// with {.exposure = exposure}). false (gpu.why()) if it can't.
+bool end(Frame *f, gfx.Target t, float exposure) {
+    Finish how = {};
+    how.exposure = exposure;
+    return finish(f, t, how);
 }

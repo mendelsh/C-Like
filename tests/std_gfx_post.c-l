@@ -1,0 +1,125 @@
+// needs: gpu
+// Tone maps and bloom (step 322). The tone maps on the CPU: PBR Neutral
+// keeps a base color of 0.5 as 0.46 (its 0.04 offset), each one keeps
+// 0 .. 1 however bright, AgX rises with the light (flat past 16: its top)
+// and keeps a grey grey. Bloom: a bright square in the dark (an HDR
+// picture): finished with bloom, light around it, less further away;
+// without, none; a big square's bloom as bright on average as the picture
+// (light spread, not made; a small one's loses some at its edges: Karis'
+// average there favors the dark); one pixel 10000 times too bright: its
+// bloom held down, not a frame of light.
+#import std/gfx
+#import std/gfx/pbr
+#import std/gfx/post
+#import std/gpu
+#import std/vec
+#import std/math
+#include <stdio.h>
+
+enum { W = 128, H = 128 };
+static uint32_t px[W * H];
+
+const char *yes(bool b) {
+    return b ? "yes" : "NO";
+}
+
+struct Corner {
+    vec.vec2 uv;
+    gpu.Place at;
+};
+
+vec.vec2 quad[6] = {{0, 0}, {1, 0}, {1, 1}, {0, 0}, {1, 1}, {0, 1}};
+
+// a square r (x0, y0, x1, y1 in 0 .. 1, y down) of the picture
+Corner square(size_t i, const vec.vec2 q[..], vec.vec4 r) {
+    Corner c = {};
+    c.uv = q[i];
+    float x = r.x + (r.z - r.x) * q[i].x, y = r.y + (r.w - r.y) * q[i].y;
+    c.at = (gpu.Place){x * 2 - 1, 1 - y * 2, 0.5f, 1};
+    return c;
+}
+
+vec.vec4 light_of(Corner c, float v) {
+    return (vec.vec4){v, v, v, 1};
+}
+
+vec.vec4 scaled(Corner c, gpu.Texture t, float k) {
+    vec.vec4 v = gpu.sample_level(t, c.uv, 0) * k;
+    return (vec.vec4){v.x, v.y, v.z, 1};
+}
+
+// t's average (its red), read through a picture of n x n times k
+float average(gpu.Texture t, int n, float k) {
+    static uint32_t buf[64 * 64];
+    vec.vec4 all = {0, 0, 1, 1};
+    gpu.draw({(size_t)n, (size_t)n}, buf[0..(size_t)(n * n)], 6, square, {gpu.INDEX, quad, all}, scaled,
+             {gpu.CORNER, t, k});
+    double s = 0;
+    for (int i = 0; i < n * n; i++) s += (double)(buf[i] & 255) / 255;
+    return (float)(s / (n * n) / k);
+}
+
+float red(int x, int y) {
+    return (float)(px[y * W + x] & 255) / 255;
+}
+
+int main(void) {
+    defer gfx.close();
+    // the tone maps
+    vec.vec3 half = {0.5f, 0.5f, 0.5f}, huge = {1000, 1000, 1000}, zero = {0, 0, 0};
+    vec.vec3 n5 = pbr.tone(half, pbr.NEUTRAL);
+    printf("Neutral: 0.5 as %.3f\n", n5.x);
+    bool in01 = true;
+    for (int t = 0; t < 4; t++) {
+        vec.vec3 a = pbr.tone(huge, t), b = pbr.tone(zero, t);
+        in01 = in01 && a.x <= 1.0001f && a.x >= 0.9f && b.x >= 0 && b.x < 0.01f;
+    }
+    printf("each tone map: 0 near 0, 1000 near 1 and not past it: %s\n", yes(in01));
+    float prev = -1;
+    bool rising = true;
+    for (float v = 0.01f; v < 100; v *= 2) {
+        vec.vec3 y = pbr.tone((vec.vec3){v, v, v}, pbr.AGX);
+        bool up = v < 16 ? y.x > prev : y.x >= prev;   // (past 16: its log range's top, white)
+        rising = rising && up && math.abs(y.x - y.y) < 1e-3f && math.abs(y.y - y.z) < 1e-3f;
+        prev = y.x;
+    }
+    printf("AgX: rising with the light (flat past 16, its top), grey kept grey: %s\n", yes(rising));
+
+    // bloom
+    gfx.Target pic = gfx.picture(W, H, px);
+    pbr.Frame f = {};
+    defer f.free();
+    post.Bloom b = {};
+    defer b.drop();
+    pbr.begin(&f, pic);
+    vec.vec4 middle = {0.47f, 0.47f, 0.53f, 0.53f};
+    float bright = 20;
+    gpu.draw(f.hdr, 6, square, {gpu.INDEX, quad, middle}, light_of, {gpu.CORNER, bright}, (gpu.Draw){.keep = true});
+    bool ok = post.bloom(&b, f.hdr);
+    pbr.finish(&f, pic, (pbr.Finish){.bloom = b.out});
+    float near_glow = red(W / 2 + 10, H / 2), far_glow = red(W / 2 + 40, H / 2);
+    pbr.finish(&f, pic, (pbr.Finish){});
+    float none = red(W / 2 + 10, H / 2);
+    printf("bloom (%d levels): light around the square %s, less further away %s; without it none %s%s\n", b.levels,
+           yes(near_glow > 0.05f), yes(far_glow < near_glow), yes(none == 0), ok ? "" : gpu.why());
+    // (its light kept: a big square, 2 bright; a small one loses some at its
+    // edges, Karis' average there favoring the dark)
+    pbr.begin(&f, pic);
+    vec.vec4 big = {0.25f, 0.25f, 0.75f, 0.75f};
+    float two = 2;
+    gpu.draw(f.hdr, 6, square, {gpu.INDEX, quad, big}, light_of, {gpu.CORNER, two}, (gpu.Draw){.keep = true});
+    post.bloom(&b, f.hdr);
+    float src_avg = average(f.hdr, 64, 0.4f), bloom_avg = average(b.out, 64, 0.4f);
+    printf("the bloom as bright on average as the picture (within 10%%): %s\n",
+           yes(math.abs(bloom_avg - src_avg) < 0.1f * src_avg));
+    // one pixel 10000 times too bright
+    pbr.begin(&f, pic);
+    vec.vec4 dot = {0.5f, 0.5f, 0.5f + 1.0f / W, 0.5f + 1.0f / H};
+    float firefly = 10000;
+    gpu.draw(f.hdr, 6, square, {gpu.INDEX, quad, dot}, light_of, {gpu.CORNER, firefly}, (gpu.Draw){.keep = true});
+    post.bloom(&b, f.hdr);
+    float fire_src = average(f.hdr, 64, 0.0001f), fire_bloom = average(b.out, 64, 0.0001f);
+    printf("one pixel 10000 bright: its bloom held down (Karis), under a tenth of its light %s\n",
+           yes(fire_bloom < fire_src * 0.1f));
+    return 0;
+}
