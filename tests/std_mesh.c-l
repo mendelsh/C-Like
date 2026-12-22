@@ -4,7 +4,8 @@
 // order: the vertices numbered as first used, the triangles the same
 // through the remap. Simplify: a flat grid to a few triangles, no error,
 // its border's vertices all kept; a sphere to a quarter within 2% of its
-// size; a seam (two vertices at one place) kept.
+// size; a seam (two vertices at one place) collapsed along itself, both
+// sides together (no crack).
 #import std/mesh
 #import std/gfx
 #import std/vec
@@ -131,7 +132,9 @@ int main(void) {
         idx2[i] = x == G / 2 && tx >= G / 2 ? (uint32_t)(nv + v / (G + 1)) : v;
     }
     m = mesh.simplify(out, idx2[0..n], pos2[0..nv + G + 1], n / 10, 0.001f, &err);
-    bool seam = true;
+    bool closed = true;
+    int kept = 0;
+    bool ends = true;
     for (int y = 0; y <= G; y++) {
         uint32_t a = (uint32_t)(y * (G + 1) + G / 2), b = (uint32_t)(nv + (size_t)y);
         bool sa = false, sb = false;
@@ -139,9 +142,14 @@ int main(void) {
             sa = sa || out[i] == a;
             sb = sb || out[i] == b;
         }
-        seam = seam && sa && sb;
+        closed = closed && sa == sb;             // (a place kept on one side only: a crack)
+        kept += sa;
+        if (y == 0 || y == G) ends = ends && sa && sb;
     }
-    printf("a seam (two vertices at each of its places): all kept on both sides %s\n", yes(seam));
+    printf("a seam (two vertices at each of its places): %zu triangles to %zu, error %.4f; collapsed along "
+           "itself (%d of its %d places kept) %s, closed (each kept on both sides or neither) %s, its ends "
+           "(on the border) kept %s\n", n / 3, m / 3, err, kept, G + 1, yes(kept < (G + 1) / 2), yes(closed),
+           yes(ends));
     ball.free();
     return 0;
 }

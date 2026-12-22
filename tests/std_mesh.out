@@ -1,5 +1,5 @@
 cache order: ACMR 2.99 shuffled, 0.63 optimized (the grid row by row: 1.02): better yes, near 0.7 yes; the same triangles yes
 fetch order: 4225 used, numbered as first used yes, each place the same yes
 a flat grid (8192 triangles) to 766, error 0.0000; its border's vertices all kept yes
-a sphere: 2304 triangles to 550 (a quarter: yes), error 0.009 within 2% yes, indices its own yes
-a seam (two vertices at each of its places): all kept on both sides yes
+a sphere: 2304 triangles to 530 (a quarter: yes), error 0.009 within 2% yes, indices its own yes
+a seam (two vertices at each of its places): 8192 triangles to 778, error 0.0000; collapsed along itself (21 of its 65 places kept) yes, closed (each kept on both sides or neither) yes, its ends (on the border) kept yes

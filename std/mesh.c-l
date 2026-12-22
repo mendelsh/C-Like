@@ -14,12 +14,13 @@
 // simplify: Garland and Heckbert's quadric error edge collapses, each
 // vertex collapsed onto a neighbor (no new vertices: uvs, normals,
 // colors stay right), cheapest first, in passes; a collapse that would
-// flip a triangle refused; vertices on the mesh's border and on seams
-// (two vertices at one place: a uv or normal seam) never move (holes and
-// seams stay closed). Its error: the farthest the surface moves, as a
-// fraction of the mesh's size (its bounding box's largest side). A seam's
-// vertices never moving keeps its side's detail (a sphere's uv seam: that
-// side reduced less); meshoptimizer collapses along seams instead.
+// flip a triangle refused; vertices on the mesh's border never move (holes
+// stay open as they are). A seam (two vertices at each of its places: a
+// uv or normal seam) is collapsed along itself, both sides at once (a
+// vertex onto its neighbor on the seam, its twin onto that one's twin: the
+// seam stays closed); where three or more meet (a pole), they don't move.
+// Its error: the farthest the surface moves, as a fraction of the mesh's
+// size (its bounding box's largest side).
 // optimize_cache: Sander, Nehab and Barczak's Tipsify (a 16-vertex cache):
 // the same triangles, each as it was (its corners' order), reordered.
 // optimize_fetch: vertices in the order the indices first use them (the
@@ -202,12 +203,70 @@ static {
     };
 
     struct Spot {
-        float x, y, z;               // (first: the order)
+        int32_t x, y, z;             // its place to a millionth of the mesh's size (first: the order)
         uint32_t v;
     };
 
     vec.vec3 tri_normal(vec.vec3 a, vec.vec3 b, vec.vec3 c) {
         return vec.cross(b - a, c - a);
+    }
+
+    #define SPOT_GRID 1048576.0f              // (2^20 a size)
+
+    uint64_t edge_key(uint32_t a, uint32_t b) {
+        return a < b ? (uint64_t)a << 32 | b : (uint64_t)b << 32 | a;
+    }
+
+    // How many triangles have the edge a - b (either way): edges sorted.
+    size_t edge_count(const uint64_t edges[..], uint32_t a, uint32_t b) {
+        uint64_t k = edge_key(a, b);
+        size_t lo = 0, hi = edges.len;
+        while (lo < hi) {
+            size_t mid = (lo + hi) / 2;
+            if (edges[mid] < k) lo = mid + 1;
+            else hi = mid;
+        }
+        size_t n = 0;
+        while (lo + n < edges.len && edges[lo + n] == k) n++;
+        return n;
+    }
+
+    // The edges of count indices' triangles, sorted (room for count).
+    void edges_of(uint64_t edges[..], const uint32_t idx[..]) {
+        for (size_t i = 0; i < idx.len; i++) edges[i] = edge_key(idx[i], idx[i % 3 == 2 ? i - 2 : i + 1]);
+        sort.sort(edges);
+    }
+
+    // Is a - b a seam's edge: a border edge of its side whose twins' edge
+    // is one of the other side's?
+    bool seam_edge(const uint64_t edges[..], const uint32_t twin[..], uint32_t a, uint32_t b) {
+        if (twin[a] == NONE || twin[b] == NONE) return false;
+        return edge_count(edges, a, b) == 1 && edge_count(edges, twin[a], twin[b]) == 1;
+    }
+
+    // from onto to: no triangle around from (not one with to) turned over
+    // (its normal within about 75 degrees of what it was)
+    bool keeps_facing(const uint32_t dst[..], const uint32_t first[..], const uint32_t adj[..], const vec.vec3 p[..],
+                      uint32_t from, uint32_t to) {
+        for (uint32_t a = first[from]; a < first[from + 1]; a++) {
+            uint32_t tri = adj[a];
+            uint32_t v0 = dst[tri * 3], v1 = dst[tri * 3 + 1], v2 = dst[tri * 3 + 2];
+            if (v0 == to || v1 == to || v2 == to) continue;
+            vec.vec3 before = tri_normal(p[v0], p[v1], p[v2]);
+            vec.vec3 after = tri_normal(v0 == from ? p[to] : p[v0], v1 == from ? p[to] : p[v1],
+                                        v2 == from ? p[to] : p[v2]);
+            if (!(vec.dot(before, after) > 0.25f * vec.length(before) * vec.length(after))) return false;
+        }
+        return true;
+    }
+
+    // from's triangles' corners touched (one change around a vertex a pass)
+    void touch_around(const uint32_t dst[..], const uint32_t first[..], const uint32_t adj[..], bool touched[..],
+                      uint32_t from) {
+        for (uint32_t a = first[from]; a < first[from + 1]; a++) {
+            uint32_t tri = adj[a];
+            for (int j = 0; j < 3; j++) touched[dst[tri * 3 + (uint32_t)j]] = true;
+        }
     }
 
 }
@@ -238,9 +297,13 @@ size_t simplify(uint32_t dst[..], const uint32_t idx[..], const vec.vec3 pos[..]
     Quadric *q = mem.zero(n);
     uint32_t *remap = mem.alloc(n), *first = mem.zero(n + 1), *fill = mem.zero(n), *adj = mem.alloc(count);
     bool *locked = mem.zero(n), *touched = mem.zero(n);
+    uint32_t *twin = mem.alloc(n);
+    uint64_t *edges = mem.alloc(count);
     Spot *spots = mem.alloc(n);
     Collapse *cands = mem.alloc(count * 2);
     defer {
+        mem.free(twin);
+        mem.free(edges);
         mem.free(p);
         mem.free(q);
         mem.free(remap);
@@ -252,20 +315,31 @@ size_t simplify(uint32_t dst[..], const uint32_t idx[..], const vec.vec3 pos[..]
         mem.free(spots);
         mem.free(cands);
     }
-    if (!p || !q || !remap || !first || !fill || !adj || !locked || !touched || !spots || !cands) return count;
+    if (!p || !q || !remap || !first || !fill || !adj || !locked || !touched || !twin || !edges || !spots ||
+        !cands) {
+        return count;
+    }
     for (size_t v = 0; v < n; v++) {
         p[v] = (pos[v] - lo) * scale;
         remap[v] = (uint32_t)v;
-        spots[v] = (Spot){p[v].x, p[v].y, p[v].z, (uint32_t)v};
+        twin[v] = NONE;
+        spots[v] = (Spot){(int32_t)math.round(p[v].x * SPOT_GRID), (int32_t)math.round(p[v].y * SPOT_GRID),
+                          (int32_t)math.round(p[v].z * SPOT_GRID), (uint32_t)v};
     }
-    // seams: two vertices at one place (their uvs or normals differ):
-    // neither moves
+    // seams: vertices at one place (their uvs or normals differ; within a
+    // millionth of the size: a sphere's sin(2 pi) isn't 0): two are twins (they move together, along the seam); three or more (a
+    // pole, a corner of hard edges) don't move
     sort.sort(spots[0..n]);
-    for (size_t v = 1; v < n; v++) {
-        if (spots[v].x == spots[v - 1].x && spots[v].y == spots[v - 1].y && spots[v].z == spots[v - 1].z) {
-            locked[spots[v].v] = true;
-            locked[spots[v - 1].v] = true;
+    for (size_t v = 0; v < n;) {
+        size_t w = v + 1;
+        while (w < n && spots[w].x == spots[v].x && spots[w].y == spots[v].y && spots[w].z == spots[v].z) w++;
+        if (w - v == 2) {
+            twin[spots[v].v] = spots[v + 1].v;
+            twin[spots[v + 1].v] = spots[v].v;
+        } else if (w - v > 2) {
+            for (size_t k = v; k < w; k++) locked[spots[k].v] = true;
         }
+        v = w;
     }
     // each triangle's plane into its corners' quadrics (by its area)
     for (size_t t = 0; t < count / 3; t++) {
@@ -277,40 +351,43 @@ size_t simplify(uint32_t dst[..], const uint32_t idx[..], const vec.vec3 pos[..]
         double d = -(double)vec.dot(nn, a), w = len * 0.5;
         for (int k = 0; k < 3; k++) add_plane(&q[dst[t * 3 + (size_t)k]], nn.x, nn.y, nn.z, d, w);
     }
-    // the border: an edge one triangle has (its reverse no triangle's):
-    // its ends never move. (Each edge as a key, sorted: one with no twin)
-    {
-        size_t ne = count;
-        uint64_t *edges = mem.alloc(ne);
-        if (!edges) return count;
-        defer mem.free(edges);
-        for (size_t i = 0; i < count; i++) {
-            uint32_t a = dst[i], b = dst[i % 3 == 2 ? i - 2 : i + 1];
-            uint32_t x = a < b ? a : b, y = a < b ? b : a;
-            edges[i] = (uint64_t)x << 32 | y;
+    // the border: an edge one triangle has (its reverse no triangle's), not
+    // a seam's: its ends never move (holes stay as they are). Also an edge
+    // of more than two (not a manifold's). (Each edge as a key, sorted)
+    edges_of(edges[0..count], dst[0..count]);
+    for (size_t i = 0; i < count;) {
+        size_t j = i + 1;
+        while (j < count && edges[j] == edges[i]) j++;
+        uint32_t a = (uint32_t)(edges[i] >> 32), b = (uint32_t)edges[i];
+        if (j - i > 2 || (j - i == 1 && !seam_edge(edges[0..count], twin[0..n], a, b))) {
+            locked[a] = true;
+            locked[b] = true;
         }
-        sort.sort(edges[0..ne]);
-        for (size_t i = 0; i < ne;) {
-            size_t j = i + 1;
-            while (j < ne && edges[j] == edges[i]) j++;
-            if (j - i != 2) {                    // (border: 1; not a manifold's: more)
-                locked[(uint32_t)(edges[i] >> 32)] = true;
-                locked[(uint32_t)edges[i]] = true;
-            }
-            i = j;
-        }
+        i = j;
+    }
+    for (size_t v = 0; v < n; v++) {             // (a seam's vertex whose twin is locked: locked too)
+        if (twin[v] != NONE && locked[twin[v]]) locked[v] = true;
     }
     double limit = (double)target_error * target_error, worst = 0;
     for (int pass = 0; pass < 100 && count > target_count; pass++) {
-        // the candidates: each edge both ways (a locked vertex doesn't move)
+        // the candidates: each edge both ways (a locked vertex doesn't move;
+        // a seam's only along the seam, its twin's cost added)
+        edges_of(edges[0..count], dst[0..count]);
         size_t nc = 0;
         for (size_t i = 0; i < count; i++) {
             uint32_t a = dst[i], b = dst[i % 3 == 2 ? i - 2 : i + 1];
             if (a == b) continue;
             Quadric both = q[a];
             add_q(&both, &q[b]);
-            if (!locked[a]) cands[nc++] = (Collapse){q_error(&both, p[b]), a, b};
-            if (!locked[b]) cands[nc++] = (Collapse){q_error(&both, p[a]), b, a};
+            bool along = twin[a] != NONE && seam_edge(edges[0..count], twin[0..n], a, b);
+            double twins = 0;
+            if (along) {
+                Quadric other = q[twin[a]];
+                add_q(&other, &q[twin[b]]);
+                twins = q_error(&other, p[twin[a]]);   // (both twins at one place)
+            }
+            if (!locked[a] && (twin[a] == NONE || along)) cands[nc++] = (Collapse){q_error(&both, p[b]) + twins, a, b};
+            if (!locked[b] && (twin[b] == NONE || along)) cands[nc++] = (Collapse){q_error(&both, p[a]) + twins, b, a};
         }
         if (!nc) break;
         sort.sort(cands[0..nc]);
@@ -326,26 +403,21 @@ size_t simplify(uint32_t dst[..], const uint32_t idx[..], const vec.vec3 pos[..]
             Collapse k = cands[c];
             if (k.cost > limit) break;
             if (touched[k.from] || touched[k.to]) continue;
-            // no triangle around from (not one with to) turned over
-            bool fine = true;
-            for (uint32_t a = first[k.from]; a < first[k.from + 1] && fine; a++) {
-                uint32_t tri = adj[a];
-                uint32_t v0 = dst[tri * 3], v1 = dst[tri * 3 + 1], v2 = dst[tri * 3 + 2];
-                if (v0 == k.to || v1 == k.to || v2 == k.to) continue;
-                vec.vec3 before = tri_normal(p[v0], p[v1], p[v2]);
-                vec.vec3 after = tri_normal(v0 == k.from ? p[k.to] : p[v0], v1 == k.from ? p[k.to] : p[v1],
-                                            v2 == k.from ? p[k.to] : p[v2]);
-                fine = vec.dot(before, after) > 0.25f * vec.length(before) * vec.length(after);
-            }
-            if (!fine) continue;
+            uint32_t tf = twin[k.from], tt = tf != NONE ? twin[k.to] : NONE;   // (a seam's: its twins too)
+            if (tf != NONE && (touched[tf] || touched[tt])) continue;
+            if (!keeps_facing(dst[0..count], first[0..n + 1], adj[0..count], p[0..n], k.from, k.to)) continue;
+            if (tf != NONE && !keeps_facing(dst[0..count], first[0..n + 1], adj[0..count], p[0..n], tf, tt)) continue;
             remap[k.from] = k.to;
             add_q(&q[k.to], &q[k.from]);
-            if (k.cost > worst) worst = k.cost;
-            for (uint32_t a = first[k.from]; a < first[k.from + 1]; a++) {   // (its neighbors: one change a pass)
-                uint32_t tri = adj[a];
-                for (int j = 0; j < 3; j++) touched[dst[tri * 3 + (uint32_t)j]] = true;
-            }
+            touch_around(dst[0..count], first[0..n + 1], adj[0..count], touched[0..n], k.from);
             touched[k.to] = true;
+            if (tf != NONE) {
+                remap[tf] = tt;
+                add_q(&q[tt], &q[tf]);
+                touch_around(dst[0..count], first[0..n + 1], adj[0..count], touched[0..n], tf);
+                touched[tt] = true;
+            }
+            if (k.cost > worst) worst = k.cost;
             collapses++;
         }
         if (!collapses) break;
