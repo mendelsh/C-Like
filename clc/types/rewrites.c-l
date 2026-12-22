@@ -383,6 +383,24 @@ static {
     }
 
     // Tokens first..last as they will be written (spaces as in the source).
+    // An array's length in C, for x (of array type arr) a compound literal
+    // ((vec.vec3[2]){a, b}): (sizeof(its type) / sizeof(its item)), from
+    // the types (its tokens copied would name a typedef with defaults,
+    // vec.vec3, without its version). false: x isn't one (or its type has
+    // a generic's own T: each version its own).
+    bool literal_len_text(ast.Node *x, Type *arr, str.Buf *b) {
+        while (x.kind == ast.PAREN && x.kids.len == 1) x = x.kids[0];
+        if (x.kind != ast.COMPOUND || !arr || !is_array(arr) || has_param(arr) || !arr.elem) return false;
+        bool sized = arr.size_value || (arr.file && arr.end > arr.first + 2);   // ((double[]){...}: no
+        if (!sized) return false;                                               // size in its type)
+        b.add("(sizeof(");
+        c_spelling(arr, b);
+        b.add(") / sizeof(");
+        c_spelling(arr.elem, b);
+        b.add("))");
+        return true;
+    }
+
     void range_c_text(Typer *w, size_t first, size_t last, str.Buf *b) {
         for (size_t i = first; i <= last; i++) {
             if (i < w.f.hidden.len && w.f.hidden[i]) continue;
@@ -515,6 +533,8 @@ static {
                 open.add("(");
                 open.add(plen);
                 open.add("), ");
+            } else if (is_array(bt) && literal_len_text(base, real(bt), &open)) {   // (vec.vec3[2]){a, b}
+                open.add(", ");
             } else if (is_array(bt)) {                       // int a[3]
                 str.Buf b = {};
                 defer b.free();
@@ -634,11 +654,18 @@ static {
             tail.add(b);
             tail.add(") - 1");
         } else {
-            tail.add(", sizeof(");
-            tail.add(b);
-            tail.add(") / sizeof(");
-            tail.add(b);
-            tail.add(")[0]");
+            str.Buf lit = {};
+            defer lit.free();
+            if (is_array(at) && literal_len_text(arg, real(at), &lit)) {   // (vec.vec3[2]){a, b}: from
+                tail.add(", ");                                           // its type
+                tail.add(lit);
+            } else {
+                tail.add(", sizeof(");
+                tail.add(b);
+                tail.add(") / sizeof(");
+                tail.add(b);
+                tail.add(")[0]");
+            }
         }
         if (brace) {
             tail.add(" }");

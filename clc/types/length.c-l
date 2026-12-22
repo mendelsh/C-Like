@@ -99,6 +99,7 @@ bool array_len_rewrite(Typer *w, ast.Node *n, Type *xt) {
         b.add("((size_t)(");
         value_text(arr.size_value, true, &b);
         b.add("))");
+    } else if (kind == 1 && literal_len_text(x, r, &b)) {   // (vec.vec3[2]){a, b}.len
     } else if (kind == 1 || kind == 2) {             // (sizeof(a) / sizeof(a)[0])
         str.Buf xs = {};
         defer xs.free();

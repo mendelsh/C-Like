@@ -1,0 +1,26 @@
+// A compound literal array of a typedef with defaults (std/vec's vec3:
+// [T = float] typedef [3, T]vec vec3) given where a slice goes, its .len,
+// sliced with [ .. ], and inside a generic (step 331; it reached C as
+// cl_module_std_vec_vec3, the version's name missing, in the length's copy).
+#import std/vec
+#include <stdio.h>
+
+float total(const vec.vec3 v[..]) {
+    float s = 0;
+    for (size_t i = 0; i < v.len; i++) s += v[i].x + v[i].y + v[i].z;
+    return s;
+}
+
+[T] size_t count_of(T k, vec.vec3 a, vec.vec3 b) {
+    const vec.vec3 both[..] = (vec.vec3[2]){a, b};
+    return both.len + (vec.vec3[3]){a, b, a}.len + (size_t)k;
+}
+
+int main(void) {
+    vec.vec3 a = {1, 2, 3}, b = {4, 5, 6};
+    printf("as a slice: %.0f\n", total((vec.vec3[2]){a, b}));
+    printf(".len: %zu\n", (vec.vec3[2]){a, b}.len);
+    printf("[1..]: %.0f\n", total((vec.vec3[3]){a, b, a}[1..]));
+    printf("in a generic: %zu %zu\n", count_of(0, a, b), count_of(10.0, a, b));
+    return 0;
+}
