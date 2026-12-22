@@ -1,0 +1,366 @@
+// std/mesh: triangle meshes made cheaper to draw: fewer triangles for far
+// away (simplify: levels of detail), and an order the GPU draws faster
+// (optimize_cache, optimize_fetch). On index lists (3 a triangle) and
+// positions; no GPU.
+//
+//     #import std/mesh
+//
+//     uint32_t lod[..] = ...idx.len of room...;
+//     float err;
+//     size_t n = mesh.simplify(lod, idx, pos, idx.len / 4, 0.01f, &err);   // a quarter, 1% error at most
+//     mesh.optimize_cache(out, lod[0..n], pos.len);   // its triangles in the vertex cache's order
+//     float before = mesh.acmr(idx, pos.len), after = mesh.acmr(out, pos.len);
+//
+// simplify: Garland and Heckbert's quadric error edge collapses, each
+// vertex collapsed onto a neighbor (no new vertices: uvs, normals,
+// colors stay right), cheapest first, in passes; a collapse that would
+// flip a triangle refused; vertices on the mesh's border and on seams
+// (two vertices at one place: a uv or normal seam) never move (holes and
+// seams stay closed). Its error: the farthest the surface moves, as a
+// fraction of the mesh's size (its bounding box's largest side). A seam's
+// vertices never moving keeps its side's detail (a sphere's uv seam: that
+// side reduced less); meshoptimizer collapses along seams instead.
+// optimize_cache: Sander, Nehab and Barczak's Tipsify (a 16-vertex cache):
+// the same triangles, each as it was (its corners' order), reordered.
+// optimize_fetch: vertices in the order the indices first use them (the
+// memory the GPU reads, in order).
+#module mesh
+
+#import std/vec
+#import std/mem
+#import std/sort
+#import std/math
+
+#define NONE 0xffffffffu
+
+/// The average cache misses a triangle (ACMR) of drawing idx with a
+/// FIFO cache of cache vertices (16: most GPUs): 3 the worst, about 0.5
+/// the best for a grid. vertex_count: the vertices idx can use.
+float acmr(const uint32_t idx[..], size_t vertex_count, int cache = 16) {
+    if (idx.len < 3) return 0;
+    uint32_t *stamp = mem.zero(vertex_count);    // (when it went in: + 1; 0 never)
+    if (!stamp) return 0;
+    defer mem.free(stamp);
+    uint32_t misses = 0, clock = 0;
+    for (size_t i = 0; i < idx.len; i++) {
+        uint32_t v = idx[i];
+        if (v >= vertex_count) continue;
+        if (!stamp[v] || clock - (stamp[v] - 1) >= (uint32_t)cache) {
+            misses++;
+            stamp[v] = ++clock;
+        }
+    }
+    return (float)misses / (float)(idx.len / 3);
+}
+
+/// idx's triangles reordered for the vertex cache (Tipsify) into dst
+/// (idx.len of them; each triangle's corners as they were). false if dst
+/// is too short or there's no memory.
+bool optimize_cache(uint32_t dst[..], const uint32_t idx[..], size_t vertex_count) {
+    size_t t = idx.len / 3, n = vertex_count;
+    if (dst.len < t * 3) return false;
+    if (!t) return true;
+    const int k = 16;
+    uint32_t *live = mem.zero(n), *first = mem.zero(n + 1), *adj = mem.alloc(t * 3), *when = mem.zero(n);
+    uint32_t *stack = mem.alloc(t * 3), *cands = mem.alloc(t * 3);
+    bool *done = mem.zero(t);
+    defer {
+        mem.free(live);
+        mem.free(first);
+        mem.free(adj);
+        mem.free(when);
+        mem.free(stack);
+        mem.free(cands);
+        mem.free(done);
+    }
+    if (!live || !first || !adj || !when || !stack || !cands || !done) return false;
+    for (size_t i = 0; i < t * 3; i++) {
+        if (idx[i] >= n) return false;
+        live[idx[i]]++;
+    }
+    for (size_t v = 0; v < n; v++) first[v + 1] = first[v] + live[v];
+    uint32_t *fill = mem.zero(n);
+    if (!fill) return false;
+    defer mem.free(fill);
+    for (size_t i = 0; i < t * 3; i++) {
+        uint32_t v = idx[i];
+        adj[first[v] + fill[v]++] = (uint32_t)(i / 3);
+    }
+    uint32_t clock = (uint32_t)k + 1, f = idx[0], cursor = 0;
+    size_t out = 0, top = 0;
+    while (f != NONE) {
+        size_t nc = 0;
+        for (uint32_t a = first[f]; a < first[f + 1]; a++) {   // (f's triangles not out yet: out now)
+            uint32_t tri = adj[a];
+            if (done[tri]) continue;
+            done[tri] = true;
+            for (int c = 0; c < 3; c++) {
+                uint32_t v = idx[tri * 3 + (uint32_t)c];
+                dst[out++] = v;
+                stack[top++] = v;
+                cands[nc++] = v;
+                live[v]--;
+                if (clock - when[v] > (uint32_t)k) when[v] = clock++;
+            }
+        }
+        // the next: the candidate in the cache longest that stays there for
+        // its triangles; else a dead end's vertex; else the next one left
+        uint32_t best = NONE;
+        int best_p = -1;
+        for (size_t c = 0; c < nc; c++) {
+            uint32_t v = cands[c];
+            if (!live[v]) continue;
+            int p = 0;
+            if ((int)(clock - when[v]) + 2 * (int)live[v] <= k) p = (int)(clock - when[v]);
+            if (p > best_p) {
+                best_p = p;
+                best = v;
+            }
+        }
+        while (best == NONE && top) {
+            uint32_t v = stack[--top];
+            if (live[v]) best = v;
+        }
+        while (best == NONE && cursor < n) {
+            if (live[cursor]) best = cursor;
+            cursor++;
+        }
+        f = best;
+    }
+    return out == t * 3;
+}
+
+/// The vertices in the order idx first uses them: remap[old] = new (an
+/// unused vertex: NONE), how many are used. remap.len: the vertex count.
+/// Then remap_indices and remap_items put them in that order.
+size_t optimize_fetch(uint32_t remap[..], const uint32_t idx[..]) {
+    for (size_t v = 0; v < remap.len; v++) remap[v] = NONE;
+    uint32_t next = 0;
+    for (size_t i = 0; i < idx.len; i++) {
+        uint32_t v = idx[i];
+        if (v < remap.len && remap[v] == NONE) remap[v] = next++;
+    }
+    return next;
+}
+
+/// idx through remap (optimize_fetch's) into dst (idx.len).
+void remap_indices(uint32_t dst[..], const uint32_t idx[..], const uint32_t remap[..]) {
+    for (size_t i = 0; i < idx.len && i < dst.len; i++) dst[i] = idx[i] < remap.len ? remap[idx[i]] : idx[i];
+}
+
+/// src's items at their new places (remap: optimize_fetch's) in dst (its
+/// used count of them).
+[T] void remap_items(T dst[..], const T src[..], const uint32_t remap[..]) {
+    for (size_t v = 0; v < src.len && v < remap.len; v++) {
+        if (remap[v] != NONE && remap[v] < dst.len) dst[remap[v]] = src[v];
+    }
+}
+
+static {
+
+    // a quadric: its symmetric 4 x 4 (a b c d / e f g / h i / j)
+    struct Quadric {
+        double a, b, c, d, e, f, g, h, i, j;
+    };
+
+    void add_plane(Quadric *q, double nx, double ny, double nz, double d, double w) {
+        q.a += w * nx * nx;
+        q.b += w * nx * ny;
+        q.c += w * nx * nz;
+        q.d += w * nx * d;
+        q.e += w * ny * ny;
+        q.f += w * ny * nz;
+        q.g += w * ny * d;
+        q.h += w * nz * nz;
+        q.i += w * nz * d;
+        q.j += w * d * d;
+    }
+
+    void add_q(Quadric *to, const Quadric *q) {
+        to.a += q.a;
+        to.b += q.b;
+        to.c += q.c;
+        to.d += q.d;
+        to.e += q.e;
+        to.f += q.f;
+        to.g += q.g;
+        to.h += q.h;
+        to.i += q.i;
+        to.j += q.j;
+    }
+
+    double q_error(const Quadric *q, vec.vec3 p) {
+        double x = p.x, y = p.y, z = p.z;
+        double e = q.a * x * x + 2 * q.b * x * y + 2 * q.c * x * z + 2 * q.d * x + q.e * y * y + 2 * q.f * y * z +
+                   2 * q.g * y + q.h * z * z + 2 * q.i * z + q.j;
+        return e > 0 ? e : 0;
+    }
+
+    struct Collapse {
+        double cost;                 // (first: the order)
+        uint32_t from, to;
+    };
+
+    struct Spot {
+        float x, y, z;               // (first: the order)
+        uint32_t v;
+    };
+
+    vec.vec3 tri_normal(vec.vec3 a, vec.vec3 b, vec.vec3 c) {
+        return vec.cross(b - a, c - a);
+    }
+
+}
+
+/// idx simplified into dst (room for idx.len): about target_count indices
+/// (3 a triangle), the surface moved by target_error at most (a fraction
+/// of the mesh's size: 0.01, 1%); its index count. *error (NULL: not
+/// wanted): the error it got to. pos: the vertices' places.
+size_t simplify(uint32_t dst[..], const uint32_t idx[..], const vec.vec3 pos[..], size_t target_count,
+                float target_error, float *error) {
+    if (error) *error = 0;
+    size_t n = pos.len, count = idx.len / 3 * 3;
+    if (dst.len < count) return 0;
+    for (size_t i = 0; i < count; i++) {
+        if (idx[i] >= n) return 0;
+        dst[i] = idx[i];
+    }
+    if (count <= target_count || count < 3 || !n) return count;
+    // its size: positions scaled to it (the error a fraction of it)
+    vec.vec3 lo = pos[0], hi = pos[0];
+    for (size_t v = 1; v < n; v++) {
+        lo = (vec.vec3){math.min(lo.x, pos[v].x), math.min(lo.y, pos[v].y), math.min(lo.z, pos[v].z)};
+        hi = (vec.vec3){math.max(hi.x, pos[v].x), math.max(hi.y, pos[v].y), math.max(hi.z, pos[v].z)};
+    }
+    float extent = math.max(hi.x - lo.x, math.max(hi.y - lo.y, hi.z - lo.z));
+    float scale = extent > 0 ? 1 / extent : 1;
+    vec.vec3 *p = mem.alloc(n);
+    Quadric *q = mem.zero(n);
+    uint32_t *remap = mem.alloc(n), *first = mem.zero(n + 1), *fill = mem.zero(n), *adj = mem.alloc(count);
+    bool *locked = mem.zero(n), *touched = mem.zero(n);
+    Spot *spots = mem.alloc(n);
+    Collapse *cands = mem.alloc(count * 2);
+    defer {
+        mem.free(p);
+        mem.free(q);
+        mem.free(remap);
+        mem.free(first);
+        mem.free(fill);
+        mem.free(adj);
+        mem.free(locked);
+        mem.free(touched);
+        mem.free(spots);
+        mem.free(cands);
+    }
+    if (!p || !q || !remap || !first || !fill || !adj || !locked || !touched || !spots || !cands) return count;
+    for (size_t v = 0; v < n; v++) {
+        p[v] = (pos[v] - lo) * scale;
+        remap[v] = (uint32_t)v;
+        spots[v] = (Spot){p[v].x, p[v].y, p[v].z, (uint32_t)v};
+    }
+    // seams: two vertices at one place (their uvs or normals differ):
+    // neither moves
+    sort.sort(spots[0..n]);
+    for (size_t v = 1; v < n; v++) {
+        if (spots[v].x == spots[v - 1].x && spots[v].y == spots[v - 1].y && spots[v].z == spots[v - 1].z) {
+            locked[spots[v].v] = true;
+            locked[spots[v - 1].v] = true;
+        }
+    }
+    // each triangle's plane into its corners' quadrics (by its area)
+    for (size_t t = 0; t < count / 3; t++) {
+        vec.vec3 a = p[dst[t * 3]], b = p[dst[t * 3 + 1]], c = p[dst[t * 3 + 2]];
+        vec.vec3 nn = tri_normal(a, b, c);
+        float len = vec.length(nn);
+        if (len <= 0) continue;
+        nn = nn * (1 / len);
+        double d = -(double)vec.dot(nn, a), w = len * 0.5;
+        for (int k = 0; k < 3; k++) add_plane(&q[dst[t * 3 + (size_t)k]], nn.x, nn.y, nn.z, d, w);
+    }
+    // the border: an edge one triangle has (its reverse no triangle's):
+    // its ends never move. (Each edge as a key, sorted: one with no twin)
+    {
+        size_t ne = count;
+        uint64_t *edges = mem.alloc(ne);
+        if (!edges) return count;
+        defer mem.free(edges);
+        for (size_t i = 0; i < count; i++) {
+            uint32_t a = dst[i], b = dst[i % 3 == 2 ? i - 2 : i + 1];
+            uint32_t x = a < b ? a : b, y = a < b ? b : a;
+            edges[i] = (uint64_t)x << 32 | y;
+        }
+        sort.sort(edges[0..ne]);
+        for (size_t i = 0; i < ne;) {
+            size_t j = i + 1;
+            while (j < ne && edges[j] == edges[i]) j++;
+            if (j - i != 2) {                    // (border: 1; not a manifold's: more)
+                locked[(uint32_t)(edges[i] >> 32)] = true;
+                locked[(uint32_t)edges[i]] = true;
+            }
+            i = j;
+        }
+    }
+    double limit = (double)target_error * target_error, worst = 0;
+    for (int pass = 0; pass < 100 && count > target_count; pass++) {
+        // the candidates: each edge both ways (a locked vertex doesn't move)
+        size_t nc = 0;
+        for (size_t i = 0; i < count; i++) {
+            uint32_t a = dst[i], b = dst[i % 3 == 2 ? i - 2 : i + 1];
+            if (a == b) continue;
+            Quadric both = q[a];
+            add_q(&both, &q[b]);
+            if (!locked[a]) cands[nc++] = (Collapse){q_error(&both, p[b]), a, b};
+            if (!locked[b]) cands[nc++] = (Collapse){q_error(&both, p[a]), b, a};
+        }
+        if (!nc) break;
+        sort.sort(cands[0..nc]);
+        // each vertex's triangles (for the flip test)
+        for (size_t v = 0; v <= n; v++) first[v] = 0;
+        for (size_t i = 0; i < count; i++) first[dst[i] + 1]++;
+        for (size_t v = 0; v < n; v++) first[v + 1] += first[v];
+        for (size_t v = 0; v < n; v++) fill[v] = 0;
+        for (size_t i = 0; i < count; i++) adj[first[dst[i]] + fill[dst[i]]++] = (uint32_t)(i / 3);
+        for (size_t v = 0; v < n; v++) touched[v] = false;
+        size_t collapses = 0, want = (count - target_count) / 6 + 1;   // (each about 2 triangles)
+        for (size_t c = 0; c < nc && collapses < want * 3; c++) {
+            Collapse k = cands[c];
+            if (k.cost > limit) break;
+            if (touched[k.from] || touched[k.to]) continue;
+            // no triangle around from (not one with to) turned over
+            bool fine = true;
+            for (uint32_t a = first[k.from]; a < first[k.from + 1] && fine; a++) {
+                uint32_t tri = adj[a];
+                uint32_t v0 = dst[tri * 3], v1 = dst[tri * 3 + 1], v2 = dst[tri * 3 + 2];
+                if (v0 == k.to || v1 == k.to || v2 == k.to) continue;
+                vec.vec3 before = tri_normal(p[v0], p[v1], p[v2]);
+                vec.vec3 after = tri_normal(v0 == k.from ? p[k.to] : p[v0], v1 == k.from ? p[k.to] : p[v1],
+                                            v2 == k.from ? p[k.to] : p[v2]);
+                fine = vec.dot(before, after) > 0.25f * vec.length(before) * vec.length(after);
+            }
+            if (!fine) continue;
+            remap[k.from] = k.to;
+            add_q(&q[k.to], &q[k.from]);
+            if (k.cost > worst) worst = k.cost;
+            for (uint32_t a = first[k.from]; a < first[k.from + 1]; a++) {   // (its neighbors: one change a pass)
+                uint32_t tri = adj[a];
+                for (int j = 0; j < 3; j++) touched[dst[tri * 3 + (uint32_t)j]] = true;
+            }
+            touched[k.to] = true;
+            collapses++;
+        }
+        if (!collapses) break;
+        // the triangles again, through the collapses (the ones gone: out)
+        size_t out = 0;
+        for (size_t t = 0; t < count / 3; t++) {
+            uint32_t a = remap[dst[t * 3]], b = remap[dst[t * 3 + 1]], c = remap[dst[t * 3 + 2]];
+            if (a == b || b == c || a == c) continue;
+            dst[out++] = a;
+            dst[out++] = b;
+            dst[out++] = c;
+        }
+        for (size_t v = 0; v < n; v++) remap[v] = (uint32_t)v;
+        count = out;
+    }
+    if (error) *error = (float)math.sqrt(worst);
+    return count;
+}

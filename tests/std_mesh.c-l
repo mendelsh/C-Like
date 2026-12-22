@@ -1,0 +1,147 @@
+// std/mesh (step 326). Cache order: a 64 x 64 grid's triangles shuffled
+// (each cache miss a vertex fetched again): optimize_cache brings its ACMR
+// down near the grid's best, the same triangles (each as it was). Fetch
+// order: the vertices numbered as first used, the triangles the same
+// through the remap. Simplify: a flat grid to a few triangles, no error,
+// its border's vertices all kept; a sphere to a quarter within 2% of its
+// size; a seam (two vertices at one place) kept.
+#import std/mesh
+#import std/gfx
+#import std/vec
+#import std/random
+#import std/sort
+#import std/math
+#import std/mem
+#include <stdio.h>
+
+enum { G = 64 };
+
+const char *yes(bool b) {
+    return b ? "yes" : "NO";
+}
+
+// a grid of g x g squares on y 0 (0 .. 1), 2 triangles each
+size_t grid(uint32_t idx[..], vec.vec3 pos[..], int g) {
+    for (int y = 0; y <= g; y++) {
+        for (int x = 0; x <= g; x++) pos[(size_t)(y * (g + 1) + x)] = (vec.vec3){(float)x / g, 0, (float)y / g};
+    }
+    size_t n = 0;
+    for (int y = 0; y < g; y++) {
+        for (int x = 0; x < g; x++) {
+            uint32_t a = (uint32_t)(y * (g + 1) + x), b = a + 1, c = a + (uint32_t)(g + 1), d = c + 1;
+            uint32_t t[6] = {a, c, b, b, c, d};
+            for (int k = 0; k < 6; k++) idx[n++] = t[k];
+        }
+    }
+    return n;
+}
+
+// a triangle with its smallest index first (the same triangle however rotated)
+uint64_t key(const uint32_t *t) {
+    int m = t[0] <= t[1] && t[0] <= t[2] ? 0 : t[1] <= t[2] ? 1 : 2;
+    return (uint64_t)t[m] << 42 | (uint64_t)t[(m + 1) % 3] << 21 | t[(m + 2) % 3];
+}
+
+bool same_triangles(const uint32_t a[..], const uint32_t b[..]) {
+    if (a.len != b.len) return false;
+    size_t t = a.len / 3;
+    uint64_t *ka = mem.alloc(t), *kb = mem.alloc(t);
+    defer mem.free(ka);
+    defer mem.free(kb);
+    for (size_t i = 0; i < t; i++) {
+        ka[i] = key(&a[i * 3]);
+        kb[i] = key(&b[i * 3]);
+    }
+    sort.sort(ka[0..t]);
+    sort.sort(kb[0..t]);
+    for (size_t i = 0; i < t; i++) {
+        if (ka[i] != kb[i]) return false;
+    }
+    return true;
+}
+
+int main(void) {
+    static uint32_t idx[G * G * 6], shuffled[G * G * 6], out[G * G * 6], back[G * G * 6];
+    static vec.vec3 pos[(G + 1) * (G + 1)];
+    size_t n = grid(idx, pos, G), nv = (G + 1) * (G + 1);
+    // shuffled triangles
+    for (size_t i = 0; i < n; i++) shuffled[i] = idx[i];
+    random.Rand r = random.seeded(3);
+    for (size_t t = n / 3 - 1; t > 0; t--) {
+        size_t j = (size_t)r.below(t + 1);
+        for (int k = 0; k < 3; k++) {
+            uint32_t s = shuffled[t * 3 + (size_t)k];
+            shuffled[t * 3 + (size_t)k] = shuffled[j * 3 + (size_t)k];
+            shuffled[j * 3 + (size_t)k] = s;
+        }
+    }
+    float before = mesh.acmr(shuffled[0..n], nv), in_order = mesh.acmr(idx[0..n], nv);
+    bool ok = mesh.optimize_cache(out, shuffled[0..n], nv);
+    float after = mesh.acmr(out[0..n], nv);
+    printf("cache order: ACMR %.2f shuffled, %.2f optimized (the grid row by row: %.2f): better %s, near 0.7 %s; "
+           "the same triangles %s\n", before, after, in_order, yes(ok && after < before / 2), yes(after < 0.8f),
+           yes(same_triangles(shuffled[0..n], out[0..n])));
+    // fetch order
+    static uint32_t remap[(G + 1) * (G + 1)];
+    static vec.vec3 moved[(G + 1) * (G + 1)];
+    size_t used = mesh.optimize_fetch(remap, out[0..n]);
+    mesh.remap_indices(back, out[0..n], remap);
+    mesh.remap_items(moved, pos, remap);
+    bool ordered = true, places = true;
+    uint32_t next = 0;
+    for (size_t i = 0; i < n; i++) {             // (each new one the next number)
+        if (back[i] == next) next++;
+        else if (back[i] > next) ordered = false;
+        places = places && moved[back[i]].x == pos[out[i]].x && moved[back[i]].z == pos[out[i]].z;
+    }
+    printf("fetch order: %zu used, numbered as first used %s, each place the same %s\n", used, yes(ordered), yes(places));
+
+    // simplify: a flat grid
+    float err = -1;
+    size_t m = mesh.simplify(out, idx[0..n], pos, n / 10, 0.001f, &err);
+    bool border = true;
+    for (size_t v = 0; v < nv; v++) {
+        bool edge = pos[v].x == 0 || pos[v].x == 1 || pos[v].z == 0 || pos[v].z == 1;
+        if (!edge) continue;
+        bool seen = false;
+        for (size_t i = 0; i < m && !seen; i++) seen = out[i] == v;
+        border = border && seen;
+    }
+    printf("a flat grid (%zu triangles) to %zu, error %.4f; its border's vertices all kept %s\n", n / 3, m / 3, err,
+           yes(m <= n / 10 && err < 1e-4f && border));
+    // a sphere
+    gfx.Mesh ball = gfx.sphere(48);
+    static uint32_t lod[48 * 48 * 12];
+    float want = 0.02f;
+    m = mesh.simplify(lod, ball.index, ball.pos, ball.index.len / 4, want, &err);
+    bool inside = true;
+    for (size_t i = 0; i < m; i++) inside = inside && lod[i] < ball.pos.len;
+    printf("a sphere: %zu triangles to %zu (a quarter: %s), error %.3f within 2%% %s, indices its own %s\n",
+           ball.index.len / 3, m / 3, yes(m <= ball.index.len / 4 + 30), err, yes(err <= want), yes(inside));
+    // a seam: the grid's middle column doubled (two vertices at each place)
+    static vec.vec3 pos2[(G + 1) * (G + 1) + G + 1];
+    static uint32_t idx2[G * G * 6];
+    for (size_t v = 0; v < nv; v++) pos2[v] = pos[v];
+    for (int y = 0; y <= G; y++) pos2[nv + (size_t)y] = pos[(size_t)(y * (G + 1) + G / 2)];
+    for (size_t i = 0; i < n; i++) {             // (the right half's triangles use the copies)
+        uint32_t v = idx[i];
+        int x = (int)(v % (G + 1));
+        size_t t = i / 3;
+        int tx = (int)(t / 2 % G);
+        idx2[i] = x == G / 2 && tx >= G / 2 ? (uint32_t)(nv + v / (G + 1)) : v;
+    }
+    m = mesh.simplify(out, idx2[0..n], pos2[0..nv + G + 1], n / 10, 0.001f, &err);
+    bool seam = true;
+    for (int y = 0; y <= G; y++) {
+        uint32_t a = (uint32_t)(y * (G + 1) + G / 2), b = (uint32_t)(nv + (size_t)y);
+        bool sa = false, sb = false;
+        for (size_t i = 0; i < m; i++) {
+            sa = sa || out[i] == a;
+            sb = sb || out[i] == b;
+        }
+        seam = seam && sa && sb;
+    }
+    printf("a seam (two vertices at each of its places): all kept on both sides %s\n", yes(seam));
+    ball.free();
+    return 0;
+}
