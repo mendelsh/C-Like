@@ -57,6 +57,10 @@ static {
     uint32_t timestamp_bits;
     float timestamp_ns;
     #define LIMIT_TIMESTAMP_PERIOD 720
+    // how many dynamic storage buffers a set can have
+    // (maxDescriptorSetStorageBuffersDynamic: byte 408; Vulkan's least 4)
+    uint32_t max_dynamic;
+    #define LIMIT_DYNAMIC_STORAGE 408
     // slices go through the GPU's own memory (copied there and back in the
     // run: a discrete GPU, whose memory this program can't see fast); else
     // each is a buffer in memory both see (an integrated GPU, a CPU one)
@@ -277,6 +281,7 @@ static {
                 sample_counts = [uint32_t]mem.load((const char *)props + LIMIT_COLOR_SAMPLES) &
                                 [uint32_t]mem.load((const char *)props + LIMIT_DEPTH_SAMPLES);
                 max_aniso = mem.load((const char *)props + LIMIT_ANISOTROPY);
+                max_dynamic = mem.load((const char *)props + LIMIT_DYNAMIC_STORAGE);
                 best = (int)d;
                 best_score = score;
                 staging = p.deviceType == TYPE_DISCRETE;
@@ -503,14 +508,22 @@ static {
     // Each of k's bindings' descriptor type (its slices: storage buffers;
     // its textures: an image and a sampler), in order, into types from at
     // (32 at most kept); the count after them.
-    uint32_t binding_types(const Kernel *k, int *types, uint32_t at) {
+    // values: and its values' buffer before that (they take more than
+    // PUSH_MOST bytes: a binding after its others).
+    #define PUSH_MOST 128u                       // (push constants: every GPU has 128 bytes)
+    uint32_t binding_types(const Kernel *k, int *types, uint32_t at, bool values = true) {
         for (int a = 0; a < k.count; a++) {
             int kind = k.params[a].kind;
             if (kind != 1 && kind != 2 && kind != 5 && kind != 6 && kind != 7 && kind != 8) continue;
             if (at < 32) {
                 types[at] = kind == 8 ? DESCRIPTOR_IMAGE_SAMPLER | DESCRIPTOR_ARRAY :   // (a texture slice)
-                            kind >= 5 ? DESCRIPTOR_IMAGE_SAMPLER : DESCRIPTOR_STORAGE_BUFFER;
+                            kind >= 5 ? DESCRIPTOR_IMAGE_SAMPLER :
+                            kind == 2 ? DESCRIPTOR_STORAGE_BUFFER | DESCRIPTOR_READ_ONLY : DESCRIPTOR_STORAGE_BUFFER;
             }
+            at++;
+        }
+        if (values && k.push_size > PUSH_MOST) {
+            if (at < 32) types[at] = DESCRIPTOR_STORAGE_BUFFER | DESCRIPTOR_READ_ONLY;
             at++;
         }
         if (k.needs & NEEDS_IMAGE_OUT) {         // (the texture it writes: last)
@@ -518,6 +531,27 @@ static {
             at++;
         }
         return at;
+    }
+
+    // The first of types' read-only slices (as many as the GPU lets a set
+    // have) made dynamic storage buffers: their offsets given when the set
+    // is bound, so draws whose slices differ only by their place in the
+    // batch's shared buffer (each draw's matrices) share one set. None
+    // with a texture slice (an update-after-bind set can't have them).
+    // Which: a bit a binding.
+    uint32_t dynamic_bindings(int *types, uint32_t n) {
+        bool arrays = false;
+        for (uint32_t b = 0; b < n; b++) arrays = arrays || (types[b] & DESCRIPTOR_ARRAY);
+        uint32_t mask = 0, count = 0;
+        for (uint32_t b = 0; b < n; b++) {
+            if ((types[b] & DESCRIPTOR_READ_ONLY) && !arrays && count < max_dynamic) {
+                types[b] = DESCRIPTOR_STORAGE_BUFFER_DYNAMIC;
+                mask |= 1u << b;
+                count++;
+            }
+            types[b] &= ~DESCRIPTOR_READ_ONLY;
+        }
+        return mask;
     }
 
     // A set layout of n bindings of types (binding_types'; an array one:
@@ -590,6 +624,7 @@ static {
             fail("more than 32 slices and textures in one gpu.run");
             return NULL;
         }
+        p.dyn_mask = dynamic_bindings(types, p.buffers);
         if (!module_for(k, &p.module)) return NULL;
         VkResult r;
         if (!set_layout_make(types, p.buffers, STAGE_COMPUTE, &p.set_layout)) {
@@ -603,7 +638,7 @@ static {
         pli.sType = ST_PIPELINE_LAYOUT_CREATE_INFO;
         pli.setLayoutCount = 1;
         pli.pSetLayouts = &p.set_layout;
-        pli.pushConstantRangeCount = 1;
+        pli.pushConstantRangeCount = k.push_size > PUSH_MOST ? 0 : 1;   // (more: in a buffer)
         pli.pPushConstantRanges = &range;
         r = vk.CreatePipelineLayout(dev, &pli, NULL, &p.layout);
         if (r) {

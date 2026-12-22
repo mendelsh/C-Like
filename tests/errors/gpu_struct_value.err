@@ -1,2 +1,2 @@
-tests/errors/gpu_struct_value.c-l:5:6: error: can't run on the GPU: its values take more than 128 bytes (Vulkan's push constants)
-tests/errors/gpu_struct_value.c-l:9:5: note: on the GPU because of this gpu.run: k
+tests/errors/gpu_struct_value.c-l:7:6: error: can't run on the GPU: its values take more than 64 KB (more than 128 bytes: a buffer)
+tests/errors/gpu_struct_value.c-l:11:5: note: on the GPU because of this gpu.run: k

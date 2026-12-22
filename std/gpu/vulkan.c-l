@@ -201,6 +201,8 @@ static {
     #define FEATURE_SAMPLED_ARRAY_DYNAMIC 34     // shaderSampledImageArrayDynamicIndexing
     #define TEXARR_MAX 256                       // a gpu.Texture slice's binding: up to this many
     #define DESCRIPTOR_ARRAY 0x100               // (binding_types: an array binding of TEXARR_MAX)
+    #define DESCRIPTOR_READ_ONLY 0x200           // (binding_types: a slice only read: can be dynamic)
+    #define DESCRIPTOR_STORAGE_BUFFER_DYNAMIC 9
     typedef void (*PfnGetPhysicalDeviceFeatures2)(VkPhysicalDevice, VkPhysicalDeviceFeatures2 *);
 
     struct VkDescriptorSetLayoutCreateInfo {
@@ -567,6 +569,8 @@ static {
         int mode;                    // a draw's: depth, blend, shape (draw_mode), window
         int format;                  // ... and its picture's format
         uint32_t buffers;
+        uint32_t dyn_mask;           // its bindings that are dynamic storage buffers (bit b:
+                                     // binding b; its offset given when bound)
         VkShaderModule module;
         VkShaderModule module2;
         VkDescriptorSetLayout set_layout;

@@ -1584,10 +1584,13 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
     GlDraw df = {2, dv.bindings, (push_v + 3) & ~(size_t)3, ct, mv, kv.name, 0, outs, ft};
     gl_bind = bind_f;
     if (!gpu_glsl(&c, mf, kf, axf, 1, one, &glf, &argf, &leaff, &push_f, &needs_f, &df)) return true;
-    if (push_f > 128) {
-        error_w(w, callee.first, "gpu.draw: the two functions' values take more than 128 bytes "
-                "(Vulkan's push constants)");
+    if (push_f > VALUES_MOST) {
+        error_w(w, callee.first, "gpu.draw: the two functions' values take more than 64 KB");
         return true;
+    }
+    if (push_f > PUSH_MOST) {                    // (more than push constants: a buffer, after
+        gl_values_in_buffer(&glv, df.bindings);  // both functions' slices)
+        gl_values_in_buffer(&glf, df.bindings);
     }
     char where[300];
     const text.Token *where_tok = &w.toks[callee.kind == ast.MEMBER ? callee.name : callee.first];

@@ -154,6 +154,7 @@ static {
                                      // not copied there, the draw fills it)
         bool shared;                 // in the batch's one buffer for small read-only slices,
         size_t offset;               // at offset (its on: that buffer's; not freed alone)
+        bool snap;                   // a draw's copy of a slice (not a stored one)
     };
 
     // Slices up to this size, only read by the runs, share one buffer a
@@ -207,8 +208,9 @@ static {
         size_t pipe;                 // pipes[pipe]
         uint32_t n[3];               // (a draw: its corners)
         int dims;
-        unsigned char push[128];
-        unsigned push_size;
+        unsigned char push[128];     // its values (n first), or past 128 bytes in values: the
+        unsigned push_size;          // batch's (copied to the GPU as a slice, bound last)
+        unsigned char *values;
         uint32_t local[3];           // its group's size
         uint32_t nb;                 // its bindings: slots slot[0 .. nb - 1], or a texture
         uint32_t slot[32];           // (TEX_SLOT: texs[tex[b]] with samplers[mode[b]])
@@ -262,6 +264,9 @@ static {
         VkDeviceMemory dimage_mem;
         VkImageView dview;
         VkFramebuffer fb;
+        VkDescriptorSet set;         // (while submitted: its set, maybe another run's too, and
+        uint32_t ndyn;               // its dynamic bindings' offsets)
+        uint32_t dyn[32];
     };
 
     typedef [Slot]list.List Slots;
@@ -299,10 +304,13 @@ static {
         VkBuffer grab_buf;           // grab_buf (grab_w x grab_h, 4 bytes a pixel); 0: none
         uint32_t grab_w, grab_h;
         [uintptr_t, uint32_t]map.Map *by_ptr;   // a slot's place by its slice's start (the last)
+        [uintptr_t, uint32_t]map.Map *snaps;    // ... a copy's by its slice's start (the last one)
         [uint32_t]list.List written; // the slots a run writes (their overlaps checked)
         Mem shared, shared_stage;    // (submitted: the small read-only slices' one buffer)
         bool snapshot;               // its slices copied when recorded (draws into targets:
         [void *]list.List owned;     // sent later, as the program had them then): the copies
+        unsigned char *snap;         // (the copies' chunk now: owned's; used bytes of it)
+        size_t snap_used;
     };
 
     // The batch's state (made the first time).
@@ -326,6 +334,8 @@ static {
         st.slots.len = 0;
         st.by_ptr.free();
         st.by_ptr = NULL;
+        st.snaps.free();
+        st.snaps = NULL;
         st.written.len = 0;
     }
 
@@ -353,28 +363,92 @@ static {
         st.dpool = 0;
         for (size_t i = 0; i < st.owned.len; i++) mem.free(st.owned[i]);
         st.owned.len = 0;
+        st.snap = NULL;
+        st.snap_used = 0;
+    }
+
+    // bytes of st's own (16-byte aligned; freed with its copies), or NULL:
+    // a draw's copies in chunks, not one allocation each.
+    #define SNAP_CHUNK ((size_t)64 << 10)
+    void *snap_alloc(State *st, size_t bytes) {
+        bytes = (bytes + 15) & ~(size_t)15;
+        if (bytes > SNAP_CHUNK / 4) {            // (a big one: its own)
+            void *c = mem.alloc_bytes(bytes);
+            size_t had = st.owned.len;
+            if (c) st.owned.push(c);
+            if (c && st.owned.len == had) {
+                mem.free(c);
+                c = NULL;
+            }
+            return c;
+        }
+        if (!st.snap || st.snap_used + bytes > SNAP_CHUNK) {
+            unsigned char *chunk = mem.alloc_bytes(SNAP_CHUNK);
+            size_t had = st.owned.len;
+            if (chunk) st.owned.push((void *)chunk);
+            if (!chunk || st.owned.len == had) {
+                mem.free(chunk);
+                return NULL;
+            }
+            st.snap = chunk;
+            st.snap_used = 0;
+        }
+        void *at = st.snap + st.snap_used;
+        st.snap_used += bytes;
+        return at;
     }
 
     // The slot of slice sv (items as pa says) in st: the same slice as
     // before: its slot; a new one; -1 (why_text says why) if it shares
     // items with another one.
     int slot_for(State *st, const AnySlice *sv_in, const Param *pa) {
-        AnySlice copied = *sv_in;
         const AnySlice *sv = sv_in;
         bool overlap;
         if (st.snapshot && pa.kind == 2 && sv_in.len && stored_at(sv_in.ptr, sv_in.len, pa.size, &overlap) < 0) {
-            size_t bytes = sv_in.len * pa.size;      // (read now: the program may change it after)
-            void *c = mem.alloc_bytes(bytes);
-            size_t had = st.owned.len;
-            if (c) st.owned.push(c);
-            if (!c || st.owned.len == had) {
-                mem.free(c);
+            // read now (the program may change it after): a copy of its own,
+            // in a slot of its own (no other slice is it or shares its items);
+            // the same as its last copy (unchanged since the draw before:
+            // a light list, gfx's stand-ins for what a mesh hasn't): that one
+            size_t bytes = sv_in.len * pa.size;
+            uintptr_t from = (uintptr_t)sv_in.ptr;
+            uint32_t last;
+            if (st.snaps.get(&from, &last)) {
+                Slot *ls = &st.slots[last];
+                if (ls.len == sv_in.len && ls.size == pa.size && ls.conv == pa.conv && ls.gpu_size == pa.gpu_size &&
+                    mem.same_bytes(ls.ptr, sv_in.ptr, bytes)) {
+                    return (int)last;
+                }
+            }
+            void *c = snap_alloc(st, bytes);
+            if (!c) {
                 fail("no memory");
                 return -1;
             }
             mem.copy_bytes(c, sv_in.ptr, bytes);
-            copied.ptr = c;
-            sv = &copied;
+            Slot sl = {};
+            sl.ptr = c;
+            sl.len = sv_in.len;
+            sl.size = pa.size;
+            sl.conv = pa.conv;
+            sl.gpu_size = pa.gpu_size;
+            sl.nleaves = pa.nleaves;
+            sl.leaves = leaves_copy(pa.leaves, pa.nleaves);
+            sl.snap = true;
+            if (pa.nleaves > 0 && !sl.leaves) {
+                fail("no memory");
+                return -1;
+            }
+            size_t had = st.slots.len;
+            st.slots.push(sl);
+            if (st.slots.len == had) {
+                mem.free(sl.leaves);
+                fail("no memory");
+                return -1;
+            }
+            uint32_t at = (uint32_t)had;
+            if (!st.snaps) st.snaps = map.create_map();
+            st.snaps.insert(&from, &at);         // (no memory for it: the next one copied again)
+            return (int)had;
         }
         const unsigned char *lo = sv.ptr, *hi = lo + sv.len * pa.size;
         uintptr_t key = (uintptr_t)sv.ptr;
@@ -428,6 +502,39 @@ static {
         return (int)at;
     }
 
+    // Where run's values go: its push constants, or (more than PUSH_MOST
+    // bytes) the batch's own bytes, zeroed.
+    unsigned char *values_of(Run *run) {
+        return run.values ? run.values : run.push;
+    }
+
+    bool values_place(State *st, Run *run) {
+        run.values = NULL;
+        if (run.push_size <= PUSH_MOST) return true;
+        run.values = snap_alloc(st, run.push_size);
+        if (!run.values) return fail("no memory");
+        mem.set_bytes(run.values, 0, run.push_size);
+        return true;
+    }
+
+    // Values in the batch's bytes: a read-only slice of them, run's next
+    // binding (the kernel's after its slices and textures).
+    bool values_bind(State *st, Run *run) {
+        if (!run.values) return true;
+        if (run.nb >= 32) return fail("more than 32 slices and textures in one gpu.run");
+        Slot sl = {};
+        sl.ptr = run.values;
+        sl.len = (run.push_size + 3) & ~3u;
+        sl.size = 1;
+        sl.read = true;
+        sl.snap = true;
+        size_t had = st.slots.len;
+        st.slots.push(sl);
+        if (st.slots.len == had) return fail("no memory");
+        run.slot[run.nb++] = (uint32_t)had;
+        return true;
+    }
+
     // Runs k (on args) later: recorded into st. See add_launch.
     bool record(State *st, const Kernel *k, const uint32_t n[3], void **args) {
         Pipe *p = pipe_for(k);
@@ -438,8 +545,9 @@ static {
         run.dims = k.dims;
         run.push_size = k.push_size;
         for (int d = 0; d < 3; d++) run.local[d] = k.local[d] ? k.local[d] : 1;
-        mem.copy_bytes(run.push, n, 4 * (size_t)k.dims);   // n (, n_y, n_z)
-        if (!record_params(st, &run, k, args)) return false;
+        if (!values_place(st, &run)) return false;
+        mem.copy_bytes(values_of(&run), n, 4 * (size_t)k.dims);   // n (, n_y, n_z)
+        if (!record_params(st, &run, k, args) || !values_bind(st, &run)) return false;
         st.runs.push(run);
         return true;
     }
@@ -451,12 +559,12 @@ static {
             const Param *pa = &k.params[a];
             if (pa.kind == 4) {                  // a slice's length
                 uint32_t len = (uint32_t)((AnySlice *)args[pa.arg]).len;
-                mem.store(run.push + pa.offset, len);
+                mem.store(values_of(run) + pa.offset, len);
                 continue;
             }
             if (pa.kind == 3) {                  // a value: packed now
                 const unsigned char *v = (const unsigned char *)args[pa.arg] + pa.at;
-                unsigned char *to = run.push + pa.offset;
+                unsigned char *to = values_of(run) + pa.offset;
                 if (pa.conv == 6 || pa.conv == 7) {
                     copy_value(to, (unsigned char *)v, pa.size, pa.conv, 0, true);
                 } else if (pa.conv == 1) {
@@ -535,6 +643,72 @@ static {
         return true;
     }
 
+    // A submit's descriptor sets by what they hold (a key: the set layout,
+    // then each binding's buffer and range, its offset if not dynamic, or
+    // its view and sampler): runs with the same key share one.
+    struct SetCache {
+        [uint64_t]list.List keys;    // the keys, one after another
+        [SetEntry]list.List entries;
+        uint32_t *table;             // an entry's place + 1 by its hash (0: none)
+        size_t mask;
+    };
+    struct SetEntry {
+        uint64_t hash;
+        size_t at, len;              // its key: keys[at .. at + len - 1]
+        VkDescriptorSet set;
+    };
+
+    uint64_t key_hash(const uint64_t key[..]) {
+        uint64_t h = 1469598103934665603ull;
+        for (size_t i = 0; i < key.len; i++) {
+            h ^= key[i];
+            h *= 1099511628211ull;
+            h ^= h >> 29;
+        }
+        return h;
+    }
+
+    // A cache for up to n sets.
+    bool set_cache_init(SetCache *sc, size_t n) {
+        size_t size = 16;
+        while (size < 2 * n) size *= 2;
+        sc.table = [uint32_t]mem.zero(size);
+        sc.mask = size - 1;
+        return sc.table != NULL;
+    }
+
+    void set_cache_free(SetCache *sc) {
+        sc.keys.free();
+        sc.entries.free();
+        mem.free(sc.table);
+    }
+
+    // The set already made with this key (0: none).
+    VkDescriptorSet set_cache_find(SetCache *sc, const uint64_t key[..]) {
+        uint64_t h = key_hash(key);
+        for (size_t at = h & sc.mask; sc.table[at]; at = (at + 1) & sc.mask) {
+            SetEntry *e = &sc.entries[sc.table[at] - 1];
+            if (e.hash != h || e.len != key.len) continue;
+            if ([uint64_t]mem.same(&sc.keys[e.at], key.ptr, key.len)) return e.set;
+        }
+        return 0;
+    }
+
+    // set kept with this key (no memory: not kept, the next run makes its own).
+    void set_cache_add(SetCache *sc, const uint64_t key[..], VkDescriptorSet set) {
+        if (2 * (sc.entries.len + 1) > sc.mask + 1) return;
+        size_t at = sc.keys.len;
+        for (size_t i = 0; i < key.len; i++) sc.keys.push(key[i]);
+        if (sc.keys.len != at + key.len) return;
+        SetEntry e = {key_hash(key), at, key.len, set};
+        size_t had = sc.entries.len;
+        sc.entries.push(e);
+        if (sc.entries.len == had) return;
+        size_t t = e.hash & sc.mask;
+        while (sc.table[t]) t = (t + 1) & sc.mask;
+        sc.table[t] = (uint32_t)sc.entries.len;
+    }
+
     // Starts st's runs: buffers made and filled, commands recorded and
     // submitted.
     bool submit_now(State *st) {
@@ -562,8 +736,8 @@ static {
         for (size_t i = 0; i < st.slots.len; i++) {
             Slot *sl = &st.slots[i];
             sl.bytes = sl.len * item_size(sl.size, sl.conv, sl.gpu_size);
-            bool overlap;
-            int sd = stored_at(sl.ptr, sl.len, sl.size, &overlap);
+            bool overlap = false;
+            int sd = sl.snap ? -1 : stored_at(sl.ptr, sl.len, sl.size, &overlap);
             if (sd >= 0) {                       // stored: its buffer, in place
                 if (stored[(size_t)sd].size != sl.size || stored[(size_t)sd].conv != sl.conv ||
                     stored[(size_t)sd].gpu_size != sl.gpu_size) {
@@ -614,27 +788,26 @@ static {
             draws = true;
             if (!picture_make(&st.runs[i])) return false;
         }
-        // a descriptor set per run (its buffers)
-        uint32_t total = 0, images = 0, written = 0, with = 0;
+        // a descriptor set per run (its buffers), shared by the runs whose
+        // bindings are the same (the same mesh and textures: a draw's own
+        // matrices differ only by their offset, a dynamic one)
+        uint32_t total = 0, images = 0, written = 0, dynamic = 0, with = 0;
         for (size_t i = 0; i < st.runs.len; i++) {
+            uint32_t dm = st.runs[i].nb ? pipes[st.runs[i].pipe].dyn_mask : 0;
             for (uint32_t b = 0; b < st.runs[i].nb; b++) {
                 if (st.runs[i].slot[b] == TEX_SLOT) images++;
                 else if (st.runs[i].slot[b] == TEXARR_SLOT) images += TEXARR_MAX;
                 else if (st.runs[i].slot[b] == IMAGE_SLOT) written++;
+                else if (dm & (1u << b)) dynamic++;
                 else total++;
             }
             with += st.runs[i].nb > 0;
         }
-        VkDescriptorSet sets[64];
-        VkDescriptorSet *set_of = with <= 64 ? sets : [VkDescriptorSet]mem.zero(with);
-        defer {
-            if (set_of != sets) mem.free(set_of);
-        }
-        if (!set_of) return fail("no memory");
         if (with) {
-            VkDescriptorPoolSize sizes[3];
+            VkDescriptorPoolSize sizes[4];
             uint32_t ns = 0;
             if (total) sizes[ns++] = (VkDescriptorPoolSize){DESCRIPTOR_STORAGE_BUFFER, total};
+            if (dynamic) sizes[ns++] = (VkDescriptorPoolSize){DESCRIPTOR_STORAGE_BUFFER_DYNAMIC, dynamic};
             if (images) sizes[ns++] = (VkDescriptorPoolSize){DESCRIPTOR_IMAGE_SAMPLER, images};
             if (written) sizes[ns++] = (VkDescriptorPoolSize){DESCRIPTOR_STORAGE_IMAGE, written};
             VkDescriptorPoolCreateInfo dpi = {};
@@ -646,16 +819,47 @@ static {
             r = vk.CreateDescriptorPool(dev, &dpi, NULL, &st.dpool);
             if (r) return fail_vk("the GPU: no descriptor pool", r);
         }
-        uint32_t si = 0;
+        SetCache cache = {};
+        defer set_cache_free(&cache);
+        if (with && !set_cache_init(&cache, with)) return fail("no memory");
         for (size_t i = 0; i < st.runs.len; i++) {
             Run *run = &st.runs[i];
+            run.set = 0;
+            run.ndyn = 0;
             if (!run.nb) continue;
+            uint32_t dm = pipes[run.pipe].dyn_mask;
+            // what the set holds (its key), and the run's dynamic offsets
+            uint64_t key[1 + 3 * 32];
+            size_t nk = 0;
+            key[nk++] = (uint64_t)pipes[run.pipe].set_layout;
+            for (uint32_t b = 0; b < run.nb; b++) {
+                if (run.slot[b] == TEXARR_SLOT) {
+                    key[nk++] = 0;               // (not shared: below)
+                    continue;
+                }
+                if (run.slot[b] == TEX_SLOT || run.slot[b] == IMAGE_SLOT) {
+                    key[nk++] = (uint64_t)tex_view(&texs[run.tex[b]], run.tex_view[b]);
+                    key[nk++] = run.slot[b] == IMAGE_SLOT ? 1 : (uint64_t)samplers[run.mode[b]];
+                    continue;
+                }
+                Slot *sl = &st.slots[run.slot[b]];
+                size_t offset = sl.shared ? sl.offset : 0;
+                key[nk++] = (uint64_t)sl.on.buf;
+                key[nk++] = sl.bytes ? (sl.bytes + 3) & ~(size_t)3 : 4;
+                if (dm & (1u << b)) run.dyn[run.ndyn++] = (uint32_t)offset;
+                else key[nk++] = offset;
+            }
+            bool shareable = !run.arr;
+            if (shareable) {
+                run.set = set_cache_find(&cache, key[0..nk]);
+                if (run.set) continue;
+            }
             VkDescriptorSetAllocateInfo dsa = {};
             dsa.sType = ST_DESCRIPTOR_SET_ALLOCATE_INFO;
             dsa.descriptorPool = st.dpool;
             dsa.descriptorSetCount = 1;
             dsa.pSetLayouts = &pipes[run.pipe].set_layout;
-            r = vk.AllocateDescriptorSets(dev, &dsa, &set_of[si]);
+            r = vk.AllocateDescriptorSets(dev, &dsa, &run.set);
             if (r) return fail_vk("the GPU: no descriptor set", r);
             VkDescriptorBufferInfo infos[32];
             VkDescriptorImageInfo image_infos[32];
@@ -673,7 +877,7 @@ static {
                     }
                     VkWriteDescriptorSet w = {};
                     w.sType = ST_WRITE_DESCRIPTOR_SET;
-                    w.dstSet = set_of[si];
+                    w.dstSet = run.set;
                     w.dstBinding = b;
                     w.descriptorCount = run.arr_n;
                     w.descriptorType = DESCRIPTOR_IMAGE_SAMPLER;
@@ -688,7 +892,7 @@ static {
                                                              out ? LAYOUT_GENERAL : LAYOUT_SHADER_READ};
                     VkWriteDescriptorSet w = {};
                     w.sType = ST_WRITE_DESCRIPTOR_SET;
-                    w.dstSet = set_of[si];
+                    w.dstSet = run.set;
                     w.dstBinding = b;
                     w.descriptorCount = 1;
                     w.descriptorType = out ? DESCRIPTOR_STORAGE_IMAGE : DESCRIPTOR_IMAGE_SAMPLER;
@@ -696,24 +900,25 @@ static {
                     writes[b] = w;
                     continue;
                 }
+                bool dyn = dm & (1u << b);
                 VkDescriptorBufferInfo bi = {};
                 Slot *sl = &st.slots[run.slot[b]];
                 bi.buffer = sl.on.buf;
-                bi.offset = sl.shared ? sl.offset : 0;
+                bi.offset = sl.shared && !dyn ? sl.offset : 0;   // (dynamic: given when bound)
                 bi.range = sl.bytes ? (sl.bytes + 3) & ~(size_t)3 : 4;   // (a kept one can be
                                                                         // bigger; 4s: packed)
                 infos[b] = bi;
                 VkWriteDescriptorSet w = {};
                 w.sType = ST_WRITE_DESCRIPTOR_SET;
-                w.dstSet = set_of[si];
+                w.dstSet = run.set;
                 w.dstBinding = b;
                 w.descriptorCount = 1;
-                w.descriptorType = DESCRIPTOR_STORAGE_BUFFER;
+                w.descriptorType = dyn ? DESCRIPTOR_STORAGE_BUFFER_DYNAMIC : DESCRIPTOR_STORAGE_BUFFER;
                 w.pBufferInfo = &infos[b];
                 writes[b] = w;
             }
             vk.UpdateDescriptorSets(dev, run.nb, writes, 0, NULL);
-            si++;
+            if (shareable) set_cache_add(&cache, key[0..nk], run.set);
         }
         // record: each run (in order: a barrier between them), then one
         // for the host
@@ -754,7 +959,6 @@ static {
                                   (draws ? PIPE_STAGE_VERTEX | PIPE_STAGE_FRAGMENT : 0), 0, 1, &tb, 0,
                                   NULL, 0, NULL);
         }
-        si = 0;
         Stamps stamps = stamps_start(st, cmd);   // (gpu.mark's sections: timed)
         Run *open = NULL;                        // the draw whose render pass is open
         for (size_t i = 0; i < st.runs.len; i++) {
@@ -794,9 +998,7 @@ static {
             Pipe *p = &pipes[run.pipe];
             stamps_at(&stamps, cmd, run);
             if (open && run.draw && continues(open, run)) {   // in its pass: no barrier
-                VkDescriptorSet set = 0;
-                if (run.nb) set = set_of[si++];
-                picture_body(cmd, st, run, set);
+                picture_body(cmd, st, run);
                 continue;
             }
             if (open) {
@@ -818,10 +1020,8 @@ static {
                 vk.CmdPipelineBarrier(cmd, PIPE_STAGE_ALL, PIPE_STAGE_ALL, 0, 1, &mb, 0, NULL, 0, NULL);
             }
             if (run.draw) {
-                VkDescriptorSet set = 0;
-                if (run.nb) set = set_of[si++];
                 picture_begin(cmd, st, run);
-                picture_body(cmd, st, run, set);
+                picture_body(cmd, st, run);
                 open = run;
                 continue;
             }
@@ -839,11 +1039,8 @@ static {
                 vk.CmdPipelineBarrier(cmd, PIPE_STAGE_ALL, PIPE_STAGE_COMPUTE, 0, 0, NULL, 0, NULL, 1, &into);
             }
             vk.CmdBindPipeline(cmd, BIND_POINT_COMPUTE, p.pipeline);
-            if (run.nb) {
-                vk.CmdBindDescriptorSets(cmd, BIND_POINT_COMPUTE, p.layout, 0, 1, &set_of[si], 0, NULL);
-                si++;
-            }
-            vk.CmdPushConstants(cmd, p.layout, STAGE_COMPUTE, 0, (run.push_size + 3) & ~3u, run.push);
+            if (run.nb) vk.CmdBindDescriptorSets(cmd, BIND_POINT_COMPUTE, p.layout, 0, 1, &run.set, run.ndyn, run.dyn);
+            if (!run.values) vk.CmdPushConstants(cmd, p.layout, STAGE_COMPUTE, 0, (run.push_size + 3) & ~3u, run.push);
             // groups of the kernel's size (64; 8 x 8; 4 x 4 x 4; or as
             // written); at most 65535 groups per axis in one dispatch, so more
             // go in pieces

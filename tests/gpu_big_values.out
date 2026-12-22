@@ -1,0 +1,4 @@
+gpu.run, 196 bytes of values: 33 36 (33 36)
+gpu.draw, 80 + 84 bytes of values: blue yes
+gpu.run into a texture: at (2, 4) red 64 green 255 (64 255)
+16 draws in one batch, each its own values: each its color yes

@@ -1,0 +1,109 @@
+// needs: gpu
+// Values past 128 bytes (step 328, the renderer's W13): a run's or a
+// draw's values that don't fit Vulkan's push constants go in a buffer
+// (the batch's, read-only), the same in GPU code. A gpu.run with three
+// matrices; a gpu.draw whose two functions' values together pass 128; a
+// run into a texture (its values' binding before the texture it writes);
+// 16 draws into one target in one batch, each its own big values (one
+// descriptor set, each draw its offset).
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+
+struct Big {
+    vec.mat4 a, b, c;
+};
+
+void sum(size_t i, float out[..], Big m, float k) {
+    vec.vec4 one = {1, 1, 1, 1};
+    out[i] = (m.a @ one).x + (m.b @ one).y + (m.c @ one).w * k + (float)i;
+}
+
+struct C {
+    gpu.Place at;
+};
+
+struct Box {
+    vec.mat4 place;                  // (64 bytes)
+    vec.vec4 box;                    // x0, y0, x1, y1
+};
+
+C quad(size_t i, Box b) {
+    float xs[6] = {0, 1, 1, 0, 1, 0}, ys[6] = {0, 0, 1, 0, 1, 1};
+    vec.vec4 p = {b.box.x + (b.box.z - b.box.x) * xs[i], b.box.y + (b.box.w - b.box.y) * ys[i], 0.5f, 1};
+    return (C){b.place @ p};
+}
+
+struct Palette {
+    vec.vec4 colors[4];
+    vec.vec4 tint;
+    int pick;
+};
+
+vec.vec4 paint(C c, Palette p) {
+    return p.colors[p.pick] * p.tint;
+}
+
+vec.vec4 pattern(size_t x, size_t y, Big m) {
+    vec.vec4 one = {1, 1, 1, 1};
+    float r = (m.a @ one).x, g = (m.b @ one).y;
+    return (vec.vec4){r * (float)x / 8, g * (float)y / 8, 0, 1};
+}
+
+const char *yes(bool b) {
+    return b ? "yes" : "NO";
+}
+
+int main(void) {
+    defer gpu.close();
+    vec.mat4 one = vec.identity();
+    Big m = {one, one * 2, one * 3};
+    static float out[4];
+    bool ok = gpu.run(4, sum, {gpu.INDEX, out, m, 10.0f});
+    printf("gpu.run, %zu bytes of values: %.0f %.0f (33 36)%s\n", sizeof(Big) + 4, out[0], out[3],
+           ok ? "" : gpu.why());
+
+    enum { W = 8 };
+    static uint32_t px[W * W];
+    Box all = {one, {-1, -1, 1, 1}};
+    Palette pal = {{{1, 0, 0, 1}, {0, 1, 0, 1}, {0, 0, 1, 1}, {1, 1, 1, 1}}, {1, 1, 1, 1}, 2};
+    ok = gpu.draw({W, W}, px, 6, quad, {gpu.INDEX, all}, paint, {gpu.CORNER, pal});
+    printf("gpu.draw, %zu + %zu bytes of values: blue %s%s\n", sizeof(Box), sizeof(Palette),
+           yes(px[W / 2 * W + W / 2] == 0xffff0000u), ok ? "" : gpu.why());
+
+    gpu.Texture t = gpu.target(W, W, gpu.RGBA);
+    defer gpu.drop_texture(t);
+    static uint32_t back[W * W];
+    ok = t.id && gpu.run(t, pattern, {gpu.X, gpu.Y, m});
+    uint32_t ticket = ok ? gpu.read(t, 0, 0, W, W) : 0;
+    ok = ok && gpu.read_done(ticket, back, true);
+    uint32_t p = back[4 * W + 2];
+    printf("gpu.run into a texture: at (2, 4) red %u green %u (64 255)%s\n", p & 255, p >> 8 & 255,
+           ok ? "" : gpu.why());
+
+    enum { N = 16 };
+    gpu.Texture row = gpu.target(N, 1, gpu.RGBA);
+    defer gpu.drop_texture(row);
+    ok = row.id != 0;
+    for (int i = 0; i < N && ok; i++) {
+        Palette own = pal;
+        own.pick = i % 4;
+        own.tint = (vec.vec4){(float)(i + 1) / N, 1, 1, 1};
+        gpu.Draw at = {.area = {(uint32_t)i, 0, 1, 1}, .keep = i > 0};
+        ok = gpu.draw(row, 6, quad, {gpu.INDEX, all}, paint, {gpu.CORNER, own}, at);
+    }
+    static uint32_t cols[N];
+    ticket = ok ? gpu.read(row, 0, 0, N, 1) : 0;
+    ok = ok && gpu.read_done(ticket, cols, true);
+    bool each = ok;
+    for (int i = 0; i < N; i++) {
+        uint32_t want[4] = {0xff0000ffu, 0xff00ff00u, 0xffff0000u, 0xffffffffu};
+        uint32_t red = (uint32_t)((float)(i + 1) / N * 255 + 0.5f);
+        uint32_t w = want[i % 4];
+        if (w & 255) w = (w & ~255u) | red;
+        int dr = (int)(cols[i] & 255) - (int)(w & 255);
+        if ((cols[i] & ~255u) != (w & ~255u) || dr < -1 || dr > 1) each = false;
+    }
+    printf("16 draws in one batch, each its own values: each its color %s%s\n", yes(each), ok ? "" : gpu.why());
+    return 0;
+}

@@ -3630,6 +3630,42 @@ static void gl_corner(Glsl *g, GlDraw *d, str.Buf *ct, str.Buf *io, str.Buf *to_
     }
 }
 
+// A kernel's values (cl_p: uint n first, then its values at their
+// offsets): push constants, or past PUSH_MOST bytes a read-only buffer at
+// binding (std/gpu copies them there, its last binding but the texture a
+// run writes). The members' offsets are the same either way (std430).
+#define PUSH_MOST 128
+#define VALUES_MOST ((size_t)64 << 10)
+#define PUSH_HEAD "layout(push_constant) uniform P {\n"
+void gl_values_head(bool in_buffer, size_t binding, str.Buf *out) {
+    if (!in_buffer) {
+        out.add(PUSH_HEAD);
+        return;
+    }
+    out.add("layout(std430, binding = ");
+    out.add_uint(binding);
+    out.add(") readonly buffer P {\n");
+}
+
+// A draw's shader whose two functions' values take more than PUSH_MOST
+// bytes: its values block a buffer at binding (after both's slices).
+void gl_values_in_buffer(str.Buf *glsl, size_t binding) {
+    str.Str head = str.from_c(PUSH_HEAD);
+    size_t at = str.find(*glsl, head);
+    if (at == str.NONE) return;
+    str.Buf b = {};
+    gl_values_head(true, binding, &b);
+    str.Buf rest = {};
+    defer {
+        b.free();
+        rest.free();
+    }
+    rest.add(glsl.ptr[at + head.len .. glsl.len]);
+    glsl.len = at;
+    glsl.add(b);
+    glsl.add(rest);
+}
+
 // A draw's shader (gpu_glsl's end): the corner function as a vertex
 // shader (gl_VertexIndex its index; its corner to gl_Position and the
 // blended outs), the pixel function as a fragment shader (the corner from
@@ -3642,7 +3678,8 @@ static void gl_draw_main(Glsl *g, program.File *m, ast.Node *func, const GBind *
     if (needs & 2) out.add("#extension GL_ARB_gpu_shader_int64 : require\n");
     out.add(g.structs);
     out.add(bufs);
-    out.add("layout(push_constant) uniform P {\n    layout(offset = 0) uint n;\n");
+    gl_values_head(false, 0, out);               // (a buffer: gl_values_in_buffer, once both are written)
+    out.add("    layout(offset = 0) uint n;\n");
     out.add(g.push);
     out.add("} cl_p;\n");
     out.add(g.lib);
@@ -4059,8 +4096,8 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
         args.add("cl_p.v_");
         args.add(m.tokens[p].text);
     }
-    if (!g.c.failed && g.push_end > 128) {
-        gl_error(&g, m, func.name, "its values take more than 128 bytes (Vulkan's push constants)");
+    if (!g.c.failed && g.push_end > VALUES_MOST) {
+        gl_error(&g, m, func.name, "its values take more than 64 KB (more than 128 bytes: a buffer)");
     }
     GBind kernel_bind = gl_bind;                 // (a generic kernel: gpu.c-l set it)
     if (!g.c.failed) gl_func(&g, m, func, m.tokens[func.name].text, (const int[..]){}, &kernel_bind);
@@ -4108,12 +4145,14 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
     out.add(") in;\n");
     out.add(g.structs);
     out.add(bufs);
+    bool in_buffer = g.push_end > PUSH_MOST;    // (its values: binding's, before the texture)
     if (c.into) {                                // gpu.run(t, f, { }): t's pixels (its format std/gpu's)
         out.add("layout(binding = ");
-        out.add_uint(binding);
+        out.add_uint(binding + (in_buffer ? 1 : 0));
         out.add(") uniform writeonly image2D cl_into;\n");
     }
-    out.add("layout(push_constant) uniform P {\n    layout(offset = 0) uint n;\n");
+    gl_values_head(in_buffer, binding, out);
+    out.add("    layout(offset = 0) uint n;\n");
     if (dims > 1) out.add("    layout(offset = 4) uint n_y;\n");
     if (dims > 2) out.add("    layout(offset = 8) uint n_z;\n");
     out.add(g.push);

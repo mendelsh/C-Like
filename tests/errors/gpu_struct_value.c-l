@@ -1,11 +1,13 @@
-// The values for every item go in Vulkan's push constants: 128 bytes at
-// most (slices have no such limit).
+// Values for every item: Vulkan's push constants up to 128 bytes, past
+// that a buffer (step 328); 64 KB at most (slices have no such limit).
 #import std/gpu
-struct pt { float x, y; float w[32]; };
-void k(size_t i, float a[..], struct pt p) { a[i] = p.x + p.w[1]; }
+#import std/vec
+struct many { vec.mat4 m[32]; };
+struct pt { float x; struct many w[32]; };
+void k(size_t i, float a[..], struct pt p) { a[i] = p.x; }
 int main() {
     float a[4] = {0};
-    struct pt p = {1, 2, {3, 4, 5}};
+    static struct pt p = {1};
     gpu.run(4, k, {gpu.INDEX, a, p});
     return 0;
 }

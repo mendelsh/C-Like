@@ -332,7 +332,12 @@ static {
         p.spirv2 = kf.spirv[0];
         p.len2 = kf.spirv_len;
         int types[32];
-        p.buffers = binding_types(kf, types, binding_types(kv, types, 0));
+        unsigned push = kv.push_size > kf.push_size ? kv.push_size : kf.push_size;
+        p.buffers = binding_types(kf, types, binding_types(kv, types, 0, false), false);
+        if (push > PUSH_MOST) {                  // (the values: in a buffer, after the others)
+            if (p.buffers < 32) types[p.buffers] = DESCRIPTOR_STORAGE_BUFFER | DESCRIPTOR_READ_ONLY;
+            p.buffers++;
+        }
         if (p.buffers > 32) {
             fail("more than 32 slices and textures in one gpu.draw");
             return NULL;
@@ -348,11 +353,11 @@ static {
             }
         }
         if (!module_for(kv, &p.module) || !module_for(kf, &p.module2)) return NULL;
+        p.dyn_mask = dynamic_bindings(types, p.buffers);
         if (!set_layout_make(types, p.buffers, STAGE_VERTEX | STAGE_FRAGMENT, &p.set_layout)) return NULL;
         VkResult r;
         // one range for both (the pixel function's values after the
         // corner function's)
-        unsigned push = kv.push_size > kf.push_size ? kv.push_size : kf.push_size;
         VkPushConstantRange range = {};
         range.stageFlags = STAGE_VERTEX | STAGE_FRAGMENT;
         range.size = (push + 3) & ~3u;
@@ -360,7 +365,7 @@ static {
         pli.sType = ST_PIPELINE_LAYOUT_CREATE_INFO;
         pli.setLayoutCount = 1;
         pli.pSetLayouts = &p.set_layout;
-        pli.pushConstantRangeCount = 1;
+        pli.pushConstantRangeCount = push > PUSH_MOST ? 0 : 1;   // (more: in a buffer)
         pli.pPushConstantRanges = &range;
         r = vk.CreatePipelineLayout(dev, &pli, NULL, &p.layout);
         if (r) {
@@ -722,7 +727,7 @@ static {
 
     // run's draw, in the render pass open (its own, or the one it
     // continues).
-    void picture_body(VkCommandBuffer cmd, State *st, Run *run, VkDescriptorSet set) {
+    void picture_body(VkCommandBuffer cmd, State *st, Run *run) {
         if (run.pipe == NO_PIPE) return;         // (a window's clear: show with no draws)
         Pipe *p = &pipes[run.pipe];
         vk.CmdBindPipeline(cmd, BIND_POINT_GRAPHICS, p.pipeline);
@@ -745,9 +750,11 @@ static {
             sc = (VkRect2D){{(int32_t)x0, (int32_t)y0}, {x1 > x0 ? x1 - x0 : 0, y1 > y0 ? y1 - y0 : 0}};
         }
         vkd.CmdSetScissor(cmd, 0, 1, &sc);
-        if (run.nb) vk.CmdBindDescriptorSets(cmd, BIND_POINT_GRAPHICS, p.layout, 0, 1, &set, 0, NULL);
-        vk.CmdPushConstants(cmd, p.layout, STAGE_VERTEX | STAGE_FRAGMENT, 0, (run.push_size + 3) & ~3u,
-                            run.push);
+        if (run.nb) vk.CmdBindDescriptorSets(cmd, BIND_POINT_GRAPHICS, p.layout, 0, 1, &run.set, run.ndyn, run.dyn);
+        if (!run.values) {
+            vk.CmdPushConstants(cmd, p.layout, STAGE_VERTEX | STAGE_FRAGMENT, 0, (run.push_size + 3) & ~3u,
+                                run.push);
+        }
         if (p.mode & 32768) vkd.CmdSetDepthBias(cmd, run.bias[0], 0, run.bias[1]);
         uint32_t copies = run.instances ? run.instances : 1;
         if (run.ind_ptr) {                       // (its counts: the GPU's)
@@ -899,8 +906,10 @@ static {
             run.clip[3] = (uint32_t)(y1 - y0);
         }
         run.push_size = kv.push_size > kf.push_size ? kv.push_size : kf.push_size;
-        mem.store(run.push, run.n[0]);           // n (the corners)
-        if (!record_params(st, &run, kv, args) || !record_params(st, &run, kf, args)) {
+        if (!values_place(st, &run)) return batch_fail(st);
+        mem.store(values_of(&run), run.n[0]);    // n (the corners)
+        if (!record_params(st, &run, kv, args) || !record_params(st, &run, kf, args) ||
+            !values_bind(st, &run)) {
             return batch_fail(st);
         }
         bool indirect = d.indirect.len || d.indirect_indexed.len;
