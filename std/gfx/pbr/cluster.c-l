@@ -1,0 +1,209 @@
+// std/gfx/pbr: clustered lights (one module: the folder std/gfx/pbr, see
+// pbr.c-l). Many point and spot lights, each pixel lit only by the ones
+// that reach its part of the view: the camera's view cut into a grid of
+// cells (tiles across the screen, slices in depth: nearer ones thinner),
+// each light put (on the CPU) into the cells its range touches.
+//
+//     pbr.Clusters cl = pbr.clusters(16, 9, 24);       // (once; defer cl.release())
+//     pbr.cluster(&cl, &cam, gfx.aspect(screen), w, h, lights);   // each frame (lights: points, spots)
+//     gfx.draw_mesh_with(hdr, &m, &cam, place, pbr.shade_clustered, suns, lights, sky, cam.pos,
+//                        look, ...the part's textures, uvs, cl.cells, cl.index, cl.view);
+//
+// A light's range (Light.range) is what puts it in cells: one with range 0
+// reaches every cell. Suns light every pixel (their own slice). A
+// perspective camera's; its depth sliced from near to its far (or 100).
+// Past the cells' room for indices (it grows as needed) nothing is lost.
+#module pbr
+
+#import std/gfx
+#import std/gpu
+#import std/vec
+#import std/math
+#import std/mem
+
+/// What a paint function needs of a cluster grid (one, in a slice):
+/// grid (cells across, down, deep), depth (near, far, slices per log
+/// unit: deep / ln(far / near)), forward (the camera's, unit), screen (the
+/// target's w, h).
+struct ClusterView {
+    vec.vec4 grid, depth, forward, screen;
+};
+
+/// Clustered lights (pbr.clusters): its grid, cells (each its first index
+/// and count in index), index (the lights' places in the lights slice).
+struct Clusters {
+    int nx, ny, nz;
+    uint32_t cells[..];
+    uint32_t index[..];
+    ClusterView view[..];
+    size_t used;                 // (index's items in use)
+    uint32_t *box;               // (each light's cells: x0, x1, y0, y1, z0, z1; scratch)
+    size_t box_cap;
+};
+
+/// A grid of nx x ny tiles and nz depth slices (0: 16, 9, 24). Its cells
+/// are empty if it can't be (no memory). cl.release() when done.
+Clusters clusters(int nx, int ny, int nz) {
+    Clusters cl = {};
+    cl.nx = nx > 0 ? nx : 16;
+    cl.ny = ny > 0 ? ny : 9;
+    cl.nz = nz > 0 ? nz : 24;
+    size_t n = (size_t)(cl.nx * cl.ny * cl.nz);
+    uint32_t *cells = mem.zero(2 * n);
+    uint32_t *index = mem.zero(n);
+    ClusterView *view = mem.zero(1);
+    if (!cells || !index || !view) {
+        mem.free(cells);
+        mem.free(index);
+        mem.free(view);
+        return (Clusters){};
+    }
+    cl.cells = cells[0..2 * n];
+    cl.index = index[0..n];
+    cl.view = view[0..1];
+    return cl;
+}
+
+void release(Clusters *cl) {
+    mem.free(cl.cells.ptr);
+    mem.free(cl.index.ptr);
+    mem.free(cl.view.ptr);
+    mem.free(cl.box);
+    *cl = (Clusters){};
+}
+
+/// Puts lights (points and spots; suns are skipped: they light every
+/// pixel) into cl's cells as camera cam sees them in a w x h target
+/// (aspect its w / h). false if it can't (no memory, an ortho camera).
+bool cluster(Clusters *cl, const gfx.Camera *cam, float aspect, int w, int h, const Light lights[..]) {
+    if (!cl.cells.len || cam.ortho > 0) return false;
+    float near = cam.near > 0 ? cam.near : 0.1f, far = cam.far > 0 ? cam.far : 100;
+    float fov = cam.fov > 0 ? cam.fov : math.PI_F / 3;
+    float ty = math.tan(fov / 2), tx = ty * aspect;
+    vec.mat4 view = cam.view();
+    vec.vec3 fwd = vec.normalize(cam.target - cam.pos);
+    float per = (float)cl.nz / math.log(far / near);
+    cl.view[0] = (ClusterView){{(float)cl.nx, (float)cl.ny, (float)cl.nz, 0}, {near, far, per, 0},
+                               {fwd.x, fwd.y, fwd.z, 0}, {(float)w, (float)h, 0, 0}};
+    if (cl.box_cap < lights.len) {
+        mem.free(cl.box);
+        cl.box = mem.alloc(lights.len * 6);
+        cl.box_cap = cl.box ? lights.len : 0;
+        if (!cl.box) return false;
+    }
+    size_t cells = (size_t)(cl.nx * cl.ny * cl.nz);
+    for (size_t c = 0; c < cells; c++) cl.cells[2 * c + 1] = 0;
+    // each light's box of cells (its sphere against the tiles' planes and
+    // the depth slices), counted into the cells
+    for (size_t i = 0; i < lights.len; i++) {
+        uint32_t *b = &cl.box[i * 6];
+        b[0] = 1;
+        b[1] = 0;                                // (none, unless it reaches the view)
+        if (lights[i].kind == SUN) continue;
+        vec.vec4 p4 = view @ (vec.vec4){lights[i].pos.x, lights[i].pos.y, lights[i].pos.z, 1};
+        vec.vec3 p = {p4.x, p4.y, p4.z};
+        float r = lights[i].range > 0 ? lights[i].range : 1e30f, d = -p.z;
+        if (d + r < near || d - r > far) continue;
+        int z0 = d - r <= near ? 0 : (int)(math.log((d - r) / near) * per);
+        int z1 = d + r >= far ? cl.nz - 1 : (int)(math.log(math.max(d + r, near) / near) * per);
+        int x0 = cl.nx, x1 = -1, y0 = cl.ny, y1 = -1;
+        for (int k = 0; k < cl.nx; k++) {        // (between column k's left and right planes)
+            float l = -1 + 2 * (float)k / (float)cl.nx, rr = -1 + 2 * (float)(k + 1) / (float)cl.nx;
+            vec.vec3 nl = vec.normalize((vec.vec3){1, 0, l * tx}), nr = vec.normalize((vec.vec3){1, 0, rr * tx});
+            if (vec.dot(nl, p) >= -r && vec.dot(nr, p) <= r) {
+                if (k < x0) x0 = k;
+                x1 = k;
+            }
+        }
+        for (int k = 0; k < cl.ny; k++) {        // (row k from the top)
+            float t = 1 - 2 * (float)k / (float)cl.ny, bo = 1 - 2 * (float)(k + 1) / (float)cl.ny;
+            vec.vec3 nt = vec.normalize((vec.vec3){0, 1, t * ty}), nb = vec.normalize((vec.vec3){0, 1, bo * ty});
+            if (vec.dot(nt, p) <= r && vec.dot(nb, p) >= -r) {
+                if (k < y0) y0 = k;
+                y1 = k;
+            }
+        }
+        if (x1 < x0 || y1 < y0 || z1 < z0) continue;
+        b[0] = (uint32_t)x0;
+        b[1] = (uint32_t)x1;
+        b[2] = (uint32_t)y0;
+        b[3] = (uint32_t)y1;
+        b[4] = (uint32_t)(z0 < 0 ? 0 : z0);
+        b[5] = (uint32_t)(z1 >= cl.nz ? cl.nz - 1 : z1);
+        for (uint32_t z = b[4]; z <= b[5]; z++) {
+            for (uint32_t y = b[2]; y <= b[3]; y++) {
+                for (uint32_t x = b[0]; x <= b[1]; x++) cl.cells[2 * ((z * (uint32_t)cl.ny + y) * (uint32_t)cl.nx + x) + 1]++;
+            }
+        }
+    }
+    // each cell's first index; the index list big enough
+    size_t total = 0;
+    for (size_t c = 0; c < cells; c++) {
+        cl.cells[2 * c] = (uint32_t)total;
+        total += cl.cells[2 * c + 1];
+        cl.cells[2 * c + 1] = 0;
+    }
+    if (total > cl.index.len) {
+        size_t cap = cl.index.len ? cl.index.len : 64;
+        while (cap < total) cap *= 2;
+        uint32_t *more = mem.alloc(cap);
+        if (!more) return false;
+        mem.free(cl.index.ptr);
+        cl.index = more[0..cap];
+    }
+    cl.used = total;
+    for (size_t i = 0; i < lights.len; i++) {   // (filled in the lights' order)
+        uint32_t *b = &cl.box[i * 6];
+        if (b[1] < b[0]) continue;
+        for (uint32_t z = b[4]; z <= b[5]; z++) {
+            for (uint32_t y = b[2]; y <= b[3]; y++) {
+                for (uint32_t x = b[0]; x <= b[1]; x++) {
+                    uint32_t c = (z * (uint32_t)cl.ny + y) * (uint32_t)cl.nx + x;
+                    cl.index[cl.cells[2 * c] + cl.cells[2 * c + 1]++] = (uint32_t)i;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+/// The cell of a pixel at pixel (its x, y in pixels: the paint function's
+/// corner's at) and world, as view (a ClusterView) and eye say.
+uint32_t cell_of(ClusterView view, vec.vec2 pixel, vec.vec3 world, vec.vec3 eye) {
+    float d = vec.dot(world - eye, (vec.vec3){view.forward.x, view.forward.y, view.forward.z});
+    int z = (int)(math.log(math.max(d, view.depth.x) / view.depth.x) * view.depth.z);
+    int x = (int)(pixel.x / view.screen.x * view.grid.x), y = (int)(pixel.y / view.screen.y * view.grid.y);
+    int nx = (int)view.grid.x, ny = (int)view.grid.y, nz = (int)view.grid.z;
+    x = x < 0 ? 0 : x >= nx ? nx - 1 : x;
+    y = y < 0 ? 0 : y >= ny ? ny - 1 : y;
+    z = z < 0 ? 0 : z >= nz ? nz - 1 : z;
+    return (uint32_t)((z * ny + y) * nx + x);
+}
+
+/// As pbr.shade, with suns (every pixel's) and clustered lights (points and
+/// spots: each pixel only its cell's, as pbr.cluster put them: cl.cells,
+/// cl.index, cl.view).
+vec.vec4 shade_clustered(gfx.Corner c, const Light suns[..], const Light lights[..], const Sky sky_[..],
+                         vec.vec3 eye, Look look, gpu.Texture base, gpu.Texture normal, gpu.Texture metal,
+                         gpu.Texture occl, gpu.Texture emis, const gfx.UV uvs[..], const uint32_t cells[..],
+                         const uint32_t index[..], const ClusterView view[..]) {
+    Surface s = surface_of(c, look, base, normal, metal, occl, emis, uvs);
+    vec.vec3 n = s.normal;
+    if (n.x == 0 && n.y == 0 && n.z == 0) {
+        return (vec.vec4){s.albedo.x + s.emitted.x, s.albedo.y + s.emitted.y, s.albedo.z + s.emitted.z, s.alpha};
+    }
+    vec.vec3 v = vec.normalize(eye - s.world);
+    vec.vec3 out = s.emitted;
+    for (size_t i = 0; i < suns.len; i++) {
+        Incoming in = incoming(suns[i], s.world);
+        out = out + direct(s, v, in.dir, in.color);
+    }
+    uint32_t cell = cell_of(view[0], (vec.vec2){c.at.x, c.at.y}, s.world, eye);
+    uint32_t first = cells[2 * cell], count = cells[2 * cell + 1];
+    for (uint32_t k = 0; k < count; k++) {
+        Incoming in = incoming(lights[index[first + k]], s.world);
+        out = out + direct(s, v, in.dir, in.color);
+    }
+    if (sky_.len) out = out + ambient(s, v, sky_[0]);
+    return (vec.vec4){out.x, out.y, out.z, s.alpha};
+}

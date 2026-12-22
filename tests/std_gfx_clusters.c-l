@@ -1,0 +1,102 @@
+// needs: gpu
+// Clustered lights (step 325): 300 small point lights over a ground with
+// boxes on it, drawn by pbr.shade (every pixel every light) and by
+// pbr.shade_clustered (each pixel its cell's): the same picture (within a
+// step of rounding: the lights added in another order); a light behind the
+// camera in no cell, one in view in some; each cell far fewer lights than
+// all of them.
+#import std/gfx
+#import std/gfx/pbr
+#import std/gpu
+#import std/vec
+#import std/math
+#import std/random
+#include <stdio.h>
+#include <string.h>
+
+enum { W = 160, H = 90, N = 300 };
+static uint32_t px[W * H], ref[W * H];
+
+const char *yes(bool b) {
+    return b ? "yes" : "NO";
+}
+
+int main(void) {
+    defer gfx.close();
+    gfx.Target pic = gfx.picture(W, H, px);
+    gfx.Mesh ground = gfx.plane(), box = gfx.cube();
+    defer ground.free();
+    defer box.free();
+    gfx.Camera cam = {.pos = {0, 4, 12}, .target = {0, 0, 0}, .far = 60};
+    static pbr.Light lights[N];
+    random.Rand r = random.seeded(5);
+    for (int i = 0; i < N; i++) {
+        lights[i] = (pbr.Light){.kind = pbr.POINT, .pos = {r.f32() * 30 - 15, 0.3f + r.f32() * 1.5f, r.f32() * 30 - 22},
+                                .color = {0.3f + r.f32() * 0.7f, 0.3f + r.f32() * 0.7f, 0.3f + r.f32() * 0.7f},
+                                .strength = 2, .range = 2 + r.f32() * 2};
+    }
+    lights[0].pos = (vec.vec3){0, 1, 20};        // (behind the camera)
+    lights[1].pos = (vec.vec3){0, 1, -3};        // (in view)
+    pbr.Sky sky[1] = {pbr.sky()};
+    sky[0].strength = 0.1f;
+    pbr.Light no_suns[1] = {};
+    uint32_t white_px[1] = {0xffffffffu}, flat_px[1] = {0xffff8080u};
+    gpu.Texture tw = gpu.texture(white_px, 1, 1), flat = gpu.texture(flat_px, 1, 1);
+    defer gpu.drop_texture(tw);
+    defer gpu.drop_texture(flat);
+    gfx.UV plain[1] = {};
+    pbr.Look grey = {{0.7f, 0.7f, 0.7f, 1}, 0, 0.6f, 1, 1, {0, 0, 0}};
+    [gfx.Angles]gfx.Transform under = {{0, 0, -5}, {0, 0, 0}, {40, 1, 40}};
+    [gfx.Angles]gfx.Transform boxes[3] = {{{-3, 0.5f, -2}, {0, 0.4f, 0}, {1, 1, 1}},
+                                          {{2, 1, -6}, {0, 0, 0}, {2, 2, 2}},
+                                          {{5, 0.5f, 1}, {0, 0.8f, 0}, {1, 1, 1}}};
+    pbr.Frame f = {};
+    defer f.free();
+
+    // every light at every pixel
+    gfx.Target hdr = pbr.begin(&f, pic);
+    gfx.draw_mesh_with(hdr, &ground, &cam, under, pbr.shade, lights, sky, cam.pos, grey, tw, flat, tw, tw, tw, plain);
+    for (int k = 0; k < 3; k++) {
+        gfx.draw_mesh_with(hdr, &box, &cam, boxes[k], pbr.shade, lights, sky, cam.pos, grey, tw, flat, tw, tw, tw, plain);
+    }
+    pbr.end(&f, pic, 1);
+    memcpy(ref, px, sizeof px);
+
+    // clustered
+    pbr.Clusters cl = pbr.clusters(16, 9, 24);
+    defer cl.release();
+    bool ok = pbr.cluster(&cl, &cam, (float)W / H, W, H, lights);
+    hdr = pbr.begin(&f, pic);
+    gfx.draw_mesh_with(hdr, &ground, &cam, under, pbr.shade_clustered, no_suns[0..0], lights, sky, cam.pos, grey, tw,
+                       flat, tw, tw, tw, plain, cl.cells, cl.index, cl.view);
+    for (int k = 0; k < 3; k++) {
+        gfx.draw_mesh_with(hdr, &box, &cam, boxes[k], pbr.shade_clustered, no_suns[0..0], lights, sky, cam.pos, grey,
+                           tw, flat, tw, tw, tw, plain, cl.cells, cl.index, cl.view);
+    }
+    pbr.end(&f, pic, 1);
+    int worst = 0, lit = 0;
+    for (int i = 0; i < W * H; i++) {
+        for (int ch = 0; ch < 24; ch += 8) {
+            int d = (int)(px[i] >> ch & 255) - (int)(ref[i] >> ch & 255);
+            if (d < 0) d = -d;
+            if (d > worst) worst = d;
+        }
+        lit += (ref[i] & 255) > 40;
+    }
+    printf("%d lights: clustered the same picture as every light (worst %d of 255; %d pixels lit) %s%s\n", N, worst,
+           lit, yes(worst <= 2 && lit > 500), ok ? "" : " (cluster failed)");
+
+    // where the lights went
+    size_t cells = 16 * 9 * 24, most = 0, behind = 0, in_view = 0;
+    for (size_t c = 0; c < cells; c++) {
+        uint32_t first = cl.cells[2 * c], count = cl.cells[2 * c + 1];
+        if (count > most) most = count;
+        for (uint32_t k = 0; k < count; k++) {
+            behind += cl.index[first + k] == 0;
+            in_view += cl.index[first + k] == 1;
+        }
+    }
+    printf("the light behind the camera in no cell %s; one in view in some %s; a cell's most lights %zu of %d %s\n",
+           yes(behind == 0), yes(in_view > 0), most, N, yes(most < N / 4));
+    return 0;
+}
