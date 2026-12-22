@@ -436,6 +436,7 @@ gfx.Target begin(Frame *f, gfx.Target t) {
         f.made_samples = samples;
     }
     gfx.Target hdr = gfx.texture(f.hdr);
+    hdr.reverse_z = t.reverse_z;                 // (its depth as t's: the scene's draws go there)
     if (f.hdr.id) gfx.clear(hdr, 0);
     return hdr;
 }

@@ -1,0 +1,4 @@
+perspective_reversed: near 1.000, far 0.000; with no far plane: near 1.000, 5e6 away 1.0e-07
+the usual depth: the nearer plane in under half of the picture (z-fighting); reversed: all of it yes
+no far plane: a sphere 1e6 away seen yes, one behind not yes
+pbr.begin's target keeps reverse_z: yes

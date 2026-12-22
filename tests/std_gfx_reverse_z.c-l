@@ -1,0 +1,70 @@
+// needs: gpu
+// Reverse-Z (step 332): a gfx.Target's reverse_z (its depth 1 near, 0
+// far, a GREATER test, cleared to 0; the camera's projection
+// vec.perspective_reversed), with the camera's far INFINITY (1e30: no far
+// plane). Two big planes 900 and 900.5 below the camera (near 0.01), the
+// farther (green) drawn first, then the nearer (red): with the usual
+// depth their depths are one float (z-fighting: the nearer loses LESS
+// where they tie), reversed the nearer shows everywhere. Also the
+// projection's depths at near and far, a frustum with no far plane, and
+// pbr.begin's target keeping the setting.
+#import std/gfx
+#import std/gfx/pbr
+#import std/vec
+#include <stdio.h>
+
+enum { W = 64, H = 64 };
+
+const char *yes(bool b) {
+    return b ? "yes" : "NO";
+}
+
+// the share of pixels red (the nearer plane), percent
+int red_share(const uint32_t px[..]) {
+    int n = 0;
+    for (size_t i = 0; i < px.len; i++) n += px[i] == 0xff0000ffu;
+    return (int)((size_t)n * 100 / px.len);
+}
+
+int draw_pair(gfx.Target t, gfx.Camera *cam) {
+    gfx.Mesh flat = gfx.plane();
+    defer flat.free();
+    [gfx.Angles]gfx.Transform far_one = {{0, -900.5f, 0}, {0, 0, 0}, {3000, 1, 3000}};
+    [gfx.Angles]gfx.Transform near_one = {{0, -900, 0}, {0, 0, 0}, {3000, 1, 3000}};
+    gfx.clear(t, 0xff000000u);
+    bool ok = gfx.draw_mesh(t, &flat, cam, far_one, (vec.vec4){0, 1, 0, 1}) &&
+              gfx.draw_mesh(t, &flat, cam, near_one, (vec.vec4){1, 0, 0, 1});
+    return ok ? red_share(t.px) : -1;
+}
+
+int main(void) {
+    defer gfx.close();
+    // the projection: depth 1 at near, 0 at far; no far plane: 0 far away
+    vec.mat4 p = vec.perspective_reversed(1.0f, 1.0f, 0.5f, 50.0f);
+    vec.vec4 at_near = p @ (vec.vec4){0, 0, -0.5f, 1}, at_far = p @ (vec.vec4){0, 0, -50, 1};
+    vec.mat4 inf = vec.perspective_reversed(1.0f, 1.0f, 0.5f, 1e30f);
+    vec.vec4 a = inf @ (vec.vec4){0, 0, -0.5f, 1}, b = inf @ (vec.vec4){0, 0, -5e6f, 1};
+    printf("perspective_reversed: near %.3f, far %.3f; with no far plane: near %.3f, 5e6 away %.1e\n",
+           at_near.z / at_near.w, at_far.z / at_far.w, a.z / a.w, b.z / b.w);
+
+    static uint32_t usual[W * H], reversed[W * H];
+    gfx.Camera cam = {.pos = {0, 0, 0}, .target = {0, -1, 0}, .up = {0, 0, -1}, .near = 0.01f, .far = 2000};
+    int u = draw_pair(gfx.picture(W, H, usual), &cam);
+    gfx.Camera endless = cam;
+    endless.far = 1e30f;
+    gfx.Target rt = gfx.picture(W, H, reversed);
+    rt.reverse_z = true;
+    int r = draw_pair(rt, &endless);
+    printf("the usual depth: the nearer plane in %s of the picture (z-fighting); reversed: all of it %s%s\n",
+           u >= 0 && u < 50 ? "under half" : "MOST", yes(r == 100), u < 0 || r < 0 ? gfx.why() : "");
+
+    gfx.Frustum f = endless.frustum(1);
+    printf("no far plane: a sphere 1e6 away seen %s, one behind not %s\n",
+           yes(gfx.sees_sphere(f, (vec.vec3){0, -1e6f, 0}, 1)), yes(!gfx.sees_sphere(f, (vec.vec3){0, 5, 0}, 1)));
+
+    pbr.Frame fr = {};
+    defer fr.free();
+    gfx.Target hdr = pbr.begin(&fr, rt);
+    printf("pbr.begin's target keeps reverse_z: %s\n", yes(hdr.reverse_z));
+    return 0;
+}

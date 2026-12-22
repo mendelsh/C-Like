@@ -776,9 +776,30 @@ VEC_MAP2(max, math.max)
     }
     m.col[0].at[0] = f / aspect;
     m.col[1].at[1] = f;
-    m.col[2].at[2] = far / (near - far);
+    bool none = far >= (T)1e30;                  // (no far plane: the limits)
+    m.col[2].at[2] = none ? -1 : far / (near - far);
     m.col[2].at[3] = -1;
-    m.col[3].at[2] = near * far / (near - far);
+    m.col[3].at[2] = none ? -near : near * far / (near - far);
+    return m;
+}
+
+/// perspective with the depth reversed (reverse-Z): 1 at near, 0 at far
+/// (far 1e30 or more, INFINITY: no far plane, 0 infinitely far). With a
+/// float depth (std/gpu's draws have one) and a GREATER depth test, depth
+/// is about as precise far away as near (perspective's 0 .. 1 has most of
+/// its precision just past near): no z-fighting at a distance.
+[T] [4, 4, T]mat perspective_reversed(T fov_y, T aspect, T near, T far) {
+    T f = 1 / (T)math.tan(fov_y / 2);
+    [4, 4, T]mat m;
+    for (int i = 0; i < 4; i++) {
+        for (int j = 0; j < 4; j++) m.col[i].at[j] = 0;
+    }
+    m.col[0].at[0] = f / aspect;
+    m.col[1].at[1] = f;
+    bool none = far >= (T)1e30;
+    m.col[2].at[2] = none ? 0 : near / (far - near);
+    m.col[2].at[3] = -1;
+    m.col[3].at[2] = none ? near : near * far / (far - near);
     return m;
 }
 

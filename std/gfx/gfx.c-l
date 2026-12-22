@@ -90,6 +90,10 @@ struct Target {
     gpu.Area area;
     float depth_bias, slope_bias;
     int cull;
+    // its depth reversed (reverse-Z): 1 near, 0 far, a GREATER test, cleared
+    // to 0; its cameras' projections made so (vec.perspective_reversed).
+    // Precise far away (with the camera's far INFINITY: no far plane)
+    bool reverse_z;
 };
 
 /// Into window win's frame (win.show() puts it on the screen).
@@ -163,19 +167,33 @@ vec.mat4 view(const Camera *c) {
 }
 
 /// The camera's place into what the GPU takes, for a target this wide
-/// per high (vec.perspective).
-vec.mat4 projection(const Camera *c, float aspect) {
+/// per high (vec.perspective; reverse_z: its depth reversed, 1 near and 0
+/// far, a gfx.Target's reverse_z's).
+vec.mat4 projection(const Camera *c, float aspect, bool reverse_z = false) {
     float fov = c.fov > 0 ? c.fov : math.PI_F / 3;
     float near = c.near > 0 ? c.near : 0.1f, far = c.far > 0 ? c.far : 100;
     vec.mat4 m;
+    vec.vec4 cw = c.clip;
+    bool oblique = cw.x != 0 || cw.y != 0 || cw.z != 0;
     if (c.ortho > 0) {
         float h = c.ortho, w = c.ortho * aspect;
         m = vec.ortho(-w, w, -h, h, near, far);
+    } else if (reverse_z && !oblique) {
+        return vec.perspective_reversed(fov, aspect, near, far);
     } else {
         m = vec.perspective(fov, aspect, near, far);
     }
+    if (oblique) m = oblique_near(c, m);
+    if (reverse_z) {                             // (ortho, oblique: depth 1 - d, its third row w - z)
+        for (int j = 0; j < 4; j++) m.col[j].at[2] = m.col[j].at[3] - m.col[j].at[2];
+    }
+    return m;
+}
+
+// m with its near plane the camera's clip plane (if the camera is on the
+// cut side).
+static vec.mat4 oblique_near(const Camera *c, vec.mat4 m) {
     vec.vec4 cw = c.clip;
-    if (cw.x == 0 && cw.y == 0 && cw.z == 0) return m;
     // the plane in the camera's place: (view^-1)^T cw
     vec.mat4 back = vec.inverse(c.view());
     vec.vec4 cp = {back.col[0] @ cw, back.col[1] @ cw, back.col[2] @ cw, back.col[3] @ cw};

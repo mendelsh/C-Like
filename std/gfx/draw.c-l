@@ -194,7 +194,7 @@ Prepared prepared;
     }
     p.corners = m.index.len ? m.index.len : m.pos.len;
     vec.mat4 model = tr.matrix();
-    p.mats[0] = cam.projection(aspect(t)) @ cam.view();
+    p.mats[0] = cam.projection(aspect(t), t.reverse_z) @ cam.view();
     p.mats[1] = model;
     p.mats[2] = vec.transpose(vec.inverse(model));
     p.mat_list = p.mats;
@@ -214,6 +214,7 @@ Prepared prepared;
               (m.color.len ? HAS_COLOR : 0);
     p.one_color = one_color;
     p.how = (gpu.Draw){.keep = true, .depth = true};
+    p.how.depth_test = t.reverse_z ? gpu.GREATER : gpu.LESS;
     p.how.area = t.area;                         // (the target's settings, if any)
     p.how.depth_bias = t.depth_bias;
     p.how.slope_bias = t.slope_bias;
@@ -272,6 +273,7 @@ bool clear(Target t, uint32_t color) {
     p.color = none4;
     p.index = none_index;
     p.how = (gpu.Draw){.clear = color, .depth = true};
+    p.how.depth_test = t.reverse_z ? gpu.GREATER : gpu.LESS;   // (GREATER: its depth cleared to 0)
     return DRAW_PREPARED(t, unlit, gpu.CORNER);
 }
 
