@@ -389,6 +389,8 @@ while (win.next()) {                               // its events; false once clo
 // win.cursor(window.CURSOR_TEXT) (ARROW, HAND, RESIZE_H, RESIZE_V, MOVE, CROSS, WAIT); win.scale (1 at 96 dpi)
 // win.copy("text"), win.paste(&buf) (the clipboard, UTF-8); win.dropped: files dropped since next() (str.Str)
 gpu.grab(win);                                     // before win.show(): this frame copied on the GPU as shown
+uint32_t ticket = gpu.read(t, x, y, w, h);         // a target's part copied back (not waited for)
+gpu.read_done(ticket, px);                         // true once done (px: w x h); gfx.Picker: picking ids
 size_t f = gpu.grabbed(win, px);                   // a frame or two later: the oldest ready one (0: none
                                                    // yet; never waits; gpu.grabbed(win, px, true) waits)
 gpu.mark(win, "shadows");                          // a section of the frame: the draws after it timed

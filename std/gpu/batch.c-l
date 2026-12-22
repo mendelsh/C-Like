@@ -252,6 +252,10 @@ static {
         int mrt_format;
         TexRef *arr;                 // its gpu.Texture slice's textures (st.owned), how many
         uint32_t arr_n;
+        void *copy_tex;              // gpu.read: this part of a texture (Tex: x, y, w, h; its level,
+        uint32_t copy_rect[4];       // layer) copied into copy_buf
+        uint32_t copy_level, copy_layer;
+        VkBuffer copy_buf;
         void *into_tex;              // a run into a texture (gpu.run(t, f, { }): Tex), its level, face
         uint32_t into_level, into_layer;
         VkImage dimage;              // its depth (depth only)
@@ -281,6 +285,7 @@ static {
         Runs runs;
         Slots slots;
         bool going;                  // submitted, not waited for yet
+        uint64_t seq;                // how many times submitted (gpu.read: which time its copy went)
         bool failed;                 // a gpu.add or submit failed: why says it
         char why[600];
         unsigned gen;                // the device's gen when cmd, fence were made
@@ -604,6 +609,7 @@ static {
         // the draws' pictures there (images)
         bool draws = false;
         for (size_t i = 0; i < st.runs.len; i++) {
+            if (st.runs[i].copy_tex) draws = true;   // (a copy back: a transfer the host waits for)
             if (!st.runs[i].draw) continue;
             draws = true;
             if (!picture_make(&st.runs[i])) return false;
@@ -753,6 +759,38 @@ static {
         Run *open = NULL;                        // the draw whose render pass is open
         for (size_t i = 0; i < st.runs.len; i++) {
             Run *run = &st.runs[i];
+            if (run.copy_tex) {                  // gpu.read: a part copied out, after what came before
+                if (open) {
+                    picture_end(cmd, st, open);
+                    open = NULL;
+                }
+                VkMemoryBarrier mb = {};
+                mb.sType = ST_MEMORY_BARRIER;
+                mb.srcAccessMask = ACCESS_MEMORY_WRITE;
+                mb.dstAccessMask = ACCESS_TRANSFER_READ;
+                VkImageMemoryBarrier ib = {};
+                ib.sType = ST_IMAGE_MEMORY_BARRIER;
+                ib.srcAccessMask = ACCESS_MEMORY_WRITE;
+                ib.dstAccessMask = ACCESS_TRANSFER_READ;
+                ib.oldLayout = LAYOUT_SHADER_READ;
+                ib.newLayout = LAYOUT_TRANSFER_SRC;
+                ib.srcQueueFamilyIndex = QUEUE_IGNORED;
+                ib.dstQueueFamilyIndex = QUEUE_IGNORED;
+                ib.image = ((Tex *)run.copy_tex).image;
+                ib.subresourceRange = (VkImageSubresourceRange){ASPECT_COLOR, run.copy_level, 1, run.copy_layer, 1};
+                vk.CmdPipelineBarrier(cmd, PIPE_STAGE_ALL, PIPE_STAGE_TRANSFER, 0, 1, &mb, 0, NULL, 1, &ib);
+                VkBufferImageCopy region = {};
+                region.imageSubresource = (VkImageSubresourceLayers){ASPECT_COLOR, run.copy_level, run.copy_layer, 1};
+                region.imageOffset = (VkOffset3D){(int32_t)run.copy_rect[0], (int32_t)run.copy_rect[1], 0};
+                region.imageExtent = (VkExtent3D){run.copy_rect[2], run.copy_rect[3], 1};
+                vkd.CmdCopyImageToBuffer(cmd, ib.image, LAYOUT_TRANSFER_SRC, run.copy_buf, 1, &region);
+                ib.srcAccessMask = ACCESS_TRANSFER_READ;
+                ib.dstAccessMask = ACCESS_SHADER_READ;
+                ib.oldLayout = LAYOUT_TRANSFER_SRC;
+                ib.newLayout = LAYOUT_SHADER_READ;
+                vk.CmdPipelineBarrier(cmd, PIPE_STAGE_TRANSFER, PIPE_STAGE_ALL, 0, 0, NULL, 0, NULL, 1, &ib);
+                continue;
+            }
             Pipe *p = &pipes[run.pipe];
             stamps_at(&stamps, cmd, run);
             if (open && run.draw && continues(open, run)) {   // in its pass: no barrier
@@ -1172,6 +1210,7 @@ bool submit(Batch *b) {
         return batch_fail(st);
     }
     st.going = true;
+    st.seq++;
     return true;
 }
 

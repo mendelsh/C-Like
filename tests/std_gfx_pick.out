@@ -1,0 +1,6 @@
+picked on the left cube: 5 (no answer before its draws were sent: yes)
+where the near cube hides the right one: 3; the right one's own: 9; nothing: 0
+gpu.read of 4 x 2 at 5, 3: exact yes; given once (again: refused)
+9 readings: the first dropped yes, the last given yes
+outside the target: refused (gpu.read: 14, 0, 4 x 1 isn't inside the 16 x 16 target)
+id 0xabcdef as a color and back: 0xabcdef

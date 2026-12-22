@@ -515,6 +515,10 @@ static {
         }
         texs = list.free(texs);
         mrt_fbs = list.free(mrt_fbs);            // (alive: freed with their textures above)
+        for (int i = 0; i < READINGS; i++) {     // (gpu.read's on their way: given back)
+            if (!alive) readings[i].buf = (Mem){};
+            reading_free(&readings[i]);
+        }
         for (int k = 0; k < SAMPLER_MODES; k++) {
             if (alive && samplers[k]) vkd.DestroySampler(dev, samplers[k], NULL);
             samplers[k] = 0;
@@ -987,7 +991,8 @@ static {
         ici.arrayLayers = x.layers;
         ici.samples = SAMPLES_1;
         ici.tiling = TILING_OPTIMAL;
-        ici.usage = IMAGE_USAGE_SAMPLED | (x.depth_only ? IMAGE_USAGE_DEPTH_ATTACHMENT : IMAGE_USAGE_COLOR_ATTACHMENT);
+        ici.usage = IMAGE_USAGE_SAMPLED | (x.depth_only ? IMAGE_USAGE_DEPTH_ATTACHMENT :
+                                           IMAGE_USAGE_COLOR_ATTACHMENT | IMAGE_USAGE_TRANSFER_SRC);   // (gpu.read)
         if (!x.depth_only && samples == 1 && vkd.GetPhysicalDeviceFormatProperties) {   // (written by runs
             VkFormatProperties fp = {};                                                 // too, if it can be)
             vkd.GetPhysicalDeviceFormatProperties(phys, x.format, &fp);
@@ -1343,6 +1348,133 @@ bool draw_targets(Targets ts, const Kernel *kv, const Kernel *kf, size_t n, void
         return false;
     }
     return st.runs.len < TEX_MAX || flush_textures();
+}
+
+static {
+
+    // gpu.read's readings on their way (READINGS at most: a new one past
+    // them drops the oldest)
+    #define READINGS 8
+    struct Reading {
+        uint32_t ticket;             // (0: free)
+        Mem buf;                     // the copy (memory both see)
+        Batch *batch;                // the batch its copy went in, and which submission of it
+        uint64_t seq;
+        size_t pixels;
+    };
+    Reading readings[READINGS];
+    uint32_t next_ticket;
+
+    void reading_free(Reading *r) {
+        if (r.buf.buf && ready) mem_put(&r.buf);
+        *r = (Reading){};
+    }
+
+}
+
+// Asks for part x, y, w x h of target t (or a part: t.level(k), c.face(f))
+// to be copied back: after the draws and runs into targets before it, on
+// the GPU, not waited for. Its ticket for gpu.read_done (0: it can't be:
+// gpu.why()). Targets of 4 bytes a pixel (RGBA, SRGB, FLOAT, R11G11B10F,
+// RG16F), not DEPTH ones. Up to 8 on their way: a 9th drops the oldest.
+uint32_t read(Texture t, size_t x, size_t y, size_t w, size_t h) {
+    why_text[0] = '\0';
+    Tex *xt = tex_of(&t);
+    if (!xt || !xt.target) {
+        fail("gpu.read: t isn't a target (gpu.target)");
+        return 0;
+    }
+    if (xt.depth_only || xt.format == FORMAT_RGBA16F) {
+        fail("gpu.read: a target of 4 bytes a pixel (RGBA, SRGB, FLOAT, R11G11B10F, RG16F), not DEPTH or HALF");
+        return 0;
+    }
+    uint32_t level = 0, layer = 0, tw = xt.w, th = xt.h;
+    int lv = (int)t.part_level - 1, fc = (int)t.part_face - 1;
+    if (lv >= 0 || fc >= 0) {
+        if (lv >= (int)(xt.levels ? xt.levels : 1) || fc >= (int)(xt.layers ? xt.layers : 1)) {
+            fail("gpu.read: a part past t's levels or faces");
+            return 0;
+        }
+        level = lv > 0 ? (uint32_t)lv : 0;
+        layer = fc > 0 ? (uint32_t)fc : 0;
+        tw = xt.w >> level ? xt.w >> level : 1;
+        th = xt.h >> level ? xt.h >> level : 1;
+    }
+    if (!w || !h || x + w > tw || y + h > th) {
+        snprintf(why_text, sizeof why_text, "gpu.read: %zu, %zu, %zu x %zu isn't inside the %u x %u target", x, y, w,
+                 h, tw, th);
+        return 0;
+    }
+    Reading *r = NULL;                           // (a free one, else the oldest)
+    for (int i = 0; i < READINGS && !r; i++) {
+        if (!readings[i].ticket) r = &readings[i];
+    }
+    if (!r) {                                    // (all taken: the oldest dropped)
+        int at = 0;
+        for (int j = 1; j < READINGS; j++) {
+            if (readings[j].ticket < readings[at].ticket) at = j;
+        }
+        r = &readings[at];
+        State *rs = r.batch.state;
+        if (rs.seq < r.seq) flush_textures();    // (its copy not sent yet: sent, then waited for)
+        if (rs.going) wait(r.batch);
+        reading_free(r);
+    }
+    if (!mem_get(MEM_BACK, w * h * 4, &r.buf)) return 0;
+    bool before_ok;
+    State *st = tex_recording(&before_ok);
+    if (!before_ok || !st) {
+        reading_free(r);
+        return 0;
+    }
+    Run run = {};
+    run.pipe = NO_PIPE;
+    run.copy_tex = xt;
+    run.copy_rect[0] = (uint32_t)x;
+    run.copy_rect[1] = (uint32_t)y;
+    run.copy_rect[2] = (uint32_t)w;
+    run.copy_rect[3] = (uint32_t)h;
+    run.copy_level = level;
+    run.copy_layer = layer;
+    run.copy_buf = r.buf.buf;
+    if (!st.runs.len) st.rec_gen = gen;
+    st.runs.push(run);
+    r.ticket = ++next_ticket ? next_ticket : ++next_ticket;
+    r.batch = tex_pending;
+    r.seq = st.seq + 1;                          // (the next submission of its batch)
+    r.pixels = w * h;
+    if (st.runs.len >= TEX_MAX && !flush_textures()) return 0;
+    return r.ticket;
+}
+
+// Reading ticket's pixels into px (its w x h, row 0 the top; RGBA
+// 0xAABBGGRR, a FLOAT's bits), if the GPU has done it: true, and the
+// reading is given back (a ticket once). false: not done yet (never
+// waits, unless block: then it does), or not a reading on its way (gone,
+// given, or a wrong px: gpu.why()).
+bool read_done(uint32_t ticket, uint32_t px[..], bool block = false) {
+    why_text[0] = '\0';
+    Reading *r = NULL;
+    for (int i = 0; i < READINGS && !r && ticket; i++) {
+        if (readings[i].ticket == ticket) r = &readings[i];
+    }
+    if (!r) return fail("gpu.read_done: no reading of that ticket (given already, or dropped: 8 at most)");
+    if (px.len != r.pixels) {
+        snprintf(why_text, sizeof why_text, "gpu.read_done: %zu pixels for a reading of %zu", px.len, r.pixels);
+        return false;
+    }
+    State *st = r.batch.state;
+    if (st.seq < r.seq) {                        // (its batch not sent yet)
+        if (!block) return false;
+        if (!flush_textures()) return false;
+    }
+    if (st.seq == r.seq && st.going) {           // (sent: drawn yet?)
+        if (!block && vk.WaitForFences(dev, 1, &st.fence, 1, 0)) return false;
+        if (!wait(r.batch)) return false;
+    }
+    mem.copy_bytes(px.ptr, r.buf.map, r.pixels * 4);
+    reading_free(r);
+    return true;
 }
 
 // What clc writes gpu.run(t, f, {gpu.X, gpu.Y, ...}) as (t a gpu.target,

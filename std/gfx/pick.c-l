@@ -1,0 +1,95 @@
+// std/gfx: picking, what is under the mouse (one module: the folder
+// std/gfx, see gfx.c-l). Each object drawn with its id (a number from 1:
+// 0 is nothing) into an id picture as the camera sees it; the pixel under
+// the mouse read back a frame or so later, without waiting.
+//
+//     gfx.Picker p = gfx.picker(w, h);              // (defer p.drop())
+//     if (clicked) {
+//         gfx.pick_begin(&p);                       // cleared: 0 everywhere
+//         gfx.draw_id(&p, &m, &cam, tr, 17);        // each object, its id
+//         gfx.pick(&p, win.mouse_x, win.mouse_y);   // asked (after the draws)
+//     }
+//     uint32_t id;
+//     if (gfx.picked(&p, &id)) select(id);          // a frame or so later (0: nothing there)
+//
+// Ids up to 2^24 - 1 (its color's red, green, blue, exact in 8 bits). The
+// nearest wins (the id picture has its depth). A program's own draws (a
+// skinned mesh, instances: each copy its id) give gfx.id_color(id) from
+// their paint function into p's target (gfx.texture(p.ids)).
+#module gfx
+
+#import std/gpu
+#import std/vec
+
+/// An id picture (gfx.picker): ids its texture (RGBA, the id in red, green,
+/// blue), w x h; ticket the last pick on its way (0: none).
+struct Picker {
+    gpu.Texture ids;
+    int w, h;
+    uint32_t ticket;
+};
+
+/// Id id as a color (its low 24 bits: red, green, blue), for an id
+/// picture's paint function.
+vec.vec4 id_color(uint32_t id) {
+    return (vec.vec4){(float)(id & 255) / 255, (float)(id >> 8 & 255) / 255, (float)(id >> 16 & 255) / 255, 1};
+}
+
+/// (The paint function draw_id draws with.)
+vec.vec4 paint_id(Corner c, uint32_t id) {
+    return id_color(id);
+}
+
+/// An id picture w x h (the window's size: picks in its pixels). Its ids'
+/// id is 0 if it can't be (gpu.why()).
+Picker picker(int w, int h) {
+    Picker p = {};
+    if (w < 1 || h < 1) return p;
+    p.ids = gpu.target((size_t)w, (size_t)h);
+    if (!p.ids.id) return p;
+    p.ids.nearest = true;
+    p.w = w;
+    p.h = h;
+    return p;
+}
+
+/// p's texture freed.
+void drop(Picker *p) {
+    if (p.ids.id) gpu.drop_texture(p.ids);
+    *p = (Picker){};
+}
+
+/// p's picture cleared (every pixel 0: nothing), its depth too: then
+/// draw_id each object.
+bool pick_begin(Picker *p) {
+    if (!p.ids.id) return false;
+    Target t = texture(p.ids);
+    return clear(t, 0);
+}
+
+/// Mesh m (placed by tr) drawn into p's picture with its id, as cam sees it.
+[R] bool draw_id(Picker *p, const Mesh *m, const Camera *cam, [R]Transform tr, uint32_t id) {
+    Target t = texture(p.ids);
+    return draw_mesh_with(t, m, cam, tr, paint_id, id);
+}
+
+/// Asks for the id at pixel x, y (from the top left, p's size), after the
+/// draws before it: gfx.picked gives it. false if x, y is outside p (or
+/// it can't: gpu.why()).
+bool pick(Picker *p, int x, int y) {
+    if (!p.ids.id || x < 0 || y < 0 || x >= p.w || y >= p.h) return false;
+    p.ticket = gpu.read(p.ids, (size_t)x, (size_t)y, 1, 1);
+    return p.ticket != 0;
+}
+
+/// The id gfx.pick asked for, if the GPU has drawn it: true and *id (0:
+/// nothing there). false: not yet (it never waits; block: it does), or no
+/// pick on its way.
+bool picked(Picker *p, uint32_t *id, bool block = false) {
+    if (!p.ticket) return false;
+    uint32_t px[1];
+    if (!gpu.read_done(p.ticket, px, block)) return false;
+    p.ticket = 0;
+    *id = px[0] & 0xffffffu;
+    return true;
+}

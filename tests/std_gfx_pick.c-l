@@ -1,0 +1,97 @@
+// needs: gpu
+// Picking (step 324): two cubes with ids 5 and 9, a nearer one (3) in front
+// of part of the 9: picked on the 5 gives 5, where the 3 hides the 9 gives
+// 3, on nothing gives 0; not before its draws are sent (gfx.picked never
+// waits), then without waiting. gpu.read itself: a 4 x 2 part of a
+// target read back exactly; a 9th reading drops the oldest; outside the
+// target, refused. A big id (0xabcdef) through id_color and back.
+#import std/gfx
+#import std/gpu
+#import std/vec
+#import std/thread
+#include <stdio.h>
+#include <string.h>
+
+enum { W = 64, H = 64 };
+static uint32_t px[W * H];
+
+const char *yes(bool b) {
+    return b ? "yes" : "NO";
+}
+
+void on_screen(const gfx.Camera *cam, vec.vec3 p, int *x, int *y) {
+    vec.vec4 c = (cam.projection((float)W / H) @ cam.view()) @ (vec.vec4){p.x, p.y, p.z, 1};
+    *x = (int)((c.x / c.w * 0.5f + 0.5f) * W);
+    *y = (int)((0.5f - c.y / c.w * 0.5f) * H);
+}
+
+// each pixel its own value: x + y * 16
+vec.vec4 numbered(uint32_t x, uint32_t y) {
+    return gfx.id_color(x + y * 16);
+}
+
+// the pick's answer, sending the draws first (as a window's frame does)
+uint32_t answer(gfx.Picker *p, bool *before) {
+    uint32_t id = 0;
+    *before = gfx.picked(p, &id);                // (not sent yet: no answer)
+    gfx.clear(gfx.picture(W, H, px), 0);         // (anything else sent: its draws go first)
+    for (int i = 0; i < 2000 && !gfx.picked(p, &id); i++) thread.sleep(0.001);
+    return id;
+}
+
+int main(void) {
+    defer gfx.close();
+    gfx.Picker p = gfx.picker(W, H);
+    defer p.drop();
+    gfx.Mesh cube = gfx.cube();
+    defer cube.free();
+    gfx.Camera cam = {.pos = {0, 0, 6}, .target = {0, 0, 0}};
+    [gfx.Angles]gfx.Transform left = {{-1.2f, 0, 0}, {0, 0, 0}, {1, 1, 1}};
+    [gfx.Angles]gfx.Transform right = {{1.2f, 0, 0}, {0, 0, 0}, {1, 1, 1}};
+    [gfx.Angles]gfx.Transform front = {{1.5f, 0.3f, 2}, {0, 0, 0}, {0.5f, 0.5f, 0.5f}};
+    gfx.pick_begin(&p);
+    gfx.draw_id(&p, &cube, &cam, left, 5);
+    gfx.draw_id(&p, &cube, &cam, right, 9);
+    gfx.draw_id(&p, &cube, &cam, front, 3);
+    int x, y;
+    bool before;
+    on_screen(&cam, (vec.vec3){-1.2f, 0, 0.5f}, &x, &y);
+    gfx.pick(&p, x, y);
+    uint32_t a = answer(&p, &before);
+    printf("picked on the left cube: %u (no answer before its draws were sent: %s)\n", a, yes(!before));
+    on_screen(&cam, (vec.vec3){1.5f, 0.3f, 2.25f}, &x, &y);
+    gfx.pick(&p, x, y);
+    uint32_t b = answer(&p, &before);
+    on_screen(&cam, (vec.vec3){1.2f, -0.4f, 0.5f}, &x, &y);
+    gfx.pick(&p, x, y);
+    uint32_t c = answer(&p, &before);
+    gfx.pick(&p, 1, 1);
+    uint32_t d = answer(&p, &before);
+    printf("where the near cube hides the right one: %u; the right one's own: %u; nothing: %u\n", b, c, d);
+
+    // gpu.read: a 4 x 2 part read back exactly
+    gpu.Texture t = gpu.target(16, 16);
+    t.nearest = true;
+    gpu.run(t, numbered, {gpu.X, gpu.Y});
+    uint32_t ticket = gpu.read(t, 5, 3, 4, 2);
+    uint32_t part[8];
+    bool got = gpu.read_done(ticket, part, true);
+    bool exact = got;
+    for (int j = 0; j < 2; j++) {
+        for (int i = 0; i < 4; i++) exact = exact && (part[j * 4 + i] & 0xffffffu) == (uint32_t)(5 + i + (3 + j) * 16);
+    }
+    printf("gpu.read of 4 x 2 at 5, 3: exact %s; given once (again: %s)\n", yes(exact),
+           gpu.read_done(ticket, part, true) ? "given" : "refused");
+    uint32_t tickets[9];
+    for (int i = 0; i < 9; i++) tickets[i] = gpu.read(t, 0, 0, 1, 1);
+    uint32_t one[1];
+    bool first = gpu.read_done(tickets[0], one, true), last = gpu.read_done(tickets[8], one, true);
+    printf("9 readings: the first dropped %s, the last given %s\n", yes(!first), yes(last));
+    for (int i = 1; i < 8; i++) gpu.read_done(tickets[i], one, true);
+    printf("outside the target: %s (%s)\n", gpu.read(t, 14, 0, 4, 1) ? "read" : "refused", gpu.why());
+    vec.vec4 big = gfx.id_color(0xabcdefu);
+    uint32_t back = (uint32_t)(big.x * 255 + 0.5f) | (uint32_t)(big.y * 255 + 0.5f) << 8 | (uint32_t)(big.z * 255 + 0.5f) << 16;
+    printf("id 0xabcdef as a color and back: %#x\n", back);
+    gpu.drop_texture(t);
+    return 0;
+}
