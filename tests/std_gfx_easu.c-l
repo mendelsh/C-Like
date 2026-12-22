@@ -1,0 +1,86 @@
+// needs: gpu
+// FSR 1's EASU (step 329): post.easu, post.fsr (EASU then RCAS). A 16 x
+// 16 picture with a hard diagonal edge between two greys made 4 times
+// bigger: by post.upscale with no sharpening (a plain blend up), by EASU,
+// by FSR. EASU's edge follows the slant (its rows near a straight line;
+// the plain blend's a staircase), it never rings (every pixel within the
+// two greys), flat parts unchanged.
+#import std/gfx
+#import std/gfx/post
+#import std/gpu
+#import std/math
+#include <stdio.h>
+
+enum { S = 16, B = 64 };
+
+const char *yes(bool b) {
+    return b ? "yes" : "NO";
+}
+
+// How far each row's edge (where it crosses mid-grey) is from a straight
+// line through them all: the root mean square, pixels (a staircase: big)
+float stairs(const uint32_t px[..]) {
+    float xs[B], ys[B];
+    int n = 0;
+    for (int y = 4; y < B - 4; y++) {
+        for (int x = 1; x < B; x++) {
+            float a = (float)(px[(size_t)(y * B + x - 1)] & 255), b = (float)(px[(size_t)(y * B + x)] & 255);
+            if (a < 127.5f && b >= 127.5f) {
+                xs[n] = (float)(x - 1) + (127.5f - a) / (b - a);
+                ys[n++] = (float)y;
+                break;
+            }
+        }
+    }
+    float mx = 0, my = 0;
+    for (int i = 0; i < n; i++) {
+        mx += xs[i] / (float)n;
+        my += ys[i] / (float)n;
+    }
+    float sxy = 0, syy = 0;
+    for (int i = 0; i < n; i++) {
+        sxy += (ys[i] - my) * (xs[i] - mx);
+        syy += (ys[i] - my) * (ys[i] - my);
+    }
+    float k = sxy / syy, sum = 0;
+    for (int i = 0; i < n; i++) {
+        float d = xs[i] - (mx + k * (ys[i] - my));
+        sum += d * d;
+    }
+    return math.sqrt(sum / (float)n);
+}
+
+bool within(const uint32_t px[..], int lo, int hi) {
+    for (size_t i = 0; i < px.len; i++) {
+        int r = (int)(px[i] & 255);
+        if (r < lo || r > hi) return false;
+    }
+    return true;
+}
+
+int main(void) {
+    defer gfx.close();
+    static uint32_t small[S * S];
+    for (int y = 0; y < S; y++) {
+        for (int x = 0; x < S; x++) {
+            uint32_t v = 2 * x + y < 24 ? 64 : 191;      // (an edge at a slant: 2 across, 1 down)
+            small[y * S + x] = 0xff000000u | v << 16 | v << 8 | v;
+        }
+    }
+    gpu.Texture src = gpu.texture(small, S, S);
+    defer gpu.drop_texture(src);
+    static uint32_t plain[B * B], easu[B * B], fsr[B * B];
+    bool ok = src.id && post.upscale(src, gfx.picture(B, B, plain), 0) &&
+              post.easu(src, gfx.picture(B, B, easu));
+    post.Fsr f = {};
+    defer f.drop_fsr();
+    ok = ok && post.fsr(&f, src, gfx.picture(B, B, fsr), 0.8f);
+    float sp = stairs(plain), se = stairs(easu), sf = stairs(fsr);
+    printf("the edge's staircase (rows off a straight line): a plain blend's %s, EASU's under half of "
+           "it %s, FSR's too %s\n", sp > 0.4f ? "big" : "SMALL", yes(se < sp / 2), yes(sf < sp / 2));
+    printf("EASU rings nowhere (every pixel within the greys): %s\n", yes(within(easu, 63, 192)));
+    printf("flat parts unchanged: top left %u, bottom right %u (64 191)\n", easu[2 * B + 2] & 255,
+           easu[(B - 3) * B + B - 3] & 255);
+    printf("all drawn: %s\n", ok ? "yes" : gpu.why());
+    return 0;
+}

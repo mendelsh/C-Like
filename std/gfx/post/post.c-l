@@ -25,7 +25,9 @@
 // after the tone map, pbr.finish into a gpu.target); an upscale
 // (post.upscale(small, screen, sharpness): a render scale's picture blended
 // up and sharpened, AMD's RCAS; it doesn't sharpen where a channel's
-// neighbors reach 0 or 1: no clipping).
+// neighbors reach 0 or 1: no clipping); FSR 1 (post.fsr(&f, small, screen,
+// sharpness): AMD's EASU, an edge-directed blend up, then RCAS; EASU alone
+// post.easu(small, screen)).
 #module post
 
 #import std/gfx
@@ -308,6 +310,103 @@ static {
                           math.min(math.max(o.z, 0.0f), 1.0f), 1};
     }
 
+    // --- FSR 1's EASU (after AMD's FidelityFX Super Resolution 1, MIT) ---
+
+    // src's texel at (fp.x + dx, fp.y + dy) (its center: exact, no blend)
+    vec.vec4 texel_at(gpu.Texture src, vec.vec2 fp, float dx, float dy, vec.vec2 inv) {
+        return gpu.sample_level(src, (vec.vec2){(fp.x + dx + 0.5f) * inv.x, (fp.y + dy + 0.5f) * inv.y}, 0);
+    }
+
+    // EASU's luma: green, half red and blue
+    float easu_luma(vec.vec4 c) {
+        return c.y + 0.5f * (c.x + c.z);
+    }
+
+    // One of the 4 nearest texels' part (weight w, its bilinear one) of the
+    // edge's direction and how sharp it is: its '+' of lumas (a above, b
+    // left, c it, d right, e below). x, y: the direction; z: the length.
+    vec.vec3 easu_set(float w, float la, float lb, float lc, float ld, float le) {
+        float dc = ld - lc, cb = lc - lb;
+        float dir_x = ld - lb;
+        float len_x = math.min(math.max(math.abs(dir_x) / math.max(math.max(math.abs(dc), math.abs(cb)), 1e-6f), 0.0f), 1.0f);
+        float ec = le - lc, ca = lc - la;
+        float dir_y = le - la;
+        float len_y = math.min(math.max(math.abs(dir_y) / math.max(math.max(math.abs(ec), math.abs(ca)), 1e-6f), 0.0f), 1.0f);
+        return (vec.vec3){dir_x * w, dir_y * w, (len_x * len_x + len_y * len_y) * w};
+    }
+
+    // A tap's weight: off from the pixel, turned to the edge's direction,
+    // stretched by len; a Lanczos 2 lobe approximated (lob: its negative
+    // lobe, less where the edge is sharp), cut at clp
+    float easu_weight(vec.vec2 off, vec.vec2 dir, vec.vec2 len, float lob, float clp) {
+        float vx = (off.x * dir.x + off.y * dir.y) * len.x;
+        float vy = (off.x * -dir.y + off.y * dir.x) * len.y;
+        float d2 = math.min(vx * vx + vy * vy, clp);
+        float wb = 0.4f * d2 - 1, wa = lob * d2 - 1;
+        wb = wb * wb;
+        wa = wa * wa;
+        return (25.0f / 16 * wb - (25.0f / 16 - 1)) * wa;
+    }
+
+    // EASU at a pixel of the bigger picture: src's 12 texels around it
+    //       b c
+    //     e f g h
+    //     i j k l
+    //       n o
+    // (f the nearest above left), the edge's direction and sharpness from
+    // the 4 nearest's lumas, the taps weighed along it, clamped to the 4
+    // nearest's range (no ringing)
+    vec.vec4 easu_pixel(Corner c, gpu.Texture src, vec.vec2 size) {
+        vec.vec2 inv = {1 / size.x, 1 / size.y};
+        vec.vec2 pp = {c.uv.x * size.x - 0.5f, c.uv.y * size.y - 0.5f};
+        vec.vec2 fp = {math.floor(pp.x), math.floor(pp.y)};
+        pp = pp - fp;
+        vec.vec4 b = texel_at(src, fp, 0, -1, inv), cc = texel_at(src, fp, 1, -1, inv);
+        vec.vec4 e = texel_at(src, fp, -1, 0, inv), f = texel_at(src, fp, 0, 0, inv);
+        vec.vec4 g = texel_at(src, fp, 1, 0, inv), h = texel_at(src, fp, 2, 0, inv);
+        vec.vec4 i = texel_at(src, fp, -1, 1, inv), j = texel_at(src, fp, 0, 1, inv);
+        vec.vec4 k = texel_at(src, fp, 1, 1, inv), l = texel_at(src, fp, 2, 1, inv);
+        vec.vec4 n = texel_at(src, fp, 0, 2, inv), o = texel_at(src, fp, 1, 2, inv);
+        float bl = easu_luma(b), cl = easu_luma(cc), el = easu_luma(e), fl = easu_luma(f);
+        float gl = easu_luma(g), hl = easu_luma(h), il = easu_luma(i), jl = easu_luma(j);
+        float kl = easu_luma(k), ll = easu_luma(l), nl = easu_luma(n), ol = easu_luma(o);
+        vec.vec3 s = easu_set((1 - pp.x) * (1 - pp.y), bl, el, fl, gl, jl) +
+                     easu_set(pp.x * (1 - pp.y), cl, fl, gl, hl, kl) +
+                     easu_set((1 - pp.x) * pp.y, fl, il, jl, kl, nl) +
+                     easu_set(pp.x * pp.y, gl, jl, kl, ll, ol);
+        vec.vec2 dir = {s.x, s.y};
+        float d2 = dir.x * dir.x + dir.y * dir.y;
+        if (d2 < 1.0f / 32768) {
+            dir = (vec.vec2){1, 0};
+        } else {
+            dir = dir * (1 / math.sqrt(d2));
+        }
+        float len = s.z * 0.5f;
+        len = len * len;
+        float stretch = 1 / math.max(math.abs(dir.x), math.abs(dir.y));
+        vec.vec2 len2 = {1 + (stretch - 1) * len, 1 - 0.5f * len};
+        float lob = 0.5f + (0.25f - 0.04f - 0.5f) * len;
+        float clp = 1 / lob;
+        vec.vec4 lo = vec.min(vec.min(f, g), vec.min(j, k)), hi = vec.max(vec.max(f, g), vec.max(j, k));
+        float w;
+        vec.vec4 sum = {};
+        float total = 0;
+        w = easu_weight((vec.vec2){0 - pp.x, -1 - pp.y}, dir, len2, lob, clp); sum = sum + b * w; total += w;
+        w = easu_weight((vec.vec2){1 - pp.x, -1 - pp.y}, dir, len2, lob, clp); sum = sum + cc * w; total += w;
+        w = easu_weight((vec.vec2){-1 - pp.x, 1 - pp.y}, dir, len2, lob, clp); sum = sum + i * w; total += w;
+        w = easu_weight((vec.vec2){0 - pp.x, 1 - pp.y}, dir, len2, lob, clp); sum = sum + j * w; total += w;
+        w = easu_weight((vec.vec2){0 - pp.x, 0 - pp.y}, dir, len2, lob, clp); sum = sum + f * w; total += w;
+        w = easu_weight((vec.vec2){-1 - pp.x, 0 - pp.y}, dir, len2, lob, clp); sum = sum + e * w; total += w;
+        w = easu_weight((vec.vec2){1 - pp.x, 1 - pp.y}, dir, len2, lob, clp); sum = sum + k * w; total += w;
+        w = easu_weight((vec.vec2){2 - pp.x, 1 - pp.y}, dir, len2, lob, clp); sum = sum + l * w; total += w;
+        w = easu_weight((vec.vec2){2 - pp.x, 0 - pp.y}, dir, len2, lob, clp); sum = sum + h * w; total += w;
+        w = easu_weight((vec.vec2){1 - pp.x, 0 - pp.y}, dir, len2, lob, clp); sum = sum + g * w; total += w;
+        w = easu_weight((vec.vec2){1 - pp.x, 2 - pp.y}, dir, len2, lob, clp); sum = sum + o * w; total += w;
+        w = easu_weight((vec.vec2){0 - pp.x, 2 - pp.y}, dir, len2, lob, clp); sum = sum + n * w; total += w;
+        vec.vec4 v = vec.min(hi, vec.max(lo, sum * (1 / total)));
+        return (vec.vec4){v.x, v.y, v.z, 1};
+    }
+
     float target_w(gfx.Target t) {
         return (float)(t.win ? (int)t.win.w : t.w);
     }
@@ -330,8 +429,9 @@ bool fxaa(gpu.Texture src, gfx.Target dst) {
 
 /// src (a smaller picture: a render scale's) onto dst at its size: blended
 /// up, then sharpened (AMD's RCAS; sharpness 0 .. 1, 0: none, 1: the most).
-/// Not FSR's EASU (its edge-directed blending up). false (gpu.why()) if it
-/// can't.
+/// One pass (FSR 1's two, post.fsr, are sharper on edges: EASU's edge-
+/// directed blend up, then RCAS). At dst's size, RCAS alone. false
+/// (gpu.why()) if it can't.
 bool upscale(gpu.Texture src, gfx.Target dst, float sharpness) {
     vec.vec2 texel = {1 / math.max(target_w(dst), 1.0f), 1 / math.max(target_h(dst), 1.0f)};
     float sharp = math.min(math.max(sharpness, 0.0f), 1.0f);
@@ -339,4 +439,41 @@ bool upscale(gpu.Texture src, gfx.Target dst, float sharpness) {
     if (dst.win) return gpu.draw(dst.win, 6, whole, {gpu.INDEX}, upscale_pixel, {gpu.CORNER, src, texel, sharp}, how);
     if (dst.tex.id) return gpu.draw(dst.tex, 6, whole, {gpu.INDEX}, upscale_pixel, {gpu.CORNER, src, texel, sharp}, how);
     return gpu.draw({dst.w, dst.h}, dst.px, 6, whole, {gpu.INDEX}, upscale_pixel, {gpu.CORNER, src, texel, sharp}, how);
+}
+
+/// src (a smaller picture after its tone map: a render scale's) onto dst
+/// at dst's size by FSR 1's EASU (AMD's edge-adaptive upscale: 12 texels
+/// around each pixel weighed by a Lanczos-like lobe stretched along the
+/// edge there; no ringing: within its 4 nearest's range). Not sharpened
+/// (post.fsr: EASU then RCAS). false (gpu.why()) if it can't.
+bool easu(gpu.Texture src, gfx.Target dst) {
+    vec.vec2 size = {(float)src.w, (float)src.h};
+    gpu.Draw how = {.clear = 0xff000000u};
+    if (dst.win) return gpu.draw(dst.win, 6, whole, {gpu.INDEX}, easu_pixel, {gpu.CORNER, src, size}, how);
+    if (dst.tex.id) return gpu.draw(dst.tex, 6, whole, {gpu.INDEX}, easu_pixel, {gpu.CORNER, src, size}, how);
+    return gpu.draw({dst.w, dst.h}, dst.px, 6, whole, {gpu.INDEX}, easu_pixel, {gpu.CORNER, src, size}, how);
+}
+
+/// FSR 1 (post.fsr makes its texture, again if dst's size changes):
+/// mid, EASU's picture at dst's size, sharpened from there by RCAS.
+struct Fsr {
+    gpu.Texture mid;
+};
+
+/// src onto dst by FSR 1: EASU (post.easu) into f's own texture at dst's
+/// size, then RCAS (sharpness 0 .. 1: 0.8 or so is AMD's usual; 0 none).
+/// Two passes; post.upscale is one (a blend up, then RCAS). false
+/// (gpu.why()) if it can't.
+bool fsr(Fsr *f, gpu.Texture src, gfx.Target dst, float sharpness) {
+    size_t w = (size_t)target_w(dst), h = (size_t)target_h(dst);
+    if (f.mid.id && (f.mid.w != w || f.mid.h != h)) drop_fsr(f);
+    if (!f.mid.id) f.mid = gpu.target(w, h, gpu.RGBA);
+    if (!f.mid.id) return false;
+    return easu(src, gfx.texture(f.mid)) && upscale(f.mid, dst, sharpness);
+}
+
+/// f's texture freed.
+void drop_fsr(Fsr *f) {
+    if (f.mid.id) gpu.drop_texture(f.mid);
+    *f = (Fsr){};
 }
