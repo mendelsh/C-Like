@@ -1456,7 +1456,8 @@ static {
         } else {
             for (size_t j = 1; j < n.kids.len; j++) args.push(n.kids[j]);
             size_t tok = callee.kind == ast.INSTANCE ? callee.name : callee.first;
-            if (!gpu_resolve(t.f, tok, &m, &item, &name)) {
+            if (!(callee.kind == ast.NAME && gpu_bound_func(t.f, tok, &m, &item, &name)) &&
+                !gpu_resolve(t.f, tok, &m, &item, &name)) {
                 gl_error(g, t.f, n.first, "a call clc can't follow");
                 return;
             }

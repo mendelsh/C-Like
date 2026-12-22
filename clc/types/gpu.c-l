@@ -50,6 +50,23 @@ static {
         return true;
     }
 
+    // Is token tok of f a type parameter of the generic copy being looked
+    // at (gl_bind: [S]lit's S) given a function ([red]lit)? Then that
+    // function (*m, *item, *name): the call S(c) is a call of it.
+    bool gpu_bound_func(program.File *f, size_t tok, program.File **m, ast.Node **item, size_t *name) {
+        if (!gl_bind.def || f != gl_bind.file) return false;
+        str.Str s = f.tokens[tok].text;
+        for (size_t i = 0; i < gl_bind.def.names.len && i < gl_bind.count; i++) {
+            if (!str.eq(gl_bind.file.tokens[gl_bind.def.names[i]].text, s)) continue;
+            Type *ty = gl_bind.types[i];
+            if (!ty || !ty.file || ty.end <= ty.first) return false;
+            if (!gpu_resolve(ty.file, ty.first, m, item, name)) return false;
+            ast.Node *fn = (*item).kind == ast.GENERIC_DEF && (*item).kids.len ? (*item).kids[0] : *item;
+            return fn.kind == ast.FUNC;
+        }
+        return false;
+    }
+
     // Does f import std/gpu? (b.add(...) can be a batch's only then.)
     bool gpu_imported(program.File *f) {
         for (size_t k = 0; k < f.imports.len; k++) {
@@ -284,7 +301,8 @@ static {
                 gpu_error(c, t.f, at, "a call through a function pointer");
                 return;
             }
-            if (!gpu_resolve(t.f, callee.first, &m, &item, &name)) {
+            if (!gpu_bound_func(t.f, callee.first, &m, &item, &name) &&
+                !gpu_resolve(t.f, callee.first, &m, &item, &name)) {
                 char what[300];
                 snprintf(what, sizeof what, "%.*s (a function clc can't see: a C library "
                          "or built-in one?)", (int)fname.len, fname.ptr);

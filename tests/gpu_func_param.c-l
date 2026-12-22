@@ -1,0 +1,93 @@
+// needs: gpu
+// A function as a generic's parameter in GPU code (step 327: the engine's
+// G7). [S]lit: a pixel function whose surface is S (a function fixed when
+// clc compiles, each version its own): a red and a green surface, the
+// same lighting. [F]apply: a gpu.run's function calling F, two versions.
+// [F]outer calling [F]inner: the function passed on. On the CPU the same
+// generics give the same values.
+#import std/gfx
+#import std/gfx/pbr
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+
+enum { W = 32, H = 32, N = 8 };
+static uint32_t px[W * H];
+
+const char *yes(bool b) {
+    return b ? "yes" : "NO";
+}
+
+pbr.Surface red_surface(gfx.Corner c) {
+    pbr.Surface s = {};
+    s.world = c.world;
+    s.normal = vec.normalize(c.normal);
+    s.albedo = (vec.vec3){1, 0, 0};
+    s.alpha = 1;
+    s.roughness = 0.5f;
+    s.occlusion = 1;
+    return s;
+}
+
+pbr.Surface green_surface(gfx.Corner c) {
+    pbr.Surface s = red_surface(c);
+    s.albedo = (vec.vec3){0, 1, 0};
+    return s;
+}
+
+// a material's surface (S) with pbr's lighting
+[S] vec.vec4 lit(gfx.Corner c, const pbr.Light lights[..], const pbr.Sky sky[..], vec.vec3 eye) {
+    return pbr.light_surface(S(c), lights, sky, eye, 1);
+}
+
+float square(float x) {
+    return x * x;
+}
+
+float cube(float x) {
+    return x * x * x;
+}
+
+[F] void apply(size_t i, float out[..]) {
+    out[i] = F((float)i);
+}
+
+[F] float inner(float x) {
+    return F(x) + 1;
+}
+
+[F] void outer(size_t i, float out[..]) {
+    out[i] = [F]inner((float)i) * 2;
+}
+
+int main(void) {
+    defer gfx.close();
+    gfx.Target pic = gfx.picture(W, H, px);
+    gfx.Mesh ball = gfx.sphere(16);
+    defer ball.free();
+    gfx.Camera cam = {.pos = {0, 0, 2.5f}};
+    gfx.Transform here = {};
+    pbr.Light sun[1] = {{.dir = {0, 0, -1}}};
+    pbr.Sky sky[1] = {pbr.sky()};
+    const pbr.Sky none[..] = sky[0..0];
+    gfx.clear(pic, 0xff000000u);
+    bool ok = gfx.draw_mesh_with(pic, &ball, &cam, here, [red_surface]lit, sun, none, cam.pos);
+    uint32_t a = px[16 * W + 16];
+    gfx.clear(pic, 0xff000000u);
+    ok = ok && gfx.draw_mesh_with(pic, &ball, &cam, here, [green_surface]lit, sun, none, cam.pos);
+    uint32_t b = px[16 * W + 16];
+    printf("[S]lit: the red surface red %s, the green one green %s%s\n",
+           yes((a & 255) > 200 && (a >> 8 & 255) < 60), yes((b >> 8 & 255) > 200 && (b & 255) < 60), ok ? "" : gfx.why());
+
+    static float sq[N], cu[N], nest[N];
+    ok = gpu.run(N, [square]apply, {gpu.INDEX, sq}) && gpu.run(N, [cube]apply, {gpu.INDEX, cu}) &&
+         gpu.run(N, [square]outer, {gpu.INDEX, nest});
+    printf("gpu.run [square]apply: %.0f %.0f %.0f; [cube]apply: %.0f %.0f %.0f; [square]outer (2 (x^2 + 1)): %.0f %.0f%s\n",
+           sq[2], sq[3], sq[7], cu[2], cu[3], cu[7], nest[3], nest[7], ok ? "" : gpu.why());
+    static float cpu_cu[N], cpu_nest[N];
+    [cube]apply(3, cpu_cu);
+    [square]outer(3, cpu_nest);
+    float c3 = cpu_cu[3], n3 = cpu_nest[3];
+    printf("the same on the CPU: %s\n", yes(c3 == cu[3] && n3 == nest[3]));
+    return 0;
+}

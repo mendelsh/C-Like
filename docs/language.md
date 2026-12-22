@@ -549,7 +549,10 @@ age
   `point_mass(1, ...)` is the double one; `1.0f` keeps float.
 - A type parameter can be a function: `[T, Less] ...` then `Less(&a, &b)`
   in the body, `[int, by_age]sort.sort(v)` at the use (each version calls
-  it directly, inlinable). Inside a #generic module, its own function by
+  it directly, inlinable). In GPU code too: `[S] vec.vec4 lit(gfx.Corner
+  c, ...) { return pbr.light_surface(S(c), ...); }` drawn with
+  `[wet]lit` (a material's surface with one lighting, no macro), `gpu.run(n,
+  [square]apply, {...})`, passed on (`[F]inner(x)` inside `[F]outer`). Inside a #generic module, its own function by
   its plain name is its version for the module's types (`[Rod,
   rod_before]sort.sort(rods)`).
 - A generic's body can call its T's module functions as receivers, a
