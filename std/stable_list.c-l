@@ -30,6 +30,42 @@
 // std/list it isn't a slice: no l[i], use l.get(i) or l.at(i).
 // Its memory comes from the heap (std/mem); dropped items keep their
 // blocks (clear too) until free.
+
+
+    /*
+     *   
+     *  we want to get random access to the elements in the list (in O(1) time complexity).
+     *  for that, we need to calculate which block contains the element at the given index,
+     *  and the local index within that block. we will call those block_index and local_index respectively.
+     *  for example, if we want to access an element k, we need to find block_index and local_index,
+     *  so we can access the element as segments[block_index][local_index].
+     *
+     *  here I will calculate it mathematically:
+     *
+     *      Let A be the geometric series a, 2a, 2^2 * a, ...
+     *      from the formula of the sum of a geometric series, we will get:
+     *
+     *          S_i = a(q^i - 1) / (q - 1)
+     *
+     *      where S_i is the sum of the first i terms, a is the first term, q is the common ratio, and i is the number of terms.
+     *
+     *      ->  S_i = a(2^i - 1)
+     *
+     *      which means, block i contains positions [a(2^i - 1), a(2^(i+1) - 1) - 1].
+     *      so, for k (0 indexed) in block i, k in [a(2^i - 1), a(2^(i+1) - 1) - 1],
+     *
+     *      ->  a(2^i - 1) <= k < a(2^(i+1) - 1)
+     *      ->  2^i - 1 <= k/a < 2^(i+1) - 1
+     *      ->  2^i <= k/a + 1 < 2^(i+1)
+     *      ->  i <= log2(k/a + 1) < i + 1
+     *       
+     *      therefore, i = floor(log2(k/a + 1))
+     *      in other words: 
+     *       
+     *          block_index = floor(log2(k/block_initial_capacity + 1)).
+     *      ->  local_index = k - block_initial_capacity * (2^block_index - 1)
+     */
+
 #module stable_list
 
 #generic T
