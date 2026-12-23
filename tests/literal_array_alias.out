@@ -2,3 +2,4 @@ as a slice: 21
 .len: 2
 [1..]: 21
 in a generic: 5 15
+(T[2]): 14 8.5

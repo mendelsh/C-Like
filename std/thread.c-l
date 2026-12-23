@@ -57,6 +57,8 @@
 // far, ... would come into every program, one C file).
 #module thread
 
+#define _DEFAULT_SOURCE              // (nanosleep: with -std=c11 too; gnu C has it)
+
 #import c
 #import std/mem
 #import std/atomic

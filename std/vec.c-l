@@ -111,6 +111,8 @@ static {
     // loop over .at[] it didn't: vec4 math took 35 ns where plain floats
     // took 21, mat4 @ vec4 26 ns, -O3 1.6; step 331), a loop past that.
     // count is the version's, a constant: the C compiler keeps one branch.
+    // (i is its number only where the code runs, 0 in the copies a smaller
+    // count leaves out: clang -Wall warns of [3] on a 3-item array even there)
     #macro UNROLL(count, i, code)
         if ((count) <= 4) {
             {
@@ -118,15 +120,15 @@ static {
                 code
             }
             if ((count) > 1) {
-                const int i = 1;
+                const int i = (count) > 1 ? 1 : 0;
                 code
             }
             if ((count) > 2) {
-                const int i = 2;
+                const int i = (count) > 2 ? 2 : 0;
                 code
             }
             if ((count) > 3) {
-                const int i = 3;
+                const int i = (count) > 3 ? 3 : 0;
                 code
             }
         } else {
@@ -429,9 +431,9 @@ WHOLE(SWIZZLE_OP)
 [n, T] inline T dot([n, T]vec a, [n, T]vec b) {
     T r = a.at[0] * b.at[0];
     if (n <= 4) {                                // (written out: see ITEMS)
-        if (n > 1) r += a.at[1] * b.at[1];
-        if (n > 2) r += a.at[2] * b.at[2];
-        if (n > 3) r += a.at[3] * b.at[3];
+        if (n > 1) r += a.at[n > 1] * b.at[n > 1];
+        if (n > 2) r += a.at[n > 2 ? 2 : 0] * b.at[n > 2 ? 2 : 0];
+        if (n > 3) r += a.at[n > 3 ? 3 : 0] * b.at[n > 3 ? 3 : 0];
     } else {
         for (int i = 1; i < n; i++) r += a.at[i] * b.at[i];
     }

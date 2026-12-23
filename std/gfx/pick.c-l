@@ -37,6 +37,7 @@ vec.vec4 id_color(uint32_t id) {
 
 /// (The paint function draw_id draws with.)
 vec.vec4 paint_id(Corner c, uint32_t id) {
+    (void)c;
     return id_color(id);
 }
 

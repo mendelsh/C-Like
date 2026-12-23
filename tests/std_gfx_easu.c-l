@@ -1,4 +1,5 @@
 // needs: gpu
+// strict
 // FSR 1's EASU (step 329): post.easu, post.fsr (EASU then RCAS). A 16 x
 // 16 picture with a hard diagonal edge between two greys made 4 times
 // bigger: by post.upscale with no sharpening (a plain blend up), by EASU,

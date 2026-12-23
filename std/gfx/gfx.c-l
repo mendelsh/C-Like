@@ -135,7 +135,7 @@ Target blended(Target t) {
 /// Its width / height now (a window's changes with its size).
 float aspect(Target t) {
     if (t.area.w && t.area.h) return (float)t.area.w / (float)t.area.h;
-    int w = t.win ? t.win.w : t.w, h = t.win ? t.win.h : t.h;
+    int w = t.win ? (int)t.win.w : t.w, h = t.win ? (int)t.win.h : t.h;
     return w > 0 && h > 0 ? (float)w / (float)h : 1;
 }
 

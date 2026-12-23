@@ -4,6 +4,8 @@
 // layouts: Xlib's on 64-bit systems (XEvent: 24 longs).
 #module window
 
+#define _DEFAULT_SOURCE              // (nanosleep, shm: with -std=c11 too; gnu C has them)
+
 #import c
 #import std/mem
 #import std/str

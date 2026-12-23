@@ -426,7 +426,7 @@ void free(Frame *f) {
 /// size changed), cleared: draw the scene into it, then pbr.end. Its target
 /// has no id (gfx.why()... gpu.why()) if it can't be made.
 gfx.Target begin(Frame *f, gfx.Target t) {
-    int w = t.win ? t.win.w : t.w, h = t.win ? t.win.h : t.h;
+    int w = t.win ? (int)t.win.w : t.w, h = t.win ? (int)t.win.h : t.h;
     if (w < 1) w = 1;
     if (h < 1) h = 1;
     int samples = f.samples > 1 ? f.samples : 1;

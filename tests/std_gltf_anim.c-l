@@ -1,3 +1,4 @@
+// strict
 // std/gltf's animations: a glTF made here, keys at 0, 1, 2 s: node 0's
 // translation LINEAR, rotation LINEAR (slerp: 0, 90, 180 degrees about y),
 // scale STEP; node 1's translation CUBICSPLINE (its tangents); node 2's

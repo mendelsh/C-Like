@@ -155,6 +155,10 @@ static {
             // and (T)x are casts, (shrink > 0) and (shrink) + 1 are not
             size_t j = i + 1;
             while (j < close && punct(p, j, "*")) j++;
+            if (j < close && punct(p, j, "[") && is_punct(&p.toks[close + 1], "{")) {
+                // (T[2]){a, b} (T[..]){a}: an array's compound literal
+                return brackets_end(p, j, close);
+            }
             if (j != close) return false;
             if (j > i + 1) return true;
             const text.Token *next = &p.toks[close + 1];
@@ -179,15 +183,20 @@ static {
         if (j < close && punct(p, j, "[") && is_punct(&p.toks[close + 1], "{")) {
             // (name[..]){ ... } (name[3]){ ... }: an array's or slice's
             // compound literal (as a value, (a[..]) { would mean nothing)
-            size_t k = j + 1, depth = 1;
-            while (k < close && depth) {
-                if (punct(p, k, "[")) depth++;
-                if (punct(p, k, "]")) depth--;
-                k++;
-            }
-            return depth == 0 && k == close;
+            return brackets_end(p, j, close);
         }
         return j == close;
+    }
+
+    // Do the [ ] from the [ at open run to close, nothing after them?
+    bool brackets_end(Parser *p, size_t open, size_t close) {
+        size_t k = open + 1, depth = 1;
+        while (k < close && depth) {
+            if (punct(p, k, "[")) depth++;
+            if (punct(p, k, "]")) depth--;
+            k++;
+        }
+        return depth == 0 && k == close;
     }
 
     // Is a type (not a value) the argument starting at i? For things like

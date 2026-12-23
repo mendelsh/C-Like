@@ -1013,7 +1013,7 @@ static {
     }
 
     TextureRef texture_of(Reader *r, json.Value *info) {
-        TextureRef t = {(int)info.get("index").integer(-1), (int)info.get("texCoord").integer(0)};
+        TextureRef t = {.texture = (int)info.get("index").integer(-1), .uv = (int)info.get("texCoord").integer(0)};
         t.scale = (vec.vec2){1, 1};
         json.Value *x = info.get("extensions").get("KHR_texture_transform");
         if (x) {                                 // (its texCoord, if given, in place of the info's)
@@ -1699,7 +1699,7 @@ static {
                     return;
                 }
                 if (str.eq(path, "pointer")) {   // KHR_animation_pointer
-                    Channel c = {-1, POINTER, (int)smp};
+                    Channel c = {.node = -1, .path = POINTER, .keys = (int)smp};
                     c.pointer = keep(r, tj.get("extensions").get("KHR_animation_pointer").get("pointer").string(""));
                     if (!resolve(m, &c)) {
                         note(r, "animation pointers to properties std/gltf doesn't have (extras, ...): not applied");
@@ -1718,8 +1718,10 @@ static {
                     note(r, "animation channels with no node or a path glTF doesn't have: not applied");
                     continue;
                 }
-                Channel c = {(int)node, str.eq(path, "translation") ? TRANSLATION : str.eq(path, "rotation") ? ROTATION :
-                                        str.eq(path, "scale") ? SCALE : WEIGHTS, (int)smp};
+                Channel c = {.node = (int)node, .path = str.eq(path, "translation") ? TRANSLATION :
+                                                 str.eq(path, "rotation") ? ROTATION :
+                                                 str.eq(path, "scale") ? SCALE : WEIGHTS,
+                             .keys = (int)smp};
                 size_t want = c.path == ROTATION ? 4 : c.path == WEIGHTS ? m.nodes[(size_t)node].weights.len : 3;
                 if (ks[smp].comps != want) {
                     fail(r, c.path == WEIGHTS ? "an animation's weights don't fit its node's morph targets" :

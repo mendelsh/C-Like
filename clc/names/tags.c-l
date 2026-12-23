@@ -217,8 +217,10 @@ void static_blocks(program.Program *prog, program.File *f) {
         // there must stay one the types can read, step 77). std's private
         // functions are there for whoever needs them: many programs don't
         // call some (std/math's max_ld), and clang warns of an unused
-        // static function, so they are marked as maybe unused.
-        bool mark = f.in_std && n.kind == ast.FUNC;
+        // static function, so they are marked as maybe unused. Their
+        // variables too: one only a generic's copies use (std/gfx's
+        // copies_scratch) is unused where there's no copy (gcc warns).
+        bool mark = f.in_std;
         f.lead[n.first] = program.keep(prog, mark ? "static CL_UNUSED_ " : "static ");
         // (not an inline one: it stays static inline, its own in each unit)
         if (!(n.kind == ast.FUNC && has_word(toks, n.first, end, "inline"))) {

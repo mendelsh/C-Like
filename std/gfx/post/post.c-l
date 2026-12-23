@@ -193,6 +193,7 @@ static {
     // the adapted value: last frame's moved toward the measured one by
     // 1 - e^(-dt speed) (all of the way the first time); its key in green
     vec.vec4 adapt(int x, int y, gpu.Texture last, gpu.Texture measured, float k, float key) {
+        (void)x, (void)y;
         float m = gpu.sample_level(measured, (vec.vec2){0.5f, 0.5f}, 0).x;
         float l = gpu.sample_level(last, (vec.vec2){0.5f, 0.5f}, 0).x;
         return (vec.vec4){l + (m - l) * k, key, 0, 1};
