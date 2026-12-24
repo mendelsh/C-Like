@@ -186,5 +186,18 @@ int main(void) {
                        white, white, white, plain, sh.map, sh.to_map);
     pbr.end(&f, pic, 1);
     printf("shadow: under the cube dark %d, away lit %d\n", red(W / 2, H / 2 + 14) < 0.1f, red(4, H - 4) > 0.3f);
+
+    // pbr.end's tone map in a program's own draw, into a batch: the same picture
+    static uint32_t own[W * H];
+    gpu.Batch b = {};
+    defer b.free();
+    gpu.Draw how = {.clear = 0xff000000u};
+    if (!b.draw({W, H}, own, 6, pbr.screen_corner, {gpu.INDEX}, pbr.tone_map, {gpu.CORNER, f.hdr, 1.0f}, how) ||
+        !gpu.submit(&b) || !b.wait()) {
+        printf("%s\n", gpu.why());
+    }
+    int other = 0;
+    for (int i = 0; i < W * H; i++) other += own[i] != px[i];
+    printf("tone_map in a batch: %d pixels not the same\n", other);
     return 0;
 }

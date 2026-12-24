@@ -547,6 +547,14 @@ vec.vec4 finish_pixel(Screen s, gpu.Texture hdr, gpu.Texture bloom, gpu.Texture 
     return (vec.vec4){to_srgb(y.x), to_srgb(y.y), to_srgb(y.z), 1};
 }
 
+/// pbr.end's, as one paint function for a program's own draw (into a
+/// gpu.Batch, say): hdr times exposure, ACES, sRGB. Corners: screen_corner.
+vec.vec4 tone_map(Screen s, gpu.Texture hdr, float exposure) {
+    vec.vec4 c = gpu.sample(hdr, s.uv);
+    vec.vec3 y = tone((vec.vec3){c.x, c.y, c.z} * exposure, ACES);
+    return (vec.vec4){to_srgb(y.x), to_srgb(y.y), to_srgb(y.z), 1};
+}
+
 /// The frame onto t (a window's frame or a picture): f's HDR picture as how
 /// says (exposure, tone map, bloom), in sRGB. false (gpu.why()) if it
 /// can't.
