@@ -1,0 +1,212 @@
+// Checks on the whole program, once every file is loaded: C names two
+// modules share, and a program's functions that replace the C library's.
+#module load
+
+#import std/str
+#import text
+#import diag
+#import ast
+#import program
+#import names
+#include <string.h>
+
+static {
+
+    // Functions of the C library and POSIX that a program's own function
+    // could be named like by chance.
+    const char libc_names[] =
+        " a64l abort abs accept access acos acosh alarm aligned_alloc alphasort asctime"
+        " asctime_r asin asinh at_quick_exit atan atan2 atanh atexit atof atoi atol bind brk"
+        " bsearch btowc calloc cbrt ceil cfgetispeed cfgetospeed cfsetispeed cfsetospeed chdir"
+        " chmod chown clearerr clock clock_getcpuclockid clock_getres clock_gettime"
+        " clock_nanosleep clock_settime clone close closedir closelog confstr connect copysign"
+        " cos cosh creat ctermid ctime ctime_r difftime dirfd dlclose dlerror dlopen dlsym"
+        " dprintf drand48 dup dup2 dup3 duplocale endgrent endhostent endnetent endprotoent"
+        " endpwent endservent erand48 erf erfc execl execle execlp execv execve execvp exit"
+        " exp exp2 expm1 fabs faccessat fchdir fchmod fchmodat fchown fchownat fclose fcntl"
+        " fdatasync fdim fdopen fdopendir feof ferror fexecve fflush ffs fgetc fgetpos fgets"
+        " fgetwc fgetws fileno flockfile floor fma fmax fmemopen fmin fmod fopen fork"
+        " fpathconf fprintf fputc fputs fputwc fputws fread free freeaddrinfo freelocale"
+        " freopen frexp fscanf fseek fseeko fsetpos fstat fstatat fsync ftell ftello ftruncate"
+        " ftrylockfile funlockfile futimens fwide fwprintf fwrite fwscanf gai_strerror"
+        " getaddrinfo getc getc_unlocked getchar getchar_unlocked getcwd getdate getdelim"
+        " getegid getenv geteuid getgid getgrent getgrgid getgrgid_r getgrnam getgrnam_r"
+        " getgroups gethostbyaddr gethostbyname gethostent gethostid gethostname getitimer"
+        " getline getlogin getlogin_r getnameinfo getnetbyaddr getnetbyname getnetent getopt"
+        " getpeername getpgid getpgrp getpid getppid getprotobyname getprotobynumber"
+        " getprotoent getpwent getpwnam getpwnam_r getpwuid getpwuid_r getrandom getservbyname"
+        " getservbyport getservent getsid getsockname getsockopt getsubopt gettid gettimeofday"
+        " getuid getwc getwchar gmtime gmtime_r grantpt hcreate hdestroy hsearch htonl htons"
+        " hypot ilogb inet_addr inet_lnaof inet_makeaddr inet_netof inet_network inet_ntoa"
+        " inet_ntop inet_pton initstate ioctl isalnum isalpha isascii isatty isblank iscntrl"
+        " isdigit isgraph islower isprint ispunct isspace isupper isxdigit jrand48 kill killpg"
+        " l64a labs lchown lcong48 ldexp lfind lgamma link linkat listen localeconv localtime"
+        " localtime_r lockf log log10 log1p log2 logb longjmp lrand48 lrint lround lsearch"
+        " lseek lstat malloc mbtowc memccpy memchr memcmp memcpy memmem memmove memset mkdir"
+        " mkdirat mkdtemp mkfifo mkfifoat mknod mknodat mkstemp mktime mlock mlockall mmap"
+        " modf mount mprotect mrand48 msync munlock munlockall munmap nanosleep nearbyint"
+        " newlocale nextafter nexttoward nice nrand48 ntohl ntohs open open_memstream"
+        " open_wmemstream openat opendir openlog pathconf pause pclose perror pipe pipe2 poll"
+        " popen pow pread printf pselect psiginfo psignal ptsname putc putc_unlocked putchar"
+        " putchar_unlocked putenv puts putwc putwchar pwrite qsort quick_exit raise rand"
+        " rand_r random read readdir readdir_r readlink readlinkat readv realloc realpath"
+        " reboot recv recvfrom recvmsg remainder remove remquo rename renameat rewind"
+        " rewinddir rint rmdir round sbrk scalbln scalbn scandir scanf seed48 seekdir select"
+        " sem_close sem_destroy sem_getvalue sem_init sem_open sem_post sem_timedwait"
+        " sem_trywait sem_unlink sem_wait send sendmsg sendto setbuf setegid setenv seteuid"
+        " setgid setgrent sethostent setitimer setjmp setlocale setlogmask setnetent setpgid"
+        " setpgrp setprotoent setpwent setregid setreuid setservent setsid setsockopt setstate"
+        " setuid setvbuf shm_open shm_unlink shutdown sigaction sigaddset sigaltstack"
+        " sigdelset sigemptyset sigfillset sighold sigignore siginterrupt sigismember"
+        " siglongjmp signal sigpause sigpending sigprocmask sigqueue sigrelse sigset"
+        " sigsuspend sigtimedwait sigwait sigwaitinfo sin sinh sleep snprintf sockatmark"
+        " socket socketpair sprintf sqrt srand srand48 srandom sscanf stat stpcpy stpncpy"
+        " strcasecmp strcat strchr strcmp strcoll strcpy strcspn strdup strerror strerror_r"
+        " strftime strlen strncasecmp strncat strncmp strncpy strndup strnlen strpbrk strptime"
+        " strrchr strsep strsignal strspn strstr strtod strtof strtok strtok_r strtol strtold"
+        " strtoul strxfrm swprintf swscanf symlink symlinkat sync sysconf syslog system tan"
+        " tanh tcdrain tcflow tcflush tcgetattr tcgetpgrp tcgetsid tcsendbreak tcsetattr"
+        " tcsetpgrp tdelete telldir tempnam tfind tgamma time timer_create timer_delete"
+        " timer_getoverrun timer_gettime timer_settime timespec_get tmpfile tmpnam toascii"
+        " tolower toupper trunc truncate tsearch ttyname ttyname_r twalk tzset umask ungetc"
+        " ungetwc unlink unlinkat unlockpt unsetenv uselocale utimensat utimes vdprintf"
+        " vfprintf vfscanf vfwprintf vfwscanf vprintf vscanf vsnprintf vsprintf vsscanf"
+        " vswprintf vswscanf vwprintf vwscanf wait waitid waitpid wcpcpy wcpncpy wcrtomb"
+        " wcwidth wprintf write writev wscanf"
+        " ";
+
+    bool in_libc(str.Str name) {
+        char key[40];
+        if (!name.len || name.len + 3 > sizeof key) return false;
+        key[0] = ' ';
+        memcpy(key + 1, name.ptr, name.len);
+        key[name.len + 1] = ' ';
+        key[name.len + 2] = '\0';
+        return strstr(libc_names, key) != NULL;
+    }
+
+    // Does one of f's C headers declare a function called name? (Then it
+    // is replaced on purpose, or C says how they differ.)
+    bool header_declares(program.File *f, str.Str name) {
+        for (size_t h = 0; h < f.headers.len; h++) {
+            program.File *g = f.headers[h];
+            if (!g.tree) continue;
+            for (size_t i = 0; i < g.tree.kids.len; i++) {
+                ast.Node *n = g.tree.kids[i];
+                if (n.kind == ast.FUNC && n.name != ast.NO_TOKEN && str.eq(g.tokens[n.name].text, name)) {
+                    return true;
+                }
+                if (n.kind != ast.DECL) continue;
+                for (size_t k = 0; k < n.names.len; k++) {
+                    if (str.eq(g.tokens[n.names[k]].text, name)) return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    // int read(int a) { ... } in a plain file: the C library's own code
+    // (and a GPU driver's) then calls it for its read. A warning.
+    void check_libc_names(program.File *f, diag.Diags *d) {
+        if (f.module.len || f.is_header || f.in_std || !f.tree) return;
+        for (size_t i = 0; i < f.tree.kids.len; i++) {
+            ast.Node *n = f.tree.kids[i];
+            if (n.kind != ast.FUNC || n.name == ast.NO_TOKEN || (n.flags & ast.DEAD)) continue;
+            str.Str name = f.tokens[n.name].text;
+            if (!in_libc(name)) continue;
+            bool is_static = false;
+            for (size_t k = n.first; k < n.name; k++) {
+                if (text.is_name(&f.tokens[k], "static")) is_static = true;
+            }
+            if (is_static || header_declares(f, name)) continue;
+            str.Buf msg = {};
+            defer msg.free();
+            msg.add(name);
+            msg.add("() is a C library function too: this one replaces it in the whole program "
+                    "(libraries that call it get this one); make it static, or rename it");
+            const text.Token *t = &f.tokens[n.name];
+            d.warning(f.path, t.line, t.col, msg);
+        }
+    }
+
+    // Where module m declares name: its file and token.
+    const text.Token *where_is(program.File *m, str.Str name, program.File **file) {
+        for (size_t p = 0; p < program.part_count(m); p++) {
+            program.File *g = program.part_of(m, p);
+            *file = g;
+            for (size_t i = 0; i < g.top.len; i++) {
+                if (str.eq(g.tokens[g.top[i].tok].text, name)) return &g.tokens[g.top[i].tok];
+            }
+            for (size_t i = 0; i < g.macros.len; i++) {
+                if (str.eq(g.macros[i].name.text, name)) return &g.macros[i].name;
+            }
+        }
+        return NULL;
+    }
+
+    // Name t of module b (file g): is rest_t one of module a's? Then both
+    // are cl_module_<a>_<rest>_<t> in C: an error, false.
+    bool name_apart(program.File *a, str.Str rest, program.File *g, const text.Token *t, diag.Diags *d) {
+        str.Buf other = {};
+        defer other.free();
+        other.add(rest);
+        other.push('_');
+        other.add(t.text);
+        if (!names.module_has(a, other)) return true;
+        program.File *file;
+        const text.Token *at = where_is(a, other, &file);
+        str.Buf msg = {};
+        defer msg.free();
+        msg.add("module ");
+        msg.add(g.module);
+        msg.add("'s ");
+        msg.add(t.text);
+        msg.add(" and module ");
+        msg.add(a.module);
+        msg.add("'s ");
+        msg.add(other);
+        msg.add(" have the same name in C (cl_module_");
+        msg.add(a.c_module);
+        msg.push('_');
+        msg.add(other);
+        msg.add("): rename one of them");
+        d.error(g.path, t.line, t.col, msg);
+        if (at) {
+            msg.clear();
+            msg.add(other);
+            msg.add(" is here");
+            d.note(file.path, at.line, at.col, msg);
+        }
+        return false;
+    }
+
+}
+
+// Two modules whose names meet in C: std/gfx's font_ready and std/gfx/font's
+// ready. false on an error (in prog.d).
+bool names_apart(program.Program *prog) {
+    for (size_t i = 0; i < prog.order.len; i++) {
+        program.File *b = prog.order[i];             // (each of its files)
+        if (!b.module.len) continue;
+        for (size_t k = 0; k < prog.order.len; k++) {
+            program.File *a = prog.order[k];
+            if (!a.module.len || program.part_of(a, 0) != a || a.c_module.len + 1 >= b.c_module.len ||
+                b.c_module[a.c_module.len] != '_' || !str.starts_with(b.c_module, a.c_module)) {
+                continue;
+            }
+            str.Str rest = b.c_module[a.c_module.len + 1..];
+            for (size_t j = 0; j < b.top.len; j++) {
+                if (!name_apart(a, rest, b, &b.tokens[b.top[j].tok], prog.d)) return false;
+            }
+            for (size_t j = 0; j < b.macros.len; j++) {
+                if (!name_apart(a, rest, b, &b.macros[j].name, prog.d)) return false;
+            }
+        }
+    }
+    return true;
+}
+
+// Warnings about the program's plain files (in prog.d).
+void warn_names(program.Program *prog) {
+    for (size_t i = 0; i < prog.order.len; i++) check_libc_names(prog.order[i], prog.d);
+}

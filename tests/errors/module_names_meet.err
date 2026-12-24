@@ -1,0 +1,2 @@
+tests/errors/meet/part/part.c-l:4:5: error: module part's ready and module meet's part_ready have the same name in C (cl_module_meet_part_ready): rename one of them
+tests/errors/meet/meet.c-l:4:5: note: part_ready is here

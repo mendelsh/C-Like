@@ -31,14 +31,42 @@
 
 static {
 
-    // Is the name tag already used at the top of f for something else?
-    // (a variable, a function, or a typedef that is not "struct tag")
-    bool name_taken(program.File *f, str.Str tag) {
+    // Are tokens a and b (a < b) in two branches of one #if? Only one of
+    // them is in the program then.
+    bool other_branch(text.Token toks[..], size_t a, size_t b) {
+        int depth = 0, lowest = 0;               // lowest: of the #if a is in
+        bool other = false;
+        str.Str rest;
+        for (size_t i = a; i < b; i++) {
+            const text.Token *t = &toks[i];
+            if (t.kind != text.DIRECTIVE) continue;
+            if (directive_word(t, "if", &rest) || directive_word(t, "ifdef", &rest) ||
+                directive_word(t, "ifndef", &rest)) {
+                depth++;
+            } else if (directive_word(t, "endif", &rest)) {
+                if (--depth < lowest) {
+                    lowest = depth;
+                    other = false;
+                }
+            } else if (depth == lowest &&
+                       (directive_word(t, "else", &rest) || directive_word(t, "elif", &rest) ||
+                        directive_word(t, "elifdef", &rest) || directive_word(t, "elifndef", &rest))) {
+                other = true;
+            }
+        }
+        return other;
+    }
+
+    // Is the name tag, declared at token at, already used at the top of f
+    // for something else? (a variable, a function, or a typedef that is not
+    // "struct tag"; not one in another branch of at's #if)
+    bool name_taken(program.File *f, str.Str tag, size_t at) {
         text.Token toks[..] = f.tokens;
         for (size_t i = 0; i < f.tree.kids.len; i++) {
             ast.Node *n = f.tree.kids[i];
             if (n.kind == ast.FUNC && n.name != ast.NO_TOKEN && str.eq(toks[n.name].text, tag)) {
-                return true;
+                if (!other_branch(toks, n.name < at ? n.name : at, n.name < at ? at : n.name)) return true;
+                continue;
             }
             if (n.kind != ast.DECL) continue;
             for (size_t k = 0; k < n.names.len; k++) {
@@ -52,7 +80,8 @@ static {
                         same = true;
                     }
                 }
-                if (!(is_typedef && same)) return true;
+                size_t a = n.names[k];
+                if (!(is_typedef && same) && !other_branch(toks, a < at ? a : at, a < at ? at : a)) return true;
             }
         }
         return false;
@@ -90,7 +119,7 @@ static {
             bool alone = i == d.first && tag + 1 == d.last;    // struct node;
             if (!body && !alone) continue;
             if (is_enum && !body) continue;        // C has no enum forward declaration
-            if (name_taken(f, toks[tag].text)) continue;
+            if (name_taken(f, toks[tag].text, tag)) continue;
 
             // the name as written in C (a module's C name, if renamed)
             str.Str name = f.replace[tag] ? str.from_c(f.replace[tag]) : toks[tag].text;

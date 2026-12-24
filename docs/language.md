@@ -396,7 +396,7 @@ int main(void) {
 | `#import util/net as n` | a path; used as `n.get(...)` |
 | `#import std/vec as _` | no prefix in this file |
 | `#import ( ... )` | several, one per line |
-| `#import c` | `c.free` is C's `free` (when a module has its own `free`) |
+| `#import c` | `c.free` is C's `free` (when a module has its own `free`); a local struct or vector called `c` hides it, as a local hides any import's prefix |
 | `#import "x.h"` | not a module: C's own `#import` |
 
 - Outside its module every top-level name has the prefix: functions,
@@ -720,6 +720,8 @@ int main(void) {
 `#if` / `#ifdef` are worked out as the C compiler would (its predefined
 macros, `-D`, headers). The C output keeps the `#if` lines, so one `.c`
 file still builds on every platform; c-like works inside every branch.
+A type or function declared in several branches is, in code under the same
+condition, that branch's own; elsewhere, the one the C compiler reads.
 
 ```c
 #include <stdio.h>
@@ -754,7 +756,8 @@ like) before the first `#include` is moved to the very top of the C.
 | need | how |
 |---|---|
 | C headers, C libraries | `#include <x.h>` as usual; `-lfoo -L dir -I dir` to `clc` |
-| a module's C name | `cl_module_<module>_<name>` (`cl_module_geo_make`) |
+| a module's C name | `cl_module_<module>_<name>` (`cl_module_geo_make`; a folder's `/` is `_` too: two modules' names that meet, `ui`'s `font_ready` and `ui/font`'s `ready`, are clc's error) |
+| a function of your own named like a C library one (`read`, `send`, `time`) | clc warns: it replaces the library's in the whole program. `static`, another name, or a module |
 | use a module from C | `clc -emit-h geo.c-l` → `geo.h`; `clc -emit-c geo.c-l` → `geo.c` |
 | C's name where a module has its own | `#import c` then `c.free(p)` |
 | a module function C calls by its own name | `#import c` then `int c.b3_twice(int x) { ... }`: its C name is `b3_twice` (never made `static`) |

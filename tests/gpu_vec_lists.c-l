@@ -1,0 +1,34 @@
+// A vector's { } on the GPU as in C: {1, 2}, {{1, 2}} (it is a struct with an
+// array), and items left out are 0.
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+
+struct Corner {
+    vec.vec2 at;
+    float size;
+};
+
+void fill(size_t i, float out[..]) {
+    vec.vec4 all = {{-1, -1, 1, 2}};
+    vec.vec4 one = {5};
+    vec.vec3 two = {{1, 2}};
+    vec.vec4 rows[2] = {{{1, 2, 3, 4}}, {5, 6, 7, 8}};
+    Corner c = {{{3, 4}}, 0.5f};
+    vec.mat2 m = {{{{1, 2}}, {{3, 4}}}};
+    float v[8] = {all.w, one.x, one.y + one.z + one.w, two.y + two.z, rows[1].x, c.at.y, c.size,
+                  (m @ (vec.vec2){1, 1}).x};
+    out[i] = v[i];
+}
+
+int main(void) {
+    float want[8], got[8];
+    for (size_t i = 0; i < 8; i++) fill(i, want);
+    if (!gpu.run(8, fill, {gpu.INDEX, got})) {
+        printf("%s\n", gpu.why());
+        return 1;
+    }
+    for (size_t i = 0; i < 8; i++) printf("%g%s", want[i], want[i] == got[i] ? " " : " (not the GPU's) ");
+    printf("\n");
+    return 0;
+}

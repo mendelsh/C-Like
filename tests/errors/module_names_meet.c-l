@@ -1,0 +1,7 @@
+// Two modules' names that are one name in C: cl_module_..._meet_part_ready.
+#import meet
+#import meet/part
+
+int main(void) {
+    return meet.part_ready() + part.ready();
+}

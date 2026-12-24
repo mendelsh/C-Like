@@ -42,12 +42,15 @@ static {
 
     #define PATH_LEN 4096
 
-    // s with a '\0' after it, in buf (false if it doesn't fit)
-    bool c_text(const char s[..], char *buf, size_t size) {
-        if (s.len >= size || (s.len && memchr(s.ptr, '\0', s.len))) return false;
-        mem.copy(buf, s.ptr, s.len);
-        buf[s.len] = '\0';
-        return true;
+    // s up to its first '\0' (a char buffer snprintf filled can be given as
+    // it is) with a '\0' after it, in buf: its length, or size if it doesn't fit
+    size_t c_text(const char s[..], char *buf, size_t size) {
+        const char *zero = s.len ? memchr(s.ptr, '\0', s.len) : NULL;
+        size_t len = zero ? (size_t)(zero - s.ptr) : s.len;
+        if (len >= size) return size;
+        mem.copy(buf, s.ptr, len);
+        buf[len] = '\0';
+        return len;
     }
 
 }
@@ -57,11 +60,12 @@ static {
 // C's text mode would write \n as \r\n, and read it back as \n).
 File open(const char path[..], const char mode[..]) {
     char p[PATH_LEN], m[16];
-    if (!c_text(path, p, sizeof p) || !c_text(mode, m, sizeof m - 1)) return NULL;
-    if (!memchr(m, 'b', mode.len)) {
-        size_t at = mode.len;
+    size_t len = c_text(mode, m, sizeof m - 1);
+    if (c_text(path, p, sizeof p) == sizeof p || len == sizeof m - 1) return NULL;
+    if (!memchr(m, 'b', len)) {
+        size_t at = len;
         if (at && m[at - 1] == 'x') at--;          // "wx": "wbx" (x stays last)
-        mem.move(m + at + 1, m + at, mode.len - at + 1);
+        mem.move(m + at + 1, m + at, len - at + 1);
         m[at] = 'b';
     }
     return c.fopen(p, m);

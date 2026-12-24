@@ -724,6 +724,8 @@ bool load_program(program.Program *prog, str.Str path) {
     // f(...) of a function that waits with no gpu.ALONE, outside group code
     // (known only now: a kernel's helper may come before its gpu.run)
     if (ok && prog.methods) ok = types.gpu_alone_report(prog);
+    if (ok) ok = names_apart(prog);
+    if (ok) warn_names(prog);
     // overloaded functions' tokens: their own text again (for the C writer)
     for (size_t k = 0; k < prog.order.len; k++) names.restore_versions(prog.order[k]);
     return ok;

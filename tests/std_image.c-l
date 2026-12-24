@@ -28,6 +28,9 @@ int main() {
     uint32_t px[15];
     for (uint32_t i = 0; i < 15; i++) px[i] = 0x01020304u * (i + 1) ^ (i << 28);
     bool saved = image.save_bmp(path, px, 5, 3);
+    char in_buffer[64];
+    snprintf(in_buffer, sizeof in_buffer, "%s", "build/std_image_test.bmp");
+    saved = saved && image.save_bmp(in_buffer, px, 5, 3);
     size_t w, h;
     uint32_t got[..] = image.load_bmp(path, &w, &h);
     printf("saved %d, loaded %zu x %zu: %s\n", saved, w, h,

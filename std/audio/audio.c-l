@@ -137,14 +137,17 @@ static {
         snprintf(why_text, sizeof why_text, "%s: %s", what, ma_result_description(r));
     }
 
-    // s with a '\0' after it, in buf (false, and why, if it doesn't fit)
+    // s up to its first '\0' (a char buffer can be given as it is) with a
+    // '\0' after it, in buf (false, and why, if it doesn't fit)
     bool c_text(const char s[..], char *buf, size_t size, const char *what) {
-        if (s.len >= size || (s.len && memchr(s.ptr, '\0', s.len))) {
-            snprintf(why_text, sizeof why_text, "%s: the path is too long or has a 0 byte", what);
+        const char *zero = s.len ? memchr(s.ptr, '\0', s.len) : NULL;
+        size_t len = zero ? (size_t)(zero - s.ptr) : s.len;
+        if (len >= size) {
+            snprintf(why_text, sizeof why_text, "%s: the path is too long", what);
             return false;
         }
-        mem.copy(buf, s.ptr, s.len);
-        buf[s.len] = '\0';
+        mem.copy(buf, s.ptr, len);
+        buf[len] = '\0';
         return true;
     }
 

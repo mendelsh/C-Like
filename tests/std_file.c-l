@@ -58,6 +58,16 @@ int main(void) {
     // "wx" (C11: only a new file) gets its 'b' before the x
     printf("%d\n", file.open(path, "wx") == NULL);
     mem.free(data.ptr);
+    // a path in a char buffer ends at its '\0' (what is after it isn't read)
+    char in_buffer[64] = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
+    snprintf(in_buffer, sizeof in_buffer, "%s", "build/std_file_test.txt");
+    const char name[] = "build/std_file_test.txt", mode[] = "r";
+    f = file.open(name, mode);
+    bool opened = f != NULL;
+    f.close();
+    data = file.read_all(in_buffer);
+    printf("%d %d\n", opened, data.ptr != NULL);
+    mem.free(data.ptr);
     remove("build/std_file_test.txt");
     return 0;
 }

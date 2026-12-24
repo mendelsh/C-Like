@@ -12,7 +12,7 @@
 #import std/list
 #include <stdio.h>
 
-enum Level { ERROR, NOTE, PLAIN };
+enum Level { ERROR, NOTE, PLAIN, WARNING };
 
 struct Note {
     str.Buf path;          // (copies: the file's text may be gone by then)
@@ -38,7 +38,7 @@ static {
         n.path.add(path);
         n.msg.add(msg);
         d.all.push(n);
-        if (level != NOTE) d.errors++;
+        if (level != NOTE && level != WARNING) d.errors++;
     }
 
 }
@@ -46,6 +46,11 @@ static {
 // An error at path:line:col (col 0: no column; line 0: only the path).
 void error(Diags *d, str.Str path, unsigned line, unsigned col, str.Str msg) {
     add(d, path, line, col, msg, ERROR);
+}
+
+// Something that is likely wrong, though the program can be built.
+void warning(Diags *d, str.Str path, unsigned line, unsigned col, str.Str msg) {
+    add(d, path, line, col, msg, WARNING);
 }
 
 // More about the error before it.
@@ -69,7 +74,7 @@ void print(Diags *d, FILE *f) {
         fprintf(f, "%.*s:", (int)n.path.len, n.path.ptr);
         if (n.line) fprintf(f, "%u:", n.line);
         if (n.line && n.col) fprintf(f, "%u:", n.col);
-        fprintf(f, " %s: %.*s\n", n.level == NOTE ? "note" : "error", (int)n.msg.len, n.msg.ptr);
+        fprintf(f, " %s: %.*s\n", n.level == NOTE ? "note" : n.level == WARNING ? "warning" : "error", (int)n.msg.len, n.msg.ptr);
     }
 }
 

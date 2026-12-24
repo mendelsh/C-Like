@@ -149,6 +149,15 @@ static {
     //   uint64_t, size_t, ...           standard (platform facts)
     //   anything else                   not known (FILE: but it has a name)
     void resolve_base(Type *t) {
+        if (t.def_file) return;
+        find_base(t);
+        if (!t.def_file || t.kind != TY_BASE) return;
+        // declared in another #if branch too: the one of the branch it is in
+        Twin *twin = twin_for(t.file, t.name, t.def_file, t.def_tok, true);
+        if (twin) t.def_tok = twin.tok;
+    }
+
+    void find_base(Type *t) {
         program.File *f = t.file;
         if (!f || t.base != T_NAMED || t.def_file) return;    // int, typeof(x)
         text.Token toks[..] = f.tokens;

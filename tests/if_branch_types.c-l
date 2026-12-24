@@ -1,0 +1,46 @@
+// strict
+// A name that is another type in each #if branch: code in a branch (also
+// inside a function) is typed with that branch's own declaration, whether
+// or not the C compiler reads it here.
+#import std/vec
+#include <stdio.h>
+
+#define WIDE 0
+
+#if WIDE
+struct Box {
+    float lo, hi;
+};
+Box make(void) { return {1, 2}; }
+#else
+typedef vec.vec2 Box;
+Box make(void) { return {3, 5}; }
+#endif
+
+#if !(WIDE)
+struct Span { vec.vec3 at; };
+#elif 1
+typedef struct { float at[3]; } Span;
+#endif
+
+#if WIDE
+float size(const Box *b) { return b.hi - b.lo + make().lo; }
+float last(Span s) { return s.at[2]; }
+#else
+float size(const Box *b) { return b.y - b.x + make().x; }
+float last(Span s) { return s.at.z; }
+#endif
+
+int main(void) {
+    Box b = make();
+    Span s = {};
+#if WIDE
+    float top = b.hi;
+    s.at[2] = 9;
+#else
+    float top = b.y;
+    s.at.z = 9;
+#endif
+    printf("%g %g %g\n", (double)size(&b), (double)top, (double)last(s));
+    return 0;
+}

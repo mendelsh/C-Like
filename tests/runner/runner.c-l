@@ -650,6 +650,20 @@ static {
         return true;
     }
 
+    // A program's own read(): clc warns (it replaces the C library's),
+    // once; not for its static open(), nor a name a header it includes has.
+    bool libc_name_case(Job *j) {
+        const char *log = WORK "/checks/libc_name.log";
+        if (run_clc(no_env, NULL, log, "-print-c", "tests/cli/libc_name.c-l", NULL) != 0 ||
+            !contains_text(log, "libc_name.c-l:6:5: warning: read() is a C library function too") ||
+            contains_text(log, "open()") || contains_text(log, "abs()")) {
+            addf(&j.out, "FAIL checks: libc_name.c-l's warnings aren't the ones expected\n");
+            add_indented(&j.out, log, 0);
+            return false;
+        }
+        return true;
+    }
+
     // -checks with -Wall -Wextra -Werror: what -checks adds is clean C
     // (two std calls in one expression: where_at, not two unsequenced
     // writes); it runs and prints its .out.
@@ -684,6 +698,7 @@ static {
         proc.make_dirs(WORK "/checks");
         bool ok = checks_case(j, "checks");
         if (!generic_note_case(j)) ok = false;
+        if (!libc_name_case(j)) ok = false;
         if (!checks_case(j, "checks_std")) ok = false;
         if (!checks_case(j, "checks_pow")) ok = false;
         if (!checks_case(j, "checks_order")) ok = false;

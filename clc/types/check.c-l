@@ -114,9 +114,24 @@ static {
         return t && t.kind == TY_FUNC ? pointer(t) : NULL;
     }
 
+    // The item token i of f means, of a name declared in several #if
+    // branches of g (branch.c-l).
+    void item_for(program.File *f, size_t i, program.File *g, ast.Node **item, size_t *name) {
+        Twin *twin = twin_for(f, i, g, *name, false);
+        if (!twin) return;
+        *item = twin.node;
+        *name = twin.tok;
+    }
+
     // A module item named by token i of f (bitset.x, or x with a C name
     // from module renames): sets *m and the item. false if not one.
     bool module_item(program.File *f, size_t i, program.File **m, ast.Node **item, size_t *name) {
+        if (!find_module_item(f, i, m, item, name)) return false;
+        item_for(f, i, *m, item, name);
+        return true;
+    }
+
+    bool find_module_item(program.File *f, size_t i, program.File **m, ast.Node **item, size_t *name) {
         str.Str t = f.tokens[i].text;
         size_t dot = str.find_char(t, '.');
         if (dot != str.NONE) {
@@ -155,6 +170,7 @@ static {
             if (c_only && !h.is_header) continue;
             if (plain_names_in(f, h) && find_item(h, t, item, name)) {
                 *g = h;
+                item_for(f, i, h, item, name);
                 return true;
             }
         }

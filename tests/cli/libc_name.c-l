@@ -1,0 +1,12 @@
+// Functions named like the C library's (runner.c-l, libc_name_case).
+#include <stdlib.h>
+
+int abs(int n) { return n < 0 ? -n : n; }        // (<stdlib.h> declares it: on purpose)
+
+int read(int a) { return a + 1; }
+
+static int open(int a) { return a + 2; }
+
+int main(void) {
+    return read(1) + open(1) + abs(-1) == 6 ? 0 : 1;
+}

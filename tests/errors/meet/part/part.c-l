@@ -1,0 +1,4 @@
+// (see module_names_meet.c-l)
+#module part
+
+int ready(void) { return 2; }

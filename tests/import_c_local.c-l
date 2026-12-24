@@ -1,0 +1,30 @@
+// strict
+// A local or parameter called c hides #import c's c.NAME (as a local hides
+// a global), from its declaration to the end of its block; a plain number
+// called c has no members, so c.NAME is C's there.
+#import c
+#import std/vec
+#include <stdio.h>
+#include <stdlib.h>
+
+struct Pair { int abs, y; };
+
+float second(vec.vec4 c) {
+    return c.y;
+}
+
+int plain(char c) {
+    return c.abs(-(int)c);
+}
+
+int main(void) {
+    vec.vec4 a = {{1, 2, 3, 4}}, c = a;
+    c.y = 9;
+    printf("%g %g %d\n", (double)c.y, (double)second(a), plain('\5'));
+    {
+        struct Pair c = {.abs = 3, .y = 4};
+        c.y++;
+        printf("%d %d\n", c.abs, c.y);
+    }
+    return 0;
+}

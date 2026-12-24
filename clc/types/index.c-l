@@ -3,7 +3,8 @@
 // functions give back their first parameter. Made the first time a file
 // is asked (its tree doesn't change after it's parsed); kept in its Gen.
 // Of a name declared more than once, the first one in an #if branch the
-// C compiler reads (not ast.DEAD) wins, else the first one.
+// C compiler reads (not ast.DEAD) wins, else the first one (a use in
+// another branch: branch.c-l).
 #module types
 
 #import std/str
@@ -38,6 +39,10 @@ struct Index {
     [str.Str, ItemRef, ALLOC = arena.Arena]map.Map *items;
     // module function -> 1 if it gives back its first parameter, 0 if not
     [ast.Node *, int, ALLOC = arena.Arena]map.Map *gives_back;
+    // names declared in several #if branches (branch.c-l)
+    [size_t, 0, arena.Arena]list.List ifs;       // the #if, #else, ... lines (tokens)
+    [Twin, 0, arena.Arena]list.List twins;
+    [str.Str, bool, ALLOC = arena.Arena]map.Map *twin_names;
 };
 
 static {
@@ -125,6 +130,10 @@ Index *index_of(program.File *g) {
         if (g.tree.kids[i].kind == ast.GENERIC_DEF) x.generics.push(g.tree.kids[i]);
     }
     index_items(g, x);
+    x.ifs = list.with(mem);
+    x.twins = list.with(mem);
+    x.twin_names = map.create_map(16, mem);
+    index_twins(g, x);
     gen.index = x;
     return x;
 }

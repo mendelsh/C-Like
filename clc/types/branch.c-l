@@ -1,0 +1,265 @@
+// A name declared in several #if branches (a pair of __m128 with SSE2, a
+// plain struct in the #else): which declaration a use of it means. clc
+// types every branch (the C output keeps them all), so in the #else a name
+// is the #else's, not the one the C compiler reads here. A use outside
+// those branches keeps index.c-l's choice (the branch the compiler reads).
+#module types
+
+#import std/str
+#import std/list
+#import std/map
+#import text
+#import ast
+#import program
+#import names
+
+// A declaration of a name that is also declared in an #if branch.
+struct Twin {
+    str.Str name;
+    size_t tok;            // the name's token
+    ast.Node *node;        // the item declaring it
+    bool is_type;          // a typedef or a tag; else a function or variable
+};
+
+static {
+
+    // One condition a token is under: X of #if X / #ifdef X, or not X (its
+    // #else, its #elifs).
+    struct Cond {
+        str.Str text;
+        bool defined_;     // defined(text), #ifdef text
+        bool not_;
+    };
+
+    inline bool space(char c) {
+        return c == ' ' || c == '\t';
+    }
+
+    // Does the ( at s[0] end at s's last character?
+    bool all_in_parens(str.Str s) {
+        int depth = 0;
+        for (size_t i = 0; i < s.len; i++) {
+            if (s[i] == '(') depth++;
+            if (s[i] == ')' && --depth == 0) return i + 1 == s.len;
+        }
+        return false;
+    }
+
+    bool one_name(str.Str s) {
+        for (size_t i = 0; i < s.len; i++) {
+            if (!((s[i] >= 'a' && s[i] <= 'z') || (s[i] >= 'A' && s[i] <= 'Z') || s[i] == '_' ||
+                  (i && s[i] >= '0' && s[i] <= '9'))) {
+                return false;
+            }
+        }
+        return s.len > 0;
+    }
+
+    // #if's text as a Cond: !defined(X) is not X defined, (A) is A
+    Cond read_cond(str.Str s) {
+        Cond c = {};
+        for (;;) {
+            s = str.trim(s);
+            if (s.len > 1 && s[0] == '(' && all_in_parens(s)) {
+                s = s[1..s.len - 1];
+                continue;
+            }
+            if (s.len > 1 && s[0] == '!') {
+                str.Str rest = str.trim(s[1..]);
+                str.Str arg = str.starts_with(rest, "defined") ? str.trim(rest[7..]) : rest;
+                if (one_name(arg) || (arg.len && arg[0] == '(' && all_in_parens(arg))) {
+                    c.not_ = !c.not_;
+                    s = rest;
+                    continue;
+                }
+            }
+            break;
+        }
+        if (str.starts_with(s, "defined")) {
+            str.Str arg = str.trim(s[7..]);
+            if (arg.len > 1 && arg[0] == '(' && all_in_parens(arg)) arg = str.trim(arg[1..arg.len - 1]);
+            if (one_name(arg) && arg.ptr > s.ptr + 7) {
+                c.defined_ = true;
+                s = arg;
+            }
+        }
+        c.text = s;
+        return c;
+    }
+
+    // The same condition (spaces aside), whatever their not_?
+    bool same_cond(const Cond *a, const Cond *b) {
+        if (a.defined_ != b.defined_) return false;
+        size_t i = 0, j = 0;
+        for (;;) {
+            while (i < a.text.len && space(a.text[i])) i++;
+            while (j < b.text.len && space(b.text[j])) j++;
+            if (i == a.text.len || j == b.text.len) return i == a.text.len && j == b.text.len;
+            if (a.text[i++] != b.text[j++]) return false;
+        }
+    }
+
+    // The conditions token tok of f is under, outermost first.
+    void conds_at(program.File *f, size_t tok, [Cond]list.List *out) {
+        Index *x = index_of(f);
+        [size_t]list.List starts = {};           // where each open #if's conditions start
+        defer starts.free();
+        out.clear();
+        for (size_t k = 0; k < x.ifs.len && x.ifs[k] < tok; k++) {
+            const text.Token *t = &f.tokens[x.ifs[k]];
+            str.Str rest;
+            bool is_if = names.directive_word(t, "if", &rest);
+            bool is_def = !is_if && names.directive_word(t, "ifdef", &rest);
+            bool is_not_def = !is_if && !is_def && names.directive_word(t, "ifndef", &rest);
+            if (is_if || is_def || is_not_def) {
+                starts.push(out.len);
+            } else if (!starts.len) {
+                continue;                        // (an #else with no #if)
+            } else if (names.directive_word(t, "endif", &rest)) {
+                out.len = starts[starts.len - 1];
+                starts.len--;
+                continue;
+            } else {                             // the branch before isn't taken
+                Cond *last = &(*out)[out.len - 1];
+                last.not_ = !last.not_;
+                if (names.directive_word(t, "else", &rest)) continue;
+                is_if = names.directive_word(t, "elif", &rest);
+                is_def = !is_if && names.directive_word(t, "elifdef", &rest);
+                is_not_def = !is_if && !is_def && names.directive_word(t, "elifndef", &rest);
+            }
+            Cond c = {};
+            if (is_if) {
+                c = read_cond(rest);
+            } else {
+                c.text = str.trim(rest);
+                c.defined_ = true;
+                c.not_ = is_not_def;
+            }
+            out.push(c);
+        }
+    }
+
+    // How a declaration under conditions def fits a use under use: -1 if
+    // they can't both be there (X and not X), else how many of def's the use
+    // isn't known to be under (0: it is there wherever the use is).
+    int fit(const Cond def[..], const Cond use[..]) {
+        int missing = 0;
+        for (size_t i = 0; i < def.len; i++) {
+            bool met = false;
+            for (size_t j = 0; j < use.len; j++) {
+                if (!same_cond(&def[i], &use[j])) continue;
+                if (def[i].not_ != use[j].not_) return -1;
+                met = true;
+            }
+            if (!met) missing++;
+        }
+        return missing;
+    }
+
+    // The declaration of the name at token tok of g that a use of it at
+    // token i of f means: another of the name's (NULL: tok's is right).
+    Twin *twin_for(program.File *f, size_t i, program.File *g, size_t tok, bool is_type) {
+        if (!f.tree || !g.tree || tok == NO_TOKEN || i == NO_TOKEN || (f == g && i == tok)) return NULL;
+        Index *x = index_of(g);
+        if (!x.twins.len || !index_of(f).ifs.len) return NULL;       // (most files: here)
+        str.Str name = g.tokens[tok].text;
+        if (!x.twin_names.get_ptr(&name)) return NULL;
+        [Cond]list.List use = {}, def = {};
+        defer {
+            use.free();
+            def.free();
+        }
+        conds_at(f, i, &use);
+        if (!use.len) return live_twin(x, name, tok, is_type);
+        conds_at(g, tok, &def);
+        int best = fit(def[0..], use[0..]);
+        if (best == 0) return NULL;
+        Twin *found = NULL;
+        for (size_t k = 0; k < x.twins.len; k++) {
+            Twin *t = &x.twins[k];
+            if (t.is_type != is_type || t.tok == tok || !str.eq(t.name, name)) continue;
+            conds_at(g, t.tok, &def);
+            int now = fit(def[0..], use[0..]);
+            if (now < 0 || (best >= 0 && now >= best) || (best > 0 && now > 0)) continue;
+            best = now;
+            found = t;
+        }
+        return found || best >= 0 ? found : live_twin(x, name, tok, is_type);
+    }
+
+    // If tok's declaration of name is in a branch the C compiler skips:
+    // another one, in a branch it reads (a typedef was found before a
+    // struct's tag). Else NULL.
+    Twin *live_twin(Index *x, str.Str name, size_t tok, bool is_type) {
+        Twin *live = NULL;
+        for (size_t k = 0; k < x.twins.len; k++) {
+            Twin *t = &x.twins[k];
+            if (t.is_type != is_type || !str.eq(t.name, name)) continue;
+            if (t.tok == tok) {
+                if (!(t.node.flags & ast.DEAD)) return NULL;
+            } else if (!(t.node.flags & ast.DEAD) && !live) {
+                live = t;
+            }
+        }
+        return live;
+    }
+
+    // The names node n declares, into out: types (typedefs, tags) or not.
+    void declared_names(program.File *g, ast.Node *n, [Twin]list.List *out) {
+        text.Token toks[..] = g.tokens;
+        if (n.kind == ast.FUNC && n.name != NO_TOKEN) {
+            Twin t = {toks[n.name].text, n.name, n, false};
+            out.push(t);
+        }
+        if (n.kind != ast.DECL) return;
+        bool is_typedef = false;
+        for (size_t j = n.first; j <= n.last; j++) {
+            if (text.is_name(&toks[j], "typedef")) is_typedef = true;
+            if (j + 2 <= n.last && (text.is_name(&toks[j], "struct") || text.is_name(&toks[j], "union") ||
+                                    text.is_name(&toks[j], "enum")) &&
+                toks[j + 1].kind == text.NAME && text.is_punct(&toks[j + 2], "{")) {
+                Twin t = {toks[j + 1].text, j + 1, n, true};
+                out.push(t);
+            }
+        }
+        for (size_t k = 0; k < n.names.len; k++) {
+            Twin t = {toks[n.names[k]].text, n.names[k], n, is_typedef};
+            out.push(t);
+        }
+    }
+
+    // x.ifs (g's #if ... #endif lines), and x.twins: every declaration of
+    // the names an #if branch clc doesn't surely take declares.
+    void index_twins(program.File *g, Index *x) {
+        str.Str rest;
+        for (size_t i = 0; i < g.tokens.len; i++) {
+            const text.Token *t = &g.tokens[i];
+            if (t.kind != text.DIRECTIVE) continue;
+            const char *words[] = {"if", "ifdef", "ifndef", "elif", "elifdef", "elifndef", "else", "endif"};
+            for (size_t w = 0; w < sizeof words / sizeof words[0]; w++) {
+                if (names.directive_word(t, words[w], &rest)) {
+                    x.ifs.push(i);
+                    break;
+                }
+            }
+        }
+        if (!x.ifs.len) return;
+        [Twin]list.List all = {};
+        defer all.free();
+        bool yes = true;
+        for (size_t i = 0; i < g.tree.kids.len; i++) {
+            ast.Node *n = g.tree.kids[i];
+            if (!(n.flags & (ast.DEAD | ast.MAYBE))) continue;
+            size_t from = all.len;
+            declared_names(g, n, &all);
+            for (size_t k = from; k < all.len; k++) x.twin_names.insert(&all[k].name, &yes);
+        }
+        if (!all.len) return;
+        all.clear();
+        for (size_t i = 0; i < g.tree.kids.len; i++) declared_names(g, g.tree.kids[i], &all);
+        for (size_t k = 0; k < all.len; k++) {
+            if (x.twin_names.get_ptr(&all[k].name)) x.twins.push(all[k]);
+        }
+    }
+
+}

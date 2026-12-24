@@ -1216,6 +1216,12 @@ static {
             b.push(')');
             return;
         }
+        // a vector is a struct with an array in C: {{1, 2, 3}} is {1, 2, 3}
+        // (a matrix: {{ {{1, 2}}, {{3, 4}} }})
+        while (items.kids.len == 1 && items.kids[0].kind == ast.INIT_LIST &&
+               (!m || (items.kids[0].kids.len && items.kids[0].kids[0].kind == ast.INIT_LIST))) {
+            items = items.kids[0];
+        }
         for (size_t k = 0; k < items.kids.len; k++) {
             if (k) b.add(", ");
             ast.Node *it = items.kids[k];
@@ -1227,6 +1233,17 @@ static {
             if (it.kind == ast.INIT_LIST) gl_list(g, t, it, col, b);
             else gl_expr(g, t, it, b);
         }
+        // the items left out are 0, as in C (GLSL's vec3(1) is 1, 1, 1)
+        Type *v = m ? NULL : vec_generic(want);
+        str.Buf count = {};
+        defer count.free();
+        if (v && v.args[0].kind == TY_VALUE) value_text(v.args[0], false, &count);
+        size_t n = 0;
+        for (size_t k = 0; k < count.len; k++) {
+            if (count[k] < '0' || count[k] > '9') break;
+            n = n * 10 + (size_t)(count[k] - '0');
+        }
+        for (size_t k = items.kids.len; k < n; k++) b.add(k ? ", 0" : "0");
         b.push(')');
     }
 

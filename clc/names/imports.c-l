@@ -215,10 +215,10 @@ bool add_import(program.File *f, program.File *m, ImportLine line, diag.Diags *d
     return true;
 }
 
-// A function that declares a local variable or parameter named like an
-// imported module's prefix: its tokens (from its parameters' ( to its
-// body's }), where name.x is that variable's member, not the module's (C's
-// scoping: the local hides it).
+// A local variable or parameter named like an imported module's prefix
+// (or #import c's): the tokens where name.x is that variable's member, not
+// the module's (C's scoping: the local hides it): a parameter's function, a
+// local's block from its declaration on.
 struct Shadow {
     size_t from, to;
     str.Str name;
@@ -246,7 +246,90 @@ static {
         return (prev.kind == text.NAME && !decl_keyword(prev.text)) || text.is_punct(prev, "*");
     }
 
-    // The functions where a local or parameter hides an import's prefix.
+    // Can a variable declared at token k (declares) have no members: a
+    // number of C's (char c;  const int c = 0;  size_t n, c;)? #import c's
+    // c.free is still C's there.
+    bool plain_number(const program.File *f, size_t k) {
+        size_t i = k - 1;
+        if (text.is_punct(&f.tokens[i], ",")) {              // int a, c: its first word
+            while (i > 0 && !text.is_punct(&f.tokens[i], ";") && !text.is_punct(&f.tokens[i], "{") &&
+                   !text.is_punct(&f.tokens[i], "}") && !text.is_punct(&f.tokens[i], "(")) {
+                i--;
+            }
+            i++;
+            while (i < k && (text.is_name(&f.tokens[i], "const") || text.is_name(&f.tokens[i], "static") ||
+                             text.is_name(&f.tokens[i], "volatile"))) {
+                i++;
+            }
+        }
+        while (i > 0 && (text.is_punct(&f.tokens[i], "*") || text.is_name(&f.tokens[i], "const"))) i--;
+        const char *number[] = {"char", "int", "short", "long", "unsigned", "signed", "float", "double",
+                                "bool", "_Bool", "size_t", "ptrdiff_t", "wchar_t"};
+        str.Str t = f.tokens[i].text;
+        for (size_t n = 0; n < sizeof number / sizeof number[0]; n++) {
+            if (str.eq(t, str.from_c(number[n]))) return true;
+        }
+        return str.ends_with(t, "_t") && (str.starts_with(t, "int") || str.starts_with(t, "uint"));
+    }
+
+    // Is token k, after a ',' (vec4 a, c;), a later name of a declaration?
+    // Its statement starts with a type and a name.
+    bool declares_more(const program.File *f, size_t k) {
+        if (k < 3 || k + 1 >= f.tokens.len || !text.is_punct(&f.tokens[k - 1], ",")) return false;
+        const text.Token *next = &f.tokens[k + 1];
+        if (!text.is_punct(next, ";") && !text.is_punct(next, ",") && !text.is_punct(next, "=") &&
+            !text.is_punct(next, "[")) {
+            return false;
+        }
+        size_t i = k - 1;
+        while (i > 0) {                          // back to the statement's start
+            const text.Token *t = &f.tokens[i];
+            if (text.is_punct(t, ")") || text.is_punct(t, "]") || text.is_punct(t, "}")) {
+                const char *open = text.is_punct(t, ")") ? "(" : text.is_punct(t, "]") ? "[" : "{";
+                const char *close = text.is_punct(t, ")") ? ")" : text.is_punct(t, "]") ? "]" : "}";
+                // (a } with no = before its { ends a statement)
+                int depth = 0;
+                size_t j = i;
+                for (; j > 0; j--) {
+                    if (text.is_punct(&f.tokens[j], str.from_c(close))) depth++;
+                    else if (text.is_punct(&f.tokens[j], str.from_c(open)) && --depth == 0) break;
+                }
+                if (close[0] == '}' && (j == 0 || !text.is_punct(&f.tokens[j - 1], "="))) break;
+                i = j ? j - 1 : 0;
+                continue;
+            }
+            if (text.is_punct(t, ";") || text.is_punct(t, "{") || text.is_punct(t, "(")) break;
+            i--;
+        }
+        // a name, then maybe .name and *s, then a name: a declaration
+        size_t at = i + 1;
+        while (at < k && (text.is_name(&f.tokens[at], "const") || text.is_name(&f.tokens[at], "static") ||
+                          text.is_name(&f.tokens[at], "struct"))) {
+            at++;
+        }
+        if (at >= k || f.tokens[at].kind != text.NAME || decl_keyword(f.tokens[at].text)) return false;
+        at++;
+        while (at + 1 < k && text.is_punct(&f.tokens[at], ".") && f.tokens[at + 1].kind == text.NAME) at += 2;
+        while (at < k && text.is_punct(&f.tokens[at], "*")) at++;
+        return at < k && f.tokens[at].kind == text.NAME;
+    }
+
+    // Is t a name an import is used by (not as _), or #import c's?
+    bool is_prefix(const program.File *f, str.Str t) {
+        for (size_t m = 0; m < f.imports.len; m++) {
+            str.Str p = f.imports[m].prefix;
+            if (!f.imports[m].open && p.len == t.len && str.eq(p, t)) return true;
+        }
+        return f.c_prefix.len == t.len && t.len && str.eq(f.c_prefix, t);
+    }
+
+    // Does token k, an import's prefix, declare a variable that hides it?
+    bool hides(const program.File *f, size_t k) {
+        if (!declares(f, k) && !declares_more(f, k)) return false;
+        return !str.eq(f.c_prefix, f.tokens[k].text) || !plain_number(f, k);
+    }
+
+    // Where locals and parameters hide an import's prefix.
     [Shadow]list.List shadows_of(const program.File *f) {
         [Shadow]list.List out = {};
         size_t n = f.tokens.len;
@@ -254,12 +337,7 @@ static {
         for (size_t k = 1; k + 1 < n && !any; k++) {
             const text.Token *t = &f.tokens[k], *next = &f.tokens[k + 1];
             if (t.kind != text.NAME || next.kind != text.PUNCT || next.text.len != 1) continue;   // (cheap first)
-            bool named = false;
-            for (size_t m = 0; m < f.imports.len && !named; m++) {
-                str.Str p = f.imports[m].prefix;
-                named = !f.imports[m].open && p.len == t.text.len && str.eq(p, t.text);
-            }
-            any = named && declares(f, k);
+            any = is_prefix(f, t.text) && hides(f, k);
         }
         if (!any) return out;
         int depth = 0, statics = 0;              // (static { } blocks open: their functions are top-level)
@@ -286,12 +364,22 @@ static {
                         if (text.is_punct(&f.tokens[end], "}") && --bd == 0) break;
                     }
                     for (size_t k = open; k < end && k < n; k++) {
-                        if (f.tokens[k].kind != text.NAME || !declares(f, k)) continue;
-                        for (size_t m = 0; m < f.imports.len; m++) {
-                            if (f.imports[m].open || !str.eq(f.imports[m].prefix, f.tokens[k].text)) continue;
-                            Shadow sh = {open, end, f.tokens[k].text};
-                            out.push(sh);
+                        if (f.tokens[k].kind != text.NAME || !is_prefix(f, f.tokens[k].text) || !hides(f, k)) {
+                            continue;
                         }
+                        Shadow sh = {open, end, f.tokens[k].text};
+                        if (k > i) {                 // a local: its block, from here on
+                            sh.from = k;
+                            int in = 1;
+                            for (size_t e = k; e < end; e++) {
+                                if (text.is_punct(&f.tokens[e], "{")) in++;
+                                if (text.is_punct(&f.tokens[e], "}") && --in == 0) {
+                                    sh.to = e;
+                                    break;
+                                }
+                            }
+                        }
+                        out.push(sh);
                     }
                 }
                 depth++;
@@ -416,7 +504,7 @@ bool merge_module_names(program.File *f, diag.Diags *d) {
         }
 
         // c.free (#import c): C's own free, one token "c.free"
-        if (cp.len && together && str.eq(t.text, cp)) {
+        if (cp.len && together && str.eq(t.text, cp) && !(shadows.len && shadowed(shadows, i, t.text))) {
             f.c_global[out] = true;
             const text.Token *name = &f.tokens[i + 2];
             t.text = t.text.ptr[0..(size_t)(name.text.ptr + name.text.len - t.text.ptr)];
