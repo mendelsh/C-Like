@@ -1,0 +1,62 @@
+// A type declared in two #if groups (#if X ... #endif  #if !X ... #endif),
+// used by generics: each group has its copy, in its #if lines.
+#import std/list
+#import std/map
+#include <stdio.h>
+
+#if 1                                            // the first one built
+struct First { int a; };
+struct Firsts { [First]list.List all; };         // (its own type uses a copy, in both)
+#endif
+struct Other { int n; };
+#if 0
+struct First { long a, b; };
+struct Firsts { int n; [First]list.List all; };
+#endif
+
+#if 0                                            // the second one built
+struct Second { long a, b; };
+struct Seconds { int n; [Second]list.List all; };
+#endif
+#if 1
+struct Second { int a; };
+struct Seconds { [Second]list.List all; };
+#endif
+
+#if 0                                            // one of them with a #define
+struct Third { char c; };
+#endif
+#if 1
+#define THIRD 3
+struct Third { int a; };
+#endif
+
+struct Holder { [First, Other]map.Map *m; Firsts f; [Second]list.List s; };
+
+int main(void) {
+    Holder h = {};
+    h.m = map.create_map();
+    defer h.m.free();
+    defer h.f.all.free();
+    defer h.s.free();
+    h.m.add(&(First){1}, &(Other){2});
+    h.f.all.push({3});
+    h.s.push({4});
+    printf("%d %d %d\n", h.m.at(&(First){1}).n, h.f.all[0].a, h.s[0].a);
+
+    Seconds s = {};
+    defer s.all.free();
+    s.all.push({5});
+    printf("%d %zu\n", s.all[0].a, sizeof(Second) / sizeof(int));
+
+    [First, Second]map.Map *two = map.create_map();   // both types in two groups
+    defer two.free();
+    two.add(&(First){6}, &(Second){7});
+    printf("%d\n", two.at(&(First){6}).a);
+
+    [Third]list.List t = {};
+    defer t.free();
+    t.push({THIRD});
+    printf("%d\n", t[0].a);
+    return 0;
+}

@@ -1,0 +1,22 @@
+// An allocator that sometimes has no memory.
+#module tight
+
+#import std/random
+#import std/heap
+
+struct Tight {
+    size_t used, asked;      // bytes in use, how many times memory was asked for
+    random.Rand r;
+    bool fails;
+};
+
+void *alloc(Tight *t, size_t n) {
+    t.asked++;
+    if (t.fails && t.r.u64() % 3 == 0) return NULL;
+    t.used += n;
+    return heap.alloc(NULL, n);
+}
+void free(Tight *t, void *p, size_t n) {
+    if (p) t.used -= n;
+    heap.free(NULL, p, n);
+}

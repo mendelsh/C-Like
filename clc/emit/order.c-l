@@ -22,7 +22,8 @@
 // same #if lines: its types with the types, its functions' prototypes with
 // the prototypes, its variables, its bodies. A generic's version using one
 // of its types (or another version that does) goes in the same #if lines
-// too, in each branch that has the type: a function's with the group's; a
+// too, in each branch that has the type (and in each group, if two declare
+// it: #if X ... #endif  #if !X ... #endif): a function's with the group's; a
 // type's too if the group's own types use it, else sorted with the types.
 // Another group (with a #define, #include, ...)
 // moves as one piece, to the latest part of what is in it; its functions
@@ -114,6 +115,7 @@ static {
         [size_t]list.List at;     //   after these of its elements (one per #if branch that has the type)
         bool in_group;            //   the group writes it (part 0); a type's else sorted, in the #if lines
         types.Instance *version;  // P_VERSION
+        bool again;               //   the same version in another group's lines too
         [PName]list.List pnames;  // what it declares
         [Need]list.List needs;    // the names it uses
         bool done;                // written
@@ -786,6 +788,13 @@ static {
     struct IfName {
         str.Str text;
         size_t at;               // the group's element it comes with
+        str.Str type;            // the declared type (text, or the one the version uses)
+    };
+
+    // Version piece v uses type, which group piece g declares in its element at.
+    struct IfUse {
+        size_t v, g, at;
+        str.Str type;
     };
 
     bool needs_name(Piece *p, str.Str name) {
@@ -797,6 +806,70 @@ static {
 
     bool is_type_version(Piece *p) {
         return p.kind == P_VERSION && p.version.def.kids[0].kind != ast.FUNC;
+    }
+
+    // Is type declared in a group written as one piece (it has a #define) too?
+    // Then its versions go after all of the groups, in no #if lines: in one
+    // build one of them has the type.
+    bool in_whole_group(Order *o, str.Str type) {
+        for (size_t k = 0; k < o.pieces.len; k++) {
+            if (o.pieces[k].kind == P_GROUP && !o.pieces[k].split && declares(&o.pieces[k], type)) return true;
+        }
+        return false;
+    }
+
+    bool declares(Piece *p, str.Str name) {
+        for (size_t i = 0; i < p.pnames.len; i++) {
+            if (str.eq(p.pnames[i].text, name)) return true;
+        }
+        return false;
+    }
+
+    // How many groups declare type, of those that version piece v uses. *last: the last one.
+    size_t groups_with(IfUse uses[..], size_t v, str.Str type, size_t *last) {
+        size_t n = 0;
+        for (size_t i = 0; i < uses.len; i++) {       // (in the groups' order)
+            if (uses[i].v != v || !str.eq(uses[i].type, type) || (n && uses[i].g == *last)) continue;
+            *last = uses[i].g;
+            n++;
+        }
+        return n;
+    }
+
+    // Gives version piece v its group: the one that declares the type it uses
+    // (of two types: the one in fewer groups, then the later one). A type in
+    // more groups (#if X ... #endif  #if !X ... #endif): a piece for each.
+    void put_in_groups(Order *o, size_t v, IfUse uses[..]) {
+        str.Str type = {};
+        size_t fewest = 0, latest = 0;
+        for (size_t i = 0; i < uses.len; i++) {
+            if (uses[i].v != v) continue;
+            size_t last = 0, n = groups_with(uses, v, uses[i].type, &last);
+            if (fewest && (n > fewest || (n == fewest && last <= latest))) continue;
+            type = uses[i].type;
+            fewest = n;
+            latest = last;
+        }
+        size_t into = v, g = 0;                      // (g: the group piece before, + 1)
+        for (size_t i = 0; i < uses.len; i++) {
+            if (uses[i].v != v || uses[i].g + 1 == g || !str.eq(uses[i].type, type)) continue;
+            if (g) {
+                Piece p = o.pieces[v];
+                p.pnames = {};
+                p.needs = {};
+                p.pnames.append(o.pieces[v].pnames);
+                p.needs.append(o.pieces[v].needs);
+                p.at = {};
+                p.again = true;
+                into = o.pieces.len;
+                o.pieces.push(p);
+            }
+            g = uses[i].g + 1;
+            o.pieces[into].group = (int)g;
+            for (size_t n = 0; n < uses.len; n++) {
+                if (uses[n].v == v && uses[n].g + 1 == g) o.pieces[into].at.push(uses[n].at);
+            }
+        }
     }
 
     // A generic's version using a type a split group declares, or another
@@ -818,6 +891,8 @@ static {
             emit_version(&sub, v.version, true);
             text_needs(o, v, b, false);
         }
+        [IfUse]list.List uses = {};
+        defer uses.free();
         for (size_t g = 0; g < o.pieces.len; g++) {
             Piece *gp = &o.pieces[g];
             if (gp.kind != P_GROUP || !gp.split) continue;
@@ -829,8 +904,9 @@ static {
                 Piece declared = {};
                 item_info(o, &o.em[gp.file], &declared, el[k].item);
                 for (size_t n = 0; n < declared.pnames.len; n++) {
-                    int kind = declared.pnames[n].kind;
-                    if (kind != N_FUNC && kind != N_VAR) found.push({declared.pnames[n].text, k});
+                    PName *nm = &declared.pnames[n];
+                    if (nm.kind == N_FUNC || nm.kind == N_VAR || in_whole_group(o, nm.text)) continue;
+                    found.push({nm.text, k, nm.text});
                 }
                 declared.pnames.free();
                 declared.needs.free();
@@ -839,15 +915,20 @@ static {
                 for (size_t m = 0; m < o.pieces.len; m++) {
                     Piece *v = &o.pieces[m];
                     if (v.kind != P_VERSION || !needs_name(v, found[i].text)) continue;
-                    if (v.group != (int)g + 1) v.at.clear();   // (types of two groups: the later one)
-                    v.group = (int)g + 1;
+                    IfName f = found[i];
                     bool had = false;
-                    for (size_t n = 0; n < v.at.len && !had; n++) had = v.at[n] == found[i].at;
+                    for (size_t n = 0; n < uses.len && !had; n++) {
+                        had = uses[n].v == m && uses[n].g == g && uses[n].at == f.at && str.eq(uses[n].type, f.type);
+                    }
                     if (had) continue;
-                    v.at.push(found[i].at);
-                    if (is_type_version(v)) found.push({v.pnames[0].text, found[i].at});
+                    uses.push({m, g, f.at, f.type});
+                    if (is_type_version(v)) found.push({v.pnames[0].text, f.at, f.type});
                 }
             }
+        }
+        size_t count = o.pieces.len;                 // (it grows: a version in more groups)
+        for (size_t m = 0; m < count; m++) {
+            if (o.pieces[m].kind == P_VERSION) put_in_groups(o, m, uses[0..]);
         }
         for (size_t m = 0; m < o.pieces.len; m++) {
             Piece *v = &o.pieces[m];
@@ -860,6 +941,7 @@ static {
                 for (size_t n = 0; n < v.at.len && keep; n++) {
                     keep = v.at[n] <= v.at[i] || other_branch(o, gp.file, v.at[i], v.at[n]);
                 }
+                for (size_t n = 0; n < last.len && keep; n++) keep = last[n] != v.at[i];
                 if (keep) last.push(v.at[i]);
             }
             v.at.free();
@@ -1398,6 +1480,7 @@ static {
     bool blocked(Order *o, Piece *p) {
         for (size_t i = 0; i < p.needs.len; i++) {
             Need *need = &p.needs[i];
+            if (p.kind == P_GROUP && declares(p, need.text)) continue;   // (in another group too: #if !X)
             size_t *head = o.decl_first ? o.decl_first.get_ptr(&need.text) : NULL;
             for (size_t r = head ? *head : 0; r; r = o.decl_refs[r - 1].next) {
                 size_t k = o.decl_refs[r - 1].piece;
@@ -1433,6 +1516,7 @@ static {
     // typedef is in the group too: a pointer to it waits as well.)
     bool waits_for_group(Order *o, Piece *p) {
         for (size_t i = 0; i < p.needs.len; i++) {
+            if (p.kind == P_GROUP && declares(p, p.needs[i].text)) continue;
             size_t *head = o.decl_first.get_ptr(&p.needs[i].text);
             for (size_t r = head ? *head : 0; r; r = o.decl_refs[r - 1].next) {
                 Piece *q = &o.pieces[o.decl_refs[r - 1].piece];
@@ -1676,7 +1760,7 @@ static {
             for (size_t i = 0; i < o.files.len; i++) o.out.add(o.files[i].tag_forward);
             for (size_t k = 0; k < o.pieces.len; k++) {
                 Piece *p = &o.pieces[k];
-                if (is_type_version(p) &&
+                if (is_type_version(p) && !p.again &&
                     !types.generic_is_typedef(p.version.owner, p.version.def)) {
                     emit_version_typedef(&o.em[p.file], p.version);
                 }
