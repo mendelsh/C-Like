@@ -3,8 +3,10 @@
 // again, one that did is.
 #include <stdio.h>
 #import count
+#import quiet
 
 int main(void) {
+    if (toupper('a') != 'A') return 1;          // (quiet's #include <ctype.h>)
     printf("%d %d %d %d %d\n", count.next(1), count.twice(2), count.LIMIT, count.from_base(),
            count.from_header());
     return 0;

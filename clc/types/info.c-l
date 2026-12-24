@@ -38,12 +38,17 @@ static {
     int module_type(program.File *f, size_t i, program.File **file, size_t *tok) {
         const char *c = module_c_name(f, i);
         if (!c) return 0;
-        size_t n = seen_count(f);
-        for (size_t k = 0; k < n; k++) {
-            program.File *m = seen_file(f, k);
-            if (!m.module.len) continue;
-            str.Str name = c_name_in(c, m.c_module);
-            size_t *at = name.len && m.tree ? module_types(m).get_ptr(&name) : NULL;
+        program.File *seen[..] = seen_files(f);
+        str.Str rest = str.from_c(c + 10);               // (after cl_module_: <module>_<name>)
+        for (size_t k = 0; k < seen.len; k++) {
+            program.File *m = seen[k];
+            size_t len = m.c_module.len;
+            if (!m.module.len || rest.len <= len + 1 || rest[len] != '_' ||
+                memcmp(rest.ptr, m.c_module.ptr, len) != 0) {
+                continue;
+            }
+            str.Str name = rest[len + 1..];
+            size_t *at = m.tree ? module_types(m).get_ptr(&name) : NULL;
             if (at) {
                 *file = m;
                 *tok = *at;
@@ -51,6 +56,25 @@ static {
             }
         }
         return -1;
+    }
+
+    // Is f's module a #generic one (any of its files)?
+    bool in_generic_module(program.File *f) {
+        Gen *g = gen_of(f);
+        if (g.makes_known) return g.makes_types;
+        bool all = true, any = false;
+        for (size_t p = 0; p < program.part_count(f) && !any; p++) {
+            program.File *m = program.part_of(f, p);
+            if (!m.tree) {
+                all = false;
+                continue;
+            }
+            Index *x = index_of(m);
+            for (size_t k = 0; k < x.generics.len && !any; k++) any = x.generics[k].module_generic;
+        }
+        g.makes_types = any;
+        g.makes_known = any || all;
+        return any || !all;
     }
 
     // A plain List inside a #generic module (token i of f, not [..]List
@@ -171,7 +195,7 @@ static {
             }
             return;
         }
-        if (module_generic_struct(f, i, t)) return;      // List: [Type]List
+        if (in_generic_module(f) && module_generic_struct(f, i, t)) return;      // List: [Type]List
         if (t.tag != TAG_NONE) {
             if (t.body != NO_TOKEN) {                    // defined right here
                 t.def_file = f;
@@ -198,9 +222,9 @@ static {
             }
             return;
         }
-        size_t n = seen_count(f);
-        for (size_t k = 0; k < n; k++) {                 // f, then its headers
-            program.File *g = seen_file(f, k);
+        program.File *seen[..] = seen_files(f);
+        for (size_t k = 0; k < seen.len; k++) {                 // f, then its headers
+            program.File *g = seen[k];
             if (!plain_names_in(f, g)) continue;
             size_t td = find_typedef(g, toks[i].text);
             if (td != NO_TOKEN) {
@@ -307,15 +331,20 @@ bool is_c_name(const char *c, str.Str module, str.Str name) {
 
 // The files whose top-level names can be seen from f: f itself, the
 // other files of its module (a folder module), the modules it imports
-// (all their files), and its "..." C headers: seen_file(f, k) for k in
-// 0 .. seen_count(f) - 1. (A header clc couldn't read has tree NULL.)
-size_t seen_count(program.File *f) {
+// (all their files), and its "..." C headers. (A header clc couldn't read
+// has tree NULL.) Asked for nearly every name: the list is kept.
+program.File *[..] seen_files(program.File *f) {
     size_t n = program.part_count(f) + f.headers.len;
     for (size_t i = 0; i < f.imports.len; i++) n += program.part_count(f.imports[i].module);
-    return n;
+    Gen *g = gen_of(f);
+    if (g.seen.len != n) {                       // (new, or more was loaded)
+        g.seen.clear();
+        for (size_t k = 0; k < n; k++) g.seen.push(seen_file(f, k));
+    }
+    return g.seen;
 }
 
-program.File *seen_file(program.File *f, size_t k) {
+static program.File *seen_file(program.File *f, size_t k) {
     if (k == 0) return f;
     k--;
     for (size_t p = 0; p < program.part_count(f); p++) {     // f's module
@@ -340,9 +369,9 @@ bool plain_names_in(program.File *f, program.File *g) {
 // The definition of  struct / union / enum tag { ... }  seen from f: sets
 // *file and *tok (the tag token in the definition). false if not found.
 bool find_tag(program.File *f, str.Str tag, program.File **file, size_t *tok) {
-    size_t n = seen_count(f);
-    for (size_t k = 0; k < n; k++) {
-        program.File *g = seen_file(f, k);
+    program.File *seen[..] = seen_files(f);
+    for (size_t k = 0; k < seen.len; k++) {
+        program.File *g = seen[k];
         if (!g.tree) continue;
         size_t *at = index_of(g).tags.get_ptr(&tag);
         if (at) {
@@ -578,8 +607,12 @@ Type *typedef_of(const Type *t) {
     ast.Node *g = generic_typedef(t);
     if (g) {                                         // [int]ptr_to: int *
         ast.Node *item = g.kids[0];
-        Type *raw = type_of_name(t.def_file, item.first, item.last + 1, t.def_tok);
-        return substitute(t.def_file, g, t.args, raw);
+        Read_Key key = { t.def_file, t.def_tok, "" };
+        Type **hit = cache_find(&key);
+        Type *raw = hit ? *hit : type_of_name(t.def_file, item.first, item.last + 1, t.def_tok);
+        if (!hit) read_cache.insert(&key, &raw);
+        Type *made = substitute(t.def_file, g, t.args, raw);
+        return made && made == raw ? copy(raw) : made;
     }
     Read_Key key = { t.def_file, t.def_tok, "" };
     Type **hit = cache_find(&key);

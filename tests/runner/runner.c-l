@@ -622,6 +622,18 @@ static {
         return false;
     }
 
+    // Did the last cache_step compile main.c-l, as it should (yes)?
+    bool main_compiled(Job *j, bool yes) {
+        str.Buf t = text_of(WORK "/cache/log");
+        defer t.free();
+        size_t at = str.find(t, "main.c-l ");
+        bool did = at != str.NONE && str.contains(t[at..at + str.find_char(t[at..], '\n')], "(compiled)");
+        if (did == yes) return true;
+        addf(&j.out, "FAIL cache: main.c-l was%s compiled\n", yes ? "n't" : "");
+        add_indented(&j.out, WORK "/cache/log", 0);
+        return false;
+    }
+
     // tests/cli/cache/name with from as to, into the work folder (from
     // NULL: as it is).
     void cache_file(const char *name, const char *from, const char *to) {
@@ -649,18 +661,26 @@ static {
     void do_cache(Job *j) {
         proc.make_dirs(WORK "/cache/objects");
         static const char *const files[] = { "main.c-l", "count.c-l", "base.c-l", "step.h", "shade.c-l",
-                                             "plain.c-l", "gpu.c-l" };
+                                             "plain.c-l", "gpu.c-l", "quiet.c-l" };
         for (size_t i = 0; i < files.len; i++) cache_file(files[i], NULL, NULL);
         const char *plain = "2 4 10 50 7\n";
         bool ok = cache_step(j, "the first build", NULL, plain, false) &&
                   cache_step(j, "nothing changed", NULL, plain, true) && cache_says(j, "nothing changed", true);
         cache_file("main.c-l", "count.next(1)", "count.next(5)");
         ok = ok && cache_step(j, "main.c-l changed", NULL, "6 4 10 50 7\n", true) &&
-             cache_says(j, "nothing changed", false);
+             cache_says(j, "nothing changed", false) && main_compiled(j, true);
         cache_file("main.c-l", NULL, NULL);
         cache_file("count.c-l", "? 1 : 0", "? 100 : 0");
         ok = ok && cache_step(j, "a function changed", NULL, "101 4 10 50 7\n", false) &&
              cache_step(j, "that one again", NULL, "101 4 10 50 7\n", true);
+        // (a module that main.c-l doesn't name: its C stays the same, also
+        // with the copies of generics that only quiet's functions use)
+        cache_file("quiet.c-l", "x + 1", "x + 2");
+        ok = ok && cache_step(j, "an inline function main doesn't use changed", NULL, "101 4 10 50 7\n", true) &&
+             main_compiled(j, false);
+        cache_file("quiet.c-l", "return (int)all.len", "all.reserve(9);\n    return (int)all.len");
+        ok = ok && cache_step(j, "a generic's use changed", NULL, "101 4 10 50 7\n", true) && main_compiled(j, false);
+        cache_file("quiet.c-l", NULL, NULL);
         cache_file("count.c-l", "x * 2", "x * 20");
         ok = ok && cache_step(j, "an inline function changed", NULL, "2 40 10 50 7\n", false);
         cache_file("count.c-l", "LIMIT 10", "LIMIT 11");

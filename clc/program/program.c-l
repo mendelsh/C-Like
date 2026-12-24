@@ -65,6 +65,8 @@ struct File {
     str.Buf code;          // its text after #macro (the tokens point into it)
     [text.Token]list.List tokens;
     ast.Node *tree;        // NULL until parsed (and for a header that can't be)
+    [str.Str]list.List typedef_names;    // its top-level typedefs' names, read
+    const text.Token *typedefs_of;       // from tokens at this place (load)
     bool done;             // it and its imports are loaded
     bool is_header;        // a C header, read only to learn its types
     str.Buf sys_macros;    // a system header: its macros after it (cc -dM:
@@ -124,7 +126,8 @@ struct File {
     // versions, generics used inside generics); NULL until it does.
     void *gen;
 
-    bool marked;           // its nodes have the emitter's flags
+    bool marked;           // its nodes have the emitter's flags,
+    unsigned marks;        // all of them (emit.mark_file)
     bool rotate_in_text;   // a text clc adds (a default value) has <<< / >>>
     bool in_std;           // a file of clc's std (std/list.c-l, ...)
 

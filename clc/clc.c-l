@@ -622,7 +622,8 @@ bool unit_uses_pow(Run *r, program.File *unit, [program.File *]list.List *need) 
 // with every version it uses; the declarations of what it imports
 // (directly or not); nothing else: its C depends on those alone (a
 // cache can keep its object).
-bool make_unit(Run *r, program.File *unit, str.Buf *c) {
+// *key: what the object it gives depends on.
+bool make_unit(Run *r, program.File *unit, str.Buf *c, str.Buf *key) {
     emit.forget_written();
     emit.set_unit_build(true);
     str.Buf late = {};                           // (the declarations parts' copied bodies)
@@ -642,6 +643,12 @@ bool make_unit(Run *r, program.File *unit, str.Buf *c) {
     bool main_unit = !head.module.len;
     str.Buf body = {};
     defer body.free();
+    [emit.UnitText]list.List texts = {};              // (their text: where it ends in body, in late)
+    [size_t]list.List ends = {};
+    defer {
+        texts.free();
+        ends.free();
+    }
     bool uses_rotate = false;
     bool ok = true;
     // the declarations of what it imports first (in the program's order),
@@ -655,7 +662,12 @@ bool make_unit(Run *r, program.File *unit, str.Buf *c) {
         bool needed = false;
         for (size_t j = 0; j < need.len && !needed; j++) needed = need[j] == f;
         bool own_file = f == head || (main_unit && !f.module.len);
-        if (needed && !own_file) ok = emit.emit_declarations(&r.prog, group, &body, &uses_rotate);
+        if (!needed || own_file) continue;
+        ok = emit.emit_declarations(&r.prog, group, &body, &uses_rotate);
+        emit.UnitText t = { "", f.c_module, emit.can_leave_out(), f.in_std };
+        texts.push(t);
+        ends.push(body.len);
+        ends.push(late.len);
     }
     for (size_t i = 0; ok && i < r.prog.order.len; i++) {    // then its own C
         program.File *f = r.prog.order[i];
@@ -678,8 +690,19 @@ bool make_unit(Run *r, program.File *unit, str.Buf *c) {
               "#else\n#define CL_UNUSED_\n#endif\n");
         if (uses_rotate) emit.helpers(c);
         if (emit.wrote_pow() || unit_uses_pow(r, unit, &need)) emit.power_helpers(c, r.prog.checks);
-        c.add(body);
-        c.add(late);
+        key.add(*c);
+        [emit.UnitText]list.List all = {};       // the declarations, its own C, their bodies
+        defer all.free();
+        for (size_t i = 0; i < 2 * texts.len + 2; i++) {
+            size_t k = i % (texts.len + 1), which = i > texts.len;
+            emit.UnitText t = {};
+            if (k < texts.len) t = texts[k];
+            str.Buf *of = which ? &late : &body;
+            t.text = (*of)[k ? ends[2 * (k - 1) + which] : 0..k < texts.len ? ends[2 * k + which] : of.len];
+            all.push(t);
+        }
+        bool lines = str.contains(r.unit_flags, "-g") || str.contains(r.unit_flags, "/Z");    // (debug lines)
+        emit.put_used(all[0..], lines, c, key);
     }
     return ok;
 }
@@ -689,6 +712,7 @@ bool make_unit(Run *r, program.File *unit, str.Buf *c) {
 struct UnitJob {
     program.File *head;          // its module's first file (or the main file)
     str.Buf c;                   // its C, until it's written
+    str.Buf c_key;               // what of it its object depends on (emit/used.c-l)
     [str.Buf]list.List dirs;     // its own C's folders (-I each)
     [str.Buf]list.List own_c;    // its own C's files
     str.Buf name;                // its object's file name
@@ -904,6 +928,7 @@ int build_units(Run *r, str.Str program_path) {
     defer {
         for (size_t k = 0; k < jobs.len; k++) {
             jobs[k].c.free();
+            jobs[k].c_key.free();
             for (size_t i = 0; i < jobs[k].dirs.len; i++) jobs[k].dirs[i].free();
             jobs[k].dirs.free();
             for (size_t i = 0; i < jobs[k].own_c.len; i++) jobs[k].own_c[i].free();
@@ -935,7 +960,7 @@ int build_units(Run *r, str.Str program_path) {
             for (size_t k = 0; load.known_own_c(f, k).len; k++) add_dir(&j.own_c, load.known_own_c(f, k));
         } else {
             emit.forget_own_dirs();
-            if (!make_unit(r, f, &j.c)) {
+            if (!make_unit(r, f, &j.c, &j.c_key)) {
                 r.d.print(stderr);
                 return 1;
             }
@@ -1016,7 +1041,7 @@ int build_units(Run *r, str.Str program_path) {
         // its key: the compiler, the flags, the C
         char hex[40];
         for (int k = two ? 1 : 0; k >= 0 && !j.cached; k--) {
-            const str.Str of[3] = {k ? flags_too : flags, j.c, own};
+            const str.Str of[3] = {k ? flags_too : flags, j.c_key, own};
             hash_texts(platform.facts().key, of[0..], hex);
             j.name.clear();
             j.name.add(str.from_c(hex));

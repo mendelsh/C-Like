@@ -146,9 +146,9 @@ static {
         }
         const char *c = module_c_name(f, i);
         if (!c) return false;
-        size_t n = seen_count(f);
-        for (size_t k = 0; k < n; k++) {
-            program.File *g = seen_file(f, k);
+        program.File *seen[..] = seen_files(f);
+        for (size_t k = 0; k < seen.len; k++) {
+            program.File *g = seen[k];
             if (g.module.len && is_c_name(c, g.c_module, t) && find_item(g, t, item, name)) {
                 *m = g;                    // (a folder module: the file with it)
                 return true;
@@ -164,9 +164,9 @@ static {
         if (module_c_name(f, i)) return false;                 // a module name
         bool c_only = i < f.c_global.len && f.c_global[i];     // c.free: only C's
         if (c_only) t = t[str.find_char(t, '.') + 1..];        // its name: free
-        size_t n = seen_count(f);
-        for (size_t k = 0; k < n; k++) {
-            program.File *h = seen_file(f, k);
+        program.File *seen[..] = seen_files(f);
+        for (size_t k = 0; k < seen.len; k++) {
+            program.File *h = seen[k];
             if (c_only && !h.is_header) continue;
             if (plain_names_in(f, h) && find_item(h, t, item, name)) {
                 *g = h;
@@ -245,6 +245,9 @@ static {
                                  // this walk's (0: none yet)
         ast.Node *tables_of;     // the function whose GPU calls' tables these are:
         [uint64_t]list.List tables;     // each one's hash (gpu_table)
+        size_t tables_before;    // tables of the file's functions before (their numbers)
+        str.Buf tables_text;     // and their C, not written yet (put_tables),
+        size_t tables_tok;       // for after this token, the function's {
     };
 
     // A new stamp for w: the types its nodes have are worked out again.
@@ -352,9 +355,9 @@ static {
             return false;
         }
         const char *c = module_c_name(f, i);
-        size_t n = seen_count(f);
-        for (size_t k = 0; k < n; k++) {
-            program.File *g = seen_file(f, k);
+        program.File *seen[..] = seen_files(f);
+        for (size_t k = 0; k < seen.len; k++) {
+            program.File *g = seen[k];
             if (c ? (g.module.len && is_c_name(c, g.c_module, t)) : plain_names_in(f, g)) {
                 *gout = g;
                 if (enum_at(g, t, decl, open, tok)) return true;

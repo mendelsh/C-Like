@@ -26,6 +26,7 @@
 
 #import std/str
 #import std/list
+#import std/map
 #import text
 #import diag
 #import ast
@@ -737,7 +738,8 @@ static {
     // The names of the versions written so far, in all files: two files
     // using [int]list.t get one copy (in the first, which comes first in
     // the C output).
-    [char *]list.List written;
+    [str.Str, size_t]map.Map *written;   // a version's name -> the unit it was last written in
+    size_t unit_now = 1;         // the unit written now (forget_written: the next)
 
     bool is_rotate(ast.Node *n, text.Token toks[..]) {
         if (n.kind != ast.BINARY || (n.flags & ast.REWRITTEN)) return false;
@@ -2198,20 +2200,21 @@ void emit_version_typedef(Emitter *e, types.Instance *v) {
 
 // Each version is written once in the whole program.
 bool already_written(const char *name) {
-    for (size_t i = 0; i < written.len; i++) {
-        if (strcmp(written[i], name) == 0) return true;
-    }
-    return false;
+    str.Str key = str.from_c(name);
+    size_t *at = written ? written.get_ptr(&key) : NULL;
+    return at && *at == unit_now;
 }
 
 void note_written(const char *name) {
-    written.push((char *)name);
+    if (!written) written = map.create_map();
+    str.Str key = str.from_c(name);
+    written.insert(&key, &unit_now);
 }
 
 // Every version unwritten again: a program's next unit (a module's C on
 // its own) writes those it uses itself.
 void forget_written() {
-    written.len = 0;
+    unit_now++;
     pow_used = false;
 }
 
@@ -2249,8 +2252,9 @@ bool split_private(const program.File *f, size_t i) {
 // Sets the flags emit_node needs on f's nodes. The HAS_ROTATE / HAS_DEFER
 // flags found in f.
 unsigned mark_file(program.File *f) {
+    if (!f.marked) f.marks = mark(f.tree, f.tokens, false);      // (each unit that needs it asks)
     f.marked = true;
-    return mark(f.tree, f.tokens, false);
+    return f.marks;
 }
 
 // The helpers for <<< and >>>.

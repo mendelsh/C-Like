@@ -1,0 +1,17 @@
+// A module main.c-l imports, uses the #include of, and doesn't name: a
+// change in here must not compile main.c-l again.
+#module quiet
+
+#import std/list
+#include <ctype.h>
+
+inline int never(int x) {
+    return x + 1;
+}
+
+int count_all(int n) {
+    [short]list.List all = {};
+    defer all.free();
+    for (int i = 0; i < n; i++) all.push((short)i);
+    return (int)all.len;
+}

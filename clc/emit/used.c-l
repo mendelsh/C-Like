@@ -1,0 +1,341 @@
+// What a split build's unit uses of its copies: the generics' versions and
+// the imported modules' inline functions.
+//
+// A unit's C has them all: every version its imports use too. Which ones
+// those are, and in which module's part they're written, depends on how much
+// of the other modules this build read (an unchanged one's bodies are left
+// out: load/known.c-l), so an edit in one module gave another unit's C other
+// copies it never uses, and it was compiled again for nothing. So while a
+// unit is written each copy is marked, a part with its name; then the parts
+// no other text of the unit names, directly or through another part, are
+// left out, and the unit's key is made of what is left, the parts in the
+// order of their names. (Left out by mistake, one would be the C
+// compiler's error, not a wrong program.)
+//
+// An imported module's declarations the same way: if nothing the unit uses
+// names the module, only its # lines stay (an #include may be counted on),
+// without the CPU's intrinsics headers if no intrinsic is named either:
+// <immintrin.h> alone takes gcc 0.4 s, and std/simd8 is under all of
+// std/physics.
+#module emit
+
+#import std/str
+#import std/list
+#import std/map
+#import std/sort
+#include <string.h>
+
+// One text of a unit: a module's declarations (module: its C name, can_leave:
+// can_leave_out), or its own C (module: none).
+struct UnitText {
+    str.Str text;
+    str.Str module;
+    bool can_leave;
+    bool in_std;
+};
+
+static {
+
+    // In the C text while it's written (two control characters: never in a
+    // program): OPEN name NAMED ... CLOSE. Parts can be in parts.
+    #define PART_OPEN "\x01\x02"
+    #define PART_NAMED "\x01\x03"
+    #define PART_CLOSE "\x01\x04"
+
+    struct Part {
+        str.Str name;
+        str.Str text;                // (parts in it are its text: its own marks still in)
+        size_t next;                 // the next part with this name + 1 (0: none)
+        bool copy;                   // else the text between two copies (no name)
+        bool used;
+        size_t from;                 // which of the unit's texts it is in
+    };
+
+    struct Unit {
+        [Part]list.List parts;       // in the C's order
+        [str.Str, size_t]map.Map *first;     // name -> its first part + 1
+        [size_t]list.List todo;      // used parts, not looked in yet
+        [str.Str]list.List waiting;  // modules not used so far: each one's C name
+        bool intrinsics;             // a used text has an intrinsic (_mm_..., __m128), and
+                                     // its module doesn't include their header itself
+    };
+
+    void add_rest(Unit *u, str.Str s, size_t from, bool used) {
+        Part p = {};
+        p.text = s;
+        p.used = used;
+        p.from = from;
+        if (used) u.todo.push(u.parts.len);
+        u.parts.push(p);
+    }
+
+    // The parts of c and the text between them.
+    void split_parts(Unit *u, str.Str c, size_t of, bool used) {
+        size_t from = 0, at = 0;
+        while (at < c.len) {
+            const char *m = memchr(c.ptr + at, 1, c.len - at);
+            if (!m) break;
+            size_t open = (size_t)(m - c.ptr);
+            if (open + 1 >= c.len || c[open + 1] != 2) {
+                at = open + 1;
+                continue;
+            }
+            if (open > from) add_rest(u, c[from..open], of, used);
+            size_t name = open + 2, text = name + str.find(c[name..], PART_NAMED) + 2, end = text;
+            for (int depth = 1;; end += 2) {         // its CLOSE
+                m = memchr(c.ptr + end, 1, c.len - end);
+                end = (size_t)(m - c.ptr);
+                if (c[end + 1] == 2) depth++;
+                else if (c[end + 1] == 4 && --depth == 0) break;
+            }
+            Part p = { c[name..text - 2], c[text..end], 0, true, false, of };
+            if (!p.name.len) p.used = true;          // (not known: kept)
+            size_t *had = u.first.get_ptr(&p.name);
+            if (p.used) u.todo.push(u.parts.len);
+            u.parts.push(p);
+            size_t now = u.parts.len;
+            if (had) {
+                u.parts[now - 1].next = *had;
+                *had = now;
+            } else {
+                u.first.insert(&p.name, &now);
+            }
+            from = at = end + 2;
+        }
+        if (from < c.len) add_rest(u, c[from..], of, used);
+    }
+
+    void use_name(Unit *u, str.Str name) {
+        size_t *at = u.first.get_ptr(&name);
+        for (size_t k = at ? *at : 0; k && !u.parts[k - 1].used; k = u.parts[k - 1].next) {
+            u.parts[k - 1].used = true;
+            u.todo.push(k - 1);
+        }
+    }
+
+    // name is a module's (cl_module_std_vec_dot): its declarations are used.
+    // (Of cl_module_std_gfx_light_cast both std/gfx/light's and std/gfx's.)
+    void use_module(Unit *u, str.Str name, const UnitText texts[..]) {
+        str.Str s = name[10..];
+        for (size_t i = 0; i < u.waiting.len;) {
+            str.Str m = u.waiting[i];
+            if (s.len <= m.len || s[m.len] != '_' || !str.starts_with(s, m)) {
+                i++;
+                continue;
+            }
+            for (size_t k = 0; k < u.parts.len; k++) {
+                Part *p = &u.parts[k];
+                if (p.copy || p.used || !str.eq(texts[p.from].module, m)) continue;
+                p.used = true;
+                u.todo.push(k);
+            }
+            u.waiting[i] = u.waiting[u.waiting.len - 1];
+            u.waiting.len--;
+        }
+    }
+
+    // The parts and modules text s names are used. (Copies' names are long, or a
+    // generic's: with __ in them.)
+    void use_names(Unit *u, str.Str s, const UnitText texts[..], str.Str module) {
+        bool intrinsics = false;
+        for (size_t i = 0; i < s.len; i++) {
+            if (!is_name_char(s[i])) continue;
+            size_t start = i;
+            bool two = false;
+            while (i < s.len && is_name_char(s[i])) {
+                two = two || (s[i] == '_' && i > start && s[i - 1] == '_');
+                i++;
+            }
+            bool of_module = i - start > 10 && memcmp(s.ptr + start, "cl_module_", 10) == 0;
+            if (two || of_module) use_name(u, s[start..i]);
+            if (of_module) use_module(u, s[start..i], texts);
+            intrinsics = intrinsics || (s[start] == '_' && (str.starts_with(s[start..i], "_mm") ||
+                                                            str.starts_with(s[start..i], "__m")));
+        }
+        if (intrinsics && !u.intrinsics) u.intrinsics = !has_intrinsics(texts, module);
+    }
+
+    // Does the module called module (a C name; or starting with it and a _:
+    // a copy's name) include a header of the CPU's intrinsics? (Not std's:
+    // all of them, as its own could be a small one and the rest another's.)
+    bool has_intrinsics(const UnitText texts[..], str.Str module) {
+        for (size_t i = 0; i < texts.len; i++) {
+            str.Str m = texts[i].module;
+            if (!m.len || !str.starts_with(module, m) || (module.len > m.len && module[m.len] != '_')) continue;
+            str.Str s = texts[i].text;
+            if (str.contains(s, "<immintrin.h>")) return true;
+            if (texts[i].in_std && (str.contains(s, "intrin.h>") || str.contains(s, "<arm_neon.h>"))) return true;
+        }
+        return false;
+    }
+
+    // s without marks, added to *out.
+    void add_unmarked(str.Buf *out, str.Str s) {
+        size_t from = 0;
+        while (from < s.len) {
+            const char *m = memchr(s.ptr + from, 1, s.len - from);
+            size_t at = m ? (size_t)(m - s.ptr) : s.len;
+            out.add(s[from..at]);
+            if (!m) break;
+            char what = at + 1 < s.len ? s[at + 1] : 0;
+            if (what == 2) {                         // (and the name)
+                from = at + 2 + str.find(s[at + 2..], PART_NAMED) + 2;
+            } else if (what == 4) {
+                from = at + 2;
+            } else {
+                out.push(s[at]);
+                from = at + 1;
+            }
+        }
+    }
+
+    // s's # lines, added to *out (a module's declarations left out); without
+    // the intrinsics' headers, if intrinsics is false.
+    void add_directives(str.Buf *out, str.Str s, bool intrinsics) {
+        bool start = true;                           // (at a line's start, but for blanks)
+        for (size_t i = 0; i < s.len; i++) {
+            char c = s[i];
+            if (c == '\n') {
+                start = true;
+            } else if (c == '/' && i + 1 < s.len && s[i + 1] == '*') {
+                size_t end = str.find(s[i + 2..], "*/");
+                if (end == str.NONE) return;
+                i += end + 3;
+            } else if (c == '/' && i + 1 < s.len && s[i + 1] == '/') {
+                while (i + 1 < s.len && s[i + 1] != '\n') i++;
+            } else if (c == '"' || c == '\'') {
+                for (i++; i < s.len && s[i] != c && s[i] != '\n'; i++) {
+                    if (s[i] == '\\') i++;
+                }
+                start = false;
+            } else if (c == '#' && start) {
+                size_t end = i;
+                while (end < s.len && (s[end] != '\n' || s[end - 1] == '\\')) end++;
+                str.Str line = s[i..end];
+                bool cpu = str.contains(line, "include") &&
+                           (str.contains(line, "intrin.h>") || str.contains(line, "<arm_neon.h>"));
+                if (intrinsics || !cpu) {
+                    out.push('\n');
+                    out.add(line);
+                    out.push('\n');
+                }
+                i = end - 1;
+            } else if (!is_blank(c)) {
+                start = false;
+            }
+        }
+    }
+
+    // s's lines that say something, added to *out: not the empty ones, nor
+    // (lines false) #line; and without the line's end after a ; or }: how
+    // the C's lines are cut depends on the parts around them. (In a # line
+    // or after // it says something.)
+    void add_solid(str.Buf *out, str.Str s, bool lines) {
+        bool directive = false, more = false;        // (more: the line before ends in a \\)
+        for (size_t i = 0; i < s.len;) {
+            const char *m = memchr(s.ptr + i, '\n', s.len - i);
+            size_t end = m ? (size_t)(m - s.ptr) : s.len, next = end + 1;
+            size_t c = i;
+            while (c < end && is_blank(s[c])) c++;
+            while (end > c && is_blank(s[end - 1])) end--;
+            i = next;
+            if (c == end) {
+                more = false;
+                continue;
+            }
+            directive = s[c] == '#' || (more && directive);
+            more = s[end - 1] == '\\';
+            str.Str line = s[c..end];
+            if (!lines && str.starts_with(line, "#line ")) continue;
+            out.add(line);
+            bool joined = (s[end - 1] == ';' || s[end - 1] == '}') && !directive && !str.contains(line, "//");
+            if (!joined) out.push('\n');
+        }
+    }
+
+    bool is_blank(char c) { return c == ' ' || c == '\t' || c == '\r'; }
+
+    bool by_text(const str.Str *a, const str.Str *b) {
+        return str.cmp(*a, *b) < 0;
+    }
+
+}
+
+// Around a copy called name (a unit of a split build; else nothing).
+void open_part(str.Buf *out, str.Str name) {
+    if (!is_unit_build()) return;
+    out.add(PART_OPEN);
+    out.add(name);
+    out.add(PART_NAMED);
+}
+
+void close_part(str.Buf *out) {
+    if (is_unit_build()) out.add(PART_CLOSE);
+}
+
+// The unit's C from its marked texts (in this order), into *c: without
+// marks, and without the copies it doesn't use. *key: what its object
+// depends on, the same however the copies were ordered; with lines, their
+// #line lines too (-g).
+void put_used(const UnitText texts[..], bool lines, str.Buf *c, str.Buf *key) {
+    Unit u = {};
+    u.first = map.create_map();
+    [str.Str]list.List solid = {};
+    [size_t]list.List ends = {};
+    str.Buf copies = {};
+    defer {
+        u.parts.free();
+        u.first.free();
+        u.todo.free();
+        solid.free();
+        ends.free();
+        copies.free();
+        u.waiting.free();
+    }
+    for (size_t i = 0; i < texts.len; i++) {
+        const UnitText *t = &texts[i];
+        if (t.can_leave) {
+            bool had = false;
+            for (size_t k = 0; k < u.waiting.len && !had; k++) had = str.eq(u.waiting[k], t.module);
+            if (!had) u.waiting.push(t.module);
+        }
+        split_parts(&u, t.text, i, !t.can_leave);
+    }
+    while (u.todo.len) {
+        size_t k = u.todo[--u.todo.len];
+        Part *p = &u.parts[k];
+        str.Str module = texts[p.from].module;
+        if (p.copy) module = str.starts_with(p.name, "cl_module_") ? p.name[10..] : "";
+        use_names(&u, p.text, texts, module);
+    }
+    for (size_t i = 0; i < u.parts.len; i++) {
+        Part *p = &u.parts[i];
+        if (!p.used && p.copy) continue;
+        if (p.copy) {
+            add_unmarked(c, p.text);
+        } else if (!p.used) {
+            size_t at = c.len;
+            add_directives(c, p.text, u.intrinsics);
+            add_solid(key, (*c)[at..], true);
+        } else {
+            c.add(p.text);
+            add_solid(key, p.text, true);
+        }
+    }
+    // the key: the rest, then the parts by their text (their names are in it)
+    for (size_t i = 0; i < u.parts.len; i++) {
+        if (!u.parts[i].copy || !u.parts[i].used) continue;
+        str.Buf plain = {};
+        defer plain.free();
+        add_unmarked(&plain, u.parts[i].text);
+        bool has_line = lines || str.contains(plain, "__LINE__") || str.contains(plain, "assert");
+        add_solid(&copies, plain, has_line);
+        ends.push(copies.len);
+    }
+    for (size_t i = 0; i < ends.len; i++) solid.push(copies[i ? ends[i - 1] : 0..ends[i]]);
+    [str.Str, by_text]sort.sort(solid[0..]);
+    for (size_t i = 0; i < solid.len; i++) {
+        key.add(solid[i]);
+        key.push('\n');
+    }
+}

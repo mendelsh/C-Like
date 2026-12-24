@@ -1,0 +1,17 @@
+// needs: gpu
+// GPU calls before and after a nested function that has one itself: each
+// function's shaders are tables in it.
+#import std/gpu
+#include <stdio.h>
+void twice(size_t i, int g_x[..]) { g_x[i] *= 2; }
+void plus(size_t i, int g_x[..]) { g_x[i] += 1; }
+void minus(size_t i, int g_x[..]) { g_x[i] -= 3; }
+int main(void) {
+    int a[4] = {1, 2, 3, 4};
+    if (!gpu.run(4, twice, {gpu.INDEX, a})) { printf("no gpu\n"); return 0; }
+    void inner(int x[..]) { gpu.run(4, plus, {gpu.INDEX, x}); }
+    inner(a);
+    gpu.run(4, minus, {gpu.INDEX, a});
+    printf("%d %d %d %d\n", a[0], a[1], a[2], a[3]);
+    return 0;
+}

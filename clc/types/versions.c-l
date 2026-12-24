@@ -77,6 +77,7 @@ struct Instance {
     // known yet; emit's calls_nested)
     const char *body_written;
     int8_t nested;
+    int8_t if_type;              // names a type declared only inside an #if (1, -1: no, 0: not known)
 };
 
 // One copy of a field.ITER block (for one field): its token texts from the
@@ -150,6 +151,9 @@ struct Gen {
     [Snap]list.List snaps;           // its generic functions' texts (type_rewrites)
     [IterUse]list.List iters;        // its field.ITERs' copies (not in generics)
     Index *index;                    // its top-level names (index_of)
+    [program.File *]list.List seen;  // the files it can see (seen_files)
+    bool makes_types;                // its module has #generic structs or functions
+    bool makes_known;                // (makes_types is set)
 };
 
 static {
@@ -199,13 +203,18 @@ static {
             if (types[k]) continue;
             if (!def.type_default.len || def.type_default[k] == NO_TOKEN) return false;
             size_t first = def.type_default[k], end = def.type_default_end[k];
-            Type *t = value_start(&owner.tokens[first])
+            Read_Key key = { owner, first, "default" };      // (read once: vec3 is [T = float]vec3)
+            Type **hit = cache_find(&key);
+            Type *t = hit ? *hit : value_start(&owner.tokens[first])
                       ? value(owner, first, end)          // shrink = 0
                       : read_type(owner, def, first, end);
             if (!t) return false;
-            resolve(t);
+            if (!hit) {
+                resolve(t);
+                if (t.kind != TY_BASE || t.def_file || t.base != T_UNKNOWN) read_cache.insert(&key, &t);
+            }
             Type *s = substitute(owner, def, types[0..def.names.len], t);
-            types[k] = s ? s : t;
+            types[k] = s && s != t ? s : copy(t);
         }
         return true;
     }
@@ -1085,10 +1094,13 @@ void inner_lead(program.File *f, const char *lead) {
 // void (*)(int), slice__int.
 void generic_text(str.Str s, Type *types[..], str.Buf *out) {
     for (size_t c = 0; c < s.len; c++) {
-        size_t k = s[c] == TYPE_MARK && c + 1 < s.len ? (size_t)(s[c + 1] - 'a') : types.len;
-        if (s[c] != TYPE_MARK) {
-            out.push(s[c]);
-        } else if (k < types.len && types[k]) {
+        size_t mark = str.find_char(s[c..], TYPE_MARK);      // (up to it: as it is)
+        size_t plain = mark == str.NONE ? s.len - c : mark;
+        out.add(s[c..c + plain]);
+        c += plain;
+        if (c == s.len) return;
+        size_t k = c + 1 < s.len ? (size_t)(s[c + 1] - 'a') : types.len;
+        if (k < types.len && types[k]) {
             print(types[k], "", TY_EMIT, out);
             c++;
         } else {

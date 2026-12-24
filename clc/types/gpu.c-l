@@ -629,32 +629,37 @@ static {
         }
         str.Buf body = {};
         defer body.free();
-        body.add(str.from_c(type));
-        body.push(' ');
-        body.push('|');
         generic_text(items.text, items.types[0..items.count], &body);
         if (w.tables_of != func) {
+            put_tables(w);
+            w.tables_before += w.tables.len;     // (a function around this one goes on after it)
             w.tables.clear();
             w.tables_of = func;
         }
-        uint64_t key = hash.bytes(body.ptr, body.len, 1);
+        uint64_t key = hash.bytes(body.ptr, body.len, hash.bytes(type, strlen(type), 1));
         size_t k = 0;
         while (k < w.tables.len && w.tables[k] != key) k++;
         char name[40];
-        snprintf(name, sizeof name, "cl_gpu_%zu", k + 1);
+        snprintf(name, sizeof name, "cl_gpu_%zu", w.tables_before + k + 1);
         tt_add(out, str.from_c(name));
         if (k < w.tables.len) return;
         w.tables.push(key);
-        TText t = {};
-        defer t.text.free();
-        tt_add(&t, " static const ");
-        tt_add(&t, str.from_c(type));
-        tt_add(&t, " ");
-        tt_add(&t, str.from_c(name));
-        tt_add(&t, "[] = { ");
-        generic_text(items.text, items.types[0..items.count], &t.text);
-        tt_add(&t, " };");
-        wrap_typed(w, func.kids[0].first, NULL, &t);
+        str.Buf *t = &w.tables_text;
+        w.tables_tok = func.kids[0].first;
+        t.add(" static const ");
+        t.add(str.from_c(type));
+        t.push(' ');
+        t.add(str.from_c(name));
+        t.add("[] = { ");
+        t.add(body);
+        t.add(" };");
+    }
+
+    // The function's tables so far, written after its { (all at once: a
+    // program's shaders are megabytes, copied each time its text grows).
+    void put_tables(Typer *w) {
+        if (w.tables_text.len) tw_wrap(w, w.tables_tok, "", w.tables_text);
+        w.tables_text.clear();
     }
 
     // A slice of structs' fields (its Leafs), after a ", ": each { offsetof(T,

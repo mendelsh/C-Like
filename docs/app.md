@@ -44,6 +44,8 @@ myapp/
 Plain and `-run` builds compile each module's C apart, in parallel, and
 keep the objects (`~/.cache/clc/obj`, or `$CLC_CACHE/obj`): a rebuild
 compiles only the modules that changed, and programs share std's objects.
+(A module that uses a changed one is compiled again only if what it uses of
+it changed: a type, an inline function, a generic, a macro.)
 Next to each object is a record of its module (`.mod`): while the module's
 text, its imports, headers and flags stay the same, clc doesn't read its
 functions' bodies either (a program using std/ui with nothing changed: 0.3

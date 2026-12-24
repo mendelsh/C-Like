@@ -99,9 +99,9 @@ static {
         }
         const char *c = module_c_name(w.f, i);
         if (c) {                                     // a module's name
-            size_t n = seen_count(w.f);
-            for (size_t k = 0; k < n; k++) {
-                program.File *g = seen_file(w.f, k);
+            program.File *seen[..] = seen_files(w.f);
+            for (size_t k = 0; k < seen.len; k++) {
+                program.File *g = seen[k];
                 if (!g.module.len || !is_c_name(c, g.c_module, t)) continue;
                 ast.Node *d = defaults_in(g, t, owner);
                 if (d) return d;
@@ -1634,6 +1634,7 @@ bool type_version(program.File *f, size_t i) {
         w.want_node.free();
         w.want_type.free();
         w.tables.free();
+        w.tables_text.free();
     }
     w.f = o;
     w.toks = o.tokens;
@@ -1658,6 +1659,7 @@ bool type_version(program.File *f, size_t i) {
     bound.body_first = func.kids[0].first;
     bound.body_last = func.kids[0].last;
     type_visit(&w, func);
+    put_tables(&w);
     bound = was;
     v = &gen_of(f).instances[i];                 // (the list may have grown)
     for (size_t k = 0; k < nodes.len; k++) {
@@ -1686,6 +1688,7 @@ void print_types(program.File *f, str.Buf *out) {
         w.want_node.free();
         w.want_type.free();
         w.tables.free();
+        w.tables_text.free();
     }
     w.f = f;
     w.toks = f.tokens;
@@ -1711,10 +1714,12 @@ bool type_rewrites(program.File *f) {
         w.want_node.free();
         w.want_type.free();
         w.tables.free();
+        w.tables_text.free();
     }
     w.f = f;
     w.toks = f.tokens;
     type_visit(&w, f.tree);
+    put_tables(&w);
     Gen *g = gen_of(f);
     for (size_t i = 0; i < w.iters.len; i++) g.iters.push(w.iters[i]);
     w.iters.free();

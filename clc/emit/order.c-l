@@ -601,6 +601,11 @@ static {
     // or its C name names a type a module declares only inside an #if
     // (mem.load of thread's Create_f, a _WIN32 typedef).
     bool names_if_type(Order *o, types.Instance *v) {
+        if (!v.if_type) v.if_type = find_if_type(o, v) ? 1 : -1;     // (every unit asks)
+        return v.if_type == 1;
+    }
+
+    bool find_if_type(Order *o, types.Instance *v) {
         if (calls_nested(o, v)) return true;
         if (!if_types_made) {
             if_types_made = true;
@@ -1182,8 +1187,16 @@ static {
     // Version v (a body, or with prototype its prototype), the way way says.
     void put_version(Emitter *e, types.Instance *v, bool prototype, int way) {
         e.inline_way = way;
+        if (v.def.kids[0].kind == ast.FUNC) open_part(e.out, str.from_c(v.name));
         emit_version(e, v, prototype);
+        if (v.def.kids[0].kind == ast.FUNC) close_part(e.out);
         e.inline_way = INLINE_AS_WRITTEN;
+    }
+
+    // The inline function n of a declarations part (its body, or with
+    // prototype its prototype): a part of a split build's unit.
+    void open_inline(Emitter *e, ast.Node *n) {
+        open_part(e.out, n.name == NO_TOKEN ? "" : written_text(e, n.name));
     }
 
     // Does declaration d have an array without a size (a[] = { ... })?
@@ -1266,8 +1279,11 @@ static {
             bool pub = item_inline_way(o, p.file, it) == INLINE_STATIC && !item_is_static(e.toks, it);
             bool priv = item_is_static(e.toks, it) && head_has_inline(e.toks, it);
             if (!pub && !priv) continue;
+            if (!bodies && !priv) continue;
+            open_inline(e, it);
             if (bodies) put_func(e, it, pub ? INLINE_STATIC : INLINE_AS_WRITTEN);
-            else if (priv) put_prototype(e, it, INLINE_AS_WRITTEN, true);
+            else put_prototype(e, it, INLINE_AS_WRITTEN, true);
+            close_part(e.out);
         }
     }
 
@@ -1290,7 +1306,11 @@ static {
             info.needs.free();
             if (it.kind == ast.FUNC) {
                 if (part == PART_PROTO && !(o.header && item_is_static(e.toks, it))) {
-                    put_prototype(e, it, item_inline_way(o, p.file, it));
+                    int way = item_inline_way(o, p.file, it);
+                    bool copied = o.header && way == INLINE_STATIC;      // (as in write_section)
+                    if (copied) open_inline(e, it);
+                    put_prototype(e, it, way);
+                    if (copied) close_part(e.out);
                 } else if (part == PART_FUNC) {
                     put_func(e, it, item_inline_way(o, p.file, it));
                 }
@@ -1395,6 +1415,7 @@ static {
             return;
         }
         str.Str name = str.from_c(p.version.name);
+        open_part(e.out, name);
         e.out.add("\n#ifndef ");
         e.out.add(name);
         e.out.add("_DEFINED\n#define ");
@@ -1402,6 +1423,7 @@ static {
         e.out.add("_DEFINED");
         put_version(e, p.version, false, INLINE_AS_WRITTEN);
         e.out.add("\n#endif");
+        close_part(e.out);
     }
 
     // The split groups of section, their part.
@@ -1713,6 +1735,7 @@ static {
     // The section for each function's prototype: the first one where the
     // types in its head are declared (usually 0: before all functions).
     void prototype_sections(Order *o) {
+        if (o.sections == 1) return;             // (all in section 0)
         for (size_t k = 0; k < o.pieces.len; k++) {
             Piece *p = &o.pieces[k];
             if (p.kind != P_ITEM || p.item.kind != ast.FUNC) continue;
@@ -1771,7 +1794,9 @@ static {
                 Piece *p = &o.pieces[k];
                 if (is_type_version(p) && !p.again &&
                     !types.generic_is_typedef(p.version.owner, p.version.def)) {
+                    open_part(o.em[p.file].out, str.from_c(p.version.name));
                     emit_version_typedef(&o.em[p.file], p.version);
+                    close_part(o.em[p.file].out);
                 }
             }
         }
@@ -1792,7 +1817,11 @@ static {
             if (p.part == PART_PROTO) {
                 put_piece(o, p);
             } else if (p.kind == P_ITEM && p.item.kind == ast.FUNC) {
-                put_prototype(e, p.item, item_inline_way(o, p.file, p.item));
+                int way = item_inline_way(o, p.file, p.item);
+                bool copied = header && way == INLINE_STATIC;    // (its body: at the unit's end)
+                if (copied) open_inline(e, p.item);
+                put_prototype(e, p.item, way);
+                if (copied) close_part(e.out);
             } else if (p.kind == P_VERSION && p.part == PART_FUNC) {
                 put_version(e, p.version, true, version_way(o, p.version));
             } else if (p.kind == P_GROUP && p.split) {
@@ -1828,7 +1857,9 @@ static {
                     has = text.is_name(&e.toks[i], "static");
                 }
                 // (CL_UNUSED_: this unit may not call it; clang would say so)
+                open_inline(e, n);
                 put_prototype(e, n, has ? INLINE_AS_WRITTEN : INLINE_STATIC, true);
+                close_part(e.out);
             }
             for (size_t k = 0; is_unit_build() && unit_late && k < o.pieces.len; k++) {
                 Piece *p = &o.pieces[k];
@@ -1847,12 +1878,16 @@ static {
                 Emitter *e = &o.em[p.file];
                 if (p.kind == P_ITEM && p.item.kind == ast.FUNC &&
                     item_inline_way(o, p.file, p.item) == INLINE_STATIC) {
+                    open_inline(e, p.item);
                     put_func(e, p.item, INLINE_STATIC);
+                    close_part(e.out);
                 } else if (p.kind == P_ITEM && p.item.kind == ast.FUNC && item_is_static(e.toks, p.item) &&
                            head_has_inline(e.toks, p.item)) {
                     // a private inline one too (static inline already): a public
                     // macro may call it (math.sqrt(x): sqrt_f)
+                    open_inline(e, p.item);
                     put_func(e, p.item, INLINE_AS_WRITTEN);
+                    close_part(e.out);
                 } else if (p.kind == P_VERSION && !(is_unit_build() && p.group) &&
                            (version_inline_way(o, p.version) == INLINE_STATIC ||
                                                    (is_unit_build() && p.version.def.kids[0].kind == ast.FUNC &&
@@ -1877,6 +1912,27 @@ static {
         put_split_groups(o, PART_FUNC, section);
         return true;
     }
+
+    // Do all the names the group's module declares start with its C name
+    // (cl_module_std_vec_), so that a text without that uses none of them?
+    // (Not int c.b3Foo(...), nor a struct a C header names.)
+    bool own_names(Order *o) {
+        str.Str module = o.files[0].c_module;
+        if (!module.len) return false;
+        for (size_t k = 0; k < o.pieces.len; k++) {
+            Piece *p = &o.pieces[k];
+            if (p.kind == P_VERSION) continue;       // (a part: known by its name)
+            for (size_t i = 0; i < p.pnames.len; i++) {
+                str.Str s = p.pnames[i].text;
+                if (!str.starts_with(s, "cl_module_") || !str.starts_with(s[10..], module)) return false;
+            }
+        }
+        return true;
+    }
+
+    // Of the declarations part written last: does it declare a name that
+    // isn't its module's (own_names)?
+    bool other_names;
 
     bool write_group(program.Program *prog, program.File *files[..], str.Buf *out, bool *uses_rotate,
                      int header, bool library) {
@@ -1913,6 +1969,7 @@ static {
             o.section = 0;               // each file starts in section 0
             make_pieces(&o, i);
         }
+        if (header) other_names = !own_names(&o);
         prototype_sections(&o);
         attach_versions(&o);
         bool ok = true;
@@ -1953,6 +2010,12 @@ bool emit_files(program.Program *prog, program.File *files[..], str.Buf *out, bo
 bool emit_declarations(program.Program *prog, program.File *files[..], str.Buf *out,
                        bool *uses_rotate) {
     return write_group(prog, files, out, uses_rotate, 2, true);
+}
+
+// Can a unit that doesn't name the module written last by
+// emit_declarations do without it (put_used)?
+bool can_leave_out() {
+    return !other_names;
 }
 
 // A .h for plain C code that uses module files (one module: one file, or

@@ -10,6 +10,11 @@
 
 #include <assert.h>
 #include <math.h>
+#if defined(simd.SSE2)
+#include <emmintrin.h>
+#elif defined(simd.NEON)
+#include <arm_neon.h>
+#endif
 
 // A box, its sides along the axes: lo its least corner, hi its greatest.
 struct Box {

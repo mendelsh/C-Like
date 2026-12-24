@@ -206,28 +206,38 @@ static {
         for (size_t k = 0; f.parts && k < f.parts.len; k++) {
             program.File *g = (*f.parts)[k];
             if (g == f) continue;
-            text.Token toks[..] = g.tokens;
-            int depth = 0;
-            for (size_t i = 0; i < toks.len && toks[i].kind != text.END; i++) {
-                const text.Token *t = &toks[i];
-                if (text.is_open(t)) depth++;
-                if (text.is_close(t)) depth--;
-                if (depth != 0 || !text.is_name(t, "typedef")) continue;
-                // typedef ... a, *b;  -> a, b
-                size_t part = i + 1;
-                int dd = 0;
-                for (size_t j = i + 1; j < toks.len && toks[j].kind != text.END; j++) {
-                    const text.Token *u = &toks[j];
-                    if (text.is_open(u)) dd++;
-                    if (text.is_close(u)) dd--;
-                    if (dd != 0 || !(text.is_punct(u, ",") || text.is_punct(u, ";"))) continue;
-                    size_t name = ast.declarator_name(toks, part, j);
-                    if (name != ast.NO_TOKEN) out.push(toks[name].text);
-                    part = j + 1;
-                    if (text.is_punct(u, ";")) {
-                        i = j;
-                        break;
-                    }
+            read_typedef_names(g);
+            for (size_t i = 0; i < g.typedef_names.len; i++) out.push(g.typedef_names[i]);
+        }
+    }
+
+    // g.typedef_names, from its tokens (once: each other file of its module
+    // asks).
+    void read_typedef_names(program.File *g) {
+        text.Token toks[..] = g.tokens;
+        if (g.typedefs_of && g.typedefs_of == toks.ptr) return;
+        g.typedefs_of = toks.ptr;
+        g.typedef_names.clear();
+        int depth = 0;
+        for (size_t i = 0; i < toks.len && toks[i].kind != text.END; i++) {
+            const text.Token *t = &toks[i];
+            if (text.is_open(t)) depth++;
+            if (text.is_close(t)) depth--;
+            if (depth != 0 || !text.is_name(t, "typedef")) continue;
+            // typedef ... a, *b;  -> a, b
+            size_t part = i + 1;
+            int dd = 0;
+            for (size_t j = i + 1; j < toks.len && toks[j].kind != text.END; j++) {
+                const text.Token *u = &toks[j];
+                if (text.is_open(u)) dd++;
+                if (text.is_close(u)) dd--;
+                if (dd != 0 || !(text.is_punct(u, ",") || text.is_punct(u, ";"))) continue;
+                size_t name = ast.declarator_name(toks, part, j);
+                if (name != ast.NO_TOKEN) g.typedef_names.push(toks[name].text);
+                part = j + 1;
+                if (text.is_punct(u, ";")) {
+                    i = j;
+                    break;
                 }
             }
         }
