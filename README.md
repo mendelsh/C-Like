@@ -223,7 +223,7 @@ Plain C layout (vec3 is 12 bytes), so it goes to C libraries and GPU buffers.
 |---|---|
 | `list` | growing array, also a slice: `l.push(x)`, `l[i]`, `l.len`, `l.free()` |
 | `stable_list` | growing list whose items never move: `l.at(i)` stays good |
-| `map` | hash map: `[K, V]map.Map` |
+| `map` | hash map: `[K, V]map.Map`; pairs never move: `m.at(&k)` stays good until `k` is removed |
 | `str` | `str.Str` (a `const char[..]`), `str.Buf` (a char list): find, cut, trim, to_int, add, ... |
 | `mem` | typed memory: `int *a = mem.alloc(10)` (10 ints), zero, grow, copy, move, same, swap, free; `alloc_aligned(n, align)` / `free_aligned`; `wipe` (kept by the compiler: secrets), `uint32_t w = mem.load(p)` / `store` (any address), `*_bytes` |
 | `heap`, `arena`, `fixed` | allocators: `[int, ALLOC = arena.Arena]list.List` |

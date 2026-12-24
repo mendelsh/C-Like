@@ -1,16 +1,31 @@
-// std/map: a hash map (by Mendel Shperber), with open addressing: a key
-// goes in the first free slot from its home slot (its hash). Per slot, a
-// "used" bit, a "passed" bit (some key walked past it, so a search can't
-// stop there) and the top 8 bits of its hash (a fingerprint: most other
-// keys are skipped without comparing them).
+// std/map: a hash map, MendyMAP (by Mendel Shperber). A pair never moves: a
+// pointer to a value stays good until its key is removed.
 //
 //     #import std/map
 //
 //     [int, int]map.Map *m = map.create_map();    // keys int, values int
 //     [char *, double]map.Map *prices = map.create_map();   // text keys
 //
+//     m.add(&key, &value);        // false if key is there (or no memory)
+//     m.insert(&key, &value);     // adds or replaces
+//     m.at(&key);                 // a pointer to the value, or NULL
+//     m.get(&key, &value);        // true if found (value: a copy)
+//     m.at_many(keys, found);     // found[i] = m.at(&keys[i]), all at once:
+//                                 // in a big map much faster than one by one
+//     m.remove(&key);
+//     m.count, m.capacity         // (capacity: it grows after that many)
+//     m.bytes();                  // its memory
+//     m.free();
+//
+// (get_ptr: at's older name.) add and insert may grow the table, but only
+// the table: pairs stay where they are, and m too.
+//
+// create_map is NULL if there is no memory: such a NULL map is empty (get,
+// at, remove find nothing; add and insert are false, as with no memory;
+// free does nothing).
+//
 // Its memory comes from the heap; give another allocator (std/arena) as
-// ALLOC and to create_map:
+// ALLOC and to create_map (with an arena, its free_all is enough):
 //
 //     arena.Arena ar = {};
 //     [int, int, ALLOC = arena.Arena]map.Map *m = map.create_map(64, &ar);
@@ -22,342 +37,430 @@
 //     uint64_t id_hash(const user *u) { return hash.u64(u.id, 0); }
 //     [user, int, same_id, id_hash]map.Map *m = map.create_map();
 //
-//     m.add(&key, &value);        // false if key is there (or no memory)
-//     m.insert(&key, &value);     // adds or replaces
-//     m.get(&key, &value);        // true if found (value: a copy)
-//     m.get_ptr(&key);            // a pointer to the value, or NULL
-//     m.remove(&key);
-//     m.count, m.capacity
-//     m.free();
-//
-// create_map is NULL if there is no memory: such a NULL map is empty (get,
-// get_ptr, remove find nothing; add and insert are false, as with no
-// memory; free does nothing).
-//
-// add and insert may grow the map: they take &m (the receiver does that),
-// and the old block is freed (another copy of the old pointer is no good
-// after that; a pointer from get_ptr too).
+// How it works: the table is like Facebook's F14, made of chunks of one
+// cache line: 10 fingerprints (8 bits of the hash, compared all at once)
+// and the 10 indexes of their pairs. A key goes in the first chunk with
+// room from its home, and every full chunk it passed counts it, so a search
+// stops at a chunk nobody passed. The pairs are in a std/stable_list; an
+// index is its handle, so a pair is found almost as fast as in an array.
+// 32 bits of every key's hash are kept too, so growing reads no keys (big
+// pairs or text keys: the same speed). An index has 40 bits: up to 34
+// billion pairs, or 134 million in a 32-bit program (then add is false).
 #module map
 
 #generic K, V, Eq_func = [K]hash.eq, Hash_func = [K]hash.of, ALLOC = heap.Heap
 
 #import std/hash
 #import std/bits
+#import std/type
 #import std/mem
 #import std/heap
+#import std/list
+#import std/stable_list
+
+#if defined(__linux__)
+#include <sys/mman.h>
+#endif
+#if defined(__SSE2__) || defined(_M_X64)
+#include <emmintrin.h>
+#endif
 
 static {
 
-    #define MIN_CAPACITY 64
+    #define MIN_CAPACITY 32
+    #define TOGETHER 16          // how many keys at_many loads at the same time
+    #define NOT_THERE ((size_t)-1)
+    #define PLACES 10            // in a chunk
+    #define MAX_FILL 8           // the table grows when it has this many keys per chunk
+    #define MAX_PASSED 0xFFFF    // (a count that got here stays)
 
-    struct Bit_pair {
-        uint64_t used;     // Bitset to track occupied slots
-        uint64_t passed;   // Bitset to track passed slots (for probing)
+#if defined(__GNUC__) || defined(__clang__)
+    #define COLD __attribute__((noinline, cold))
+    #define APART __attribute__((noinline))
+#else
+    #define COLD
+    #define APART
+#endif
+#if defined(__SSE2__) || defined(_M_X64)
+    #define SSE2
+#endif
+
+    struct Slot {
+        K key;
+        V value;
     };
 
-    inline void used_set(Map *m, size_t i) {
-        m.bits[i >> 6].used |= 1ull << (i & 63);
-    }
-
-    inline void used_clear(Map *m, size_t i) {
-        m.bits[i >> 6].used &= ~(1ull << (i & 63));
-    }
-
-    inline void passed_set(Map *m, size_t i) {
-        m.bits[i >> 6].passed |= 1ull << (i & 63);
-    }
-
-    inline void passed_clear(Map *m, size_t i) {
-        m.bits[i >> 6].passed &= ~(1ull << (i & 63));
-    }
-
-    inline bool is_power_of_two(size_t x) {
-        return (x != 0) && ((x & (x - 1)) == 0);
-    }
-
-    inline size_t make_power_of_two(size_t x) {
-        if (x < MIN_CAPACITY) return MIN_CAPACITY;
-        if (is_power_of_two(x)) return x;
-
-        size_t size = sizeof(size_t);
-        for (size_t i = 1; i < size * 8; i <<= 1) {
-            x |= x >> i;
-        }
-        return x + 1;
-    }
+    struct Chunk {
+        uint8_t fps[PLACES]; // 0: an empty place
+        uint16_t passed;     // how many keys passed here, to a next chunk
+        uint8_t idx[PLACES][5]; // (read with get_idx)
+        uint8_t rest[2];        // (only for a whole cache line)
+    };
 
 }
 
 struct Map {
-    size_t count, capacity;
-    ALLOC *alloc;           // where its memory comes from (the heap: no room)
-    Bit_pair *bits;
-    uint8_t *fp;            // Array to store fingerprints of the hashed keys
-    uint8_t *passed_counts; // Array to track the number of passed slots for each bucket
-    K *keys;
-    V *values;
+    Chunk table[..]; // in block, from the first cache line
+    void *block;
+    size_t count, capacity; // capacity: how many keys, before it has to grow
+    ALLOC *allocator;
+    [Slot, ALLOC, 40]stable_list.List data;
+    [uint32_t, 0, ALLOC]list.List hashes; // by the slot's number (data.index). 0: a free slot (one in empty can still have its old hash)
+    [size_t, 0, ALLOC]list.List empty; // the free slots, so remove doesn't touch the values
+    size_t slots; // how many slots were made (the length of the lists)
 };
 
-// Reads 64 bits of both bitsets starting at slot i, wrapping around the end.
-static inline void pair_window(const Map *m, size_t i, uint64_t *used, uint64_t *passed) {
-    size_t w = i >> 6;
-    size_t s = i & 63;
-    const Bit_pair *a = &m.bits[w];
-    *used = a.used >> s;
-    *passed = a.passed >> s;
-    if (s != 0) {
-        size_t nwords = m.capacity >> 6;
-        const Bit_pair *b = &m.bits[(w + 1) & (nwords - 1)];
-        *used |= b.used << (64 - s);
-        *passed |= b.passed << (64 - s);
-    }
-}
-
-static bool find(const Map *m, const K *key, uint64_t hash, size_t *out_w_idx) {
-    size_t mask = m.capacity - 1;
-    size_t home = hash & mask;
-    uint8_t fp = (uint8_t)(hash >> 56); // fingerprint is the top 8 bits of the hash
-
-    for (size_t base = 0; base < m.capacity; base += 64) {
-        size_t start = (home + base) & mask;
-        uint64_t used, passed;
-        pair_window(m, start, &used, &passed);
-
-        uint64_t stop = ~passed;
-        if (stop != 0) {
-            used &= stop ^ (stop - 1); // keep slots up to the first stop
-        }
-
-        while (used != 0) {
-            size_t i = (start + bits.lsb(used)) & mask;
-            if (m.fp[i] == fp && Eq_func(&m.keys[i], key)) {
-                *out_w_idx = i;
-                return true;
-            }
-            used &= used - 1; // clear the lsb
-        }
-
-        if (stop != 0) {
-            return false; // found a stop, so the key is not in the map
-        }
-    }
-
-    return false; // full loop without finding a stop, key not found
-}
-
-static inline size_t align_up(size_t x, size_t a) { // a must be a power of two
-    return (x + a - 1) & ~(a - 1);
-}
-
-// Where each part of a map of capacity cap is in its one block, and the
-// block's size (cap: a power of two, at least MIN_CAPACITY).
-static size_t layout(size_t cap, size_t *bits_off, size_t *keys_off, size_t *values_off,
-                     size_t *fp_off, size_t *counts_off) {
-    size_t nwords = cap >> 6;
-    *bits_off   = align_up(sizeof(Map), alignof(Bit_pair));
-    *keys_off   = align_up(*bits_off + sizeof(Bit_pair) * nwords, alignof(K));
-    *values_off = align_up(*keys_off + sizeof(K) * cap, alignof(V));
-    *fp_off     = *values_off + sizeof(V) * cap; // bytes need no alignment
-    *counts_off = *fp_off + cap;
-    return *counts_off + cap;
-}
-
-// m's block's size.
-static size_t block_size(const Map *m) {
-    size_t b, k, v, f, c;
-    return layout(m.capacity, &b, &k, &v, &f, &c);
-}
-
-// A new map for at least cap keys; its memory from allocator a (the heap
-// by default: give a only for another one, like an arena).
+// cap: how many keys, before it has to grow.
 Map *create_map(size_t cap = MIN_CAPACITY, ALLOC *a = NULL) {
-    cap = make_power_of_two(cap);
-    size_t bits_off, keys_off, values_off, fp_off, counts_off;
-    size_t total = layout(cap, &bits_off, &keys_off, &values_off, &fp_off, &counts_off);
+    Map *map = a.alloc(sizeof(Map));
+    if (!map) return NULL;
+    map.count = 0;
+    map.allocator = a;
+    map.data = {};
+    map.data.allocator = a;
+    map.hashes = {};
+    map.slots = 0;
+    map.empty = {};
 
-    uint8_t *block = a.alloc(total);
-    if (!block) {
+    // (an allocator with something in it, like an arena: a list has to know it
+    // before its first push. the heap has nothing in it: a is NULL)
+    if (a) {
+        map.hashes = list.with(a);
+        map.empty = list.with(a);
+    }
+    if ((a && (!map.hashes.ptr || !map.empty.ptr)) ||
+        !map.new_table(bits.next_pow2(cap / MAX_FILL + (cap % MAX_FILL != 0)))) {
+        map.empty.free();
+        map.hashes.free();
+        a.free(map, sizeof(Map));
         return NULL;
     }
-    mem.set_zero(block, total);
-
-    Map *m = (Map *)block;
-    m.alloc = a;
-    m.capacity = cap;
-    m.bits = (Bit_pair *)(block + bits_off);
-    m.keys = (K *)(block + keys_off);
-    m.values = (V *)(block + values_off);
-    m.fp = block + fp_off;
-    m.passed_counts = block + counts_off;
-    return m;
+    return map;
 }
 
-void free(Map *m) {
-    if (!m) return;
-    m.alloc.free(m, block_size(m));
+void free(Map *map) {
+    if (!map) return;
+    map.data.free();
+    map.hashes.free();
+    map.empty.free();
+    map.allocator.free(map.block, block_size(map.table.len));
+    map.allocator.free(map, sizeof(Map));
 }
 
-bool get(const Map *m, const K *key, V *out_value = NULL) {
-    if (!m) return false;                        // (a NULL map: empty)
-    uint64_t hash = Hash_func(key);
-    size_t idx;
-    if (find(m, key, hash, &idx)) {
-        if (out_value) {
-            *out_value = m.values[idx];
+// The bytes of memory it uses.
+size_t bytes(const Map *map) {
+    if (!map) return 0;
+    return sizeof(Map) + block_size(map.table.len) + map.data.cap() * sizeof(Slot) +
+           map.hashes.cap() * sizeof(uint32_t) + map.empty.cap() * sizeof(size_t);
+}
+
+// The pointer of the value associated with the key, or NULL.
+// Example: Point *p = table.at(&(Point){1, 2});
+inline V *at(const Map *map, const K *key) {
+    if (!map) return NULL;
+    size_t place, idx;
+    return map.find(key, get_hash(key), &place, &idx) ? map.value_at(idx) : NULL;
+}
+
+// The same as at (its older name).
+inline V *get_ptr(const Map *map, const K *key) {
+    return map.at(key);
+}
+
+// copies the value to out_value (if it isn't NULL). false if the key isn't there.
+bool get(const Map *map, const K *key, V *out_value = NULL) {
+    V *value = map.at(key);
+    if (value && out_value) *out_value = *value;
+    return value != NULL;
+}
+
+// many lookups at once: values[i] is what at(&keys[i]) gives.
+// in a big map it's a lot faster than one by one: the memory of all of them is
+// loaded at the same time, and not one after the other.
+// Example: Point *found[100]; table.at_many(keys, found);  // (100 keys)
+void at_many(const Map *map, const K keys[..], V *values[..]) {
+    size_t len = keys.len < values.len ? keys.len : values.len;
+    if (!map) {
+        for (size_t i = 0; i < len; i++) values.ptr[i] = NULL;
+        return;
+    }
+    uint32_t h[TOGETHER];
+    size_t idx[TOGETHER];
+    for (size_t from = 0; from < len; from += TOGETHER) {
+        size_t n = len - from < TOGETHER ? len - from : TOGETHER;
+        const K *k = keys.ptr + from;
+
+        // 1. the chunks
+        if (type.kind(K, *)) for (size_t i = 0; i < n; i++) load(*(const void *const *)&k[i]);
+        for (size_t i = 0; i < n; i++) {
+            h[i] = get_hash(&k[i]);
+            load(&map.table.ptr[h[i] & (map.table.len - 1)]);
         }
-        return true;
-    }
-    return false;
-}
-
-// UNSAFE: returns the pointer to the value in the map, or NULL if not found.
-// the caller must ensure that the map is not modified or grown while using this pointer.
-// for example, calling add() on the map may grow the map and invalidate the pointer returned by get_ptr().
-V *get_ptr(const Map *m, const K *key) {
-    if (!m) return NULL;
-    uint64_t hash = Hash_func(key);
-    size_t idx;
-    if (find(m, key, hash, &idx)) {
-        return &m.values[idx];
-    }
-    return NULL;
-}
-
-static
-#macro ITERATE_I(m, i, code)
-    size_t _nwords = m.capacity >> 6;
-    for (size_t _w_i = 0; _w_i < _nwords; _w_i++) {
-        uint64_t _used = m.bits[_w_i].used;
-        while (_used) {
-            size_t i = 64 * _w_i + bits.lsb(_used);
-            code
-            _used &= _used - 1;
-        }
-    }
-#endmacro
-
-// Distance from home to the first free slot.
-static size_t find_free(const Map *m, size_t home) {
-    size_t mask = m.capacity - 1;
-    for (size_t base = 0; base < m.capacity; base += 64) {
-        uint64_t used, passed;
-        pair_window(m, (home + base) & mask, &used, &passed);
-        uint64_t empty = ~used;
-        if (empty) {
-            return base + bits.lsb(empty);
-        }
-    }
-    return ~((size_t)0); // max size_t. unreachable while the load stays under 80%.
-}
-
-// Stores a key that is NOT already in the map. Does no search for it.
-// Returns false if the map has to grow first.
-static bool try_put(Map *m, const K *key, const V *value, uint64_t hash) {
-    if (m.count + 1 > m.capacity - m.capacity / 5) { // if pass 80% load
-        return false;
-    }
-
-    size_t mask = m.capacity - 1;
-    size_t home = hash & mask;
-    size_t dist = find_free(m, home);
-
-    // mark every slot this key walks past
-    for (size_t d = 0; d < dist; d++) {
-        size_t i = (home + d) & mask;
-        if (m.passed_counts[i] != 255) {
-            m.passed_counts[i] += 1;
-        }
-        passed_set(m, i);
-    }
-
-    size_t i = (home + dist) & mask;
-    used_set(m, i);
-    m.fp[i] = (uint8_t)(hash >> 56);
-    m.keys[i] = *key;
-    m.values[i] = *value;
-    m.count += 1;
-    return true;
-}
-
-// Replaces *m with a map of twice the capacity. The old map is freed,
-// so any other copy of the old pointer is invalid after this.
-static bool grow(Map **m) {
-    Map *old = *m;
-    Map *new_map = create_map(old.capacity << 1, old.alloc);
-    if (!new_map) {
-        return false; // old map is left untouched
-    }
-
-    ITERATE_I(old, i, {
-        K *key = &old.keys[i];
-        V *value = &old.values[i];
-        uint64_t h = Hash_func(key);
-
-        try_put(new_map, key, value, h); // cannot fail: new map is at most 40% full
-    })
-
-    *m = new_map;
-    old.alloc.free(old, block_size(old));
-    return true;
-}
-
-static bool put_new(Map **m, const K *key, const V *value, uint64_t h) {
-    if (!try_put(*m, key, value, h)) { // need to grow
-        if (!grow(m)) {
-            return false;
-        }
-        try_put(*m, key, value, h);
-    }
-    return true;
-}
-
-// Returns false if the key already exists (or on out of memory).
-bool add(Map **m, const K *key, const V *value) {
-    if (!*m) return false;                       // (a NULL map: no memory)
-    uint64_t h = Hash_func(key);
-    size_t idx;
-    if (find(*m, key, h, &idx)) {
-        return false;
-    }
-    return put_new(m, key, value, h);
-}
-
-// Adds the key, or replaces its value if it exists.
-bool insert(Map **m, const K *key, const V *value) {
-    if (!*m) return false;
-    uint64_t h = Hash_func(key);
-    size_t idx;
-    if (find(*m, key, h, &idx)) {
-        (*m).values[idx] = *value;
-        return true;
-    }
-    return put_new(m, key, value, h);
-}
-
-bool remove(Map *m, const K *key) {
-    if (!m) return false;
-    uint64_t h = Hash_func(key);
-    size_t i;
-    if (!find(m, key, h, &i)) {
-        return false;
-    }
-
-    size_t mask = m.capacity - 1;
-    size_t home = h & mask;
-    size_t dist = (i - home) & mask;
-
-    // unmark the same slots that try_put marked for this key
-    for (size_t d = 0; d < dist; d++) {
-        size_t i = (home + d) & mask;
-        if (m.passed_counts[i] != 255) {
-            m.passed_counts[i] -= 1;
-            if (!m.passed_counts[i]) {
-                passed_clear(m, i);
+        // 2. the slots (of the first one that has the fingerprint: almost always it)
+        for (size_t i = 0; i < n; i++) {
+            const Chunk *c = &map.table.ptr[h[i] & (map.table.len - 1)];
+            uint32_t m = match_chunk(c, get_fp_h(h[i]));
+            idx[i] = m ? c.get_idx(bits.lsb(m)) : NOT_THERE;
+            if (m) {
+                load(map.key_at(idx[i]));
+                load(map.value_at(idx[i]));
             }
         }
+        // 3. the text, if the keys are pointers
+        if (type.kind(K, *)) for (size_t i = 0; i < n; i++) if (idx[i] != NOT_THERE) load(*(const void *const *)map.key_at(idx[i]));
+        // 4. the search
+        for (size_t i = 0; i < n; i++) {
+            size_t place, at;
+            values.ptr[from + i] = map.find(&k[i], h[i], &place, &at) ? map.value_at(at) : NULL;
+        }
+    }
+}
+
+// add a new key-value pair.
+// if the key already exists, it will return false.
+// Example: table.add(&key, &value);
+bool add(Map *map, const K *key, const V *value) {
+    if (!map) return false;
+    uint32_t h = get_hash(key);
+    size_t place, idx;
+    if (map.find(key, h, &place, &idx)) return false;
+    return map.add_new(key, value, h);
+}
+
+// add a new key-value pair, or replace the value if the key is there (it
+// stays in its place, so pointers to it see the new one).
+// false if there is no memory.
+bool insert(Map *map, const K *key, const V *value) {
+    if (!map) return false;
+    uint32_t h = get_hash(key);
+    size_t place, idx;
+    if (map.find(key, h, &place, &idx)) {
+        *map.value_at(idx) = *value;
+        return true;
+    }
+    return map.add_new(key, value, h);
+}
+
+bool remove(Map *map, const K *key) {
+    if (!map) return false;
+    uint32_t h = get_hash(key);
+    size_t place, idx;
+    if (!map.find(key, h, &place, &idx)) return false;
+    Chunk *t = map.table.ptr;
+    size_t target = place / PLACES;
+    map.slot_give(idx);
+    t[target].fps[place % PLACES] = 0;
+
+    // it doesn't pass the chunks before it any more
+    size_t mask = map.table.len - 1, i = h & mask;
+    for (size_t step = 1; i != target; step++) {
+        if (t[i].passed != MAX_PASSED) t[i].passed--;
+        i = (i + step) & mask;
+    }
+    map.count--;
+    return true;
+}
+
+static {
+
+    // a key that isn't in the map (h: its hash)
+    inline bool add_new(Map *map, const K *key, const V *value, uint32_t h) {
+        if (!map.slot_ready()) return false;
+
+        // (no memory to grow: it still works until the table is full, slower)
+        if (map.count >= map.capacity && !map.grow() && map.count == map.table.len * PLACES) return false;
+
+        size_t idx = map.slot_take();
+        map.put(h, idx);
+        *map.key_at(idx) = *key;
+        *map.value_at(idx) = *value;
+        map.hashes[map.data.index(idx)] = h;
+        map.count++;
+        return true;
     }
 
-    used_clear(m, i);
-    m.count -= 1;
-    return true;
+    /// the data: a value never moves. only these (and create, free) know how
+    /// it is kept, so it can be changed without touching the table.
+
+    // makes sure there is a free slot
+    inline bool slot_ready(Map *map) {
+        return map.empty.len || map.new_slot();
+    }
+
+    // one more slot at the end of every list. (after a push without memory
+    // the list is as it was, and the next time only it needs one)
+    bool new_slot(Map *map) {
+        if (map.data.len == map.slots) map.data.add();
+        if (map.hashes.len == map.slots) map.hashes.push(0);
+        if (map.data.len == map.slots || map.hashes.len == map.slots) return false; // no memory
+        map.empty.push(map.data.handle(map.slots)); // (last: it may be used from here)
+        if (!map.empty.len) return false;
+        map.slots++;
+        return true;
+    }
+
+    inline size_t slot_take(Map *map) {
+        return map.empty.ptr[--map.empty.len];
+    }
+
+    // (its hash stays until grow or a new key, so there is one less thing to
+    // write. no memory for the list: the slot isn't used again until free)
+    inline void slot_give(Map *map, size_t idx) {
+        size_t len = map.empty.len;
+        map.empty.push(idx);
+        if (map.empty.len == len) map.hashes[map.data.index(idx)] = 0;
+    }
+
+    inline K *key_at(const Map *map, size_t idx) {
+        return &map.data.at_handle(idx).key;
+    }
+
+    inline V *value_at(const Map *map, size_t idx) {
+        return &map.data.at_handle(idx).value;
+    }
+
+    /// the table
+
+    // asks for the memory at p, without waiting for it (any p is fine)
+    inline void load(const void *p) {
+#if defined(__GNUC__) || defined(__clang__)
+        __builtin_prefetch(p);
+#elif defined(SSE2)
+        _mm_prefetch((const char *)p, _MM_HINT_T0);
+#endif
+    }
+
+    // the hash of a key that is a slice or a struct: a real call, not part of
+    // the search. (inside of it gcc has no registers left for the loop, and saves
+    // the hash to memory for every letter: twice as slow)
+    // (const void *: clc can't have a generic type after APART; unsigned long
+    // long: nor can it read a type's name there, only C's own words)
+    APART unsigned long long hash_apart(const void *key) {
+        return Hash_func((const K *)key);
+    }
+
+    // 32 good bits. std/hash's are good as they are, those of another function
+    // may be weak (like key % 100), so they are mixed.
+    // the top 8 are the fingerprint and never 0, the home uses the low ones
+    inline uint32_t get_hash(const K *key) {
+        uint64_t x = type.kind(K, [..]) || type.kind(K, struct) ? hash_apart(key) : Hash_func(key);
+        uint32_t h = (uint32_t)x;
+        uint64_t (*hash_func)(const K *) = Hash_func;
+        if (hash_func != [K]hash.of) {
+            h = (uint32_t)((x * 0x9E3779B97F4A7C15ull) >> 32);
+            h ^= h >> 15;
+        }
+        return h >> 24 ? h : h | 1u << 24;
+    }
+
+    // which of the 16 bytes at p are b: a bit for each
+    inline uint32_t match(const uint8_t *p, uint8_t b) {
+#if defined(SSE2)
+        __m128i group = _mm_loadu_si128((const __m128i *)p);
+        return (uint32_t)_mm_movemask_epi8(_mm_cmpeq_epi8(group, _mm_set1_epi8((char)b)));
+#else
+        uint32_t m = 0;
+        for (int i = 0; i < 16; i++) m |= (uint32_t)(p[i] == b) << i;
+        return m;
+#endif
+    }
+
+    inline uint8_t get_fp_h(uint32_t h) {
+        return (uint8_t)(h >> 24);
+    }
+
+    // the 5 bytes of an index are the top ones of the 8 that end where it ends
+    // (the first index has 12 bytes before it, so this never leaves the chunk)
+    inline size_t get_idx(const Chunk *c, size_t j) {
+        uint64_t x = mem.load(c.idx[j] + 5 - 8);
+        return (size_t)(x >> 24);
+    }
+
+    inline void set_idx(Chunk *c, size_t j, size_t idx) {
+        for (int i = 0; i < 5; i++) c.idx[j][i] = (uint8_t)((uint64_t)idx >> (8 * i));
+    }
+
+    // the places of a chunk with this fingerprint (0: the empty ones)
+    inline uint32_t match_chunk(const Chunk *c, uint8_t fp) {
+        return match(c.fps, fp) & ((1u << PLACES) - 1); // (the last bytes aren't fingerprints)
+    }
+
+    // is the key there? its place (chunk * PLACES + place in it) and its slot
+    inline bool find(const Map *map, const K *key, uint32_t h, size_t *place, size_t *idx) {
+        const Chunk *t = map.table.ptr;
+        uint8_t fp = get_fp_h(h);
+        size_t mask = map.table.len - 1, i = h & mask;
+
+        for (size_t step = 1;; step++) {
+            const Chunk *c = &t[i];
+            for (uint32_t m = match_chunk(c, fp); m; m &= m - 1) {
+                size_t j = bits.lsb(m);
+                size_t k = c.get_idx(j);
+                if (Eq_func(map.key_at(k), key)) {
+                    *place = i * PLACES + j;
+                    *idx = k;
+                    return true;
+                }
+            }
+            if (!c.passed || step > mask) return false;
+            i = (i + step) & mask; // 1, 2, 3 ... chunks forward: gets to all of them
+        }
+        return false;
+    }
+
+    // puts an index in the first empty place from the home of h (there is one)
+    inline void put(Map *map, uint32_t h, size_t idx) {
+        Chunk *t = map.table.ptr;
+        size_t mask = map.table.len - 1, i = h & mask;
+        uint32_t m;
+        for (size_t step = 1; !(m = match_chunk(&t[i], 0)); step++) {
+            if (t[i].passed != MAX_PASSED) t[i].passed++;
+            i = (i + step) & mask;
+        }
+        size_t j = bits.lsb(m);
+        t[i].fps[j] = get_fp_h(h);
+        t[i].set_idx(j, idx);
+    }
+
+    inline size_t block_size(size_t len) {
+        return sizeof(Chunk) * len + 63; // (63: to start at a cache line)
+    }
+
+    // an empty table (the old one isn't freed). false if there is no memory.
+    bool new_table(Map *map, size_t len) {
+        char *block = map.allocator.alloc(block_size(len));
+        if (!block) return false;
+#if defined(MADV_HUGEPAGE)
+        // a big table: huge pages, if the system has them (only advice)
+        if (block_size(len) >= (size_t)4 << 20) {
+            uintptr_t from = ((uintptr_t)block + 4095) & ~(uintptr_t)4095; // whole pages
+            madvise((void *)from, ((uintptr_t)block + block_size(len) - from) & ~(size_t)4095, MADV_HUGEPAGE);
+        }
+#endif
+        mem.set_zero(block, block_size(len));
+        map.block = block;
+        map.table.ptr = (Chunk *)(block + (-(uintptr_t)block & 63));
+        map.table.len = len;
+        map.capacity = len * MAX_FILL;
+        return true;
+    }
+
+    // twice the chunks. data stay as is, only the hashes are read.
+    // if there is no memory, it return false and the map is as it was.
+    COLD bool grow(Map *map) {
+        void *old = map.block;
+        size_t len = map.table.len;
+        if (!map.new_table(len * 2)) return false;
+        for (size_t i = 0; i < map.empty.len; i++) map.hashes[map.data.index(map.empty[i])] = 0;
+        for (size_t i = 0; i < map.slots; i++) {
+#if defined(SSE2)
+            // the chunk that is needed soon: loaded while the others are filled
+            if (i + 16 < map.slots) _mm_prefetch((const char *)&map.table.ptr[map.hashes[i + 16] & (map.table.len - 1)], _MM_HINT_T0);
+#endif
+            if (map.hashes[i]) map.put(map.hashes[i], map.data.handle(i));
+        }
+        map.allocator.free(old, block_size(len));
+        return true;
+    }
+
 }

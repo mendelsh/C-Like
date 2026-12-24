@@ -2,6 +2,7 @@
 // std/stable_list: items that never move, checked against std/list.
 #import std/stable_list
 #import std/list
+#import std/arena
 #include <stdio.h>
 
 static unsigned long long seed = 12345;
@@ -67,13 +68,13 @@ int main() {
     s.free();
     printf("after free: len %zu, last is NULL: %d\n", s.len, s.last() == NULL);
 
-    // the first block: at least 8, a power of two
+    // memory for that many in one piece: blocks of 8, 16, 32, ...
     [char]stable_list.List c = {};
     c.init(100);
-    printf("init(100): first block %zu\n", c.first);
+    printf("init(100): room for %zu\n", c.cap());
     c.free();
     c.init(3);
-    printf("init(3): first block %zu\n", c.first);
+    printf("init(3): room for %zu\n", c.cap());
     c.free();
 
     // a full block, drop(0), push: the next block is made then
@@ -86,6 +87,24 @@ int main() {
     e.drop(100);
     printf("drop(100): len %zu, pop: %d\n", e.len, e.pop());
     e.free();
+
+    // handles, whole blocks, add, an arena
+    arena.Arena ar = {};
+    [int, ALLOC = arena.Arena, HANDLE_BITS = 40]stable_list.List h = {.allocator = &ar};
+    for (int i = 0; i < 5000; i++) *h.add() = i;
+    int wrong = 0;
+    for (size_t i = 0; i < h.len; i++) {
+        size_t at = h.handle(i);
+        wrong += *h.at_handle(at) != (int)i || h.index(at) != i || at >> 40 != 0;
+    }
+    size_t seen = 0;
+    for (size_t b = 0; b < h.used_blocks(); b++) {
+        int part[..] = h.block(b);
+        for (size_t i = 0; i < part.len; i++) wrong += part[i] != (int)seen++;
+    }
+    printf("handles and blocks: %d wrong, %zu seen, room for %zu\n", wrong, seen, h.cap());
+    h.free();
+    ar.free_all();
 
     int bad = 0;
     size_t caps[] = {0, 8, 16, 100, 1024};

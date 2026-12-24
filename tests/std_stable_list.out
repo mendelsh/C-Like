@@ -1,8 +1,9 @@
 len 1000000, early pointers good: 1
 get(5) 50, last 999999, *p[5] 50
 after free: len 0, last is NULL: 1
-init(100): first block 128
-init(3): first block 8
+init(100): room for 120
+init(3): room for 8
 item 8: 8, len 9, blocks 2
 drop(100): len 0, pop: 0
+handles and blocks: 0 wrong, 5000 seen, room for 8184
 the same as std/list

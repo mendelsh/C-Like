@@ -1,0 +1,103 @@
+// strict
+// std/map: pointers to values stay good while it grows, at_many, a weak
+// hash, an arena, and random adds, inserts and removes against an array.
+#import std/map
+#import std/arena
+#import std/str
+#include <stdio.h>
+
+struct Key { int64_t a, b, c; };                 // (hashed as one block)
+
+static unsigned long long seed = 777;
+static unsigned next_rand() {
+    seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
+    return (unsigned)(seed >> 33);
+}
+
+uint64_t weak(const int *k) { return (uint64_t)*k % 7; }     // 7 hashes for all keys
+bool same_int(const int *a, const int *b) { return *a == *b; }
+
+int main(void) {
+    // values never move, a removed pair's place is used again
+    [int, int]map.Map *m = map.create_map();
+    int *p[200];
+    for (int i = 0; i < 200; i++) {
+        int v = i * 3;
+        m.add(&i, &v);
+        p[i] = m.at(&i);
+    }
+    for (int i = 200; i < 100000; i++) m.add(&i, &i);
+    int good = 0;
+    for (int i = 0; i < 200; i++) good += p[i] == m.at(&i) && *p[i] == i * 3 && p[i] == m.get_ptr(&i);
+    int k = 5, v = -1;
+    m.insert(&k, &v);
+    printf("%d %d %zu\n", good, *p[5], m.count);
+    m.remove(&k);
+    int k2 = -5;
+    m.add(&k2, &v);
+    printf("%d %d %d\n", m.at(&k2) == p[5], m.at(&k) == NULL, m.bytes() > 100000 * 8);
+
+    // many at once: the same as one by one, some not there
+    int keys[1000], *found[1000];
+    for (int i = 0; i < 1000; i++) keys[i] = (int)(next_rand() % 200000);
+    m.at_many(keys, found);
+    int same = 0, there = 0;
+    for (int i = 0; i < 1000; i++) {
+        same += found[i] == m.at(&keys[i]);
+        there += found[i] != NULL;
+    }
+    printf("%d %d\n", same, there > 300 && there < 700);
+    m.free();
+    m = NULL;
+    m.at_many(keys[0..3], found[0..3]);          // (a NULL map: empty)
+    printf("%d %d\n", found[0] == NULL && found[2] == NULL, m.at(&k) == NULL && m.bytes() == 0);
+
+    // random work against an array, with a good hash and a weak one
+    [int, int]map.Map *a = map.create_map(1000);
+    [int, int, same_int, weak]map.Map *w = map.create_map();
+    defer { a.free(); w.free(); }
+    enum { N = 300 };
+    int value[N];
+    bool has[N] = {0};
+    int bad = 0;
+    size_t count = 0;
+    for (int r = 0; r < 60000; r++) {
+        int key = (int)(next_rand() % N), x = (int)next_rand();
+        switch (next_rand() % 3) {
+        case 0:
+            bad += a.add(&key, &x) == has[key];
+            bad += w.add(&key, &x) == has[key];
+            if (!has[key]) value[key] = x;
+            count += !has[key];
+            has[key] = true;
+            break;
+        case 1:
+            bad += !a.insert(&key, &x) + !w.insert(&key, &x);
+            count += !has[key];
+            value[key] = x;
+            has[key] = true;
+            break;
+        default:
+            bad += a.remove(&key) != has[key];
+            bad += w.remove(&key) != has[key];
+            count -= has[key];
+            has[key] = false;
+        }
+        int q = (int)(next_rand() % N), g = 0;
+        bad += a.get(&q, &g) != has[q] || (has[q] && g != value[q]);
+        bad += w.get(&q, &g) != has[q] || (has[q] && g != value[q]);
+        bad += a.count != count || w.count != count;
+    }
+    printf("wrong: %d\n", bad);
+
+    // struct keys, in an arena
+    arena.Arena ar = {};
+    [Key, str.Str, ALLOC = arena.Arena]map.Map *s = map.create_map(4, &ar);
+    for (int64_t i = 0; i < 1000; i++) {
+        str.Str text = "text";
+        s.add(&(Key){i, i * 2, -i}, &text);
+    }
+    printf("%zu %d %d\n", s.count, s.at(&(Key){7, 14, -7}) != NULL, s.at(&(Key){7, 14, 7}) != NULL);
+    ar.free_all();
+    return 0;
+}

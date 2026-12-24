@@ -13,23 +13,41 @@
 //     l.free();                    // frees it (empty again; twice is fine)
 //
 // Also: set, last, drop (n items from the end), clear (keeps the memory),
-// init (the first block's size, before the first push).
+// add (one more item, not set yet: its pointer), cap (how many fit before
+// it asks for memory), init (memory for that many in one piece, before the
+// first push).
 //
-// Its items are in blocks of a, 2a, 4a, ... (a: 8, or init's size rounded
-// up to a power of two), never copied: a block is added when the last one
-// is full. Item k is in block i = floor(log2(k / a + 1)), at k - a(2^i - 1):
-// block i starts after a + 2a + ... + 2^(i-1) a = a(2^i - 1) items, so
-//     a(2^i - 1) <= k < a(2^(i+1) - 1)
-//     2^i <= k / a + 1 < 2^(i+1)
-// k / a is a shift (a is 2^shift), log2 is bits.msb: an item is found in
-// a few instructions, but more than a list's l[i]. Measured, 20 million
-// ints: push 2x a list's time, in order by index 4x, at random 2x.
+// Its items are in blocks of 8, 16, 32, ..., never copied: a block is added
+// when the last one is full. An item is found in a few instructions (the
+// math is below), more than a list's l[i]. To go over all of them, block
+// after block is as fast as an array:
 //
-// The list is a struct of 64 block pointers (about 540 bytes): its
-// functions take it by pointer (l.push(5) gives the & itself). Unlike
-// std/list it isn't a slice: no l[i], use l.get(i) or l.at(i).
-// Its memory comes from the heap (std/mem); dropped items keep their
-// blocks (clear too) until free.
+//     for (size_t b = 0; b < l.used_blocks(); b++) {
+//         int part[..] = l.block(b);
+//         for (size_t i = 0; i < part.len; i++) sum += part[i];
+//     }
+//
+// To save an item's place, a handle is faster to read by than its index: a
+// size_t with the block's number in its top bits.
+//
+//     size_t h = l.handle(i);
+//     int *p = l.at_handle(h);     // l.index(h) == i
+//
+// Measured, 8-byte items, ns each: at random 1.7 of 10,000 (0.7 by handle;
+// a list's l[i] 0.5) and 13.7 of 4 million (9.4; 7.2); in order 1.5 (0.5
+// by blocks; a list 0.6 to 0.7).
+//
+// Settings: ALLOC, where the memory comes from (l.allocator: std/heap,
+// std/arena), and HANDLE_BITS, how many low bits of a handle are used (40:
+// it can be saved in 5 bytes, up to 34 billion items):
+//
+//     [int, HANDLE_BITS = 40]stable_list.List l = {};
+//
+// Room for 2^51 items (134 million in a 32-bit program). The list is a
+// struct of about 420 bytes (where its blocks are): its functions take it
+// by pointer (l.push(5) gives the & itself). Unlike std/list it isn't a
+// slice: no l[i], use l.get(i) or l.at(i). Dropped items keep their blocks
+// (clear too) until free.
 
 
     /*
@@ -64,91 +82,108 @@
      *       
      *          block_index = floor(log2(k/block_initial_capacity + 1)).
      *      ->  local_index = k - block_initial_capacity * (2^block_index - 1)
+     *
+     *  that is a division (a shift), a + 1, a log2 and a multiplication. less of it:
+     *  add a to all sides of a(2^i - 1) <= k < a(2^(i+1) - 1), and call n = k + a:
+     *
+     *      ->  a * 2^i <= n < a * 2^(i+1)
+     *
+     *      with a = 2^s:
+     *
+     *      ->  2^(i+s) <= n < 2^(i+s+1)
+     *      ->  i = floor(log2(n)) - s              (the top bit of n)
+     *      ->  local_index = k - a(2^i - 1) = n - a * 2^i
+     *
+     *      so the item is at block[i] + n - a * 2^i = (block[i] - a * 2^i) + n.
+     *      block[i] - a * 2^i is known when the block is made, so that is what is
+     *      saved (from[i], a number: it can be outside of the block, which a
+     *      pointer may not), and
+     *
+     *          item k = from[i] + n
+     *
+     *  a is always 8, so s is a constant. init(cap) makes the first blocks as one
+     *  piece of memory: blocks 0 to b - 1 together are 8(2^b - 1) items in a row,
+     *  so all of them have the same from.
      */
 
 #module stable_list
 
-#generic T
+#generic T, ALLOC = heap.Heap, HANDLE_BITS = 64
 
-#import std/mem
 #import std/bits
+#import std/heap
+
+#if defined(__linux__)
+#include <sys/mman.h>
+#endif
 
 static {
 
-    #define MAX_BLOCKS (sizeof(size_t) * 8)
+    #define FIRST_BIT 3 // the first block: 2^3 items
+    #define FIRST ((size_t)1 << FIRST_BIT)
+    #define BITS (HANDLE_BITS < sizeof(size_t) * 8 ? HANDLE_BITS : sizeof(size_t) * 8)
+    #define N_BITS (BITS - (BITS > 40 ? 6 : 5)) // of a handle, for n. the rest: the block
+    #define MAX_BLOCKS (N_BITS - FIRST_BIT < 48 ? N_BITS - FIRST_BIT : 48)
+    #define HUGE_FROM ((size_t)4 << 20) // from this size a block asks for huge pages (2 MB: fewer slow lookups of addresses)
+    #define N_MASK (((size_t)1 << N_BITS) - 1)
 
-    // The block of item k, with the first block 2^shift items.
-    inline size_t block_of(size_t k, unsigned shift) {
-        return (size_t)bits.msb((k >> shift) + 1);
-    }
-
-    // How many items come before block i (a: the first block's size).
-    inline size_t block_start(size_t i, size_t a) {
-        return a * (((size_t)1 << i) - 1);
-    }
+#if defined(__GNUC__) || defined(__clang__)
+    #define COLD __attribute__((noinline, cold))
+#else
+    #define COLD
+#endif
 
 }
 
 struct List {
     size_t len;
-    size_t first;                // the first block's size (0: none yet)
-    size_t tail_len;             // items in the last block in use
-    uint8_t shift;               // first = 1 << shift
-    uint8_t blocks;              // blocks made
-    uint8_t tail;                // the last block in use
-    T *block[MAX_BLOCKS];
+    T *next;          // where the next push goes
+    T *end;           // the end of the block of next
+    ALLOC *allocator;
+    uint32_t blocks;  // how many blocks were made
+    uint32_t joined;  // how many of them are one piece of memory (see init)
+    uintptr_t from[MAX_BLOCKS];
 };
 
-// The first block's size (rounded up to a power of two, at least 8):
-// before the first push (later: nothing). false if there is no memory.
-bool init(List *l, size_t cap = 8) {
+// memory for cap items in one piece, before the first push (later: nothing).
+// false if there is no memory.
+bool init(List *l, size_t cap = FIRST) {
     if (l.blocks) return true;
-    cap = cap < 8 ? 8 : bits.next_pow2(cap);
-    T *p = mem.alloc(cap);
+    // (blocks 0 to b - 1 are 8 * (2^b - 1) items)
+    if (cap > ((size_t)1 << (MAX_BLOCKS + FIRST_BIT - 1))) return false;
+    uint32_t b = cap <= FIRST ? 1 : (uint32_t)bits.msb((cap + FIRST - 1) >> FIRST_BIT) + 1;
+    T *p = l.new_block(first_of(b));
     if (!p) return false;
-    l.len = 0;
-    l.first = cap;
-    l.tail_len = 0;
-    l.shift = (uint8_t)bits.msb(cap);
-    l.blocks = 1;
-    l.tail = 0;
-    l.block[0] = p;
+    for (uint32_t i = 0; i < b; i++) l.from[i] = (uintptr_t)p - FIRST * sizeof(T);
+    l.blocks = b;
+    l.joined = b;
+    l.go_to_end();
     return true;
 }
 
-static {
-
-    // The last block in use is full: the next one (made if needed).
-    bool next_block(List *l) {
-        if (!l.blocks) return init(l);
-        if (l.tail + 1 == l.blocks) {
-            T *p = mem.alloc(l.first << (l.tail + 1));
-            if (!p) return false;
-            l.block[l.blocks++] = p;
-        }
-        l.tail++;
-        l.tail_len = 0;
-        return true;
-    }
-
-}
-
-// Adds x at the end. false if there is no memory (the list is as it was).
+// x at the end. false if there is no memory (the list is as it was).
 inline bool push(List *l, T x) {
-    if (l.tail_len == l.first << l.tail && !next_block(l)) return false;
-    l.block[l.tail][l.tail_len++] = x;
+    if (l.next == l.end && !l.next_block()) return false;
+    *l.next++ = x;
     l.len++;
     return true;
 }
 
-// A pointer to item i (i < len): good until free (or until a drop or
-// clear takes item i away).
-inline T *at(List *l, size_t i) {
-    size_t b = block_of(i, l.shift);
-    return &l.block[b][i - block_start(b, l.first)];
+// one more item at the end, that isn't set yet: its pointer, NULL if there is
+// no memory
+inline T *add(List *l) {
+    if (l.next == l.end && !l.next_block()) return NULL;
+    l.len++;
+    return l.next++;
 }
 
-inline T get(List *l, size_t i) {
+// a pointer to item i (i < len)
+inline T *at(const List *l, size_t i) {
+    size_t n = i + FIRST;
+    return (T *)(l.from[bits.msb(n) - FIRST_BIT] + n * sizeof(T));
+}
+
+inline T get(const List *l, size_t i) {
     return *at(l, i);
 }
 
@@ -156,43 +191,118 @@ inline void set(List *l, size_t i, T x) {
     *at(l, i) = x;
 }
 
-// The last item, or NULL if empty.
-inline T *last(List *l) {
-    return l.len ? &l.block[l.tail][l.tail_len - 1] : NULL;
+// the handle of item i, and back
+inline size_t handle(const List *l, size_t i) {
+    (void)l;
+    size_t n = i + FIRST;
+    return (size_t)(bits.msb(n) - FIRST_BIT) << N_BITS | n;
 }
 
-// Takes n items off the end (all if n > len). Their blocks stay, for
-// the next pushes.
+inline size_t index(const List *l, size_t handle) {
+    (void)l;
+    return (handle & N_MASK) - FIRST;
+}
+
+inline T *at_handle(const List *l, size_t handle) {
+    return (T *)(l.from[handle >> N_BITS] + (handle & N_MASK) * sizeof(T));
+}
+
+// how many blocks have items, and the items of one of them
+inline size_t used_blocks(const List *l) {
+    return l.len ? (size_t)bits.msb(l.len - 1 + FIRST) - FIRST_BIT + 1 : 0;
+}
+
+inline T[..] block(const List *l, size_t b) {
+    size_t start = first_of(b), size = FIRST << b;
+    T *p = l.at(start);
+    return p[0..l.len - start < size ? l.len - start : size];
+}
+
+// how many items fit before it needs more memory
+inline size_t cap(const List *l) {
+    return first_of(l.blocks);
+}
+
+// the last item, NULL if empty
+inline T *last(const List *l) {
+    return l.len ? l.at(l.len - 1) : NULL;
+}
+
+// takes n items off the end (all if n > len). the memory stays
 void drop(List *l, size_t n) {
-    if (n > l.len) n = l.len;
-    l.len -= n;
-    if (!l.len) {
-        l.tail = 0;
-        l.tail_len = 0;
-        return;
-    }
-    // the block of the last item (a length at a block's start is the
-    // block before it, full: the next push makes or reuses the next one)
-    size_t b = block_of(l.len - 1, l.shift);
-    l.tail = (uint8_t)b;
-    l.tail_len = l.len - block_start(b, l.first);
+    l.len -= n < l.len ? n : l.len;
+    l.go_to_end();
 }
 
-// Takes the last item off (into *out if not NULL). false if empty.
+// takes the last item off (into *out if not NULL). false if empty
 bool pop(List *l, T *out = NULL) {
     if (!l.len) return false;
-    if (out) *out = *last(l);
-    drop(l, 1);
+    if (out) *out = *l.last();
+    l.drop(1);
     return true;
 }
 
-// Empty, keeping the memory.
+// empty, the memory stays
 inline void clear(List *l) {
-    drop(l, l.len);
+    l.drop(l.len);
 }
 
-// Frees its memory: empty again (twice is fine).
 void free(List *l) {
-    for (size_t i = 0; i < l.blocks; i++) mem.free(l.block[i]);
-    mem.set_zero(l, 1);
+    if (l.blocks) l.allocator.free((void *)(l.from[0] + FIRST * sizeof(T)), first_of(l.joined) * sizeof(T));
+    for (uint32_t b = l.joined; b < l.blocks; b++) {
+        l.allocator.free((void *)(l.from[b] + (FIRST << b) * sizeof(T)), (FIRST << b) * sizeof(T));
+    }
+    l.blocks = 0;
+    l.joined = 0;
+    l.len = 0;
+    l.next = NULL;
+    l.end = NULL;
+}
+
+static {
+
+    // how many items are before block b
+    inline size_t first_of(size_t b) {
+        return (FIRST << b) - FIRST;
+    }
+
+    T *new_block(List *l, size_t items) {
+        (void)l; // (the heap's allocator is no field of it)
+        if (items > (size_t)-1 / 2 / sizeof(T)) return NULL;
+        size_t size = items * sizeof(T);
+        void *p = l.allocator.alloc(size);
+#if defined(MADV_HUGEPAGE)
+        if (p && size >= HUGE_FROM) {
+            uintptr_t start = ((uintptr_t)p + 4095) & ~(uintptr_t)4095; // whole pages
+            madvise((void *)start, ((uintptr_t)p + size - start) & ~(size_t)4095, MADV_HUGEPAGE); // (only advice)
+        }
+#endif
+        return p;
+    }
+
+    // next and end, from len
+    void go_to_end(List *l) {
+        if (!l.blocks) return;
+        // (when the last block is just full: its end. push goes on from there)
+        size_t b = l.len ? (size_t)bits.msb(l.len - 1 + FIRST) - FIRST_BIT : 0;
+        l.next = (T *)(l.from[b] + (l.len + FIRST) * sizeof(T));
+        l.end = (T *)(l.from[b] + (FIRST << (b + 1)) * sizeof(T));
+    }
+
+    // the last block in use is full: the next one, made if it isn't there
+    COLD bool next_block(List *l) {
+        if (!l.blocks) return l.init();
+        size_t b = (size_t)bits.msb(l.len + FIRST) - FIRST_BIT, size = FIRST << b;
+        if (b == l.blocks) {
+            if (b == MAX_BLOCKS) return false;
+            T *p = l.new_block(size);
+            if (!p) return false;
+            l.from[b] = (uintptr_t)p - size * sizeof(T);
+            l.blocks++;
+        }
+        l.next = (T *)(l.from[b] + size * sizeof(T));
+        l.end = l.next + size;
+        return true;
+    }
+
 }

@@ -94,8 +94,16 @@ Lists of structs work as you'd expect: `[point]list.List ps = {}; ps.push({1, 2}
 ## stable_list
 
 `[T]stable_list.List`: `push`, `pop`, `at(i)` (a `T *` that stays valid
-while the list grows), `get`, `set`, `last`, `drop(n)`, `clear`, `free`.
-Not a slice: no `l[i]`. Use it when you keep pointers to items.
+while the list grows), `get`, `set`, `last`, `add` (one more item, not set
+yet: its pointer), `drop(n)`, `clear`, `cap`, `free`. Not a slice: no
+`l[i]`. Use it when you keep pointers to items.
+
+`at(i)` costs more than a list's `l[i]`. To walk all items as fast as an
+array, go block by block: `for (size_t b = 0; b < l.used_blocks(); b++)`
+with `T part[..] = l.block(b);`. To save an item's place, a handle reads
+faster than an index: `size_t h = l.handle(i);`, `l.at_handle(h)`,
+`l.index(h)`. Settings: `ALLOC`, and `HANDLE_BITS = 40` (handles that fit
+in 5 bytes).
 
 ```c
 #include <stdio.h>
@@ -123,16 +131,18 @@ int main(void) {
 acts empty). Keys are hashed and compared by `std/hash`: numbers, structs
 field by field, `char *` and `str.Str` by their text. Keys and values are
 passed by pointer and copied in. **No iteration**: keep the keys in a list
-if you need to walk them.
+if you need to walk them. A pair never moves: a pointer to a value stays
+good while the map grows, until its key is removed.
 
 | call | |
 |---|---|
 | `m.add(&k, &v)` | false if `k` is there (or no memory) |
 | `m.insert(&k, &v)` | add or replace |
 | `m.get(&k, &v)` | true if found (`v` gets a copy); `m.get(&k)` just tests |
-| `m.get_ptr(&k)` | `V *` into the map, or NULL (invalid after the next add / insert) |
+| `m.at(&k)` | `V *` into the map, or NULL (good until `k` is removed; `get_ptr` is the same) |
+| `m.at_many(keys, found)` | `found[i] = m.at(&keys[i])` for slices `K keys[..]`, `V *found[..]`: in a big map much faster than one by one |
 | `m.remove(&k)` | |
-| `m.count`, `m.capacity` | fields |
+| `m.count`, `m.capacity`, `m.bytes()` | keys; keys before the table grows; its memory |
 | `m.free()` | |
 | `[K, V, same, hash_fn]map.Map` | your own `bool same(const K *, const K *)`, `uint64_t hash_fn(const K *)` |
 | `map.create_map(64, &arena)` with `ALLOC = arena.Arena` | another allocator |
@@ -147,7 +157,7 @@ int main(void) {
     defer ages.free();
     str.Str names[] = {"ada", "bob", "ada"};
     for (size_t i = 0; i < names.len; i++) {
-        int *n = ages.get_ptr(&names[i]);
+        int *n = ages.at(&names[i]);
         if (n) *n += 1;
         else { int one = 1; ages.add(&names[i], &one); }
     }
@@ -333,7 +343,7 @@ Also `is_sorted`, `lower(s, &key)`, `find(s, &key)` (`sort.NONE` if
 absent), `cmp`, `less`.
 
 `hash.of(&x)` and `hash.eq(&a, &b)` work on any type (field by field;
-`char *` by text; a union is a compile error). Raw: `hash.bytes(p, n, seed)`,
+`char *` and `str.Str` by text; a union is a compile error). Raw: `hash.bytes(p, n, seed)`,
 `hash.str(cstr, seed)`, `hash.u64(v, seed)`. Not attack-resistant.
 
 ```c

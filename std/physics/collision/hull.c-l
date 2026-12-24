@@ -2224,10 +2224,9 @@ bool compare_hull_data(const HullData *hull1, const HullData *hull2) {
 _Static_assert(sizeof(HullData) == 152, "unexpected hull data size");
 _Static_assert(sizeof(BoxHull) == 696, "unexpected box hull size");
 
-// The hull map's memory in bytes, about (its slots: key, value and a byte
-// of hash each), the kept hulls not counted.
+// The hull map's memory in bytes, the kept hulls not counted.
 size_t hull_map_byte_count(const HullMap *map) {
-    return map ? map.capacity * (sizeof(const HullData *) + sizeof(HullRef) + 1) : 0;
+    return map.bytes();
 }
 
 HullData *clone_and_transform_hull(const HullData *original, vec.transform transform, vec.vec3 scale) {
