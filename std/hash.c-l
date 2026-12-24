@@ -15,6 +15,9 @@
 //     text (strcmp), not by the pointer.
 //   - floats: 0.0 and -0.0 are the same; NaN is never equal to itself
 //     (like ==), so it can't be found in a map.
+// Text (str.Str), and any array, slice or bigger struct of only whole
+// numbers with no holes between them, is hashed as one block (hash.bytes):
+// much faster than item by item.
 // A union can't be hashed (which of its fields is in use?): a compile
 // error (a static assertion); give your own functions for it.
 //
@@ -198,9 +201,68 @@ inline bool str_eq(const char *a, const char *b) {
     return a == b || (a && b && strcmp(a, b) == 0);
 }
 
+static {
+
+    // sizeof(T) if equal T's always have the same bytes, so they can be
+    // hashed and compared as one block: whole numbers, and structs of only
+    // them with no holes. Else 0 (a float: 0.0 == -0.0; a char *: its text;
+    // a bool, any pointer too). The C compiler works it out while
+    // compiling (x: only for its type, never read).
+    [T] inline size_t block_size(const T *x) {
+        (void)x;
+        if (type.kind(T, struct)) {
+            // (a bit-field has no sizeof: found by what it reads as)
+            T ones, sevens;
+            mem.set_bytes(&ones, 0xff, sizeof(T));
+            mem.set_bytes(&sevens, 0x7f, sizeof(T));
+            size_t size = 0;
+            field.ITER(ones, n, t, {
+                if (type.kind(t, [])) size += sizeof(ones.n) / sizeof(ones.n[0]) * block_size(&ones.n[0]);
+                else if (type.kind(t, struct)) size += block_size(&ones.n);
+                else size += number_size(ones.n, sevens.n);
+            });
+            return size == sizeof(T) ? size : 0;
+        } else if (type.kind(T, union) || type.kind(T, []) || type.kind(T, [..]) || type.kind(T, *)) {
+            return 0;
+        } else {
+            return (T)0.5 == 0 ? sizeof(T) : 0;
+        }
+    }
+
+    // The same for a struct's field that is no array or struct, from what
+    // it reads as in a struct of all 0xff and all 0x7f bytes: a bit-field
+    // narrower than its type can't have both (0: it may leave a hole).
+    [T] inline size_t number_size(T ones, T sevens) {
+        if (type.kind(T, union) || type.kind(T, [..]) || type.kind(T, *)) {
+            (void)ones;
+            (void)sevens;
+            return 0;
+        } else {
+            T a, b;
+            mem.set_bytes(&a, 0xff, sizeof(T));
+            mem.set_bytes(&b, 0x7f, sizeof(T));
+            return (T)0.5 == 0 && ones == a && sevens == b ? sizeof(T) : 0;
+        }
+    }
+
+    // len bytes at key, at most 8: all of them in one number, one mix
+    // (short text; the seed has the length in it). The same number only for
+    // the same bytes.
+    inline uint64_t few_bytes(const void *key, size_t len, uint64_t seed) {
+        const uint8_t *p = (const uint8_t *)key;
+        uint64_t v = 0;
+        if (len >= 4) v = read32(p) << 32 | read32(p + len - 4);
+        else if (len > 0) v = (uint64_t)p[0] << 16 | (uint64_t)p[len >> 1] << 8 | p[len - 1];
+        return u64(v, seed);
+    }
+
+}
+
 // Any type's hash, field by field (see the top), from seed.
 [T] uint64_t of_seed(const T *x, uint64_t seed) {
     if (type.kind(T, struct)) {
+        // (up to 16 bytes: a mix per field is as fast)
+        if (sizeof(T) > 16 && block_size(x)) return bytes(x, sizeof(T), seed);
         (void)x;                                 // (a struct with no fields)
         field.ITER(*x, n, t, {
             if (type.kind(t, [])) seed = of_n(x.n, sizeof(x.n) / sizeof(x.n[0]), seed);   // (an array)
@@ -273,12 +335,14 @@ inline bool str_eq(const char *a, const char *b) {
 
 // n items at p, after seed.
 [T] uint64_t of_n(const T *p, size_t n, uint64_t seed) {
+    if (block_size(p)) return n * sizeof(T) <= 8 ? few_bytes(p, n * sizeof(T), seed) : bytes(p, n * sizeof(T), seed);
     for (size_t i = 0; i < n; i++) seed = of_seed(&p[i], seed);
     return seed;
 }
 
 // Are the n items at a and at b the same?
 [T] bool eq_n(const T *a, const T *b, size_t n) {
+    if (block_size(a)) return n == 0 || mem.same_bytes(a, b, n * sizeof(T));
     for (size_t i = 0; i < n; i++) {
         if (!eq(&a[i], &b[i])) return false;
     }

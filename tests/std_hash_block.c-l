@@ -1,0 +1,88 @@
+// strict
+// std/hash on types whose bytes can be hashed as one block, and on ones
+// that look like it but can't (holes, bit-fields, floats, bools, text
+// pointers): equal values must have equal hashes whatever is in the holes.
+#import std/hash
+#import std/str
+#import std/mem
+#import std/map
+#include <stdio.h>
+
+enum Color { RED, GREEN };
+
+struct Whole { uint64_t id; int32_t x, y; Color kind; uint32_t part[5]; };
+struct Outer { Whole w; int64_t more[2]; };
+struct Hole { uint64_t id; int32_t x; uint64_t part[2]; };
+struct In_hole { Hole h; uint64_t z; };
+struct Bits { unsigned a : 16; unsigned b : 16; uint64_t c, d; };     // sizes add up to 24, with a hole
+struct Bits31 { int a : 31; unsigned b; uint64_t c, d; };             // one bit is a hole
+struct Bits31u { unsigned a : 31; int b; uint64_t c, d; };
+struct Bools { bool a : 1; bool b : 1; short c; uint32_t d; uint64_t e, f; };
+struct Floats { float x, y; double z, w; };
+struct Names { const char *a; const char *b; uint64_t id; };
+struct Fixed { const int64_t a; const int64_t b; const int64_t c; };  // (fields that can't be set)
+
+int bad = 0;
+
+// two copies with other bytes in their holes, then the same fields (set)
+#macro CHECK(T, set)
+    {
+        T a, b;
+        mem.set_bytes(&a, 0xff, sizeof(T));
+        mem.set_bytes(&b, 0, sizeof(T));
+        {
+            T *p = &a;
+            set
+        }
+        {
+            T *p = &b;
+            set
+        }
+        if (!hash.eq(&a, &b) || hash.of(&a) != hash.of(&b)) {
+            printf("%s: equal, but not the same hash\n", #T);
+            bad = 1;
+        }
+    }
+#endmacro
+
+int main(void) {
+    CHECK(Whole, { p.id = 1; p.x = -2; p.y = 3; p.kind = GREEN; for (int i = 0; i < 5; i++) p.part[i] = 7; })
+    CHECK(Hole, { p.id = 1; p.x = -2; p.part[0] = 3; p.part[1] = 4; })
+    CHECK(In_hole, { p.h.id = 1; p.h.x = -2; p.h.part[0] = 3; p.h.part[1] = 4; p.z = 5; })
+    CHECK(Bits, { p.a = 1; p.b = 2; p.c = 3; p.d = 4; })
+    CHECK(Bits31, { p.a = -1; p.b = 2; p.c = 3; p.d = 4; })
+    CHECK(Bits31u, { p.a = 1; p.b = 2; p.c = 3; p.d = 4; })
+    CHECK(Bools, { p.a = true; p.b = false; p.c = 3; p.d = 4; p.e = 5; p.f = 6; })
+
+    // 0.0 == -0.0; text by its letters
+    Floats f = {0.0f, 1, 0.0, 2}, g = {-0.0f, 1, -0.0, 2};
+    char t1[] = "one", t2[] = "one";
+    Names n = {t1, "two", 3}, m = {t2, "two", 3};
+    printf("%d %d %d %d\n", hash.eq(&f, &g), hash.of(&f) == hash.of(&g), hash.eq(&n, &m),
+           hash.of(&n) == hash.of(&m));
+
+    // every byte of a block counts
+    Outer o = {.w = {.id = 1}, .more = {2, 3}};
+    uint64_t h = hash.of(&o);
+    int same = 0;
+    for (size_t i = 0; i < sizeof o; i++) {
+        Outer c = o;
+        ((uint8_t *)&c)[i] ^= 1;
+        same += hash.of(&c) == h || hash.eq(&c, &o);
+    }
+    Fixed x = {1, 2, 3}, y = {1, 2, 4};
+    printf("%d %d\n", same, hash.of(&x) == hash.of(&y));
+
+    // text: its letters and length, not where it is
+    char text[] = "a longer text, a longer text";
+    str.Str s = text, part = s[0..14], again = s[15..28], none = s[0..0], empty = {};
+    part = part[0..13];
+    printf("%d %d %d %d\n", hash.eq(&part, &again), hash.of(&part) == hash.of(&again),
+           hash.of(&part) == hash.of(&s), hash.eq(&none, &empty) && hash.of(&none) == hash.of(&empty));
+    [str.Str, int]map.Map *map1 = map.create_map();
+    defer map1.free();
+    int v = 5;
+    map1.add(&part, &v);
+    printf("%d\n", *map1.get_ptr(&again));
+    return bad;
+}
