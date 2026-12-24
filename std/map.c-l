@@ -425,8 +425,8 @@ static {
     bool new_table(Map *map, size_t len) {
         char *block = map.allocator.alloc(block_size(len));
         if (!block) return false;
-        size_t size = sizeof(Chunk) * len;
 #if defined(MADV_HUGEPAGE)
+        size_t size = sizeof(Chunk) * len;
         // a big table: huge pages, if the system has them (only advice)
         if (size >= (size_t)4 << 20) {
             uintptr_t from = ((uintptr_t)block + 4095) & ~(uintptr_t)4095; // whole pages

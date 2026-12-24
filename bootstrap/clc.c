@@ -4805,8 +4805,8 @@ static CL_UNUSED_ inline cl_module_ast_Count *cl_module_std_map_at__cl_module_st
     static CL_UNUSED_ _Bool cl_module_std_map_new_table__cl_module_std_str_Str__cl_module_ast_Count__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_std_str_Str__cl_module_ast_Count__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *map, size_t len) {
         char *block = cl_module_std_heap_alloc(((cl_module_std_heap_Heap *)0), cl_module_std_map_block_size(len));
         if (!block) return false;
-        size_t size = sizeof(cl_module_std_map_Chunk) * len;
 #if defined(MADV_HUGEPAGE)
+        size_t size = sizeof(cl_module_std_map_Chunk) * len;
         // a big table: huge pages, if the system has them (only advice)
         if (size >= (size_t)4 << 20) {
             uintptr_t from = ((uintptr_t)block + 4095) & ~(uintptr_t)4095; // whole pages
@@ -5399,8 +5399,8 @@ static CL_UNUSED_ _Bool cl_module_std_map_insert__cl_module_std_str_Str___Bool__
     static CL_UNUSED_ _Bool cl_module_std_map_new_table__cl_module_std_str_Str___Bool__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_std_str_Str___Bool__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *map, size_t len) {
         char *block = cl_module_std_heap_alloc(((cl_module_std_heap_Heap *)0), cl_module_std_map_block_size(len));
         if (!block) return false;
-        size_t size = sizeof(cl_module_std_map_Chunk) * len;
 #if defined(MADV_HUGEPAGE)
+        size_t size = sizeof(cl_module_std_map_Chunk) * len;
         // a big table: huge pages, if the system has them (only advice)
         if (size >= (size_t)4 << 20) {
             uintptr_t from = ((uintptr_t)block + 4095) & ~(uintptr_t)4095; // whole pages
@@ -10617,8 +10617,8 @@ static CL_UNUSED_ _Bool cl_module_std_map_insert__cl_module_std_str_Str__cl_modu
     static CL_UNUSED_ _Bool cl_module_std_map_new_table__cl_module_std_str_Str__cl_module_program_File_p__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_std_str_Str__cl_module_program_File_p__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *map, size_t len) {
         char *block = cl_module_std_heap_alloc(((cl_module_std_heap_Heap *)0), cl_module_std_map_block_size(len));
         if (!block) return false;
-        size_t size = sizeof(cl_module_std_map_Chunk) * len;
 #if defined(MADV_HUGEPAGE)
+        size_t size = sizeof(cl_module_std_map_Chunk) * len;
         // a big table: huge pages, if the system has them (only advice)
         if (size >= (size_t)4 << 20) {
             uintptr_t from = ((uintptr_t)block + 4095) & ~(uintptr_t)4095; // whole pages
@@ -11791,8 +11791,8 @@ static CL_UNUSED_ inline cl_module_program_Has *cl_module_std_map_get_ptr__cl_mo
     static CL_UNUSED_ _Bool cl_module_std_map_new_table__cl_module_std_str_Str__cl_module_program_Has__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_std_str_Str__cl_module_program_Has__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *map, size_t len) {
         char *block = cl_module_std_heap_alloc(((cl_module_std_heap_Heap *)0), cl_module_std_map_block_size(len));
         if (!block) return false;
-        size_t size = sizeof(cl_module_std_map_Chunk) * len;
 #if defined(MADV_HUGEPAGE)
+        size_t size = sizeof(cl_module_std_map_Chunk) * len;
         // a big table: huge pages, if the system has them (only advice)
         if (size >= (size_t)4 << 20) {
             uintptr_t from = ((uintptr_t)block + 4095) & ~(uintptr_t)4095; // whole pages
@@ -13096,8 +13096,8 @@ static CL_UNUSED_ inline cl_module_names_Def *cl_module_std_map_at__cl_module_st
     static CL_UNUSED_ _Bool cl_module_std_map_new_table__cl_module_std_str_Str__cl_module_names_Def__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_std_str_Str__cl_module_names_Def__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *map, size_t len) {
         char *block = cl_module_std_heap_alloc(((cl_module_std_heap_Heap *)0), cl_module_std_map_block_size(len));
         if (!block) return false;
-        size_t size = sizeof(cl_module_std_map_Chunk) * len;
 #if defined(MADV_HUGEPAGE)
+        size_t size = sizeof(cl_module_std_map_Chunk) * len;
         // a big table: huge pages, if the system has them (only advice)
         if (size >= (size_t)4 << 20) {
             uintptr_t from = ((uintptr_t)block + 4095) & ~(uintptr_t)4095; // whole pages
@@ -13860,8 +13860,8 @@ static CL_UNUSED_ inline size_t cl_module_std_list_cap__cl_module_names_Version_
     static CL_UNUSED_ _Bool cl_module_std_map_new_table__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *map, size_t len) {
         char *block = cl_module_std_heap_alloc(((cl_module_std_heap_Heap *)0), cl_module_std_map_block_size(len));
         if (!block) return false;
-        size_t size = sizeof(cl_module_std_map_Chunk) * len;
 #if defined(MADV_HUGEPAGE)
+        size_t size = sizeof(cl_module_std_map_Chunk) * len;
         // a big table: huge pages, if the system has them (only advice)
         if (size >= (size_t)4 << 20) {
             uintptr_t from = ((uintptr_t)block + 4095) & ~(uintptr_t)4095; // whole pages
@@ -15927,8 +15927,8 @@ static CL_UNUSED_ _Bool cl_module_std_map_insert__cl_module_std_str_Str__cl_modu
     static CL_UNUSED_ _Bool cl_module_std_map_new_table__cl_module_std_str_Str__cl_module_macro_MDef__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_std_str_Str__cl_module_macro_MDef__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *map, size_t len) {
         char *block = cl_module_std_heap_alloc(((cl_module_std_heap_Heap *)0), cl_module_std_map_block_size(len));
         if (!block) return false;
-        size_t size = sizeof(cl_module_std_map_Chunk) * len;
 #if defined(MADV_HUGEPAGE)
+        size_t size = sizeof(cl_module_std_map_Chunk) * len;
         // a big table: huge pages, if the system has them (only advice)
         if (size >= (size_t)4 << 20) {
             uintptr_t from = ((uintptr_t)block + 4095) & ~(uintptr_t)4095; // whole pages
@@ -24160,8 +24160,8 @@ static CL_UNUSED_ inline cl_module_std_map_Slot__cl_module_ast_Node_p__int__hash
     static CL_UNUSED_ _Bool cl_module_std_map_new_table__cl_module_ast_Node_p__int__hash_eq_cl_module_ast_Node_p__hash_of_cl_module_ast_Node_p__cl_module_std_arena_Arena(cl_module_std_map_Map__cl_module_ast_Node_p__int__hash_eq_cl_module_ast_Node_p__hash_of_cl_module_ast_Node_p__cl_module_std_arena_Arena *map, size_t len) {
         char *block = cl_module_std_arena_alloc(map->allocator, cl_module_std_map_block_size(len));
         if (!block) return false;
-        size_t size = sizeof(cl_module_std_map_Chunk) * len;
 #if defined(MADV_HUGEPAGE)
+        size_t size = sizeof(cl_module_std_map_Chunk) * len;
         // a big table: huge pages, if the system has them (only advice)
         if (size >= (size_t)4 << 20) {
             uintptr_t from = ((uintptr_t)block + 4095) & ~(uintptr_t)4095; // whole pages
@@ -34317,8 +34317,8 @@ static CL_UNUSED_ _Bool cl_module_std_map_add__cl_module_std_str_Str__size_t__ha
     static CL_UNUSED_ _Bool cl_module_std_map_new_table__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_arena_Arena(cl_module_std_map_Map__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_arena_Arena *map, size_t len) {
         char *block = cl_module_std_arena_alloc(map->allocator, cl_module_std_map_block_size(len));
         if (!block) return false;
-        size_t size = sizeof(cl_module_std_map_Chunk) * len;
 #if defined(MADV_HUGEPAGE)
+        size_t size = sizeof(cl_module_std_map_Chunk) * len;
         // a big table: huge pages, if the system has them (only advice)
         if (size >= (size_t)4 << 20) {
             uintptr_t from = ((uintptr_t)block + 4095) & ~(uintptr_t)4095; // whole pages
@@ -34516,8 +34516,8 @@ static CL_UNUSED_ _Bool cl_module_std_map_insert__cl_module_std_str_Str__cl_modu
     static CL_UNUSED_ _Bool cl_module_std_map_new_table__cl_module_std_str_Str__cl_module_types_ItemRef__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_arena_Arena(cl_module_std_map_Map__cl_module_std_str_Str__cl_module_types_ItemRef__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_arena_Arena *map, size_t len) {
         char *block = cl_module_std_arena_alloc(map->allocator, cl_module_std_map_block_size(len));
         if (!block) return false;
-        size_t size = sizeof(cl_module_std_map_Chunk) * len;
 #if defined(MADV_HUGEPAGE)
+        size_t size = sizeof(cl_module_std_map_Chunk) * len;
         // a big table: huge pages, if the system has them (only advice)
         if (size >= (size_t)4 << 20) {
             uintptr_t from = ((uintptr_t)block + 4095) & ~(uintptr_t)4095; // whole pages
@@ -34699,8 +34699,8 @@ static CL_UNUSED_ _Bool cl_module_std_map_add__cl_module_std_str_Str__cl_module_
     static CL_UNUSED_ _Bool cl_module_std_map_new_table__cl_module_std_str_Str__cl_module_ast_Node_p__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_arena_Arena(cl_module_std_map_Map__cl_module_std_str_Str__cl_module_ast_Node_p__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_arena_Arena *map, size_t len) {
         char *block = cl_module_std_arena_alloc(map->allocator, cl_module_std_map_block_size(len));
         if (!block) return false;
-        size_t size = sizeof(cl_module_std_map_Chunk) * len;
 #if defined(MADV_HUGEPAGE)
+        size_t size = sizeof(cl_module_std_map_Chunk) * len;
         // a big table: huge pages, if the system has them (only advice)
         if (size >= (size_t)4 << 20) {
             uintptr_t from = ((uintptr_t)block + 4095) & ~(uintptr_t)4095; // whole pages
@@ -35466,8 +35466,8 @@ static CL_UNUSED_ inline cl_module_types_Type **cl_module_std_map_get_ptr__cl_mo
     static CL_UNUSED_ _Bool cl_module_std_map_new_table__cl_module_std_str_Str__cl_module_types_Type_p__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_std_str_Str__cl_module_types_Type_p__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *map, size_t len) {
         char *block = cl_module_std_heap_alloc(((cl_module_std_heap_Heap *)0), cl_module_std_map_block_size(len));
         if (!block) return false;
-        size_t size = sizeof(cl_module_std_map_Chunk) * len;
 #if defined(MADV_HUGEPAGE)
+        size_t size = sizeof(cl_module_std_map_Chunk) * len;
         // a big table: huge pages, if the system has them (only advice)
         if (size >= (size_t)4 << 20) {
             uintptr_t from = ((uintptr_t)block + 4095) & ~(uintptr_t)4095; // whole pages
@@ -47729,8 +47729,8 @@ static CL_UNUSED_ inline cl_module_types_Instance **cl_module_std_map_get_ptr__c
     static CL_UNUSED_ _Bool cl_module_std_map_new_table__cl_module_std_str_Str__cl_module_types_Instance_p__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_std_str_Str__cl_module_types_Instance_p__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *map, size_t len) {
         char *block = cl_module_std_heap_alloc(((cl_module_std_heap_Heap *)0), cl_module_std_map_block_size(len));
         if (!block) return false;
-        size_t size = sizeof(cl_module_std_map_Chunk) * len;
 #if defined(MADV_HUGEPAGE)
+        size_t size = sizeof(cl_module_std_map_Chunk) * len;
         // a big table: huge pages, if the system has them (only advice)
         if (size >= (size_t)4 << 20) {
             uintptr_t from = ((uintptr_t)block + 4095) & ~(uintptr_t)4095; // whole pages

@@ -212,7 +212,7 @@ static {
         (void)x;
         if (type.kind(T, struct)) {
             // (a bit-field has no sizeof: found by what it reads as)
-            T ones, sevens;
+            T ones = {}, sevens = {};            // (set, for clang: its fields may be const)
             mem.set_bytes(&ones, 0xff, sizeof(T));
             mem.set_bytes(&sevens, 0x7f, sizeof(T));
             size_t size = 0;

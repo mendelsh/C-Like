@@ -9,6 +9,7 @@
 #define ALIGNED(a, t) t
 #endif
 #define POINTER_TO(t) t *
+#define SIZED(n, t) t                            /* (MSVC's align takes only a number) */
 
 typedef unsigned int flag_t;
 typedef struct Thing {
@@ -16,6 +17,6 @@ typedef struct Thing {
     struct { ALIGNED(8, double) x; } in;
     POINTER_TO(const char) name;
     ALIGNED(4, float) v[3];
-    ALIGNED(sizeof(void *), struct Thing *) next;
+    SIZED(sizeof(void *), struct Thing *) next;
 } Thing;
 #endif
