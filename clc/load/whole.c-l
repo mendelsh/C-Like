@@ -1,0 +1,170 @@
+// A program built before, with nothing changed since: linked again from
+// the same objects, nothing read.
+//
+// After a build a file in the cache (KEY.prog) says what it was made from:
+// every question clc asked about the files while it loaded the program,
+// with the answer (os.note_asks: the texts read, the places an import was
+// looked for, a folder module's files, the C headers' times), the modules'
+// own C files, and its units' objects. The next build with the same
+// options asks them all again; the same answers: the same program. (A
+// build that gave a warning leaves none, so the next one gives it too.)
+#module load
+
+#import std/str
+#import std/list
+#import std/file
+#import std/hash
+#import std/mem
+#import os
+#import platform
+#import program
+#include <stdio.h>
+#include <stdlib.h>
+
+#define WHOLE_VERSION "clc program record 1"
+
+static {
+
+    void whole_path(str.Str key, str.Buf *out) {
+        out.clear();
+        if (!key.len || !platform.cache_dir(out)) return;
+        out.add("/obj/");
+        out.add(key);
+        out.add(".prog");
+    }
+
+}
+
+// The key of a build into *key: clc and the C compiler, the folder it
+// runs in, the options (args), how a unit is compiled (flags).
+void whole_key(program.Program *prog, char *args[..], str.Str flags, str.Buf *key) {
+    find_home(prog);
+    Key h = {5, 6};
+    hash_text(&h, WHOLE_VERSION);
+    hash_text(&h, build_key(prog));
+    str.Buf here = {};
+    defer here.free();
+    os.real_path(".", &here);
+    hash_text(&h, here);
+    hash_text(&h, flags);
+    const char *path = getenv("CLC_PATH");
+    hash_text(&h, path ? str.from_c(path) : "");
+    for (size_t i = 0; i < args.len; i++) hash_text(&h, str.from_c(args[i]));
+    hex_of(&h, key);
+}
+
+// If the build called key is still right: its objects' paths added to
+// *objects. false: build it.
+bool whole_known(str.Str key, [str.Buf]list.List *objects) {
+    str.Buf path = {};
+    defer path.free();
+    whole_path(key, &path);
+    if (!path.len) return false;
+    char src[..] = file.read_all(path);
+    if (!src.ptr) return false;
+    defer mem.free(src.ptr);
+    str.Str rest = src, line;
+    if (!str.next(&rest, "\n", &line) || !str.eq(line, WHOLE_VERSION)) return false;
+    [str.Buf]list.List dirs = {}, own = {};
+    defer {
+        for (size_t i = 0; i < dirs.len; i++) dirs[i].free();
+        for (size_t i = 0; i < own.len; i++) own[i].free();
+        dirs.free();
+        own.free();
+    }
+    while (rest.len && str.next(&rest, "\n", &line)) {
+        if (str.eq(line, "end")) return true;
+        size_t sp = str.find_char(line, ' ');
+        if (sp == str.NONE) return false;
+        str.Str what = line[0..sp], arg = line[sp + 1..];
+        if (str.eq(what, "ask")) {
+            if (!os.same_answer(arg)) return false;
+        } else if (str.eq(what, "dir")) {
+            add_text(&dirs, arg);
+        } else if (str.eq(what, "own")) {
+            add_text(&own, arg);
+        } else if (str.eq(what, "stamp")) {      // (a unit's own C: dirs, own)
+            str.Buf now = {}, hex = {};
+            defer {
+                now.free();
+                hex.free();
+            }
+            if (!stamp_own_c(own[0..], dirs[0..], &now)) return false;
+            stamp_hex(now, &hex);
+            if (!str.eq(hex, arg)) return false;
+            for (size_t i = 0; i < dirs.len; i++) dirs[i].free();
+            for (size_t i = 0; i < own.len; i++) own[i].free();
+            dirs.len = 0;
+            own.len = 0;
+        } else if (str.eq(what, "object")) {
+            str.Buf o = {};
+            object_path(arg, &o);
+            objects.push(o);
+            if (!os.is_file(o)) return false;
+        } else {
+            return false;
+        }
+    }
+    return false;                                // (not whole)
+}
+
+// One unit of the record being made (*out): its object, its own C's
+// folders and files, their stamps (stamp_own_c's text).
+void whole_unit(str.Buf *out, str.Str name, const str.Buf dirs[..], const str.Buf own[..], str.Str stamps) {
+    for (size_t i = 0; own.len && i < dirs.len; i++) {
+        out.add("dir ");
+        out.add(dirs[i]);
+        out.push('\n');
+    }
+    for (size_t i = 0; i < own.len; i++) {
+        out.add("own ");
+        out.add(own[i]);
+        out.push('\n');
+    }
+    if (own.len) {
+        str.Buf hex = {};
+        defer hex.free();
+        stamp_hex(stamps, &hex);
+        out.add("stamp ");
+        out.add(hex);
+        out.push('\n');
+    }
+    out.add("object ");
+    out.add(name);
+    out.push('\n');
+}
+
+static void stamp_hex(str.Str stamps, str.Buf *hex) {
+    Key h = {7, 8};
+    hash_text(&h, stamps);
+    hex_of(&h, hex);
+}
+
+// Writes the record of the build called key; units: whole_unit's lines.
+void write_whole(str.Str key, str.Str units) {
+    str.Buf path = {}, asked = {}, out = {};
+    defer {
+        path.free();
+        asked.free();
+        out.free();
+    }
+    whole_path(key, &path);
+    if (!path.len || !os.add_asks(&asked)) return;
+    out.add(WHOLE_VERSION);
+    out.push('\n');
+    str.Str rest = asked, line;
+    while (rest.len && str.next(&rest, "\n", &line)) {
+        out.add("ask ");
+        out.add(line);
+        out.push('\n');
+    }
+    out.add(units);
+    out.add("end\n");
+    str.Buf tmp = {};
+    defer tmp.free();
+    tmp.add(path);
+    char id[24];
+    snprintf(id, sizeof id, ".%d", os.pid());
+    tmp.add(str.from_c(id));
+    if (!file.write_all(tmp, out) || !os.replace_file(tmp, path)) remove(str.c(&tmp));
+}

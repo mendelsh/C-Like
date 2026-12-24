@@ -87,21 +87,11 @@ static {
 
 // gpu.draw into t of what prepared and prepared_copies have, shaded by paint.
 #define DRAW_INSTANCED(t, paint, ...)                                                         \
-    ((t).win ? gpu.draw((t).win, prepared.corners, instanced_corner,                          \
-                        {gpu.INDEX, gpu.INSTANCE, prepared_copies.mat_list, prepared.pos,     \
-                         prepared.normal, prepared.uv, prepared.uv2, prepared.color, prepared.index,        \
-                         prepared.one_color, prepared.parts},                                 \
-                        paint, {__VA_ARGS__}, prepared.how)                                   \
-     : (t).tex.id ? gpu.draw((t).tex, prepared.corners, instanced_corner,                     \
-                        {gpu.INDEX, gpu.INSTANCE, prepared_copies.mat_list, prepared.pos,     \
-                         prepared.normal, prepared.uv, prepared.uv2, prepared.color, prepared.index,        \
-                         prepared.one_color, prepared.parts},                                 \
-                        paint, {__VA_ARGS__}, prepared.how)                                   \
-             : gpu.draw({(t).w, (t).h}, (t).px, prepared.corners, instanced_corner,           \
-                        {gpu.INDEX, gpu.INSTANCE, prepared_copies.mat_list, prepared.pos,     \
-                         prepared.normal, prepared.uv, prepared.uv2, prepared.color, prepared.index,        \
-                         prepared.one_color, prepared.parts},                                 \
-                        paint, {__VA_ARGS__}, prepared.how))
+    gpu.draw(canvas(t), prepared.corners, instanced_corner,                                   \
+             {gpu.INDEX, gpu.INSTANCE, prepared_copies.mat_list, prepared.pos,                \
+              prepared.normal, prepared.uv, prepared.uv2, prepared.color, prepared.index,     \
+              prepared.one_color, prepared.parts},                                            \
+             paint, {__VA_ARGS__}, prepared.how)
 
 /// Mesh m at each of places (each copy's matrix, within tr's place: tr @
 /// places[i]), all in one draw into t as cam sees it, shaded by paint (as

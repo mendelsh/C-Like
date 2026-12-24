@@ -423,9 +423,7 @@ static {
 /// from the picture alone, no samples). false (gpu.why()) if it can't.
 bool fxaa(gpu.Texture src, gfx.Target dst) {
     gpu.Draw how = {.clear = 0xff000000u};
-    if (dst.win) return gpu.draw(dst.win, 6, whole, {gpu.INDEX}, fxaa_pixel, {gpu.CORNER, src}, how);
-    if (dst.tex.id) return gpu.draw(dst.tex, 6, whole, {gpu.INDEX}, fxaa_pixel, {gpu.CORNER, src}, how);
-    return gpu.draw({dst.w, dst.h}, dst.px, 6, whole, {gpu.INDEX}, fxaa_pixel, {gpu.CORNER, src}, how);
+    return gpu.draw(gfx.canvas(dst), 6, whole, {gpu.INDEX}, fxaa_pixel, {gpu.CORNER, src}, how);
 }
 
 /// src (a smaller picture: a render scale's) onto dst at its size: blended
@@ -437,9 +435,7 @@ bool upscale(gpu.Texture src, gfx.Target dst, float sharpness) {
     vec.vec2 texel = {1 / math.max(target_w(dst), 1.0f), 1 / math.max(target_h(dst), 1.0f)};
     float sharp = math.min(math.max(sharpness, 0.0f), 1.0f);
     gpu.Draw how = {.clear = 0xff000000u};
-    if (dst.win) return gpu.draw(dst.win, 6, whole, {gpu.INDEX}, upscale_pixel, {gpu.CORNER, src, texel, sharp}, how);
-    if (dst.tex.id) return gpu.draw(dst.tex, 6, whole, {gpu.INDEX}, upscale_pixel, {gpu.CORNER, src, texel, sharp}, how);
-    return gpu.draw({dst.w, dst.h}, dst.px, 6, whole, {gpu.INDEX}, upscale_pixel, {gpu.CORNER, src, texel, sharp}, how);
+    return gpu.draw(gfx.canvas(dst), 6, whole, {gpu.INDEX}, upscale_pixel, {gpu.CORNER, src, texel, sharp}, how);
 }
 
 /// src (a smaller picture after its tone map: a render scale's) onto dst
@@ -450,9 +446,7 @@ bool upscale(gpu.Texture src, gfx.Target dst, float sharpness) {
 bool easu(gpu.Texture src, gfx.Target dst) {
     vec.vec2 size = {(float)src.w, (float)src.h};
     gpu.Draw how = {.clear = 0xff000000u};
-    if (dst.win) return gpu.draw(dst.win, 6, whole, {gpu.INDEX}, easu_pixel, {gpu.CORNER, src, size}, how);
-    if (dst.tex.id) return gpu.draw(dst.tex, 6, whole, {gpu.INDEX}, easu_pixel, {gpu.CORNER, src, size}, how);
-    return gpu.draw({dst.w, dst.h}, dst.px, 6, whole, {gpu.INDEX}, easu_pixel, {gpu.CORNER, src, size}, how);
+    return gpu.draw(gfx.canvas(dst), 6, whole, {gpu.INDEX}, easu_pixel, {gpu.CORNER, src, size}, how);
 }
 
 /// FSR 1 (post.fsr makes its texture, again if dst's size changes):

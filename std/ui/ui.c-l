@@ -333,9 +333,7 @@ static {
         }
         const Rect rs[..] = list[0..n];
         gpu.Draw how = {.keep = true, .blend = gpu.BLEND_ALPHA, .clip = clip};
-        if (t.win) gpu.draw(t.win, n * 6, rect_corner, {gpu.INDEX, rs, to}, rect_paint, {gpu.CORNER}, how);
-        else if (t.tex.id) gpu.draw(t.tex, n * 6, rect_corner, {gpu.INDEX, rs, to}, rect_paint, {gpu.CORNER}, how);
-        else gpu.draw({t.w, t.h}, t.px, n * 6, rect_corner, {gpu.INDEX, rs, to}, rect_paint, {gpu.CORNER}, how);
+        gpu.draw(gfx.canvas(t), n * 6, rect_corner, {gpu.INDEX, rs, to}, rect_paint, {gpu.CORNER}, how);
     }
 
 }

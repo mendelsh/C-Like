@@ -40,6 +40,17 @@
 #import std/window
 #import std/mem
 #import c
+
+// Where a draw goes, for code that draws into any of them: a window's
+// frame (win), a gpu.target (tex), or a picture (px: w * h pixels, RGBA).
+// gpu.draw(canvas, n, corner, { ... }, paint, { ... }, how): which one is
+// told when it runs, and the call is written once.
+struct Canvas {
+    window.Window *win;          // the window (or NULL)
+    Texture tex;                 // or the target (its id 0: none)
+    uint32_t px[..];             // or the picture
+    int w, h;                    // the picture's size
+};
 #include <stdio.h>
 #include <string.h>
 

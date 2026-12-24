@@ -148,21 +148,11 @@ static {
 
 // gpu.draw into t of what prepared and prepared_skin have, shaded by paint.
 #define DRAW_SKINNED(t, paint, ...)                                                           \
-    ((t).win ? gpu.draw((t).win, prepared.corners, skinned_corner,                            \
-                        {gpu.INDEX, prepared_skin.mat_list, prepared.pos, prepared.normal,    \
-                         prepared.uv, prepared.uv2, prepared.color, prepared.index, prepared_skin.joints,   \
-                         prepared_skin.weights, prepared.one_color, prepared.parts},          \
-                        paint, {__VA_ARGS__}, prepared.how)                                   \
-     : (t).tex.id ? gpu.draw((t).tex, prepared.corners, skinned_corner,                       \
-                        {gpu.INDEX, prepared_skin.mat_list, prepared.pos, prepared.normal,    \
-                         prepared.uv, prepared.uv2, prepared.color, prepared.index, prepared_skin.joints,   \
-                         prepared_skin.weights, prepared.one_color, prepared.parts},          \
-                        paint, {__VA_ARGS__}, prepared.how)                                   \
-             : gpu.draw({(t).w, (t).h}, (t).px, prepared.corners, skinned_corner,             \
-                        {gpu.INDEX, prepared_skin.mat_list, prepared.pos, prepared.normal,    \
-                         prepared.uv, prepared.uv2, prepared.color, prepared.index, prepared_skin.joints,   \
-                         prepared_skin.weights, prepared.one_color, prepared.parts},          \
-                        paint, {__VA_ARGS__}, prepared.how))
+    gpu.draw(canvas(t), prepared.corners, skinned_corner,                                     \
+             {gpu.INDEX, prepared_skin.mat_list, prepared.pos, prepared.normal,               \
+              prepared.uv, prepared.uv2, prepared.color, prepared.index, prepared_skin.joints,\
+              prepared_skin.weights, prepared.one_color, prepared.parts},                     \
+             paint, {__VA_ARGS__}, prepared.how)
 
 /// Mesh m bent by skin s (its pose), drawn into t as cam sees it, the
 /// whole of it placed by tr, shaded by paint (as gfx.draw_mesh_with:

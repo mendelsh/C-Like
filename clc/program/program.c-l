@@ -10,6 +10,7 @@
 #import std/map
 #import std/arena
 #import std/file
+#import os
 #import std/mem
 #import text
 #import diag
@@ -148,6 +149,8 @@ struct Program {
     bool leave_out;            // leave out the bodies of modules whose object is
                                // in the cache (a build from units)
     str.Buf flags_key;         // the units' C compiler and its flags (known.c-l)
+    str.Buf flags_too;         // -run: a plain build's (its objects do as well),
+                               // or empty
     bool need_whole;           // ... but one is needed: build again with all
     bool unused_lead;          // a function's static lead has CL_UNUSED_ (std's
                                // static { }: a program may not call them)
@@ -242,6 +245,7 @@ bool read_source(File *f, diag.Diags *d) {
         return false;
     }
     defer mem.free(src.ptr);
+    os.note_text(f.path, src);
     return text.translate(f.path, src, &f.code, d);
 }
 

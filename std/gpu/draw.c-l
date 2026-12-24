@@ -43,6 +43,10 @@
 //     .instances    the draw this many times; gpu.INSTANCE in the corner
 //              function's { } says which
 //
+// Into a window, a gpu.target or a picture, told when it runs: a
+// gpu.Canvas in place of the size and picture (screen.c-l; gfx.canvas(t)
+// of a gfx.Target): gpu.draw(canvas, n, corner, { ... }, paint, { ... }, how).
+//
 // In a batch (gpu.c-l's batches): b.draw({w, h}, img, ...) or gpu.draw(&b,
 // {w, h}, img, ...), with b.add's runs: slices stay there between them
 // (a run's results drawn with no copy), each in order.

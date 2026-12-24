@@ -450,6 +450,8 @@ struct Run {
     str.Buf cflags;              // for the C compiler: " -lm -Wall"
     str.Buf unit_cflags;         // ... without the link's: -lm, -L, -static
     str.Buf unit_flags;          // a unit's compile command, up to its files
+    str.Buf unit_flags_too;      // -run with no -O: a plain build's (-O2)
+    str.Buf whole_key;           // this build's record (load/whole.c-l), or ""
     bool any_cflags;             // C flags were given (-lm too, if left out)
     str.Buf msvc_flags;          // the same for MSVC: " /W4 foo.lib"
     str.Buf msvc_link;           // and after its /link: " /LIBPATH:dir"
@@ -691,6 +693,7 @@ struct UnitJob {
     [str.Buf]list.List own_c;    // its own C's files
     str.Buf name;                // its object's file name
     str.Buf context;             // what its object is for, in its module's record
+    str.Buf flags_key;           // and for which flags (prog.flags_key or .flags_too)
     str.Buf c_path;              // its C (a temporary file in the cache)
     str.Buf obj;                 // its object (in the cache, by its key)
     str.Buf tmp_obj;             // compiled here first, then renamed to obj
@@ -700,7 +703,9 @@ struct UnitJob {
     int status;
 };
 
-// The units' compiles, shared by the threads that run them.
+// The units' compiles, shared by the threads that run them. (In the
+// program's order: the biggest ones first, all at once, was slower: 25 s for
+// 17 on 4 cores of 2 threads.)
 struct UnitPool {
     [UnitJob]list.List *jobs;
     size_t next;
@@ -833,28 +838,31 @@ void hash_str(sha256.Ctx *h, str.Str s) {
     if (s.len) sha256.update(h, ((const uint8_t *)s.ptr)[0..s.len]);
 }
 
-// The units' compile command, up to what is each one's own, into
-// r.unit_flags; what names it for the modules' records: prog.flags_key.
-void make_unit_flags(Run *r) {
-    str.Buf *flags = &r.unit_flags;
+// The digest of first and texts, as text.
+void hash_texts(str.Str first, const str.Str texts[..], char hex[40]) {
+    sha256.Ctx h;
+    sha256.init(&h);
+    hash_str(&h, first);
+    for (size_t i = 0; i < texts.len; i++) hash_str(&h, texts[i]);
+    hex_digest(&h, hex);
+}
+
+// The units' compile command with opt (-O2), up to what is each one's
+// own, into *flags; what names it for the modules' records into *key.
+void unit_flags_of(Run *r, const char *opt, str.Buf *flags, str.Buf *key) {
     const char *cc = getenv("CC");
     if (!cc || !*cc) cc = "cc";
     flags.add(str.from_c(cc));
     if (platform.facts().msvc) {
         flags.add(" /nologo");
         if (!r.msvc_std) flags.add(" /std:c11");
-        if (r.opt) {
-            const char *o = r.opt;
-            flags.add(strcmp(o, "-O0") == 0 ? " /Od" :
-                      strcmp(o, "-O1") == 0 || strcmp(o, "-Os") == 0 ? " /O1" : " /O2");
-        }
+        flags.add(strcmp(opt, "-O0") == 0 ? " /Od" :
+                  strcmp(opt, "-O1") == 0 || strcmp(opt, "-Os") == 0 ? " /O1" : " /O2");
         without_libs(r.msvc_flags, flags);
         flags.add(" /c");
     } else {
-        if (r.opt) {
-            flags.push(' ');
-            flags.add(str.from_c(r.opt));
-        }
+        flags.push(' ');
+        flags.add(str.from_c(opt));
         flags.add(r.unit_cflags);
         flags.add(" -c");
     }
@@ -863,7 +871,7 @@ void make_unit_flags(Run *r) {
     hash_str(&h, *flags);
     char hex[40];
     hex_digest(&h, hex);
-    r.prog.flags_key.add(str.from_c(hex));
+    key.add(str.from_c(hex));
 }
 
 // Builds the program from units (make_unit: each module's C apart): each
@@ -902,6 +910,7 @@ int build_units(Run *r, str.Str program_path) {
             jobs[k].own_c.free();
             jobs[k].name.free();
             jobs[k].context.free();
+            jobs[k].flags_key.free();
             jobs[k].c_path.free();
             jobs[k].obj.free();
             jobs[k].tmp_obj.free();
@@ -940,6 +949,9 @@ int build_units(Run *r, str.Str program_path) {
         jobs.push(j);
     }
     step_done("units' C");
+    str.Buf record = {};                         // (load/whole.c-l)
+    defer record.free();
+    bool whole = cached;
     const char *ext = msvc ? ".obj" : ".o";
     bool gnu = !msvc && str.contains(platform.facts().macros, "#define __GNUC__ ");
     for (size_t i = 0; i < jobs.len; i++) {
@@ -948,12 +960,14 @@ int build_units(Run *r, str.Str program_path) {
         // units: its folders as -I, each file's path and hash in the
         // unit's key (a unit's C has only its #include lines: a change in
         // those files makes it again)
-        str.Buf flags = {}, own = {};
+        str.Buf flags = {}, flags_too = {}, own = {};
         defer {
             flags.free();
+            flags_too.free();
             own.free();
         }
         flags.add(r.unit_flags);
+        flags_too.add(r.unit_flags_too);
         for (size_t k = 0; k < j.dirs.len; k++) {
             str.Buf a = {};
             defer a.free();
@@ -961,13 +975,16 @@ int build_units(Run *r, str.Str program_path) {
             a.add(j.dirs[k]);
             flags.push(' ');
             os.quote(&flags, a);
+            flags_too.push(' ');
+            os.quote(&flags_too, a);
         }
         if (!load.stamp_own_c(j.own_c[0..], j.dirs[0..], &own)) {   // (which files, it can't tell)
             for (size_t k = 0; k < j.dirs.len; k++) stamp_folder(j.dirs[k], &own, 0);
+            whole = false;
         }
         // what else is in its C or changes its object, but isn't in its
         // module's key: a record's object is for one of these
-        char context[40];
+        char context[40], context_too[40];
         {
             [program.File *]list.List need = {};
             str.Buf prelude = {};
@@ -977,35 +994,44 @@ int build_units(Run *r, str.Str program_path) {
             }
             unit_needs(r, j.head, &need);
             unit_prelude(r, j.head, &need, &prelude);
-            sha256.Ctx h;
-            sha256.init(&h);
-            hash_str(&h, flags);
-            hash_str(&h, own);
-            hash_str(&h, prelude);
-            hex_digest(&h, context);
+            const str.Str more[2] = {own, prelude};
+            hash_texts(flags, more[0..], context);
+            hash_texts(flags_too, more[0..], context_too);
         }
-        j.context.add(str.from_c(context));
+        // (-run: a plain build's object does as well, if it is there)
+        bool two = r.unit_flags_too.len > 0;
         if (j.head.known) {
-            if (!load.known_object(j.head, j.context, &j.obj)) return BUILD_WHOLE;
+            if (!load.known_object(j.head, str.from_c(context), &j.obj) &&
+                !(two && load.known_object(j.head, str.from_c(context_too), &j.obj))) {
+                return BUILD_WHOLE;
+            }
             j.cached = true;
+            size_t slash = j.obj.len;
+            while (slash > 0 && j.obj[slash - 1] != '/') slash--;
+            j.name.add(j.obj[slash..]);
+            load.whole_unit(&record, j.name, j.dirs[0..], j.own_c[0..], own);
             if (times.on) fprintf(stderr, "clc:   %s known\n", str.c(&j.head.path));
             continue;
         }
         // its key: the compiler, the flags, the C
-        sha256.Ctx h;
-        sha256.init(&h);
-        hash_str(&h, platform.facts().key);
-        hash_str(&h, flags);
-        hash_str(&h, j.c);
-        hash_str(&h, own);
         char hex[40];
-        hex_digest(&h, hex);
-        j.name.add(str.from_c(hex));
-        j.name.add(str.from_c(ext));
-        j.obj.add(dir);
-        j.obj.push('/');
-        j.obj.add(j.name);
-        j.cached = os.is_file(j.obj);
+        for (int k = two ? 1 : 0; k >= 0 && !j.cached; k--) {
+            const str.Str of[3] = {k ? flags_too : flags, j.c, own};
+            hash_texts(platform.facts().key, of[0..], hex);
+            j.name.clear();
+            j.name.add(str.from_c(hex));
+            j.name.add(str.from_c(ext));
+            j.obj.clear();
+            j.obj.add(dir);
+            j.obj.push('/');
+            j.obj.add(j.name);
+            j.cached = os.is_file(j.obj);
+            j.context.clear();
+            j.context.add(str.from_c(k ? context_too : context));
+            j.flags_key.clear();
+            j.flags_key.add(k ? r.prog.flags_too : r.prog.flags_key);
+        }
+        load.whole_unit(&record, j.name, j.dirs[0..], j.own_c[0..], own);
         if (times.on) {
             fprintf(stderr, "clc:   %s %s%s\n", str.c(&j.head.path), hex, j.cached ? "" : " (compiled)");
         }
@@ -1051,10 +1077,13 @@ int build_units(Run *r, str.Str program_path) {
     for (size_t k = 1; k < n; k++) {
         if (ts[k].ok) ts[k].join();
     }
-    bool ok = true;
+    bool ok = true, compiled_loud = false;       // (it had warnings)
     for (size_t k = 0; k < jobs.len; k++) {
         UnitJob *j = &jobs[k];
         if (j.cached) continue;
+        long long t, size = 0;
+        os.stamp(j.messages, &t, &size);
+        compiled_loud = compiled_loud || size > 0;
         explain_c_messages(&r.prog, str.c(&j.messages));
         remove(str.c(&j.messages));
         const char *keep = getenv("CLC_KEEP_C");         // (CLC_KEEP_C=1: each unit's C stays, to look at)
@@ -1071,15 +1100,31 @@ int build_units(Run *r, str.Str program_path) {
     for (size_t k = 0; k < jobs.len; k++) {
         compiled = compiled || !jobs[k].cached;
         if (jobs[k].head.known || !jobs[k].head.module.len) continue;
-        load.write_record(&r.prog, jobs[k].head, jobs[k].context, jobs[k].name, jobs[k].dirs[0..],
+        load.write_record(jobs[k].head, jobs[k].flags_key, jobs[k].context, jobs[k].name, jobs[k].dirs[0..],
                           jobs[k].own_c[0..]);
     }
     if (compiled) {
         prune_objects(dir, str.from_c(ext));
         prune_objects(dir, ".mod");
+        prune_objects(dir, ".prog");
     }
     step_done("compiled, records");
-    // linked
+    [str.Buf]list.List objects = {};
+    defer objects.free();                        // (the paths: the jobs')
+    for (size_t k = 0; k < jobs.len; k++) objects.push(jobs[k].obj);
+    int status = link_units(r, program_path, objects[0..]);
+    // with nothing to say, the next build starts here (load/whole.c-l)
+    if (status == 0 && whole && !compiled_loud && !r.d.all.len && r.whole_key.len) {
+        load.write_whole(r.whole_key, record);
+    }
+    return status;
+}
+
+// The program at program_path from its units' objects: 0 if it's there.
+int link_units(Run *r, str.Str program_path, const str.Buf objects[..]) {
+    bool msvc = platform.facts().msvc;
+    const char *cc = getenv("CC");
+    if (!cc || !*cc) cc = "cc";
     str.Buf link = {};
     defer link.free();
     link.add(str.from_c(cc));
@@ -1095,9 +1140,9 @@ int build_units(Run *r, str.Str program_path) {
         link.add(" -o ");
         os.quote(&link, program_path);
     }
-    for (size_t k = 0; k < jobs.len; k++) {
+    for (size_t k = 0; k < objects.len; k++) {
         link.push(' ');
-        os.quote(&link, jobs[k].obj);
+        os.quote(&link, objects[k]);
     }
     if (msvc) {
         link.add(r.msvc_flags);                  // (its libraries; /MT: the same C library)
@@ -1285,6 +1330,34 @@ void explain_c_messages(program.Program *prog, const char *path) {
     if (note.len) fprintf(stderr, "%.*s", (int)note.len, note.ptr);
 }
 
+// The program built: -o's path, or the .c-l file's without .c-l.
+void program_file(Run *r, str.Buf *path) {
+    if (r.out_path) path.add(str.from_c(r.out_path));
+    else path.add(r.base);
+    if (r.mode == MODE_BUILD || r.mode == MODE_RUN) add_exe(path);
+}
+
+// -run: ./foo args... ("./" so the shell doesn't search PATH): its exit code.
+int run_program(Run *r, str.Str program_path, int argc, char **argv) {
+    str.Buf run = {};
+    defer run.free();
+    if (str.find_char(program_path, '/') == str.NONE) {
+        str.Buf here = {};
+        defer here.free();
+        here.add("./");
+        here.add(program_path);
+        os.quote(&run, here);
+    } else {
+        os.quote(&run, program_path);
+    }
+    for (int i = r.prog_args; i < argc; i++) {
+        run.push(' ');
+        os.quote(&run, str.from_c(argv[i]));
+    }
+    fflush(stdout);
+    return os.system_status(run);
+}
+
 int compile(Run *r, int argc, char **argv) {
     // -tokens / -parse: this file alone (-expand with CLC_NO_EXPAND: only
     // modules' macros expanded, list.EACH; see macro.c-l)
@@ -1325,8 +1398,36 @@ int compile(Run *r, int argc, char **argv) {
     times.on = timed && *timed == '1';
     times.last = os.now_ms();
     load.time_phases = times.on;
-    if (!r.opt) r.opt = r.mode == MODE_RUN ? "-O1" : "-O2";      // (see below)
-    if (units) make_unit_flags(r);
+    // -O2 for a program (what it'll run as), -O1 to try it (-run: half the C
+    // compiler's time, nearly as fast; what a plain build compiled already
+    // is taken as it is); -O0 and the rest: asked for
+    bool asked_opt = r.opt != NULL;
+    if (!r.opt) r.opt = r.mode == MODE_RUN ? "-O1" : "-O2";
+    if (units) {
+        unit_flags_of(r, r.opt, &r.unit_flags, &r.prog.flags_key);
+        if (r.mode == MODE_RUN && !asked_opt) {
+            unit_flags_of(r, "-O2", &r.unit_flags_too, &r.prog.flags_too);
+        }
+        // built before, and nothing changed: linked again, that's all
+        const char *keep = getenv("CLC_KEEP_C");
+        if (!(keep && *keep == '1')) {
+            load.whole_key(&r.prog, argv[1..(size_t)(r.mode == MODE_RUN ? r.prog_args : argc)], r.unit_flags,
+                           &r.whole_key);
+            [str.Buf]list.List objects = {};
+            if (r.prog.leave_out && load.whole_known(r.whole_key, &objects)) {
+                step_done("nothing changed");
+                str.Buf program_path = {};
+                defer program_path.free();
+                program_file(r, &program_path);
+                int status = link_units(r, program_path, objects[0..]);
+                return status == 0 && r.mode == MODE_RUN ? run_program(r, program_path, argc, argv) : status;
+            }
+            str.Buf cache = {};
+            defer cache.free();
+            platform.cache_dir(&cache);
+            os.note_asks(cache);
+        }
+    }
     bool loaded = load.load_program(&r.prog, str.from_c(r.cl_path));
     if (r.prog.need_whole) {                     // (GPU code calls one that was left out)
         step_done("loaded (needs all)");
@@ -1336,6 +1437,7 @@ int compile(Run *r, int argc, char **argv) {
         r.d.print(stderr);
         return 1;
     }
+    os.end_asks();
     step_done("loaded");
     if (times.on) load.print_phases();
     program.File *root = NULL;                   // the file given (not a header)
@@ -1398,31 +1500,25 @@ int compile(Run *r, int argc, char **argv) {
     // (-emit-c -o x.c: x.c)
     str.Buf program_path = {};
     defer program_path.free();
-    if (r.out_path) program_path.add(str.from_c(r.out_path));
-    else program_path.add(r.base);
+    program_file(r, &program_path);
     str.Buf c_path = {};
     defer c_path.free();
     if (r.out_path && r.mode == MODE_EMIT_C) {
         c_path.add(str.from_c(r.out_path));
     } else {
-        c_path.add(program_path);
+        c_path.add(str.from_c(r.out_path ? r.out_path : str.c(&r.base)));
         c_path.add(".c");
     }
     if (!units && !write_file(c_path, c)) {
         fprintf(stderr, "clc: cannot write %.*s\n", (int)c_path.len, c_path.ptr);
         return 1;
     }
-    if (r.mode == MODE_BUILD || r.mode == MODE_RUN) add_exe(&program_path);
-
     int status = 0;
     if (r.mode == MODE_BUILD || r.mode == MODE_RUN) {
         // Run the C compiler: cc [-O2] -o foo foo.c [-lm ...]  (libraries
         // after the C file, where the linker needs them)
         const char *cc = getenv("CC");
         if (!cc || !*cc) cc = "cc";
-        // -O2 for a program (what it'll run as), -O1 to try it (-run: half
-        // the C compiler's time, nearly as fast); -O0 and the rest: asked for
-        if (!r.opt) r.opt = r.mode == MODE_RUN ? "-O1" : "-O2";
         str.Buf cmd = {};
         defer cmd.free();
         cmd.add(str.from_c(cc));
@@ -1476,26 +1572,7 @@ int compile(Run *r, int argc, char **argv) {
             remove(str.c(&messages));
         }
 
-        if (status == 0 && r.mode == MODE_RUN) {
-            // ./foo args...  ("./" so the shell doesn't search PATH)
-            str.Buf run = {};
-            defer run.free();
-            if (str.find_char(program_path, '/') == str.NONE) {
-                str.Buf here = {};
-                defer here.free();
-                here.add("./");
-                here.add(program_path);
-                os.quote(&run, here);
-            } else {
-                os.quote(&run, program_path);
-            }
-            for (int i = r.prog_args; i < argc; i++) {
-                run.push(' ');
-                os.quote(&run, str.from_c(argv[i]));
-            }
-            fflush(stdout);
-            status = os.system_status(run);
-        }
+        if (status == 0 && r.mode == MODE_RUN) status = run_program(r, program_path, argc, argv);
     }
     return status;
 }

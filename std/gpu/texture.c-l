@@ -1287,6 +1287,13 @@ bool draw_texture(Texture t, const Kernel *kv, const Kernel *kf, size_t n, void 
     return st.runs.len < TEX_MAX || flush_textures();
 }
 
+// gpu.draw(c, ...): into c's window, target or picture.
+bool draw_canvas(Canvas c, const Kernel *kv, const Kernel *kf, size_t n, void **args, const Draw *settings) {
+    if (c.win) return draw_window(c.win, kv, kf, n, args, settings);
+    if (c.tex.id) return draw_texture(c.tex, kv, kf, n, args, settings);
+    return draw_now(kv, kf, (size_t)c.w, (size_t)c.h, &c.px, n, args, settings);
+}
+
 // Targets a draw writes at once (MRT): 2 to 4, the same size, each a
 // plain gpu.target (not DEPTH, not MSAA, no levels or faces): gpu.draw(
 // gpu.targets(color, normals), ...) with a pixel function that gives a

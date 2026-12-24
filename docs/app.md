@@ -51,6 +51,13 @@ s; examples/pbr: 0.5 s). If one of those bodies is needed after all (a
 module's function used in GPU code for the first time), clc starts again
 with all of them, once.
 
+When nothing at all changed since the last build with the same options
+(every file it read, every place it looked for one, the C headers), clc
+reads nothing and only links the same objects: about 0.1 s, also for a big
+program (`CLC_TIMES=1` says "nothing changed"). A build that gave a warning
+is done again, so the warning is seen again. `-run` with no `-O` takes the
+objects a plain build (`-O2`) made, where there are some.
+
 | to look into a build | |
 |---|---|
 | `CLC_TIMES=1` | the time of each step, and each module: known (from its record), its object's key, compiled |
@@ -60,7 +67,10 @@ with all of them, once.
 
 Where a rebuild's time goes: your main file is compiled by the C compiler
 whenever it changes (with every generic it uses, at `-O2`), so code that
-rarely changes is better in modules. `clc -O0` is the quickest build,
+rarely changes is better in modules. (std/gfx, std/ui and std/physics in
+one program: about 3.5 s after an edit, 1 s of it clc's, the rest the C
+compiler's on your main file. The first build after a new clc or std
+compiles all of them: half a minute.) `clc -O0` is the quickest build,
 `-run` (`-O1`) is in between.
 
 A module can carry C code of its own: `#include "lib/x.c"` (next to the

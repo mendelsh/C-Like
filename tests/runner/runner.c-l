@@ -602,13 +602,23 @@ static {
         if (fine) run_prog(got, got, prog, NULL);
         str.Buf g = fine ? text_of(got) : (str.Buf){};
         defer g.free();
-        bool was = contains_text(log, "count.c-l known");
+        // (nothing changed since that build: linked again, nothing read)
+        bool was = contains_text(log, "count.c-l known") || contains_text(log, "clc: nothing changed");
         if (fine && str.eq(g, str.from_c(want)) && was == known) return true;
         addf(&j.out, "FAIL cache: %s: %s\n", what, !fine ? "does not build" :
              was != known ? (known ? "count.c-l was read again" : "count.c-l was taken from the cache") :
                             "the program printed something else");
         add_indented(&j.out, log, 0);
         if (fine) add_indented(&j.out, got, 0);
+        return false;
+    }
+
+    // Is what in the last cache_step's messages, as it should be (yes)?
+    bool cache_says(Job *j, const char *what, bool yes) {
+        const char *log = WORK "/cache/log";
+        if (contains_text(log, what) == yes) return true;
+        addf(&j.out, "FAIL cache: %s \"%s\"\n", yes ? "its messages have no" : "its messages have", what);
+        add_indented(&j.out, log, 0);
         return false;
     }
 
@@ -643,7 +653,11 @@ static {
         for (size_t i = 0; i < files.len; i++) cache_file(files[i], NULL, NULL);
         const char *plain = "2 4 10 50 7\n";
         bool ok = cache_step(j, "the first build", NULL, plain, false) &&
-                  cache_step(j, "nothing changed", NULL, plain, true);
+                  cache_step(j, "nothing changed", NULL, plain, true) && cache_says(j, "nothing changed", true);
+        cache_file("main.c-l", "count.next(1)", "count.next(5)");
+        ok = ok && cache_step(j, "main.c-l changed", NULL, "6 4 10 50 7\n", true) &&
+             cache_says(j, "nothing changed", false);
+        cache_file("main.c-l", NULL, NULL);
         cache_file("count.c-l", "? 1 : 0", "? 100 : 0");
         ok = ok && cache_step(j, "a function changed", NULL, "101 4 10 50 7\n", false) &&
              cache_step(j, "that one again", NULL, "101 4 10 50 7\n", true);
@@ -664,6 +678,16 @@ static {
              cache_step(j, "-O0", "-O0", plain, false) && cache_step(j, "-O0 again", "-O0", plain, true) &&
              cache_step(j, "-O1 again", NULL, plain, true) &&
              cache_step(j, "-checks", "-checks", plain, false);
+        // -run with no -O takes what a plain build (-O2) compiled
+        cache_file("count.c-l", "? 1 : 0", "? 3 : 0");
+        ok = ok && cache_step(j, "-O2", "-O2", "4 4 10 50 7\n", false) &&
+             cache_step(j, "-run after it", "-run", "4 4 10 50 7\n", true) && cache_says(j, "(compiled)", false);
+        cache_file("count.c-l", NULL, NULL);
+        // a warning is given by each build, also when nothing changed
+        cache_file("main.c-l", "int main(void) {", "int read(int x) { return x; }\n\nint main(void) {");
+        for (int i = 0; i < 2; i++) {
+            ok = ok && cache_step(j, "a warning", NULL, plain, true) && cache_says(j, "warning:", true);
+        }
         // a mistake in main.c-l, count.c-l from the cache: clc's error
         cache_file("main.c-l", "count.next(1)", "count.nxt(1)");
         const char *log = WORK "/cache/log";

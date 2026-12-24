@@ -268,7 +268,10 @@ bool lex_group(program.Program *prog, program.File *files[..], bool root) {
     }
     hex_of(&h, &files[0].text_key);
     Record *r = prog.leave_out && !root ? read_record(files[0].text_key) : NULL;
-    if (r && (r.bodies.len != files.len || !has_object(r, prog.flags_key))) r = NULL;
+    if (r && (r.bodies.len != files.len || (!has_object(r, prog.flags_key) &&
+                                             !(prog.flags_too.len && has_object(r, prog.flags_too))))) {
+        r = NULL;
+    }
     files[0].record = r;
     for (size_t k = 0; k < files.len; k++) {
         files[k].known = r != NULL;
@@ -356,9 +359,9 @@ bool known_object(program.File *head, str.Str context, str.Buf *out) {
 }
 
 // Writes the record of the module whose first file is head: its object
-// (called name) for this context is in the cache now. dirs: its own C's
-// folders.
-void write_record(program.Program *prog, program.File *head, str.Str context, str.Str name,
+// (called name) for this context (and flags: prog.flags_key or .flags_too)
+// is in the cache now. dirs: its own C's folders.
+void write_record(program.File *head, str.Str flags, str.Str context, str.Str name,
                   const str.Buf dirs[..], const str.Buf own_c[..]) {
     str.Buf path = {}, out = {};
     defer {
@@ -433,7 +436,7 @@ void write_record(program.Program *prog, program.File *head, str.Str context, st
         out.push('\n');
     }
     out.add("object ");
-    out.add(prog.flags_key);
+    out.add(flags);
     out.push(' ');
     out.add(context);
     out.push(' ');

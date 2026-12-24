@@ -10,6 +10,10 @@
 
 #import std/str
 #import std/list
+#import std/map
+#import std/hash
+#import std/file
+#import std/mem
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -102,9 +106,141 @@ static {
 
 }
 
+// --- what was asked ---
+//
+// From note_asks on, each question about the files (is there one, its full
+// path, its time, a folder's files, a text read) is kept with its answer, a
+// line each: "p1\tdir/x.c-l". same_answers asks them all again: if nothing
+// changed, what was made from them is still right (load/whole.c-l).
+
+static {
+
+    struct Asks {
+        bool on;
+        bool lost;                       // one couldn't be kept
+        str.Buf but;                     // nothing in this folder (clc's cache)
+        [str.Buf]list.List lines;
+        [str.Str, bool]map.Map *had;     // lines (once each)
+    };
+
+    Asks asks;
+
+    // The line of question kind about path: its answer now.
+    void ask_line(char kind, str.Str path, str.Buf *line) {
+        char n[64];
+        line.clear();
+        line.push(kind);
+        if (kind == 'p') {                       // is it a file, a folder?
+            line.push((char)('0' + what_is(path)));
+        } else if (kind == 'r') {                // its full path
+            str.Buf real = {};
+            defer real.free();
+            if (real_path(path, &real)) line.add(real);
+        } else if (kind == 's') {                // its time and size
+            long long t = 0, size = 0;
+            bool there = stamp(path, &t, &size);
+            snprintf(n, sizeof n, "%d %lld %lld", (int)there, t, size);
+            line.add(str.from_c(n));
+        } else if (kind == 'l') {                // the names in it
+            [str.Buf]list.List names = {};
+            defer {
+                for (size_t i = 0; i < names.len; i++) names[i].free();
+                names.free();
+            }
+            folder_files(path, "", &names);
+            uint64_t h = 1;
+            for (size_t i = 0; i < names.len; i++) h = hash.bytes(names[i].ptr, names[i].len, h);
+            snprintf(n, sizeof n, "%zu %016llx", names.len, (unsigned long long)h);
+            line.add(str.from_c(n));
+        } else {                                 // 't': its text
+            char s[..] = file.read_all(path);
+            text_answer(s, line);
+            mem.free(s.ptr);
+        }
+        line.push('\t');
+        line.add(path);
+    }
+
+    void text_answer(str.Str s, str.Buf *line) {
+        char n[64];
+        const char *p = s.len ? s.ptr : "";
+        snprintf(n, sizeof n, "%zu %016llx%016llx", s.len, (unsigned long long)hash.bytes(p, s.len, 1),
+                 (unsigned long long)hash.bytes(p, s.len, 2));
+        line.add(str.from_c(n));
+    }
+
+    void keep_line(str.Buf *line) {
+        str.Str key = *line;
+        if (str.find_char(key, '\n') != str.NONE) asks.lost = true;
+        if (asks.had.get_ptr(&key)) return;
+        str.Buf kept = {};
+        kept.add(*line);
+        asks.lines.push(kept);
+        key = kept;                              // (its chars stay where they are)
+        bool yes = true;
+        asks.had.insert(&key, &yes);
+    }
+
+    void note(char kind, str.Str path) {
+        if (!asks.on || (asks.but.len && str.starts_with(path, asks.but))) return;
+        asks.on = false;                         // (ask_line asks too)
+        str.Buf line = {};
+        defer line.free();
+        ask_line(kind, path, &line);
+        keep_line(&line);
+        asks.on = true;
+    }
+
+}
+
+// Keeps the questions from here on (but: none about what is in that folder).
+void note_asks(str.Str but) {
+    asks.but.clear();
+    asks.but.add(but);
+    if (!asks.had) asks.had = map.create_map();
+    asks.on = asks.had != NULL;
+}
+
+// No more of them.
+void end_asks() {
+    asks.on = false;
+}
+
+// The questions kept, a line each, added to *out. false: not all of them.
+bool add_asks(str.Buf *out) {
+    for (size_t i = 0; i < asks.lines.len; i++) {
+        out.add(asks.lines[i]);
+        out.push('\n');
+    }
+    return asks.had && !asks.lost;
+}
+
+// Has the question of line (add_asks) the same answer now?
+bool same_answer(str.Str line) {
+    size_t tab = str.find_char(line, '\t');
+    if (tab == str.NONE || !tab) return false;
+    str.Buf now = {};
+    defer now.free();
+    ask_line(line[0], line[tab + 1..], &now);
+    return str.eq(now, line);
+}
+
+// The file at path was read: s was its text.
+void note_text(str.Str path, str.Str s) {
+    if (!asks.on) return;
+    str.Buf line = {};
+    defer line.free();
+    line.push('t');
+    text_answer(s, &line);
+    line.push('\t');
+    line.add(path);
+    keep_line(&line);
+}
+
 // The full path of path, with no . or .. or links in it, into *out
 // (replacing it). false if there is nothing at path.
 bool real_path(str.Str path, str.Buf *out) {
+    note('r', path);
     char p[PATH_LEN];
     if (!c_path(path, p, sizeof p)) return false;
 #if defined(_WIN32)
@@ -143,17 +279,20 @@ bool real_path(str.Str path, str.Buf *out) {
 
 // Is there a file (not a folder) at path?
 bool is_file(str.Str path) {
+    note('p', path);
     return what_is(path) == 1;
 }
 
 // Is there a folder at path?
 bool is_dir(str.Str path) {
+    note('p', path);
     return what_is(path) == 2;
 }
 
 // When the file at path was last changed (seconds) and its size. false
 // if it isn't there.
 bool stamp(str.Str path, long long *time, long long *size) {
+    note('s', path);
     char p[PATH_LEN];
     if (!c_path(path, p, sizeof p)) return false;
 #if defined(_WIN32)
@@ -292,6 +431,7 @@ bool exe_path(const char *argv0, str.Buf *out) {
 // new Buf (free them). false if the folder can't be read. kind 2: its
 // folders instead.
 bool folder_files(str.Str dir, str.Str ending, [str.Buf]list.List *out, int kind = 1) {
+    note('l', dir);
     size_t first = out.len;
     char p[PATH_LEN];
     if (!c_path(dir, p, sizeof p - 4)) return false;

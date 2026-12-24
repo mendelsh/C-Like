@@ -565,13 +565,7 @@ bool finish(Frame *f, gfx.Target t, Finish how) {
     vec.vec4 h = {how.exposure > 0 ? how.exposure : 1, (float)how.tone,
                   how.bloom.id ? (how.bloom_mix > 0 ? how.bloom_mix : 0.04f) : 0, how.auto_exposure.id ? 1.0f : 0};
     gpu.Draw d = {.clear = 0xff000000u};
-    if (t.win) {
-        return gpu.draw(t.win, 6, screen_corner, {gpu.INDEX}, finish_pixel, {gpu.CORNER, f.hdr, bloom, adapted, h}, d);
-    }
-    if (t.tex.id) {
-        return gpu.draw(t.tex, 6, screen_corner, {gpu.INDEX}, finish_pixel, {gpu.CORNER, f.hdr, bloom, adapted, h}, d);
-    }
-    return gpu.draw({t.w, t.h}, t.px, 6, screen_corner, {gpu.INDEX}, finish_pixel, {gpu.CORNER, f.hdr, bloom, adapted, h}, d);
+    return gpu.draw(gfx.canvas(t), 6, screen_corner, {gpu.INDEX}, finish_pixel, {gpu.CORNER, f.hdr, bloom, adapted, h}, d);
 }
 
 /// The frame onto t: times exposure (1: as drawn), ACES, sRGB (pbr.finish

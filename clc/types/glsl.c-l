@@ -152,9 +152,14 @@ static {
 
     // Is t std/gpu's Targets (gpu.targets(a, b, ...): a draw into several)?
     bool gl_is_targets(const Type *t) {
+        return gl_is_gpu(t, "Targets");
+    }
+
+    // Is t std/gpu's type called name?
+    bool gl_is_gpu(const Type *t, const char *name) {
         Type *r = real(t);
         return r && r.def_file && r.def_file.in_std && str.eq(r.def_file.module, "gpu") &&
-               r.def_tok != NO_TOKEN && str.eq(r.def_file.tokens[r.def_tok].text, "Targets");
+               r.def_tok != NO_TOKEN && str.eq(r.def_file.tokens[r.def_tok].text, str.from_c(name));
     }
 
     // Is t std/gpu's Texture (a sampler2D in GLSL: given, not copied)?

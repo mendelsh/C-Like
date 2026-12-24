@@ -164,27 +164,13 @@ static {
 
 // gpu.draw into t of what prepared and prepared_morph have, shaded by paint.
 #define DRAW_MORPHED(t, paint, ...)                                                           \
-    ((t).win ? gpu.draw((t).win, prepared.corners, morphed_corner,                            \
-                        {gpu.INDEX, prepared_morph.mat_list, prepared.pos, prepared.normal,   \
-                         prepared.uv, prepared.uv2, prepared.color, prepared.index, prepared_morph.moves,   \
-                         prepared_morph.turns, prepared_morph.weights, prepared_morph.joints, \
-                         prepared_morph.jweights, prepared.one_color, prepared.parts,         \
-                         prepared_morph.morph},                                               \
-                        paint, {__VA_ARGS__}, prepared.how)                                   \
-     : (t).tex.id ? gpu.draw((t).tex, prepared.corners, morphed_corner,                       \
-                        {gpu.INDEX, prepared_morph.mat_list, prepared.pos, prepared.normal,   \
-                         prepared.uv, prepared.uv2, prepared.color, prepared.index, prepared_morph.moves,   \
-                         prepared_morph.turns, prepared_morph.weights, prepared_morph.joints, \
-                         prepared_morph.jweights, prepared.one_color, prepared.parts,         \
-                         prepared_morph.morph},                                               \
-                        paint, {__VA_ARGS__}, prepared.how)                                   \
-             : gpu.draw({(t).w, (t).h}, (t).px, prepared.corners, morphed_corner,             \
-                        {gpu.INDEX, prepared_morph.mat_list, prepared.pos, prepared.normal,   \
-                         prepared.uv, prepared.uv2, prepared.color, prepared.index, prepared_morph.moves,   \
-                         prepared_morph.turns, prepared_morph.weights, prepared_morph.joints, \
-                         prepared_morph.jweights, prepared.one_color, prepared.parts,         \
-                         prepared_morph.morph},                                               \
-                        paint, {__VA_ARGS__}, prepared.how))
+    gpu.draw(canvas(t), prepared.corners, morphed_corner,                                     \
+             {gpu.INDEX, prepared_morph.mat_list, prepared.pos, prepared.normal,              \
+              prepared.uv, prepared.uv2, prepared.color, prepared.index, prepared_morph.moves,\
+              prepared_morph.turns, prepared_morph.weights, prepared_morph.joints,            \
+              prepared_morph.jweights, prepared.one_color, prepared.parts,                    \
+              prepared_morph.morph},                                                          \
+             paint, {__VA_ARGS__}, prepared.how)
 
 /// Mesh m moved by morph mo (its weights now), then bent by skin s (NULL:
 /// none), drawn into t as cam sees it, the whole of it placed by tr,

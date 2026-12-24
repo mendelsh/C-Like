@@ -217,9 +217,7 @@ bool text(Target t, float x, float y, str.Str s, vec.vec4 color = {1, 1, 1, 1}, 
     vec.vec2 to = {(float)(w > 0 ? w : 1), (float)(h > 0 ? h : 1)};
     const uint32_t list[..] = letters[0..n];
     gpu.Draw how = {.keep = true, .blend = gpu.BLEND_ALPHA};
-    if (t.win) return gpu.draw(t.win, n * 6, glyph_corner, {gpu.INDEX, list, at, to}, glyph_paint, {gpu.CORNER, font_tex, color}, how);
-    if (t.tex.id) return gpu.draw(t.tex, n * 6, glyph_corner, {gpu.INDEX, list, at, to}, glyph_paint, {gpu.CORNER, font_tex, color}, how);
-    return gpu.draw({t.w, t.h}, t.px, n * 6, glyph_corner, {gpu.INDEX, list, at, to}, glyph_paint, {gpu.CORNER, font_tex, color}, how);
+    return gpu.draw(canvas(t), n * 6, glyph_corner, {gpu.INDEX, list, at, to}, glyph_paint, {gpu.CORNER, font_tex, color}, how);
 }
 
 /// How wide s is drawn at size (its longest line), in pixels.

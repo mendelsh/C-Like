@@ -1,0 +1,34 @@
+// gpu.Canvas: one gpu.draw into a picture or a gpu.target, told when it
+// runs (a window: tests/std_gfx_text_window.c-l, by gfx.canvas).
+#include <stdio.h>
+#import std/gpu
+#import std/vec
+#import std/gfx
+
+gpu.Place corner(size_t i, const vec.vec2 at[..]) { return (gpu.Place){at[i].x, at[i].y, 0, 1}; }
+
+vec.vec4 paint(vec.vec4 color) { return color; }
+
+vec.vec4 copy(gpu.Place p, gpu.Texture t) { return gpu.sample(t, (vec.vec2){p.x / 8, p.y / 4}); }
+
+// The left half of c in color.
+bool half(gpu.Canvas c, vec.vec4 color) {
+    vec.vec2 at[6] = {{-1, -1}, {0, -1}, {0, 1}, {-1, -1}, {0, 1}, {-1, 1}};
+    return gpu.draw(c, 6, corner, {gpu.INDEX, at}, paint, {color}, (gpu.Draw){.clear = 0xff000000u});
+}
+
+int main(void) {
+    defer gpu.close();
+    uint32_t px[8 * 4] = {0}, back[8 * 4] = {0};
+    gpu.Texture t = gpu.target(8, 4);
+    if (!half((gpu.Canvas){.px = px, .w = 8, .h = 4}, (vec.vec4){1, 0, 0, 1}) ||
+        !half(gfx.canvas(gfx.texture(t)), (vec.vec4){0, 1, 0, 1})) {
+        printf("%s\n", gpu.why());
+        return 1;
+    }
+    vec.vec2 all[6] = {{-1, -1}, {1, -1}, {1, 1}, {-1, -1}, {1, 1}, {-1, 1}};
+    if (!gpu.draw({8, 4}, back, 6, corner, {gpu.INDEX, all}, copy, {gpu.CORNER, t})) printf("%s\n", gpu.why());
+    printf("picture: %08x %08x\n", px[0], px[7]);
+    printf("target:  %08x %08x\n", back[0], back[7]);
+    return 0;
+}

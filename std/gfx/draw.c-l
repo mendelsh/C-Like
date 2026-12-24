@@ -231,21 +231,11 @@ Prepared prepared;
 // gpu.draw into t (a window's frame or a picture) of what prepared has,
 // shaded by paint with its { } arguments.
 #define DRAW_PREPARED(t, paint, ...)                                                          \
-    ((t).win ? gpu.draw((t).win, prepared.corners, corner,                                    \
-                        {gpu.INDEX, prepared.mat_list, prepared.pos, prepared.normal,         \
-                         prepared.uv, prepared.uv2, prepared.color, prepared.index,                         \
-                         prepared.one_color, prepared.parts},                                 \
-                        paint, {__VA_ARGS__}, prepared.how)                                   \
-     : (t).tex.id ? gpu.draw((t).tex, prepared.corners, corner,                               \
-                        {gpu.INDEX, prepared.mat_list, prepared.pos, prepared.normal,         \
-                         prepared.uv, prepared.uv2, prepared.color, prepared.index,                         \
-                         prepared.one_color, prepared.parts},                                 \
-                        paint, {__VA_ARGS__}, prepared.how)                                   \
-             : gpu.draw({(t).w, (t).h}, (t).px, prepared.corners, corner,                     \
-                        {gpu.INDEX, prepared.mat_list, prepared.pos, prepared.normal,         \
-                         prepared.uv, prepared.uv2, prepared.color, prepared.index,                         \
-                         prepared.one_color, prepared.parts},                                 \
-                        paint, {__VA_ARGS__}, prepared.how))
+    gpu.draw(canvas(t), prepared.corners, corner,                                             \
+             {gpu.INDEX, prepared.mat_list, prepared.pos, prepared.normal,                    \
+              prepared.uv, prepared.uv2, prepared.color, prepared.index,                      \
+              prepared.one_color, prepared.parts},                                            \
+             paint, {__VA_ARGS__}, prepared.how)
 
 /// Mesh m drawn into t as cam sees it, placed by tr, shaded by the
 /// program's own pixel function paint: paint(gfx.Corner c, extras...) gives

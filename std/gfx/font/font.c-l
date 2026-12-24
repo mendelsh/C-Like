@@ -304,9 +304,7 @@ bool write(Face *f, gfx.Target t, float x, float y, const char text[..], vec.vec
     const Quad list[..] = quads[0..k];
     gpu.Texture atlas = f.atlas;
     gpu.Draw how = {.keep = true, .blend = gpu.BLEND_ALPHA, .clip = clip};
-    if (t.win) return gpu.draw(t.win, k * 6, corner, {gpu.INDEX, list, to}, paint, {gpu.CORNER, atlas, color}, how);
-    if (t.tex.id) return gpu.draw(t.tex, k * 6, corner, {gpu.INDEX, list, to}, paint, {gpu.CORNER, atlas, color}, how);
-    return gpu.draw({t.w, t.h}, t.px, k * 6, corner, {gpu.INDEX, list, to}, paint, {gpu.CORNER, atlas, color}, how);
+    return gpu.draw(gfx.canvas(t), k * 6, corner, {gpu.INDEX, list, to}, paint, {gpu.CORNER, atlas, color}, how);
 }
 
 // How wide text is drawn (its longest line), pixels.
