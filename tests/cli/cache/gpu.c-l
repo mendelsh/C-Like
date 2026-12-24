@@ -1,0 +1,15 @@
+// shade's functions in the GPU's code: their bodies are needed from
+// outside the module (plain.c-l, built before, didn't need them).
+#include <stdio.h>
+#import shade
+#import std/gpu
+
+void light(int i, float a[..]) { a[i] = shade.lit(a[i]); }
+
+int main(void) {
+    float a[2] = {1, 2};
+    if (!gpu.run(2, light, {gpu.INDEX, a})) printf("no GPU: %s\n", gpu.why());
+    gpu.close();
+    printf("%g\n", shade.lit(2));
+    return 0;
+}

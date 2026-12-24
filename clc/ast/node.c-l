@@ -49,6 +49,14 @@
 // C compiler or its flags: #if defined(__SSE2__)); names/overloads.c-l:
 // not a version of a function
 #define MAYBE 262144u
+// a function whose body was left out: its module's object is in the cache
+// already (load/known.c-l), and what its record says of the body: it gives
+// back its first parameter, it waits for its GPU group
+#define LEFT_OUT 524288u
+#define GIVES_BACK 1048576u
+#define WAITS 2097152u
+// a function whose body another module's GPU code uses
+#define BODY_USED 4194304u
 
 typedef const text.Token Tokens[..];
 typedef [Node *, 0, arena.Arena]list.List Kids;
@@ -155,6 +163,11 @@ struct Node {
     // types.Type *: types knows the trees, ast doesn't.)
     const void *room;
     int room_kind;
+
+    // The expression's type (a types.Type *) as the walk with this stamp
+    // worked it out (0: not yet): check.c-l's expr_type.
+    const void *type;
+    size_t type_stamp;
 };
 
 enum { ROOM_READ = 1, ROOM_WRITE, ROOM_LIST };

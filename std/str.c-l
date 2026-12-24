@@ -51,7 +51,7 @@ typedef [char]list.List Buf;
 
 // --- compare ---
 
-bool eq(Str a, Str b) {
+inline bool eq(Str a, Str b) {
     return a.len == b.len && mem.same(a.ptr, b.ptr, a.len);
 }
 
@@ -64,11 +64,11 @@ int cmp(Str a, Str b) {
     return a.len < b.len ? -1 : a.len > b.len ? 1 : 0;
 }
 
-bool starts_with(Str s, Str start) {
+inline bool starts_with(Str s, Str start) {
     return s.len >= start.len && eq(s[0..start.len], start);
 }
 
-bool ends_with(Str s, Str end) {
+inline bool ends_with(Str s, Str end) {
     return s.len >= end.len && eq(s[s.len - end.len..], end);
 }
 

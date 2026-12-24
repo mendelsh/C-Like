@@ -88,12 +88,8 @@ static {
     // declaration to the parser: name name. Is a statement's word in
     // first .. end - 1?
     bool has_statement_word(text.Token toks[..], size_t first, size_t end) {
-        static const char *const words[] = {
-            "return", "if", "else", "while", "for", "do", "switch", "case",
-            "default", "break", "continue", "goto", NULL,
-        };
         for (size_t i = first; i < end; i++) {
-            if (toks[i].kind == text.NAME && word_in(toks[i].text, words)) return true;
+            if (word_class(&toks[i]) & W_STATEMENT) return true;
         }
         return false;
     }

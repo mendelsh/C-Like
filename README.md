@@ -5,7 +5,7 @@ headers, move code over bit by bit. `clc` turns `.c-l` files into **one**
 `.c` file and builds it with gcc, clang or MSVC (Linux, macOS, Windows).
 
 ```sh
-clc foo.c-l              # foo.c, then the program foo
+clc foo.c-l              # the program foo
 clc -run foo.c-l args    # build with -O1 and run (plain clc foo.c-l: -O2)
 clc -release foo.c-l     # for what you ship: the fastest code, slower to build
 clc -emit-c foo.c-l      # only write foo.c
@@ -15,8 +15,8 @@ clc -checks foo.c-l      # bounds checks (slices, vectors) with file:line
 Other options: `-emit-h` (a module as a `.h` for C), `-M dir` (where `#import`
 looks), `-print-glsl` (each `gpu.run`'s function as GLSL), `-O2`, `-g`, `-Wall`,
 `-DX=1`, `-lm`, ... (`clc` alone lists them). Plain and `-run` builds compile
-each module apart and keep it (`~/.cache/clc/obj`): a rebuild compiles only
-what changed. `-release` compiles the program as one C unit, so the C compiler
+each module apart and keep it (`~/.cache/clc/obj`): a rebuild reads and
+compiles only what changed. `-release` compiles the program as one C unit, so the C compiler
 inlines across modules (clc itself runs ~20% faster that way).
 The full design, with every decision and why, is in `plan.c-l`.
 

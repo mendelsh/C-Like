@@ -3207,6 +3207,7 @@ static {
             b.add(dims);
         }
         b.add(") ");
+        gpu_uses_body(f, func);
         if (func.kids.len) gl_block(g, &t, func.kids[0], &b, 0);
         if (g.c.failed) return;
         g.funcs.add(b);                          // (its callees went in first)

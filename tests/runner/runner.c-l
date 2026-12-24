@@ -57,6 +57,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <stdarg.h>
 
 #import std/str
@@ -70,7 +71,9 @@ enum {
     K_PROJECT,       // tests/NAME/main.c
     K_CLI,
     K_CHECKS,
+    K_CACHE,
     K_SELFHOST,
+    K_SAME_C,        // one file of tests/: the same C from clc and clc built by clc
     K_DECLS,         // one file of decls
     K_TOKENS_BUILD,  // cl/tokens.c-l built
     K_TOKENS,        // one file of cl/tokens
@@ -80,7 +83,7 @@ enum {
 };
 
 enum { R_NONE, R_PASS, R_FAIL };
-enum { G_NONE, G_DECLS, G_TOKENS, G_EXPAND };
+enum { G_NONE, G_DECLS, G_TOKENS, G_EXPAND, G_SAME_C };
 
 struct Job {
     int kind;
@@ -113,7 +116,7 @@ static bool glslc_here;              // glslc runs (for gpu.run's SPIR-V)
 static bool gpu_here;                // and gpu.run runs
 static bool gpu_double_here;         // with double (some GPUs have none: Intel Xe)
 static bool window_here;             // a window test runs (Xvfb, lavapipe: never on the screen)
-static bool tokens_built;
+static bool tokens_built, selfhost_built;
 static char *no_env[..];
 
 #define WORK "build/tests"
@@ -565,8 +568,8 @@ static {
         got.free();
     }
 
-    // clc's command line: -o (the program and its C code go there, not
-    // next to the .c-l file) and flags for the C compiler (-lm, -D, -Wall)
+    // clc's command line: -o (the program goes there; no C is written next
+    // to it or the .c-l file) and flags for the C compiler (-lm, -D, -Wall)
     void do_cli(Job *j) {
         proc.make_dirs(WORK "/cli");
         const char *log = WORK "/cli/log", *got = WORK "/cli/got";
@@ -574,7 +577,7 @@ static {
         bool built = run_clc(env, log, log, "-o", WORK "/cli/prog", "-O0", "-lm",
                              "-DGREETING=\"hi\"", "-Wall", "-M", "tests/cli/lib",
                              "tests/cli/flags.c-l", NULL) == 0 &&
-                     proc.is_file(WORK "/cli/prog.c") && !proc.is_file("tests/cli/flags.c");
+                     !proc.is_file(WORK "/cli/prog.c") && !proc.is_file("tests/cli/flags.c");
         if (built) {
             run_prog(got, got, WORK "/cli/prog", "a", NULL);
             if (check(j, "output", "tests/cli/flags.out", got)) {
@@ -584,10 +587,118 @@ static {
                 j.result = R_FAIL;
             }
         } else {
-            addf(&j.out, "FAIL cli: does not build with -o and C flags (or wrote next to the .c-l)\n");
+            addf(&j.out, "FAIL cli: does not build with -o and C flags (or wrote its C)\n");
             add_indented(&j.out, log, 0);
             j.result = R_FAIL;
         }
+    }
+
+    // One build in do_cache: what it prints is want; count.c-l was taken
+    // from the cache (known), or not. more: one more option, or NULL.
+    bool cache_step(Job *j, const char *what, const char *more, const char *want, bool known) {
+        const char *log = WORK "/cache/log", *got = WORK "/cache/got", *prog = WORK "/cache/prog";
+        char *env[] = { (char *)"CLC_CACHE=" WORK "/cache/objects", (char *)"CLC_TIMES=1" };
+        bool fine = run_clc(env, log, log, "-o", prog, more ? more : "-O1", WORK "/cache/main.c-l", NULL) == 0;
+        if (fine) run_prog(got, got, prog, NULL);
+        str.Buf g = fine ? text_of(got) : (str.Buf){};
+        defer g.free();
+        bool was = contains_text(log, "count.c-l known");
+        if (fine && str.eq(g, str.from_c(want)) && was == known) return true;
+        addf(&j.out, "FAIL cache: %s: %s\n", what, !fine ? "does not build" :
+             was != known ? (known ? "count.c-l was read again" : "count.c-l was taken from the cache") :
+                            "the program printed something else");
+        add_indented(&j.out, log, 0);
+        if (fine) add_indented(&j.out, got, 0);
+        return false;
+    }
+
+    // tests/cli/cache/name with from as to, into the work folder (from
+    // NULL: as it is).
+    void cache_file(const char *name, const char *from, const char *to) {
+        str.Buf src = path_of("tests/cli/cache/%s", name), dst = path_of(WORK "/cache/%s", name);
+        str.Buf t = text_of(src.ptr), out = {};
+        defer {
+            src.free();
+            dst.free();
+            t.free();
+            out.free();
+        }
+        size_t at = from ? str.find(t, str.from_c(from)) : str.NONE;
+        if (at != str.NONE) {
+            out.add(t[0..at]);
+            out.add(str.from_c(to));
+            out.add(t[at + strlen(from)..]);
+        } else {
+            out.add(t);
+        }
+        write_text(dst.ptr, out);
+    }
+
+    // The modules kept between builds (clc/load/known.c-l): a program
+    // built again and again, one thing changed each time.
+    void do_cache(Job *j) {
+        proc.make_dirs(WORK "/cache/objects");
+        static const char *const files[] = { "main.c-l", "count.c-l", "base.c-l", "step.h", "shade.c-l",
+                                             "plain.c-l", "gpu.c-l" };
+        for (size_t i = 0; i < files.len; i++) cache_file(files[i], NULL, NULL);
+        const char *plain = "2 4 10 50 7\n";
+        bool ok = cache_step(j, "the first build", NULL, plain, false) &&
+                  cache_step(j, "nothing changed", NULL, plain, true);
+        cache_file("count.c-l", "? 1 : 0", "? 100 : 0");
+        ok = ok && cache_step(j, "a function changed", NULL, "101 4 10 50 7\n", false) &&
+             cache_step(j, "that one again", NULL, "101 4 10 50 7\n", true);
+        cache_file("count.c-l", "x * 2", "x * 20");
+        ok = ok && cache_step(j, "an inline function changed", NULL, "2 40 10 50 7\n", false);
+        cache_file("count.c-l", "LIMIT 10", "LIMIT 11");
+        ok = ok && cache_step(j, "a constant changed", NULL, "2 4 11 50 7\n", false);
+        cache_file("count.c-l", NULL, NULL);
+        ok = ok && cache_step(j, "changed back", NULL, plain, true);
+        cache_file("base.c-l", "x / 2", "x / 4");
+        ok = ok && cache_step(j, "what it imports changed", NULL, "2 4 10 25 7\n", false) &&
+             cache_step(j, "that one again (its import)", NULL, "2 4 10 25 7\n", true);
+        cache_file("base.c-l", NULL, NULL);
+        cache_file("step.h", "7", "8");
+        ok = ok && cache_step(j, "its header changed", NULL, "2 4 10 50 8\n", false);
+        cache_file("step.h", NULL, NULL);
+        ok = ok && cache_step(j, "its header changed back", NULL, plain, false) &&
+             cache_step(j, "-O0", "-O0", plain, false) && cache_step(j, "-O0 again", "-O0", plain, true) &&
+             cache_step(j, "-O1 again", NULL, plain, true) &&
+             cache_step(j, "-checks", "-checks", plain, false);
+        // a mistake in main.c-l, count.c-l from the cache: clc's error
+        cache_file("main.c-l", "count.next(1)", "count.nxt(1)");
+        const char *log = WORK "/cache/log";
+        char *env[] = { (char *)"CLC_CACHE=" WORK "/cache/objects" };
+        if (ok && (run_clc(env, log, log, "-O1", "-o", WORK "/cache/prog", WORK "/cache/main.c-l", NULL) == 0 ||
+                   !contains_text(log, "nxt"))) {
+            addf(&j.out, "FAIL cache: no error for a wrong name in main.c-l\n");
+            add_indented(&j.out, log, 0);
+            ok = false;
+        }
+        if (ok && glslc_here && !cache_gpu(j)) ok = false;
+        if (ok) addf(&j.out, "ok   cache (modules kept between builds)\n");
+        j.result = ok ? R_PASS : R_FAIL;
+    }
+
+    // A module's functions first used in GPU code by another program: clc
+    // starts again with their bodies, and then keeps them (the usual
+    // cache: std/gpu is there; shade.c-l is new in each run).
+    bool cache_gpu(Job *j) {
+        char fresh[80];
+        snprintf(fresh, sizeof fresh, "#module shade  // %lld", (long long)time(NULL));
+        cache_file("shade.c-l", "#module shade", fresh);
+        const char *log = WORK "/cache/log";
+        char *env[] = { (char *)"CLC_TIMES=1" };
+        static const char *const names[] = { "plain", "gpu", "gpu" };
+        for (size_t i = 0; i < names.len; i++) {
+            str.Buf src = path_of(WORK "/cache/%s.c-l", names[i]);
+            defer src.free();
+            bool built = run_clc(env, log, log, "-O1", "-o", WORK "/cache/prog_gpu", src.ptr, NULL) == 0;
+            if (built && contains_text(log, "(needs all)") == (i == 1)) continue;
+            addf(&j.out, "FAIL cache: a module's functions in GPU code, build %zu\n", i + 1);
+            add_indented(&j.out, log, 0);
+            return false;
+        }
+        return true;
     }
 
     // -checks: a bad slice index stops the program with file:line (name:
@@ -749,28 +860,7 @@ static {
                 ok = false;
             }
         }
-        if (ok) {
-            [proc.Entry]list.List entries = {};
-            proc.list_dir("tests", &entries);
-            for (size_t i = 0; i < entries.len && ok; i++) {
-                if (entries[i].is_dir || !str.ends_with(entries[i].name, ".c-l")) continue;
-                str.Buf t = path_of("tests/%.*s", (int)entries[i].name.len, entries[i].name.ptr);
-                const char *a = WORK "/selfhost/a.c", *b = WORK "/selfhost/b.c";
-                run_clc(env, a, a, "-print-c", t.ptr, NULL);
-                [char *]list.List args = {};
-                arg(&args, WORK "/selfhost/clc2");
-                arg(&args, "-print-c");
-                arg(&args, t.ptr);
-                proc.run(args, env, b, b);
-                args.free();
-                if (!same_files(a, b)) {
-                    addf(&j.out, "FAIL selfhost: clc built by clc writes other C for %s\n", t.ptr);
-                    ok = false;
-                }
-                t.free();
-            }
-            proc.free_entries(&entries);
-        }
+        selfhost_built = ok;                     // (its tests: do_same_c)
         char *boot[] = { (char *)"bootstrap/clc.c" };
         if (ok && !cc_build(false, WORK "/selfhost/clc0", boot, log)) {
             addf(&j.out, "FAIL selfhost: bootstrap/clc.c does not build\n");
@@ -822,6 +912,29 @@ static {
             add_indented(&j.out, log, 0);
             j.result = R_FAIL;
         }
+    }
+
+    // clc built by clc writes the same C for a test.
+    void do_same_c(Job *j) {
+        if (!selfhost_built) {
+            j.code = 1;
+            return;
+        }
+        char *env[] = { (char *)"CLC_HOME=." };
+        str.Buf a = path_of(WORK "/selfhost/%zu.a", j.index), b = path_of(WORK "/selfhost/%zu.b", j.index);
+        const char *t = str.c(&j.name);
+        run_clc(env, a.ptr, a.ptr, "-print-c", t, NULL);
+        [char *]list.List args = {};
+        arg(&args, WORK "/selfhost/clc2");
+        arg(&args, "-print-c");
+        arg(&args, t);
+        proc.run(args, env, b.ptr, b.ptr);
+        args.free();
+        j.code = same_files(a.ptr, b.ptr) ? 0 : 2;
+        remove(a.ptr);
+        remove(b.ptr);
+        a.free();
+        b.free();
     }
 
     // ... must print exactly what clc -tokens prints (tokens, errors and
@@ -975,7 +1088,9 @@ static {
         case K_PROJECT: do_project(j); break;
         case K_CLI: do_cli(j); break;
         case K_CHECKS: do_checks(j); break;
+        case K_CACHE: do_cache(j); break;
         case K_SELFHOST: do_selfhost(j); break;
+        case K_SAME_C: do_same_c(j); break;
         case K_DECLS: do_decls(j); break;
         case K_TOKENS_BUILD: do_tokens_build(j); break;
         case K_TOKENS: do_tokens(j); break;
@@ -1024,6 +1139,17 @@ static {
                 addf(&s.out, "FAIL decls: only %zu files could be read\n", counted);
             }
             s.result = ok && counted > 150 ? R_PASS : R_FAIL;
+        } else if (s.group == G_SAME_C) {
+            if (!selfhost_built) {
+                s.result = R_NONE;              // (selfhost said FAIL)
+            } else if (ok) {
+                addf(&s.out, "ok   selfhost files (clc built by clc writes the same C for %zu tests)\n", counted);
+                s.result = R_PASS;
+            } else {
+                addf(&s.out, "FAIL selfhost files: clc built by clc writes other C for %s\n",
+                     str.c(&first_bad.name));
+                s.result = R_FAIL;
+            }
         } else if (s.group == G_TOKENS) {
             if (!tokens_built) {
                 s.result = R_NONE;              // (the build said FAIL)
@@ -1052,7 +1178,7 @@ static {
         while (printed < jobs.len && jobs[printed].done) {
             Job *j = &jobs[printed];
             if (j.kind == K_SUMMARY) summarize(j, printed);
-            if ((j.group != G_TOKENS && j.group != G_EXPAND) || j.kind == K_SUMMARY ||
+            if ((j.group != G_TOKENS && j.group != G_EXPAND && j.group != G_SAME_C) || j.kind == K_SUMMARY ||
                 j.kind == K_TOKENS_BUILD) {
                 str.print(j.out);                // (a part of those says it in the summary)
             }
@@ -1100,7 +1226,8 @@ static {
 
     // The tests asked for (build/runtests NAME...: a test whose name has
     // one of these in it); empty: all of them, and the passes over every
-    // file (cli, checks, selfhost, decls, tokens, expand).
+    // file (cli, checks, cache, selfhost: also when asked for by that name;
+    // decls, tokens, expand).
     [str.Str]list.List only;
 
     bool wanted(str.Str name) {
@@ -1109,6 +1236,21 @@ static {
             if (str.find(name, only[i]) != str.NONE) return true;
         }
         return false;
+    }
+
+    // clc compiles itself, then what that gives compiles the tests.
+    void add_selfhost_jobs() {
+        add_job(K_SELFHOST, G_NONE, 1, "selfhost");
+        [proc.Entry]list.List entries = {};
+        proc.list_dir("tests", &entries);
+        for (size_t i = 0; i < entries.len; i++) {
+            if (entries[i].is_dir || !str.ends_with(entries[i].name, ".c-l")) continue;
+            str.Buf t = path_of("tests/%.*s", (int)entries[i].name.len, entries[i].name.ptr);
+            add_job(K_SAME_C, G_SAME_C, 2, t);
+            t.free();
+        }
+        proc.free_entries(&entries);
+        add_job(K_SUMMARY, G_SAME_C, 0, "selfhost files");
     }
 
     void make_jobs() {
@@ -1141,6 +1283,12 @@ static {
         }
         proc.free_entries(&tests);
         if (!only.len) make_file_jobs();
+        for (size_t i = 0; i < only.len; i++) {
+            if (str.eq(only[i], "cli")) add_job(K_CLI, G_NONE, 1, "cli");
+            if (str.eq(only[i], "checks")) add_job(K_CHECKS, G_NONE, 1, "checks");
+            if (str.eq(only[i], "cache")) add_job(K_CACHE, G_NONE, 1, "cache");
+            if (str.eq(only[i], "selfhost")) add_selfhost_jobs();
+        }
         // error tests
         [proc.Entry]list.List errs = {};
         proc.list_dir("tests/errors", &errs);
@@ -1160,7 +1308,8 @@ static {
     void make_file_jobs() {
         add_job(K_CLI, G_NONE, 1, "cli");
         add_job(K_CHECKS, G_NONE, 1, "checks");
-        add_job(K_SELFHOST, G_NONE, 1, "selfhost");
+        add_job(K_CACHE, G_NONE, 1, "cache");
+        add_selfhost_jobs();
 
         [str.Buf]list.List all = {};
         find_cl("tests", &all);
@@ -1189,7 +1338,7 @@ static {
             for (size_t i = 0; i < jobs.len; i++) {
                 int kind = jobs[i].kind;
                 bool slow = kind == K_SELFHOST || kind == K_TOKENS_BUILD || kind == K_PROJECT ||
-                            kind == K_CLI || kind == K_CHECKS;
+                            kind == K_CLI || kind == K_CHECKS || kind == K_CACHE;
                 if (slow == (k == 0)) order.push(i);
             }
         }

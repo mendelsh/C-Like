@@ -1,0 +1,106 @@
+// The C files a module includes (#include "x.c", "x.h"), and the ones
+// those include: their paths and a hash of each, for its object's key. (Its
+// C has only the #include lines: a change in the files must make the
+// object again, and a change in some other file next to them must not.)
+#module load
+
+#import std/str
+#import std/list
+#import std/file
+#import std/hash
+#import std/mem
+#import os
+#include <stdio.h>
+
+static {
+
+    // One #include or #embed line of a C file.
+    struct Include_Line {
+        str.Str name;
+        bool quoted;             // "x.h": first next to the file; <x.h>
+    };
+
+    bool is_space(char c) { return c == ' ' || c == '\t'; }
+
+    // The line's name after #include or #embed, into *out; false if it
+    // isn't one. *unsure: what it names can't be seen here (a macro).
+    bool include_line(str.Str line, Include_Line *out, bool *unsure) {
+        size_t i = 0;
+        while (i < line.len && is_space(line[i])) i++;
+        if (i == line.len || line[i] != '#') return false;
+        i++;
+        while (i < line.len && is_space(line[i])) i++;
+        str.Str rest = line[i..];
+        size_t word = str.starts_with(rest, "include_next") ? 12 : str.starts_with(rest, "include") ? 7 :
+                      str.starts_with(rest, "embed") ? 5 : 0;
+        if (!word) return false;
+        rest = rest[word..];
+        while (rest.len && is_space(rest[0])) rest = rest[1..];
+        if (!rest.len || (rest[0] != '"' && rest[0] != '<')) {
+            *unsure = true;
+            return false;
+        }
+        size_t end = str.find_char(rest[1..], rest[0] == '"' ? '"' : '>');
+        if (end == str.NONE) return false;
+        out.name = rest[1..end + 1];
+        out.quoted = rest[0] == '"';
+        return true;
+    }
+
+    // The file name in folder dir, if there is one: its full path into *real.
+    bool file_in(str.Str dir, str.Str name, str.Buf *real) {
+        str.Buf p = {};
+        defer p.free();
+        p.add(dir);
+        p.push('/');
+        p.add(name);
+        return os.is_file(p) && real_path(p, real);
+    }
+
+}
+
+// The path, size and hash of files and of every file they include, from
+// their folder or from dirs (the -I folders), a line each, added to *out.
+// false if it can't tell which files those are (#include MACRO, .incbin).
+bool stamp_own_c(const str.Buf files[..], const str.Buf dirs[..], str.Buf *out) {
+    [str.Buf]list.List todo = {};
+    defer {
+        for (size_t i = 0; i < todo.len; i++) todo[i].free();
+        todo.free();
+    }
+    for (size_t i = 0; i < files.len; i++) {
+        str.Buf p = {};
+        p.add(files[i]);
+        todo.push(p);
+    }
+    for (size_t at = 0; at < todo.len; at++) {
+        str.Str path = todo[at];                 // (its chars stay where they are)
+        char code[..] = file.read_all(path);
+        defer mem.free(code.ptr);
+        if (!code.ptr) return false;
+        char s[64];
+        snprintf(s, sizeof s, " %zu %016llx\n", code.len,
+                 (unsigned long long)hash.bytes(code.ptr, code.len, 1));
+        out.add(path);
+        out.add(str.from_c(s));
+        if (str.contains(code, "incbin")) return false;
+        size_t slash = path.len;
+        while (slash > 0 && path[slash - 1] != '/') slash--;
+        str.Str dir = path[0..slash > 0 ? slash - 1 : 0], rest = code, line;
+        while (str.next(&rest, "\n", &line)) {
+            Include_Line inc;
+            bool unsure = false;
+            if (!include_line(line, &inc, &unsure)) {
+                if (unsure) return false;
+                continue;
+            }
+            str.Buf real = {};
+            bool found = inc.quoted && file_in(dir, inc.name, &real);
+            for (size_t k = 0; !found && k < dirs.len; k++) found = file_in(dirs[k], inc.name, &real);
+            for (size_t k = 0; found && k < todo.len; k++) found = !str.eq(todo[k], real);
+            if (found) todo.push(real);
+            else real.free();
+        }
+    }
+    return true;
+}

@@ -1,0 +1,11 @@
+// The runner builds this again and again, with one thing changed each time
+// (tests/runner: do_cache): a module that did not change is not read
+// again, one that did is.
+#include <stdio.h>
+#import count
+
+int main(void) {
+    printf("%d %d %d %d %d\n", count.next(1), count.twice(2), count.LIMIT, count.from_base(),
+           count.from_header());
+    return 0;
+}

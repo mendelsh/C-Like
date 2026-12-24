@@ -162,56 +162,37 @@ static {
 
     // static, typedef, inline, ...: TS_..., or 0 if t is none of them.
     unsigned storage_flag(const text.Token *t) {
-        static const char *const other[] = {
-            "auto", "register", "_Thread_local", "thread_local", "_Noreturn",
-            "constexpr", "__extension__", NULL,
-        };
-        static const char *const inlines[] = {"inline", "__inline", "__inline__",
-                                              "__forceinline", NULL};      // (MSVC's)
-        if (t.kind != text.NAME) return 0;
-        if (str.eq(t.text, "typedef")) return TS_TYPEDEF;
-        if (str.eq(t.text, "extern")) return TS_EXTERN;
-        if (str.eq(t.text, "static")) return TS_STATIC;
-        if (word_in(t.text, inlines)) return TS_INLINE;
-        if (word_in(t.text, other)) return TS_OTHER;
+        unsigned w = word_class(t);
+        if (w & W_TYPEDEF) return TS_TYPEDEF;
+        if (w & W_EXTERN) return TS_EXTERN;
+        if (w & W_STATIC) return TS_STATIC;
+        if (w & W_INLINE) return TS_INLINE;
+        if (w & W_STORAGE) return TS_OTHER;
         return 0;
     }
 
     // const, volatile, restrict, _Atomic: TQ_..., or 0.
     unsigned qual_flag(const text.Token *t) {
-        static const char *const consts[] = {"const", "__const", "__const__", NULL};
-        static const char *const volatiles[] = {"volatile", "__volatile", "__volatile__", NULL};
-        static const char *const restricts[] = {"restrict", "__restrict", "__restrict__", NULL};
-        if (t.kind != text.NAME) return 0;
-        if (word_in(t.text, consts)) return TQ_CONST;
-        if (word_in(t.text, volatiles)) return TQ_VOLATILE;
-        if (word_in(t.text, restricts)) return TQ_RESTRICT;
-        if (str.eq(t.text, "_Atomic")) return TQ_ATOMIC;
+        unsigned w = word_class(t);
+        if (w & W_CONST) return TQ_CONST;
+        if (w & W_VOLATILE) return TQ_VOLATILE;
+        if (w & W_RESTRICT) return TQ_RESTRICT;
+        if (w & W_ATOMIC) return TQ_ATOMIC;
         return 0;
     }
 
     // Words with ( ... ) after them that are not part of the type.
     bool is_attr_word(const text.Token *t) {
-        static const char *const words[] = {
-            "__attribute__", "__attribute", "__declspec", "_Alignas", "alignas",
-            "__asm__", "__asm", "asm", NULL,
-        };
-        return t.kind == text.NAME && word_in(t.text, words);
+        return (word_class(t) & W_ATTR) != 0;
     }
 
     // Words with ( ... ) after them that are a type: typeof(x).
     bool is_typeof_word(const text.Token *t) {
-        static const char *const words[] = {
-            "typeof", "__typeof__", "__typeof", "typeof_unqual", "_Atomic", "_BitInt", NULL,
-        };
-        return t.kind == text.NAME && word_in(t.text, words);
+        return (word_class(t) & W_TYPEOF) != 0;
     }
 
     bool is_builtin(const text.Token *t) {
-        static const char *const more[] = {
-            "_Complex", "_Imaginary", "__int128", "__signed__", "__signed", NULL,
-        };
-        return is_builtin_word(t) || (t.kind == text.NAME && word_in(t.text, more));
+        return (word_class(t) & (W_BUILTIN | W_MORE_BUILTIN)) != 0;
     }
 
     // The token closing the ( [ { at open, or end if it is not closed
@@ -238,14 +219,7 @@ static {
     // calling conventions and pointer notes (int __cdecl puts(...), in
     // the Windows headers; also in a declarator: int (__cdecl *f)(void)).
     bool is_bare_attr_word(const text.Token *t) {
-        static const char *const words[] = {
-            "__cdecl", "_cdecl", "__stdcall", "_stdcall", "__fastcall", "_fastcall",
-            "__vectorcall", "__thiscall", "__clrcall", "__ptr32", "__ptr64",
-            "__unaligned", "__w64", NULL,
-        };
-        // (skip_attr asks for nearly every token: most aren't _ words)
-        if (t.kind != text.NAME || t.text.len < 5 || t.text[0] != '_') return false;
-        return word_in(t.text, words);
+        return (word_class(t) & W_BARE_ATTR) != 0;
     }
 
     // An attribute at i: __attribute__((...)), [[...]] or __cdecl. The

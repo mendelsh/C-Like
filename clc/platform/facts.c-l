@@ -379,6 +379,18 @@ unsigned long long text_hash(str.Str s) {
 // Windows %LOCALAPPDATA%\clc),
 // made if needed, into *out. false if there is none.
 bool cache_dir(str.Buf *out) {
+    static str.Buf dir;                          // (found and made once)
+    static bool asked, there;
+    if (!asked) {
+        there = find_cache_dir(&dir);
+        asked = true;
+    }
+    out.clear();
+    if (dir.len) out.add(dir);
+    return there;
+}
+
+static bool find_cache_dir(str.Buf *out) {
     const char *env = getenv("CLC_CACHE");
     const char *xdg = getenv("XDG_CACHE_HOME");
 #if defined(_WIN32)

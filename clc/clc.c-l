@@ -1,8 +1,8 @@
 // clc, the c-like compiler.
 //
 // Usage:
-//   clc foo.c-l              write foo.c, then run the C compiler to build
-//                            foo
+//   clc foo.c-l              build the program foo: its C written in clc's
+//                            cache, the C compiler run on it
 //   clc -emit-c foo.c-l      only write foo.c
 //   clc -print-c foo.c-l     only print the C code (nothing is written)
 //   clc -emit-h bitset.c-l   write bitset.h: module bitset for plain C code
@@ -24,7 +24,8 @@
 //   -M dir                   #import also looks in dir: first next to the
 //                            importing file, then in the project root, then
 //                            each -M dir, then each folder in CLC_PATH
-//   -o path                  the program is path (its C code path.c); with
+//   -o path                  the program is path (-release: its C
+//                            code path.c); with
 //                            -emit-c / -emit-h: the file to write
 //   -lm -L dir -I dir -DX=1 -UX -Wall -f... -m... -g -std=... -pthread
 //   -static                  for the C compiler (before foo.c-l), written
@@ -63,7 +64,7 @@
 #import std/thread
 
 enum Mode {
-    MODE_BUILD,     // write foo.c and run the C compiler
+    MODE_BUILD,     // write the C and run the C compiler
     MODE_EMIT_C,    // only write foo.c
     MODE_PRINT_C,   // only print the C code
     MODE_TOKENS,    // only print the tokens
@@ -248,7 +249,7 @@ void usage() {
         "                (~/.cache/clc/obj): a rebuild compiles what changed\n"
         "  -M dir       #import also looks in dir (after the file's folder\n"
         "                and the project root; also CLC_PATH=a:b)\n"
-        "  -o path       the program (its C code: path.c), or with -emit-c /\n"
+        "  -o path       the program (-release: and its C, path.c), or with -emit-c /\n"
         "                -emit-h the file to write\n"
         "  -checks       slices check their bounds: s[i] or a[lo..hi] outside\n"
         "                them stops the program with file:line\n"
@@ -447,6 +448,8 @@ struct Run {
     const char *opt;             // -O2 etc., or NULL
     const char *out_path;        // -o path, or NULL
     str.Buf cflags;              // for the C compiler: " -lm -Wall"
+    str.Buf unit_cflags;         // ... without the link's: -lm, -L, -static
+    str.Buf unit_flags;          // a unit's compile command, up to its files
     bool any_cflags;             // C flags were given (-lm too, if left out)
     str.Buf msvc_flags;          // the same for MSVC: " /W4 foo.lib"
     str.Buf msvc_link;           // and after its /link: " /LIBPATH:dir"
@@ -569,6 +572,50 @@ void mark_imports(program.File *f, [program.File *]list.List *need) {
     }
 }
 
+// The modules (their first files) whose declarations are in unit's C:
+// what its files import, directly or not.
+void unit_needs(Run *r, program.File *unit, [program.File *]list.List *need) {
+    program.File *head = group_head(unit);
+    // the main unit: every file with no #module (plain C names: one unit)
+    for (size_t i = 0; i < r.prog.order.len; i++) {
+        program.File *f = r.prog.order[i];
+        if (f == head || (!head.module.len && !f.module.len)) mark_imports(f, need);
+    }
+}
+
+// The first lines of unit's C (_GNU_SOURCE, ...): the whole program's (a
+// module may count on the main file's); std's units have only their own
+// files' and imports', so programs share their objects.
+void unit_prelude(Run *r, program.File *unit, [program.File *]list.List *need, str.Buf *out) {
+    program.File *head = group_head(unit);
+    if (!head.in_std) {
+        emit.emit_prelude(r.prog.order, out);
+        return;
+    }
+    [program.File *]list.List files = {};
+    defer files.free();
+    for (size_t i = 0; i < r.prog.order.len; i++) {
+        program.File *f = r.prog.order[i], *h = group_head(f);
+        bool in = h == head;
+        for (size_t k = 0; k < need.len && !in; k++) in = (*need)[k] == h;
+        if (in) files.push(f);
+    }
+    emit.emit_prelude(files, out);
+}
+
+// Is there a ^^ in a text clc added to unit's files or the modules it needs?
+bool unit_uses_pow(Run *r, program.File *unit, [program.File *]list.List *need) {
+    for (size_t i = 0; i < r.prog.order.len; i++) {
+        program.File *f = r.prog.order[i], *h = group_head(f);
+        if (!f.uses_pow) continue;
+        if (h == group_head(unit) || (!unit.module.len && !f.module.len)) return true;
+        for (size_t k = 0; k < need.len; k++) {
+            if ((*need)[k] == h) return true;
+        }
+    }
+    return false;
+}
+
 // One unit of the program's C: unit's module (or the main file) in full,
 // with every version it uses; the declarations of what it imports
 // (directly or not); nothing else: its C depends on those alone (a
@@ -583,18 +630,14 @@ bool make_unit(Run *r, program.File *unit, str.Buf *c) {
         emit.set_unit_build(false);
         emit.set_unit_late(NULL);
     }
-    str.Buf prelude = {};
-    defer prelude.free();
-    emit.emit_prelude(r.prog.order, &prelude);
     [program.File *]list.List need = {};
     defer need.free();
+    unit_needs(r, unit, &need);
+    str.Buf prelude = {};
+    defer prelude.free();
+    unit_prelude(r, unit, &need, &prelude);
     program.File *head = group_head(unit);
-    // the main unit: every file with no #module (plain C names: one unit)
     bool main_unit = !head.module.len;
-    for (size_t i = 0; i < r.prog.order.len; i++) {
-        program.File *f = r.prog.order[i];
-        if (f == head || (main_unit && !f.module.len)) mark_imports(f, &need);
-    }
     str.Buf body = {};
     defer body.free();
     bool uses_rotate = false;
@@ -632,7 +675,7 @@ bool make_unit(Run *r, program.File *unit, str.Buf *c) {
               "#define CL_UNUSED_ __attribute__((unused))\n"
               "#else\n#define CL_UNUSED_\n#endif\n");
         if (uses_rotate) emit.helpers(c);
-        if (emit.wrote_pow() || r.prog.uses_pow) emit.power_helpers(c, r.prog.checks);
+        if (emit.wrote_pow() || unit_uses_pow(r, unit, &need)) emit.power_helpers(c, r.prog.checks);
         c.add(body);
         c.add(late);
     }
@@ -642,6 +685,12 @@ bool make_unit(Run *r, program.File *unit, str.Buf *c) {
 // A unit to compile (build_units): its C, its object, its command; or
 // its object already in the cache.
 struct UnitJob {
+    program.File *head;          // its module's first file (or the main file)
+    str.Buf c;                   // its C, until it's written
+    [str.Buf]list.List dirs;     // its own C's folders (-I each)
+    [str.Buf]list.List own_c;    // its own C's files
+    str.Buf name;                // its object's file name
+    str.Buf context;             // what its object is for, in its module's record
     str.Buf c_path;              // its C (a temporary file in the cache)
     str.Buf obj;                 // its object (in the cache, by its key)
     str.Buf tmp_obj;             // compiled here first, then renamed to obj
@@ -708,7 +757,7 @@ void prune_objects(str.Str dir, str.Str ext) {
 
 // Each file in folder dir and its folders (8 deep at most): its path,
 // time and size, a line each, added to *out (what the modules' own C is,
-// for the units' keys).
+// for the units' keys, if load.stamp_own_c can't tell which of them it uses).
 void stamp_folder(str.Str dir, str.Buf *out, int depth) {
     [str.Buf]list.List names = {};
     defer {
@@ -738,32 +787,60 @@ void stamp_folder(str.Str dir, str.Buf *out, int depth) {
     }
 }
 
-// Builds the program from units (make_unit: each module's C apart): each
-// unit's object from the cache (CLC_CACHE, ~/.cache/clc: obj/, named by
-// the SHA-256 of its C, the compiler, the flags, and the modules' own C
-// files' paths, times and sizes) or compiled, the
-// missing ones at once on every core, then linked. A module that didn't
-// change isn't compiled again; the program runs as fast (inline and
-// generic code is in each unit; -release: one C file). 0 if built.
-int build_units(Run *r, str.Str program_path) {
-    bool msvc = platform.facts().msvc;
+// Times of clc's steps, printed with CLC_TIMES=1 (to find what is slow).
+struct Times {
+    bool on;
+    double last;
+};
+
+static Times times;
+
+static void step_done(const char *what) {
+    if (!times.on) return;
+    double t = os.now_ms();
+    fprintf(stderr, "clc: %-28s %8.1f ms\n", what, t - times.last);
+    times.last = t;
+}
+
+// What build_units gives back when a module's body is needed that was
+// left out: compile() starts again with all of them.
+#define BUILD_WHOLE (-2)
+
+// Adds folder (or file) dir to *to once, sorted (the units' flags don't depend on
+// the order the modules came in).
+void add_dir([str.Buf]list.List *to, str.Str dir) {
+    size_t at = 0;
+    for (; at < to.len; at++) {
+        int c = str.cmp((*to)[at], dir);
+        if (c == 0) return;
+        if (c > 0) break;
+    }
+    str.Buf d = {};
+    d.add(dir);
+    to.push(d);
+    for (size_t i = to.len - 1; i > at; i--) (*to)[i] = (*to)[i - 1];
+    (*to)[at] = d;
+}
+
+// The first half of a SHA-256, as text.
+void hex_digest(sha256.Ctx *h, char hex[40]) {
+    uint8_t digest[32];
+    sha256.final(h, digest);
+    for (int k = 0; k < 16; k++) snprintf(hex + 2 * k, 3, "%02x", digest[k]);
+}
+
+void hash_str(sha256.Ctx *h, str.Str s) {
+    if (s.len) sha256.update(h, ((const uint8_t *)s.ptr)[0..s.len]);
+}
+
+// The units' compile command, up to what is each one's own, into
+// r.unit_flags; what names it for the modules' records: prog.flags_key.
+void make_unit_flags(Run *r) {
+    str.Buf *flags = &r.unit_flags;
     const char *cc = getenv("CC");
     if (!cc || !*cc) cc = "cc";
-    str.Buf dir = {};
-    defer dir.free();
-    if (platform.cache_dir(&dir)) {
-        dir.add("/obj");
-    } else {                                     // (no cache: next to the program)
-        dir.clear();
-        dir.add(program_path);
-        dir.add(".units");
-    }
-    os.make_dir(dir);
-    // the compile command's start (and what names it: the key's start)
-    str.Buf flags = {};
-    defer flags.free();
     flags.add(str.from_c(cc));
-    if (msvc) {
+    if (platform.facts().msvc) {
         flags.add(" /nologo");
         if (!r.msvc_std) flags.add(" /std:c11");
         if (r.opt) {
@@ -771,21 +848,60 @@ int build_units(Run *r, str.Str program_path) {
             flags.add(strcmp(o, "-O0") == 0 ? " /Od" :
                       strcmp(o, "-O1") == 0 || strcmp(o, "-Os") == 0 ? " /O1" : " /O2");
         }
-        without_libs(r.msvc_flags, &flags);
+        without_libs(r.msvc_flags, flags);
         flags.add(" /c");
     } else {
         if (r.opt) {
             flags.push(' ');
             flags.add(str.from_c(r.opt));
         }
-        flags.add(r.cflags);
+        flags.add(r.unit_cflags);
         flags.add(" -c");
     }
-    const char *ext = msvc ? ".obj" : ".o";
-    bool gnu = !msvc && str.contains(platform.facts().macros, "#define __GNUC__ ");
+    sha256.Ctx h;
+    sha256.init(&h);
+    hash_str(&h, *flags);
+    char hex[40];
+    hex_digest(&h, hex);
+    r.prog.flags_key.add(str.from_c(hex));
+}
+
+// Builds the program from units (make_unit: each module's C apart): each
+// unit's object from the cache (CLC_CACHE, ~/.cache/clc: obj/, named by
+// the SHA-256 of its C, the compiler, the flags, and the modules' own C
+// files) or compiled, the
+// missing ones at once on every core, then linked. A module that didn't
+// change isn't compiled again; the program runs as fast (inline and
+// generic code is in each unit; -release: one C file). A module whose
+// record was found while loading (load/known.c-l) has no C here: its
+// object is the record's for these flags. 0 if built, BUILD_WHOLE.
+int build_units(Run *r, str.Str program_path) {
+    bool msvc = platform.facts().msvc;
+    const char *cc = getenv("CC");
+    if (!cc || !*cc) cc = "cc";
+    str.Buf dir = {};
+    defer dir.free();
+    bool cached = platform.cache_dir(&dir);
+    if (cached) {
+        dir.add("/obj");
+        cached = os.make_dir(dir) && os.can_write_in(dir);
+    }
+    if (!cached) {                               // (no cache: next to the program)
+        dir.clear();
+        dir.add(program_path);
+        dir.add(".units");
+    }
+    os.make_dir(dir);
     [UnitJob]list.List jobs = {};
     defer {
         for (size_t k = 0; k < jobs.len; k++) {
+            jobs[k].c.free();
+            for (size_t i = 0; i < jobs[k].dirs.len; i++) jobs[k].dirs[i].free();
+            jobs[k].dirs.free();
+            for (size_t i = 0; i < jobs[k].own_c.len; i++) jobs[k].own_c[i].free();
+            jobs[k].own_c.free();
+            jobs[k].name.free();
+            jobs[k].context.free();
             jobs[k].c_path.free();
             jobs[k].obj.free();
             jobs[k].tmp_obj.free();
@@ -794,12 +910,7 @@ int build_units(Run *r, str.Str program_path) {
         }
         jobs.free();
     }
-    // the modules' own C (std/crypto's, Box3D's), included from the units:
-    // each file's path, time and size in every unit's key (a unit's C has
-    // only its #include lines: a change in those files makes it again)
-    str.Buf own = {};
-    defer own.free();
-    for (size_t i = 0; i < emit.own_include_dirs(); i++) stamp_folder(emit.own_include_dir(i), &own, 0);
+    // each unit's C, and the folders of its own C
     bool main_done = false;
     for (size_t i = 0; i < r.prog.order.len; i++) {
         program.File *f = r.prog.order[i];
@@ -808,35 +919,97 @@ int build_units(Run *r, str.Str program_path) {
             if (main_done) continue;
             main_done = true;
         }
-        str.Buf uc = {};
-        defer uc.free();
-        if (!make_unit(r, f, &uc)) {
-            r.d.print(stderr);
-            return 1;
+        UnitJob j = {};
+        j.head = f;
+        if (f.known) {
+            for (size_t k = 0; load.known_dir(f, k).len; k++) add_dir(&j.dirs, load.known_dir(f, k));
+            for (size_t k = 0; load.known_own_c(f, k).len; k++) add_dir(&j.own_c, load.known_own_c(f, k));
+        } else {
+            emit.forget_own_dirs();
+            if (!make_unit(r, f, &j.c)) {
+                r.d.print(stderr);
+                return 1;
+            }
+            for (size_t k = 0; k < emit.own_include_dirs(); k++) {
+                add_dir(&j.dirs, emit.own_include_dir(k));
+            }
+            for (size_t k = 0; k < emit.own_included_files(); k++) {
+                add_dir(&j.own_c, emit.own_included_file(k));
+            }
+        }
+        jobs.push(j);
+    }
+    step_done("units' C");
+    const char *ext = msvc ? ".obj" : ".o";
+    bool gnu = !msvc && str.contains(platform.facts().macros, "#define __GNUC__ ");
+    for (size_t i = 0; i < jobs.len; i++) {
+        UnitJob *j = &jobs[i];
+        // the modules' own C (std/crypto's, Box3D's), included from the
+        // units: its folders as -I, each file's path and hash in the
+        // unit's key (a unit's C has only its #include lines: a change in
+        // those files makes it again)
+        str.Buf flags = {}, own = {};
+        defer {
+            flags.free();
+            own.free();
+        }
+        flags.add(r.unit_flags);
+        for (size_t k = 0; k < j.dirs.len; k++) {
+            str.Buf a = {};
+            defer a.free();
+            a.add(msvc ? "/I" : "-I");
+            a.add(j.dirs[k]);
+            flags.push(' ');
+            os.quote(&flags, a);
+        }
+        if (!load.stamp_own_c(j.own_c[0..], j.dirs[0..], &own)) {   // (which files, it can't tell)
+            for (size_t k = 0; k < j.dirs.len; k++) stamp_folder(j.dirs[k], &own, 0);
+        }
+        // what else is in its C or changes its object, but isn't in its
+        // module's key: a record's object is for one of these
+        char context[40];
+        {
+            [program.File *]list.List need = {};
+            str.Buf prelude = {};
+            defer {
+                need.free();
+                prelude.free();
+            }
+            unit_needs(r, j.head, &need);
+            unit_prelude(r, j.head, &need, &prelude);
+            sha256.Ctx h;
+            sha256.init(&h);
+            hash_str(&h, flags);
+            hash_str(&h, own);
+            hash_str(&h, prelude);
+            hex_digest(&h, context);
+        }
+        j.context.add(str.from_c(context));
+        if (j.head.known) {
+            if (!load.known_object(j.head, j.context, &j.obj)) return BUILD_WHOLE;
+            j.cached = true;
+            if (times.on) fprintf(stderr, "clc:   %s known\n", str.c(&j.head.path));
+            continue;
         }
         // its key: the compiler, the flags, the C
         sha256.Ctx h;
         sha256.init(&h);
-        sha256.update(&h, ((const uint8_t *)platform.facts().key.ptr)[0..platform.facts().key.len]);
-        sha256.update(&h, ((const uint8_t *)flags.ptr)[0..flags.len]);
-        sha256.update(&h, ((const uint8_t *)uc.ptr)[0..uc.len]);
-        sha256.update(&h, ((const uint8_t *)own.ptr)[0..own.len]);
-        uint8_t digest[32];
-        sha256.final(&h, digest);
+        hash_str(&h, platform.facts().key);
+        hash_str(&h, flags);
+        hash_str(&h, j.c);
+        hash_str(&h, own);
         char hex[40];
-        for (int k = 0; k < 16; k++) snprintf(hex + 2 * k, 3, "%02x", digest[k]);
-        UnitJob j = {};
+        hex_digest(&h, hex);
+        j.name.add(str.from_c(hex));
+        j.name.add(str.from_c(ext));
         j.obj.add(dir);
         j.obj.push('/');
-        j.obj.add(str.from_c(hex));
-        j.obj.add(str.from_c(ext));
-        FILE *had = fopen(str.c(&j.obj), "rb");
-        if (had) {
-            fclose(had);
-            j.cached = true;
-            jobs.push(j);
-            continue;
+        j.obj.add(j.name);
+        j.cached = os.is_file(j.obj);
+        if (times.on) {
+            fprintf(stderr, "clc:   %s %s%s\n", str.c(&j.head.path), hex, j.cached ? "" : " (compiled)");
         }
+        if (j.cached) continue;
         char tmp[64];                            // (this run's: renamed once compiled)
         snprintf(tmp, sizeof tmp, "/%s.%d", hex, os.pid());
         j.c_path.add(dir);
@@ -845,7 +1018,7 @@ int build_units(Run *r, str.Str program_path) {
         j.tmp_obj.add(dir);
         j.tmp_obj.add(str.from_c(tmp));
         j.tmp_obj.add(str.from_c(ext));
-        if (!write_file(j.c_path, uc)) return 1;
+        if (!write_file(j.c_path, j.c)) return 1;
         j.cmd.add(flags);
         str.Buf a = {};
         defer a.free();
@@ -864,8 +1037,9 @@ int build_units(Run *r, str.Str program_path) {
         j.messages.add(j.c_path);
         j.messages.add(".messages");
         os.output_to(&j.cmd, j.messages);
-        jobs.push(j);
     }
+    r.d.print(stderr);                           // (warnings; not before a build starts again)
+    step_done("units' keys");
     // the missing ones compiled at once (each a C compiler of its own)
     UnitPool pool = {&jobs, 0, {}};
     size_t n = (size_t)thread.cpus();
@@ -894,8 +1068,17 @@ int build_units(Run *r, str.Str program_path) {
     }
     if (!ok) return 1;
     bool compiled = false;
-    for (size_t k = 0; k < jobs.len; k++) compiled = compiled || !jobs[k].cached;
-    if (compiled) prune_objects(dir, str.from_c(ext));
+    for (size_t k = 0; k < jobs.len; k++) {
+        compiled = compiled || !jobs[k].cached;
+        if (jobs[k].head.known || !jobs[k].head.module.len) continue;
+        load.write_record(&r.prog, jobs[k].head, jobs[k].context, jobs[k].name, jobs[k].dirs[0..],
+                          jobs[k].own_c[0..]);
+    }
+    if (compiled) {
+        prune_objects(dir, str.from_c(ext));
+        prune_objects(dir, ".mod");
+    }
+    step_done("compiled, records");
     // linked
     str.Buf link = {};
     defer link.free();
@@ -926,7 +1109,9 @@ int build_units(Run *r, str.Str program_path) {
         link.add(r.cflags);
         if (!platform.facts().msvc_lib && !str.contains(r.cflags, " -lm")) link.add(" -lm");
     }
-    return os.system_status(link) == 0 ? 0 : 1;
+    int linked = os.system_status(link);
+    step_done("linked");
+    return linked == 0 ? 0 : 1;
 }
 
 // A version of a generic, for explain_c_messages.
@@ -1132,10 +1317,27 @@ int compile(Run *r, int argc, char **argv) {
     r.prog.glsl_only = r.mode == MODE_GLSL;
     r.prog.methods = r.mode != MODE_AST && r.mode != MODE_TYPES && r.mode != MODE_DECLS &&
                      r.mode != MODE_EXPAND && r.mode != MODE_NAMES;
-    if (!load.load_program(&r.prog, str.from_c(r.cl_path))) {
+    // a build from units (-release: one C file; or CLC_SPLIT=0) leaves out
+    // what is in the cache already (load/known.c-l), unless CLC_WHOLE=1
+    const char *split = getenv("CLC_SPLIT"), *whole = getenv("CLC_WHOLE"), *timed = getenv("CLC_TIMES");
+    bool units = (r.mode == MODE_BUILD || r.mode == MODE_RUN) && !r.release && !(split && *split == '0');
+    r.prog.leave_out = units && !(whole && *whole == '1');
+    times.on = timed && *timed == '1';
+    times.last = os.now_ms();
+    load.time_phases = times.on;
+    if (!r.opt) r.opt = r.mode == MODE_RUN ? "-O1" : "-O2";      // (see below)
+    if (units) make_unit_flags(r);
+    bool loaded = load.load_program(&r.prog, str.from_c(r.cl_path));
+    if (r.prog.need_whole) {                     // (GPU code calls one that was left out)
+        step_done("loaded (needs all)");
+        return os.run_again(argc, argv, "CLC_WHOLE", "1");
+    }
+    if (!loaded) {
         r.d.print(stderr);
         return 1;
     }
+    step_done("loaded");
+    if (times.on) load.print_phases();
     program.File *root = NULL;                   // the file given (not a header)
     for (size_t i = 0; i < r.prog.files.len && !root; i++) {
         if (!r.prog.files[i].is_header) root = r.prog.files[i];
@@ -1183,16 +1385,16 @@ int compile(Run *r, int argc, char **argv) {
         return 1;
     }
 
-    str.Buf c = {};                          // (the whole C program)
-    defer c.free();
-    if (!make_c(r, root, &c)) {
+    str.Buf c = {};                          // (the whole C program: not for a
+    defer c.free();                          // build from units)
+    if (!units && !make_c(r, root, &c)) {
         r.d.print(stderr);
         return 1;
     }
-    r.d.print(stderr);
+    if (!units) r.d.print(stderr);
     if (r.mode == MODE_PRINT_C) return write_out(stdout, c) ? 0 : 1;
 
-    // foo.c-l -> foo.c and the program foo; with -o out: out.c and out
+    // foo.c-l -> the program foo (-release: and its C, foo.c); -o out: out
     // (-emit-c -o x.c: x.c)
     str.Buf program_path = {};
     defer program_path.free();
@@ -1206,7 +1408,7 @@ int compile(Run *r, int argc, char **argv) {
         c_path.add(program_path);
         c_path.add(".c");
     }
-    if (!write_file(c_path, c)) {
+    if (!units && !write_file(c_path, c)) {
         fprintf(stderr, "clc: cannot write %.*s\n", (int)c_path.len, c_path.ptr);
         return 1;
     }
@@ -1224,8 +1426,9 @@ int compile(Run *r, int argc, char **argv) {
         str.Buf cmd = {};
         defer cmd.free();
         cmd.add(str.from_c(cc));
-        // the modules' own C files' folders (their libraries' include paths)
-        for (size_t i = 0; i < emit.own_include_dirs(); i++) {
+        // the modules' own C files' folders (their libraries' include paths;
+        // units: build_units adds them)
+        for (size_t i = 0; !units && i < emit.own_include_dirs(); i++) {
             str.Buf dir = {};
             defer dir.free();
             dir.add(emit.own_include_dir(i));
@@ -1238,9 +1441,9 @@ int compile(Run *r, int argc, char **argv) {
         }
         // modules apart, cached (build_units), unless -release (one C file:
         // every call can inline) or CLC_SPLIT=0
-        const char *split = getenv("CLC_SPLIT");
-        if (!r.release && !(split && *split == '0')) {
+        if (units) {
             status = build_units(r, program_path);
+            if (status == BUILD_WHOLE) return os.run_again(argc, argv, "CLC_WHOLE", "1");
         } else {
             if (platform.facts().msvc) {
                 msvc_command(r, program_path, c_path, &cmd);
@@ -1378,9 +1581,14 @@ int main(int argc, char **argv) {
             if (strcmp(arg, "-lm") == 0 && platform.facts().msvc_lib) {
                 continue;                        // Microsoft's C library has the math
             }
+            bool links = strncmp(arg, "-l", 2) == 0 || strncmp(arg, "-L", 2) == 0 ||
+                         strcmp(arg, "-static") == 0;
             for (int k = 0; k < n; k++) {
                 r.cflags.push(' ');
                 os.quote(&r.cflags, str.from_c(argv[i + k]));
+                if (links) continue;
+                r.unit_cflags.push(' ');
+                os.quote(&r.unit_cflags, str.from_c(argv[i + k]));
             }
             if (platform.facts().msvc) msvc_flag(&r, arg, n == 2 ? argv[i + 1] : NULL);
             i += n - 1;

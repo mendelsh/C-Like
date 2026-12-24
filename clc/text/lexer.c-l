@@ -326,6 +326,38 @@ bool lex(str.Str path, str.Str src, [Token]list.List *out, diag.Diags *d) {
     return lex_all(&lx, out);
 }
 
+// A part of a source text to jump over: from just after at (the end of a
+// token) to end, which is at end_line : end_col.
+struct Skip {
+    size_t at;
+    size_t end;
+    unsigned end_line, end_col;
+};
+
+// lex, without the tokens inside skips (in order).
+bool lex_skipping(str.Str path, str.Str src, const Skip skips[..], [Token]list.List *out,
+                  diag.Diags *d) {
+    Lexer lx = { path, src, 0, 1, 1, true, d };
+    size_t next = 0;
+    for (;;) {
+        if (!lx.skip_space()) return false;
+        if (lx.pos >= src.len) {
+            Token end = { END, lx.line, lx.col, src[src.len..], NULL };
+            out.push(end);
+            return true;
+        }
+        Token tok;
+        if (!lx.read_token(&tok)) return false;
+        out.push(tok);
+        while (next < skips.len && skips[next].at < lx.pos) next++;
+        if (next < skips.len && skips[next].at == lx.pos && skips[next].end <= src.len) {
+            lx.pos = skips[next].end;
+            lx.line = skips[next].end_line;
+            lx.col = skips[next].end_col;
+        }
+    }
+}
+
 // The tokens of one line that is not a # line (a macro's body: a # in it
 // is the # operator), added to *out (the last one is END). No line
 // ending in src. Quiet: false if it can't be read.

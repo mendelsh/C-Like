@@ -40,24 +40,84 @@ struct CType {
     int depth;              // 1 for a string: "hi" is an array of char
 };
 
+// What a word of a declaration is (word_class: any of them).
+#define W_BUILTIN 1u         // makes a built-in type: int, unsigned, bool
+#define W_QUALIFIER 2u       // skipped before one: const, static, inline
+#define W_CONST 4u
+#define W_VOLATILE 8u
+#define W_RESTRICT 16u
+#define W_ATOMIC 32u
+#define W_TYPEDEF 64u
+#define W_EXTERN 128u
+#define W_STATIC 256u
+#define W_INLINE 512u
+#define W_STORAGE 1024u      // auto, register, ...
+#define W_ATTR 2048u         // has ( ... ) after it, not part of the type
+#define W_TYPEOF 4096u       // has ( ... ) after it that is a type
+#define W_MORE_BUILTIN 8192u
+#define W_BARE_ATTR 16384u   // MSVC's calling conventions and pointer notes
+#define W_STATEMENT 32768u   // starts a statement: return, if
+
 static {
+
+    struct Word {
+        const char *text;
+        size_t len;
+        unsigned what;
+    };
+
+    const Word words[] = {
+        {"void", 4, W_BUILTIN}, {"char", 4, W_BUILTIN}, {"short", 5, W_BUILTIN},
+        {"int", 3, W_BUILTIN}, {"long", 4, W_BUILTIN}, {"float", 5, W_BUILTIN},
+        {"double", 6, W_BUILTIN}, {"signed", 6, W_BUILTIN}, {"unsigned", 8, W_BUILTIN},
+        {"_Bool", 5, W_BUILTIN}, {"bool", 4, W_BUILTIN},
+        {"__int8", 6, W_BUILTIN}, {"__int16", 7, W_BUILTIN},       // MSVC's (Windows
+        {"__int32", 7, W_BUILTIN}, {"__int64", 7, W_BUILTIN},      // headers)
+        {"_Complex", 8, W_MORE_BUILTIN}, {"_Imaginary", 10, W_MORE_BUILTIN},
+        {"__int128", 8, W_MORE_BUILTIN}, {"__signed__", 10, W_MORE_BUILTIN},
+        {"__signed", 8, W_MORE_BUILTIN},
+        {"const", 5, W_QUALIFIER | W_CONST}, {"__const", 7, W_CONST},
+        {"__const__", 9, W_CONST},
+        {"volatile", 8, W_QUALIFIER | W_VOLATILE}, {"__volatile", 10, W_VOLATILE},
+        {"__volatile__", 12, W_VOLATILE},
+        {"restrict", 8, W_QUALIFIER | W_RESTRICT}, {"__restrict", 10, W_QUALIFIER | W_RESTRICT},
+        {"__restrict__", 12, W_RESTRICT},
+        {"_Atomic", 7, W_ATOMIC | W_TYPEOF},
+        {"typedef", 7, W_QUALIFIER | W_TYPEDEF}, {"extern", 6, W_QUALIFIER | W_EXTERN},
+        {"static", 6, W_QUALIFIER | W_STATIC},
+        {"inline", 6, W_QUALIFIER | W_INLINE}, {"__inline", 8, W_QUALIFIER | W_INLINE},
+        {"__inline__", 10, W_INLINE}, {"__forceinline", 13, W_INLINE},       // (MSVC's)
+        {"auto", 4, W_QUALIFIER | W_STORAGE}, {"register", 8, W_QUALIFIER | W_STORAGE},
+        {"_Thread_local", 13, W_QUALIFIER | W_STORAGE},
+        {"thread_local", 12, W_QUALIFIER | W_STORAGE},
+        {"_Noreturn", 9, W_QUALIFIER | W_STORAGE}, {"constexpr", 9, W_QUALIFIER | W_STORAGE},
+        {"__extension__", 13, W_QUALIFIER | W_STORAGE},
+        {"__attribute__", 13, W_ATTR}, {"__attribute", 11, W_ATTR}, {"__declspec", 10, W_ATTR},
+        {"_Alignas", 8, W_ATTR}, {"alignas", 7, W_ATTR}, {"__asm__", 7, W_ATTR},
+        {"__asm", 5, W_ATTR}, {"asm", 3, W_ATTR},
+        {"typeof", 6, W_TYPEOF}, {"__typeof__", 10, W_TYPEOF}, {"__typeof", 8, W_TYPEOF},
+        {"typeof_unqual", 13, W_TYPEOF}, {"_BitInt", 7, W_TYPEOF},
+        {"__cdecl", 7, W_BARE_ATTR}, {"_cdecl", 6, W_BARE_ATTR}, {"__stdcall", 9, W_BARE_ATTR},
+        {"_stdcall", 8, W_BARE_ATTR}, {"__fastcall", 10, W_BARE_ATTR},
+        {"_fastcall", 9, W_BARE_ATTR}, {"__vectorcall", 12, W_BARE_ATTR},
+        {"__thiscall", 10, W_BARE_ATTR}, {"__clrcall", 9, W_BARE_ATTR},
+        {"__ptr32", 7, W_BARE_ATTR}, {"__ptr64", 7, W_BARE_ATTR},
+        {"__unaligned", 11, W_BARE_ATTR}, {"__w64", 5, W_BARE_ATTR},
+        {"return", 6, W_STATEMENT}, {"if", 2, W_STATEMENT}, {"else", 4, W_STATEMENT},
+        {"while", 5, W_STATEMENT}, {"for", 3, W_STATEMENT}, {"do", 2, W_STATEMENT},
+        {"switch", 6, W_STATEMENT}, {"case", 4, W_STATEMENT}, {"default", 7, W_STATEMENT},
+        {"break", 5, W_STATEMENT}, {"continue", 8, W_STATEMENT}, {"goto", 4, W_STATEMENT},
+    };
+
+    inline size_t word_place(const char *s, size_t len) {
+        return ((size_t)(unsigned char)s[0] * 7 + (size_t)(unsigned char)s[len - 1] * 31 +
+                (size_t)(unsigned char)s[len / 2] * 13 + len) & 255;
+    }
 
     inline CType make(Base b) {
         CType t = { b, NULL, 0 };
         return t;
     }
-
-    const char *const builtin_words[] = {
-        "void", "char", "short", "int", "long", "float", "double",
-        "signed", "unsigned", "_Bool", "bool",
-        "__int8", "__int16", "__int32", "__int64", NULL,    // MSVC's (Windows headers)
-    };
-
-    const char *const qualifier_words[] = {
-        "const", "volatile", "restrict", "__restrict", "static", "extern",
-        "register", "auto", "inline", "__inline", "_Thread_local",
-        "thread_local", "constexpr", "_Noreturn", "__extension__", "typedef", NULL,
-    };
 
     // The words of a built-in type, counted.
     struct Words {
@@ -161,9 +221,31 @@ bool word_in(str.Str s, const char *const *words) {
     return false;
 }
 
+// What word t is in a declaration (W_...), or 0: asked of nearly every
+// token, by a table (its place in it from the word's letters).
+unsigned word_class(const text.Token *t) {
+    static unsigned char table[256];             // the word's number + 1; 0: none
+    static bool made;
+    if (!made) {
+        for (size_t i = 0; i < words.len; i++) {
+            size_t at = word_place(words[i].text, words[i].len);
+            while (table[at]) at = (at + 1) & 255;
+            table[at] = (unsigned char)(i + 1);
+        }
+        made = true;
+    }
+    str.Str s = t.text;
+    if (t.kind != text.NAME || s.len < 2 || s.len > 13) return 0;
+    for (size_t at = word_place(s.ptr, s.len); table[at]; at = (at + 1) & 255) {
+        const Word *w = &words[table[at] - 1];
+        if (w.len == s.len && memcmp(w.text, s.ptr, s.len) == 0) return w.what;
+    }
+    return 0;
+}
+
 // Is t a word that makes a built-in type: int, unsigned, char, long, ...
 bool is_builtin_word(const text.Token *t) {
-    return t.kind == text.NAME && word_in(t.text, builtin_words);
+    return (word_class(t) & W_BUILTIN) != 0;
 }
 
 // The built-in type written in toks from first: unsigned long int, const
@@ -174,7 +256,7 @@ CType builtin_type(const text.Token toks[..], size_t first, size_t end) {
         const text.Token *t = &toks[i];
         if (is_builtin_word(t)) {
             count_word(&w, t.text);
-        } else if (!(t.kind == text.NAME && word_in(t.text, qualifier_words))) {
+        } else if (!(word_class(t) & W_QUALIFIER)) {
             break;
         }
     }
@@ -184,7 +266,10 @@ CType builtin_type(const text.Token toks[..], size_t first, size_t end) {
 // A standard type name (uint64_t, size_t, ...) with its meaning on this
 // platform, or T_UNKNOWN if t is not one (or the platform is unknown).
 CType std_type(const text.Token *t) {
-    if (t.kind != text.NAME) return make(T_UNKNOWN);
+    str.Str s = t.text;                      // (all end in _t: most names are out here)
+    if (t.kind != text.NAME || s.len < 6 || s[s.len - 1] != 't' || s[s.len - 2] != '_') {
+        return make(T_UNKNOWN);
+    }
     for (size_t i = 0; i < platform.STD_COUNT; i++) {
         if (str.eq(t.text, str.from_c(platform.std_name((platform.Std)i)))) {
             return std_by_index(i);

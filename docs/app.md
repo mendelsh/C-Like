@@ -28,8 +28,8 @@ myapp/
 
 | command | |
 |---|---|
-| `clc main.c-l` | writes `main.c`, builds `./main` with `cc` (or `CC=clang`, `CC=cl` for MSVC) |
-| `clc -o app main.c-l` | `./app` (and `app.c`) |
+| `clc main.c-l` | builds `./main` with `cc` (or `CC=clang`, `CC=cl` for MSVC); no `.c` is left behind |
+| `clc -o app main.c-l` | `./app` |
 | `clc -run main.c-l args...` | build with `-O1` (quicker to build) and run |
 | `clc main.c-l` | optimized: `-O2` by default (`-O0` builds fastest, for a quick try) |
 | `clc -release -o app main.c-l` | for what you ship: the program as one C unit, so the C compiler inlines across modules (clc itself runs ~20% faster than its plain build); slower to build, nothing cached |
@@ -43,9 +43,25 @@ myapp/
 
 Plain and `-run` builds compile each module's C apart, in parallel, and
 keep the objects (`~/.cache/clc/obj`, or `$CLC_CACHE/obj`): a rebuild
-compiles only the modules that changed (pbr: 17 s the first time, 3 s
-after). `CLC_SPLIT=0` builds as one unit (as `-release` does, at your
-`-O`); `CLC_KEEP_C=1` keeps each unit's C (in the cache's `obj/`).
+compiles only the modules that changed, and programs share std's objects.
+Next to each object is a record of its module (`.mod`): while the module's
+text, its imports, headers and flags stay the same, clc doesn't read its
+functions' bodies either (a program using std/ui with nothing changed: 0.3
+s; examples/pbr: 0.5 s). If one of those bodies is needed after all (a
+module's function used in GPU code for the first time), clc starts again
+with all of them, once.
+
+| to look into a build | |
+|---|---|
+| `CLC_TIMES=1` | the time of each step, and each module: known (from its record), its object's key, compiled |
+| `CLC_KEEP_C=1` | keeps each module's C (in the cache's `obj/`) |
+| `CLC_WHOLE=1` | reads every body (no records) |
+| `CLC_SPLIT=0` | one unit (as `-release` does, at your `-O`), its C next to the program |
+
+Where a rebuild's time goes: your main file is compiled by the C compiler
+whenever it changes (with every generic it uses, at `-O2`), so code that
+rarely changes is better in modules. `clc -O0` is the quickest build,
+`-run` (`-O1`) is in between.
 
 A module can carry C code of its own: `#include "lib/x.c"` (next to the
 module's file; clc compiles with `-I` its folder, so what `x.c` includes
@@ -53,7 +69,8 @@ is found). Its `.c` lines go in that module's unit only: when other
 modules call those C functions too, include the `.h` as well
 (`#include "lib/x.h"` before it), since the other units get only the
 module's `.h` lines (std/crypto/hacl does this). Editing those files
-rebuilds what includes them (the cache keeps each file's time and size).
+rebuilds the modules that include them (each file's text is in the
+object's key, with those it includes itself).
 
 `clc` finds `std/` next to its own binary or one folder up (the repo's
 `build/clc` finds the repo's `std/`); `CLC_HOME=dir` overrides. A

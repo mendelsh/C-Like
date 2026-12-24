@@ -1,0 +1,5 @@
+#module shade
+
+float lit(float x) { return bright(x) + 1; }
+
+float bright(float x) { return x * 3; }

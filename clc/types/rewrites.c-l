@@ -230,6 +230,7 @@ static {
                 if (op[0] == '^') {                  // a ^^ n  ->  cl_pow(a, n)
                     tt_add(out, g.in_std ? "pow_std((" : "pow((");
                     the_prog.uses_pow = true;
+                    if (walking) walking.uses_pow = true;
                 } else {
                     tt_add(out, op[0] == '<' ? "rotl" : "rotr");
                     tt_add(out, assign ? "_set(&(" : "((");
@@ -1348,6 +1349,7 @@ static {
         case ast.UNIT:
             for (size_t i = 0; i < n.kids.len; i++) {
                 w.item = i;                          // for generic versions
+                if (!w.print) walking_kept = stays_in(w.f, n.kids[i]);
                 w.in_generic = n.kids[i].kind == ast.GENERIC_DEF;
                 w.open_snap = 0;
                 if (w.in_generic && !w.print && snap(w.f, n.kids[i])) w.open_snap = gen_of(w.f).snaps.len;
@@ -1478,6 +1480,15 @@ static {
 }
 
 static {
+
+    // Is top-level item n of f written in the files that use it too?
+    bool stays_in(program.File *f, ast.Node *n) {
+        if (n.kind != ast.FUNC || !n.kids.len) return true;
+        for (size_t t = n.first; t < n.kids[0].first; t++) {
+            if (text.is_name(&f.tokens[t], "inline")) return true;
+        }
+        return false;
+    }
 
     // f's texts for generic def's tokens now (before the type rewrites).
     // false: not a function.
@@ -1622,6 +1633,7 @@ bool type_version(program.File *f, size_t i) {
         w.vars.free();
         w.want_node.free();
         w.want_type.free();
+        w.tables.free();
     }
     w.f = o;
     w.toks = o.tokens;
@@ -1673,6 +1685,7 @@ void print_types(program.File *f, str.Buf *out) {
         w.vars.free();
         w.want_node.free();
         w.want_type.free();
+        w.tables.free();
     }
     w.f = f;
     w.toks = f.tokens;
@@ -1691,11 +1704,13 @@ void print_types(program.File *f, str.Buf *out) {
 // the texts before these rewrites, so v.x and v * 2 with T a std/vec
 // vector, or p.x with T a pointer, are rewritten as in code with no T.
 bool type_rewrites(program.File *f) {
+    walking = f;
     Typer w = {};
     defer {
         w.vars.free();
         w.want_node.free();
         w.want_type.free();
+        w.tables.free();
     }
     w.f = f;
     w.toks = f.tokens;

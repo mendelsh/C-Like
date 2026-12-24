@@ -1,0 +1,449 @@
+// Modules whose object is in the cache already: their functions' bodies
+// are left out of the build.
+//
+// Most of a program is std and modules that didn't change since the last
+// build. Of those a build needs only what the files importing them use:
+// their types, prototypes, inline and generic functions. So for each
+// module compiled apart (clc.c-l's build_units) a record is kept next to
+// its object, named by a key of everything its C is made from: its files'
+// text, the keys of the modules it imports, its "..." headers, -D / -U,
+// clc itself and the C compiler. A later build that finds the record (and
+// an object it names) jumps over the module's plain functions' { ... } in
+// the lexer: nothing in them is read, parsed, renamed, typed or written
+// again, and the object is linked as it is. (The record is found by the
+// files' own text, before their imports are loaded; if an import turns out
+// to have changed, the files are lexed again, whole.)
+//
+// Two facts about a function come from its body and are asked by other
+// files: both are in the record (gives back its first parameter, waits
+// for its group). GPU code needs the body itself (a shader calling
+// another module's function): such a function is noted when it is used
+// (types.gpu_uses_body) and its body kept from then on; the build that
+// finds one missing starts again with every body (prog.need_whole).
+#module load
+
+#import std/str
+#import std/list
+#import std/file
+#import std/mem
+#import std/hash
+#import text
+#import ast
+#import os
+#import platform
+#import program
+#import types
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+// A function's body: its { and } (as the lexer gives them), what its
+// record says about it.
+struct Body {
+    unsigned line, col;          // the {
+    unsigned end_line, end_col;  // the }
+    bool gives;                  // returns its first parameter
+    bool waits;                  // calls gpu.wait_group
+};
+
+// An object made of the module: for which flags, headers, ... (context).
+struct Object {
+    str.Buf flags;               // the C compiler's flags (prog.flags_key)
+    str.Buf context;             // and the rest
+    str.Buf name;                // its file's name in the cache
+};
+
+// What a module's record says (File.record, on the module's first file).
+struct Record {
+    str.Buf key;                 // the module's src_key it is for
+    [[Body]list.List]list.List bodies;   // of each of its files
+    [Object]list.List objects;
+    [str.Buf]list.List dirs;     // its own C's folders (-I)
+    [str.Buf]list.List own_c;    // and the files it includes there
+    [str.Buf]list.List keep;     // functions whose bodies other files' GPU code uses
+    bool uses_pow;
+};
+
+#define MAX_OBJECTS 8
+
+static {
+
+    // A key made from texts: two 64-bit hashes of all of them.
+    struct Key {
+        uint64_t a, b;
+    };
+
+    void hash_text(Key *k, str.Str s) {
+        const char *p = s.len ? s.ptr : "";
+        k.a = hash.bytes(p, s.len, k.a ^ s.len);
+        k.b = hash.bytes(p, s.len, hash.u64(k.b, s.len + 1));
+    }
+
+    void hex_of(const Key *k, str.Buf *out) {
+        char hex[40];
+        snprintf(hex, sizeof hex, "%016llx%016llx", (unsigned long long)k.a, (unsigned long long)k.b);
+        out.clear();
+        out.add(str.from_c(hex));
+    }
+
+    // What every module's key starts with: clc, the C compiler, the options
+    // that change what clc makes.
+    str.Str build_key(program.Program *prog) {
+        static str.Buf key;
+        if (key.len) return key;
+        Key h = {1, 2};
+        hash_text(&h, "clc module record 4");
+        str.Buf exe = {};
+        defer exe.free();
+        long long t = 0, size = 0;
+        if (os.exe_path(prog.argv0, &exe)) os.stamp(exe, &t, &size);
+        char line[96];
+        snprintf(line, sizeof line, "%lld %lld %d", t, size, (int)prog.checks);
+        hash_text(&h, exe);
+        hash_text(&h, str.from_c(line));
+        hash_text(&h, platform.facts().key);
+        hash_text(&h, prog.home);
+        for (size_t i = 0; i < prog.flag_macros.len; i++) hash_text(&h, prog.flag_macros[i]);
+        hex_of(&h, &key);
+        return key;
+    }
+
+    void record_path(str.Str key, str.Buf *out) {
+        out.clear();
+        if (!platform.cache_dir(out)) return;
+        out.add("/obj/");
+        out.add(key);
+        out.add(".mod");
+    }
+
+    // The object file called name in the cache.
+    void object_path(str.Str name, str.Buf *out) {
+        out.clear();
+        if (!platform.cache_dir(out)) return;
+        out.add("/obj/");
+        out.add(name);
+    }
+
+    unsigned number(str.Str *rest) {
+        unsigned n = 0;
+        while (rest.len && (*rest)[0] == ' ') *rest = (*rest)[1..];
+        while (rest.len && (*rest)[0] >= '0' && (*rest)[0] <= '9') {
+            n = n * 10 + (unsigned)((*rest)[0] - '0');
+            *rest = (*rest)[1..];
+        }
+        return n;
+    }
+
+    void add_text([str.Buf]list.List *to, str.Str s) {
+        for (size_t i = 0; i < to.len; i++) {
+            if (str.eq((*to)[i], s)) return;
+        }
+        str.Buf b = {};
+        b.add(s);
+        to.push(b);
+    }
+
+    // The record for key, or NULL (none, or not whole).
+    Record *read_record(str.Str key) {
+        str.Buf path = {};
+        defer path.free();
+        record_path(key, &path);
+        if (!path.len) return NULL;
+        char src[..] = file.read_all(path);
+        if (!src.ptr) return NULL;
+        defer mem.free(src.ptr);
+        Record *r = mem.zero_bytes(sizeof(Record));
+        str.Str rest = src, line;
+        bool whole = false;
+        while (rest.len && str.next(&rest, "\n", &line)) {
+            size_t sp = str.find_char(line, ' ');
+            str.Str what = line[0..sp == str.NONE ? line.len : sp];
+            str.Str arg = sp == str.NONE ? "" : line[sp + 1..];
+            if (str.eq(what, "file")) {
+                [Body]list.List none = {};
+                r.bodies.push(none);
+            } else if (str.eq(what, "body") && r.bodies.len) {
+                Body b = {};
+                b.line = number(&arg);
+                b.col = number(&arg);
+                b.end_line = number(&arg);
+                b.end_col = number(&arg);
+                b.gives = number(&arg) != 0;
+                b.waits = number(&arg) != 0;
+                r.bodies[r.bodies.len - 1].push(b);
+            } else if (str.eq(what, "object")) {
+                Object o = {};
+                str.Str flags, context, name;
+                if (!str.cut(arg, " ", &flags, &name) || !str.cut(name, " ", &context, &name)) continue;
+                o.flags.add(flags);
+                o.context.add(context);
+                o.name.add(name);
+                r.objects.push(o);
+            } else if (str.eq(what, "dir")) {
+                add_text(&r.dirs, arg);
+            } else if (str.eq(what, "own")) {
+                add_text(&r.own_c, arg);
+            } else if (str.eq(what, "keep")) {
+                add_text(&r.keep, arg);
+            } else if (str.eq(what, "key")) {
+                r.key.add(arg);
+            } else if (str.eq(what, "pow")) {
+                r.uses_pow = true;
+            } else if (str.eq(what, "end")) {
+                whole = true;
+            }
+        }
+        return whole ? r : NULL;
+    }
+
+    // Does it have an object for these flags?
+    bool has_object(const Record *r, str.Str flags) {
+        str.Buf path = {};
+        defer path.free();
+        for (size_t i = r.objects.len; i > 0; i--) {     // (the newest first)
+            object_path(r.objects[i - 1].name, &path);
+            if (str.eq(r.objects[i - 1].flags, flags) && os.is_file(path)) return true;
+        }
+        return false;
+    }
+
+    // Has text (a function's body) a line starting with #? (It may define
+    // a macro: such a body stays.)
+    bool has_directive(str.Str body) {
+        bool start = false;
+        for (size_t i = 0; i < body.len; i++) {
+            char c = body[i];
+            if (c == '\n') start = true;
+            else if (c == '#' && start) return true;
+            else if (c != ' ' && c != '\t' && c != '\r') start = false;
+        }
+        return false;
+    }
+
+    // Where line : col is in code; *line starts at *start (moved on to it).
+    size_t place_in(str.Str code, unsigned *line, size_t *start, unsigned want, unsigned col) {
+        while (*line < want) {
+            const char *p = memchr(code.ptr + *start, '\n', code.len - *start);
+            if (!p) return code.len;
+            *start = (size_t)(p - code.ptr) + 1;
+            (*line)++;
+        }
+        return *start + col - 1;
+    }
+
+    // The tokens of f, without the ones inside its bodies in the record.
+    bool lex_part(program.Program *prog, program.File *f, const [Body]list.List *bodies) {
+        [text.Skip]list.List skips = {};
+        defer skips.free();
+        str.Str code = f.code;
+        unsigned line = 1;
+        size_t start = 0;                        // where line starts
+        for (size_t i = 0; bodies && i < bodies.len; i++) {
+            const Body *b = &(*bodies)[i];
+            size_t at = place_in(code, &line, &start, b.line, b.col);
+            size_t end = place_in(code, &line, &start, b.end_line, b.end_col);
+            if (at >= end || end >= code.len || code[at] != '{' || code[end] != '}') continue;
+            if (has_directive(code[at..end])) continue;
+            text.Skip s = { at + 1, end, b.end_line, b.end_col };
+            skips.push(s);
+        }
+        return program.lex_file(f, skips[0..], prog.d);
+    }
+
+}
+
+// The tokens of the module (or file) files, whose text was read. If its
+// object may be in the cache (a record of this text): without what is in
+// its functions' bodies (check_known: once its imports are loaded). false
+// on an error.
+bool lex_group(program.Program *prog, program.File *files[..], bool root) {
+    Key h = {1, 2};
+    hash_text(&h, build_key(prog));
+    for (size_t k = 0; k < files.len; k++) {
+        program.File *f = files[k];
+        hash_text(&h, f.path);
+        hash_text(&h, f.real_path);
+        hash_text(&h, f.c_module);
+        hash_text(&h, f.code);
+    }
+    hex_of(&h, &files[0].text_key);
+    Record *r = prog.leave_out && !root ? read_record(files[0].text_key) : NULL;
+    if (r && (r.bodies.len != files.len || !has_object(r, prog.flags_key))) r = NULL;
+    files[0].record = r;
+    for (size_t k = 0; k < files.len; k++) {
+        files[k].known = r != NULL;
+        if (r) files[k].uses_pow = r.uses_pow;
+        if (!lex_part(prog, files[k], r ? &r.bodies[k] : NULL)) return false;
+    }
+    return true;
+}
+
+// Once what the module files imports is loaded (imports: their keys, in
+// order): its key, into its first file's src_key. If its record is for
+// another (an import changed), its files are lexed again, whole.
+bool check_known(program.Program *prog, program.File *files[..], str.Str imports) {
+    Key h = {3, 4};
+    hash_text(&h, files[0].text_key);
+    for (size_t k = 0; k < files.len; k++) {
+        program.File *f = files[k];
+        for (size_t i = 0; i < f.headers.len; i++) {
+            program.File *g = f.headers[i];
+            hash_text(&h, g.real_path);
+            if (!str.starts_with(g.real_path, "<")) hash_text(&h, g.code);
+        }
+    }
+    hash_text(&h, imports);
+    hex_of(&h, &files[0].src_key);
+    Record *r = files[0].record;
+    if (!r || str.eq(r.key, files[0].src_key)) return true;
+    files[0].record = NULL;
+    for (size_t k = 0; k < files.len; k++) {
+        files[k].known = false;
+        files[k].uses_pow = false;
+        if (!lex_part(prog, files[k], NULL)) return false;
+    }
+    return true;
+}
+
+// The functions of f (just parsed) whose bodies were left out: marked,
+// with what the record says of them.
+void mark_known(program.File *f, size_t part) {
+    program.File *head = f.parts ? (*f.parts)[0] : f;
+    Record *r = head.record;
+    if (!f.known || !r) return;
+    size_t b = 0;
+    for (size_t i = 0; i < f.tree.kids.len; i++) {
+        ast.Node *n = f.tree.kids[i];
+        if (n.kind != ast.FUNC || !n.kids.len || n.kids[0].last != n.kids[0].first + 1) continue;
+        const text.Token *open = &f.tokens[n.kids[0].first];
+        while (b < r.bodies[part].len && (r.bodies[part][b].line < open.line ||
+                                          (r.bodies[part][b].line == open.line &&
+                                           r.bodies[part][b].col < open.col))) {
+            b++;
+        }
+        if (b == r.bodies[part].len) break;
+        Body *at = &r.bodies[part][b];
+        if (at.line != open.line || at.col != open.col) continue;
+        n.flags |= ast.LEFT_OUT | (at.gives ? ast.GIVES_BACK : 0u) | (at.waits ? ast.WAITS : 0u);
+    }
+}
+
+// A known module's own C folders (for i in 0 ..), or an empty Str past the
+// last one.
+str.Str known_dir(program.File *head, size_t i) {
+    Record *r = head.record;
+    str.Str none = {};
+    return r && i < r.dirs.len ? r.dirs[i] : none;
+}
+
+// File i its code includes (its own C: "x.c", "x.h"), or "".
+str.Str known_own_c(program.File *head, size_t i) {
+    Record *r = head.record;
+    str.Str none = "";
+    return r && i < r.own_c.len ? r.own_c[i] : none;
+}
+
+// A known module's object for this context, its path into *out. false if
+// it has none (the build starts again with every body).
+bool known_object(program.File *head, str.Str context, str.Buf *out) {
+    Record *r = head.record;
+    for (size_t i = 0; r && i < r.objects.len; i++) {
+        if (!str.eq(r.objects[i].context, context)) continue;
+        object_path(r.objects[i].name, out);
+        return os.is_file(*out);
+    }
+    return false;
+}
+
+// Writes the record of the module whose first file is head: its object
+// (called name) for this context is in the cache now. dirs: its own C's
+// folders.
+void write_record(program.Program *prog, program.File *head, str.Str context, str.Str name,
+                  const str.Buf dirs[..], const str.Buf own_c[..]) {
+    str.Buf path = {}, out = {};
+    defer {
+        path.free();
+        out.free();
+    }
+    record_path(head.text_key, &path);
+    if (!path.len || !head.src_key.len) return;
+    Record *had = read_record(head.text_key);    // (its other objects, its keeps)
+    bool same = had && str.eq(had.key, head.src_key);
+    out.add("clc module record: ");
+    out.add(head.path);
+    out.add("\nkey ");
+    out.add(head.src_key);
+    out.push('\n');
+    program.File *one[1] = {head};
+    program.File *files[..] = one[0..1];
+    if (head.parts) files = *head.parts;
+    [str.Buf]list.List keep = {};
+    if (had) keep = had.keep;
+    for (size_t k = 0; k < files.len; k++) {
+        program.File *f = files[k];
+        out.add("file\n");
+        for (size_t i = 0; i < f.tree.kids.len; i++) {
+            ast.Node *n = f.tree.kids[i];
+            if (n.kind != ast.FUNC || n.name == ast.NO_TOKEN || !n.kids.len) continue;
+            ast.Node *body = n.kids[0];
+            const text.Token *open = &f.tokens[body.first], *close = &f.tokens[body.last];
+            if (open.macro || close.macro || !text.is_punct(open, "{") || !text.is_punct(close, "}")) continue;
+            bool stays = false;                  // inline ones: in the files that use them
+            for (size_t t = n.first; t < body.first && !stays; t++) stays = f.tokens[t].macro || text.is_name(&f.tokens[t], "inline");
+            str.Str fname = f.tokens[n.name].text;
+            if (n.flags & ast.BODY_USED) add_text(&keep, fname);
+            for (size_t t = 0; t < keep.len && !stays; t++) stays = str.eq(keep[t], fname);
+            if (stays) continue;
+            char line[160];
+            snprintf(line, sizeof line, "body %u %u %u %u %d %d\n", open.line, open.col, close.line,
+                     close.col, (int)types.returns_first(f, n), (int)types.gpu_waits_for(f, n));
+            out.add(str.from_c(line));
+        }
+    }
+    for (size_t i = 0; i < dirs.len; i++) {
+        out.add("dir ");
+        out.add(dirs[i]);
+        out.push('\n');
+    }
+    for (size_t i = 0; i < own_c.len; i++) {
+        out.add("own ");
+        out.add(own_c[i]);
+        out.push('\n');
+    }
+    for (size_t i = 0; i < keep.len; i++) {
+        out.add("keep ");
+        out.add(keep[i]);
+        out.push('\n');
+    }
+    for (size_t k = 0; k < files.len; k++) {
+        if (files[k].uses_pow) {
+            out.add("pow\n");
+            break;
+        }
+    }
+    size_t n = same ? had.objects.len : 0;
+    for (size_t i = n >= MAX_OBJECTS ? n - MAX_OBJECTS + 1 : 0; i < n; i++) {
+        if (str.eq(had.objects[i].context, context)) continue;
+        out.add("object ");
+        out.add(had.objects[i].flags);
+        out.push(' ');
+        out.add(had.objects[i].context);
+        out.push(' ');
+        out.add(had.objects[i].name);
+        out.push('\n');
+    }
+    out.add("object ");
+    out.add(prog.flags_key);
+    out.push(' ');
+    out.add(context);
+    out.push(' ');
+    out.add(name);
+    out.add("\nend\n");
+    str.Buf tmp = {};
+    defer tmp.free();
+    tmp.add(path);
+    char id[24];
+    snprintf(id, sizeof id, ".%d", os.pid());
+    tmp.add(str.from_c(id));
+    if (!file.write_all(tmp, out) || !os.replace_file(tmp, path)) remove(str.c(&tmp));
+}

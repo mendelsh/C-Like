@@ -16,6 +16,7 @@
 
 #import std/str
 #import std/list
+#import std/map
 #import std/mem
 #import text
 #import diag
@@ -106,6 +107,59 @@ static {
         "}\n"
         SLICE_CONST;
 
+    // The time each step of loading took, all files together (CLC_TIMES=1).
+    enum Phase { READ, HEADERS, MACROS, PARSE, NAMES, VERSIONS, TYPES, COPIES, PHASES };
+
+    struct Clock {
+        double spent[PHASES];
+        double last;
+    };
+
+    Clock clock;
+
+    // From here on: another step's time.
+    void phase_start() {
+        if (time_phases) clock.last = os.now_ms();
+    }
+
+    void phase_end(Phase p) {
+        if (!time_phases) return;
+        double t = os.now_ms();
+        clock.spent[p] += t - clock.last;
+        clock.last = t;
+    }
+
+    // What is at a path, asked once (the same modules are imported by many
+    // files).
+    struct Place {
+        bool file, folder, has_real;
+        str.Buf real;
+    };
+
+    Place *place_at(str.Str path) {
+        static [str.Str, Place *]map.Map *places;
+        if (!places) places = map.create_map();
+        Place **had = places.get_ptr(&path);
+        if (had) return *had;
+        Place *p = mem.zero_bytes(sizeof(Place));
+        p.file = os.is_file(path);
+        p.folder = !p.file && os.is_dir(path);
+        p.has_real = (p.file || p.folder) && os.real_path(path, &p.real);
+        str.Buf key = {};
+        key.add(path);
+        str.Str k = key;                         // (kept: the map's)
+        places.insert(&k, &p);
+        return p;
+    }
+
+    bool real_path(str.Str path, str.Buf *out) {
+        Place *p = place_at(path);
+        if (!p.has_real) return false;
+        out.clear();
+        out.add(p.real);
+        return true;
+    }
+
     void error_at(program.Program *prog, program.File *f, size_t i, str.Str msg) {
         program.error_at(f, i, prog.d, msg);
     }
@@ -191,8 +245,8 @@ static {
             real.free();
             rbase.free();
         }
-        bool has_real = os.real_path(found, &real);
-        bool has_base = os.real_path(base.len ? base : ".", &rbase);
+        bool has_real = real_path(found, &real);
+        bool has_base = real_path(base.len ? base : ".", &rbase);
         str.Str root = prog.root_real, home = prog.home;
         str.Str rel = {};
         bool has_rel = false;
@@ -390,7 +444,7 @@ static {
             folder.clear();
             folder.add(p);
             p.add(str.from_c(program.EXT));
-            bool has_file = os.is_file(p), has_folder = os.is_dir(folder);
+            bool has_file = place_at(p).file, has_folder = place_at(folder).folder;
             found = has_file || has_folder;
             if (has_file && has_folder) {
                 str.Buf msg = {};
@@ -442,9 +496,13 @@ static {
 
         // 0. their C headers, only to learn their types; 1. the imports
         // first: these files need their names and types
+        str.Buf keys = {};                       // the imports' keys (known.c-l)
+        defer keys.free();
         for (size_t k = 0; ok && k < files.len; k++) {
             program.File *f = files[k];
+            phase_start();
             program.load_headers(prog, f);
+            phase_end(HEADERS);
             [names.ImportLine]list.List imports = {};
             defer imports.free();
             names.find_imports(f.tokens, &imports);
@@ -456,13 +514,20 @@ static {
                 }
                 program.File *m = load_import(prog, f, line.first, line.name);
                 ok = m && names.add_import(f, m, line, d);
+                if (!ok) continue;
+                keys.add((m.parts ? (*m.parts)[0] : m).src_key);
+                keys.push(' ');
             }
         }
+        // its functions' bodies left out if its object is in the cache
+        if (ok) ok = check_known(prog, files, keys);
 
+        phase_start();
         // 2. bs . set -> one name token, 3. parse (knowing bs.t is a
         // type), 4. module line and renames
         for (size_t k = 0; ok && k < files.len; k++) ok = names.merge_module_names(files[k], d);
         if (ok) ok = macro.expand_macros(prog, files, d, root);   // c-like inside them
+        phase_end(MACROS);
         if (ok && root && prog.expand_only) return true;      // (-expand)
         for (size_t k = 0; ok && k < files.len; k++) {
             program.File *f = files[k];
@@ -473,9 +538,11 @@ static {
             part_type_names(f, &type_names);
             f.tree = ast.parse(f.path, f.tokens, type_names, d, &prog.mem);
             ok = f.tree != NULL;
+            if (ok) mark_known(f, k);
             if (ok) hide_defaults(f);
             if (ok) mark_dead(prog, f);
         }
+        phase_end(PARSE);
         for (size_t k = 0; ok && k < files.len; k++) {
             program.File *f = files[k];
             ok = names.read_module_line(f, d);
@@ -505,15 +572,20 @@ static {
             names.static_blocks(prog, files[k]);      // static { ... }: static in C
             names.tag_typedefs(prog, files[k]);       // struct point -> also point
         }
+        phase_end(NAMES);
         for (size_t k = 0; ok && !prog.names_only && k < files.len; k++) {
             ok = types.generic_versions(files[k]);           // [int]max
         }
+        phase_end(VERSIONS);
         for (size_t k = 0; ok && prog.methods && k < files.len; k++) {
             ok = types.type_rewrites(files[k]);              // b.set(x), a $f b
+            if (prog.need_whole) ok = false;         // (clc starts again: known.c-l)
         }
+        phase_end(TYPES);
         for (size_t k = 0; ok && prog.methods && k < files.len; k++) {
             ok = types.generic_expand(files[k]);             // generics in generics
         }
+        phase_end(COPIES);
         if (!ok) return false;
 
         for (size_t k = 0; k < files.len; k++) {
@@ -530,7 +602,7 @@ static {
                             str.Str c_module) {
         str.Buf real = {};
         defer real.free();
-        if (!os.real_path(path, &real)) {
+        if (!real_path(path, &real)) {
             str.Buf msg = {};
             defer msg.free();
             if (from) {
@@ -550,8 +622,9 @@ static {
         bool err;
         program.File *done = loaded(prog, real, from, at, &err);
         if (done || err) return done;
+        phase_start();
         program.File *f = program.new_file(path);
-        if (!program.read_file(f, prog.d)) {
+        if (!program.read_source(f, prog.d)) {
             program.free_file(f);
             return NULL;
         }
@@ -563,6 +636,8 @@ static {
             if (!check_c_module(prog, f)) return NULL;
         }
         program.File *one[1] = {f};
+        if (!lex_group(prog, one[0..1], from == NULL)) return NULL;
+        phase_end(READ);
         return load_group(prog, one[0..1], from == NULL) ? f : NULL;
     }
 
@@ -595,6 +670,7 @@ static {
             }
             return NULL;
         }
+        phase_start();
         [program.File *]list.List *parts = mem.zero_bytes(2 * sizeof(void *));
         parts.resize(leaves.len);                    // (all NULL)
         program.File *result = NULL;
@@ -604,7 +680,7 @@ static {
             path.add(dir);
             path.push('/');
             path.add(leaves[k]);
-            if (!os.real_path(path, &real)) {
+            if (!real_path(path, &real)) {
                 str.Buf msg = {};
                 defer msg.free();
                 msg.add("clc: cannot read ");
@@ -623,7 +699,7 @@ static {
                 }
             }
             program.File *f = program.new_file(path);
-            if (!program.read_file(f, prog.d)) {
+            if (!program.read_source(f, prog.d)) {
                 program.free_file(f);
                 ok = false;
                 break;
@@ -637,6 +713,8 @@ static {
         }
         if (!ok) return result;
         if (c_module.len && !check_c_module(prog, (*parts)[0])) return NULL;
+        if (!lex_group(prog, *parts, from == NULL)) return NULL;
+        phase_end(READ);
         return load_group(prog, *parts, from == NULL) ? (*parts)[0] : NULL;
     }
 
@@ -669,6 +747,18 @@ static {
         return true;
     }
 
+}
+
+// Are the steps of loading timed (print_phases)?
+bool time_phases;
+
+// How long each step of loading took (all files together).
+void print_phases() {
+    static const char *const names[PHASES] = {
+        "read, lexer", "C headers", "macros", "parser", "module names", "generic versions",
+        "types", "generics' copies",
+    };
+    for (int i = 0; i < PHASES; i++) fprintf(stderr, "clc:   %-26s %8.1f ms\n", names[i], clock.spent[i]);
 }
 
 // Loads path and everything it imports (and they import ...): reads,

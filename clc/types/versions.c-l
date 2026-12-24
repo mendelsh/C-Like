@@ -1117,6 +1117,8 @@ void inner_text(program.File *f, ast.Node *outer, size_t tok, bool after, const 
 // the rewrites for its copy. Struct versions are ordered so a struct
 // comes before the structs that contain it. false on an error.
 bool generic_expand(program.File *f) {
+    walking = f;
+    walking_kept = true;                         // (copies of generics)
     size_t steps = 0;
     for (size_t i = 0; i < gen_of(f).instances.len;) {
         if (++steps > 100000) break;                 // a cycle: stop

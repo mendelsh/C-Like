@@ -1,0 +1,22 @@
+#module count
+
+#import base
+#include "step.h"
+
+#define LIMIT 10
+
+int next(int x) {
+    // a comment with a } and a "
+    const char *s = "}{";
+    return x + (s[0] == '}' ? 1 : 0);
+}
+
+// (a slice: with -checks its helper goes into the other modules' C too)
+inline int twice(int x) {
+    int a[..] = (int[]){x, x * 2};
+    return a[1..][0];
+}
+
+int from_base(void) { return base.half(100); }
+
+int from_header(void) { return STEP; }

@@ -126,6 +126,15 @@ struct File {
     bool marked;           // its nodes have the emitter's flags
     bool rotate_in_text;   // a text clc adds (a default value) has <<< / >>>
     bool in_std;           // a file of clc's std (std/list.c-l, ...)
+
+    // On a module's first file (load/known.c-l): the key of everything its
+    // C is made from; known: its object is in the cache, its functions'
+    // bodies were left out (on each of its files); its load.Record.
+    str.Buf text_key;      // (its files' own text alone)
+    str.Buf src_key;
+    bool known;
+    void *record;
+    bool uses_pow;         // a text clc added to it (a default value) has ^^
 };
 
 struct Program {
@@ -136,6 +145,10 @@ struct Program {
     bool names_only;           // stop after the module names
     bool expand_only;          // the file given: stop after its macros (-expand)
     bool uses_pow;             // a text clc added (a default value) has ^^
+    bool leave_out;            // leave out the bodies of modules whose object is
+                               // in the cache (a build from units)
+    str.Buf flags_key;         // the units' C compiler and its flags (known.c-l)
+    bool need_whole;           // ... but one is needed: build again with all
     bool unused_lead;          // a function's static lead has CL_UNUSED_ (std's
                                // static { }: a program may not call them)
     bool checks;               // -checks: slices check their bounds
@@ -197,6 +210,13 @@ str.Str text_of(File *f) {
     return f.code;
 }
 
+// The tokens of f's text (read before: read_source), all of them, or
+// without the ones inside skips. false on an error (in d).
+bool lex_file(File *f, const text.Skip skips[..], diag.Diags *d) {
+    f.tokens.clear();
+    return text.lex_skipping(f.path, f.code, skips, &f.tokens, d);
+}
+
 // f's text (from src) through #macro and the lexer. false on an error
 // (in d).
 bool read_text(File *f, str.Str src, diag.Diags *d) {
@@ -204,8 +224,14 @@ bool read_text(File *f, str.Str src, diag.Diags *d) {
     return text.translate(f.path, src, &f.code, d) && text.lex(f.path, f.code, &f.tokens, d);
 }
 
-// Reads the file at f.path. false on an error (in d).
+// Reads the file at f.path, also into tokens. false on an error (in d).
 bool read_file(File *f, diag.Diags *d) {
+    return read_source(f, d) && lex_file(f, (const text.Skip[..]){}, d);
+}
+
+// Reads the file at f.path (its text after #macro: f.code). false on an
+// error (in d).
+bool read_source(File *f, diag.Diags *d) {
     char src[..] = file.read_all(f.path);
     if (!src.ptr) {
         str.Buf msg = {};
@@ -216,7 +242,7 @@ bool read_file(File *f, diag.Diags *d) {
         return false;
     }
     defer mem.free(src.ptr);
-    return read_text(f, src, d);
+    return text.translate(f.path, src, &f.code, d);
 }
 
 // The files of f's module: all files of a folder module, or just f.

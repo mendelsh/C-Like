@@ -6,7 +6,9 @@
 // written as std/gpu's launch:
 //
 //     gpu.run(n, add, {gpu.INDEX, a, b, out})
-//  -> cl_module_std_gpu_launch(&(cl_module_std_gpu_Kernel){ "add", 4, ... }, n, 1, 1,
+//  -> static const cl_module_std_gpu_Kernel cl_gpu_3[] = { { "add", 4, ... } };
+//     (at the start of the function), and
+//     cl_module_std_gpu_launch(cl_gpu_3, n, 1, 1,
 //         (void *[]){ NULL, (slice_const__float[]){a}, ... })
 //
 // Each argument is put in a one-item array of its parameter's type, so C
@@ -14,11 +16,15 @@
 #module types
 
 #import std/str
+#import std/hash
 #import std/list
+#import std/map
+#import std/mem
 #import text
 #import diag
 #import ast
 #import program
+#import names
 #import platform
 #include <stdio.h>
 #include <stdlib.h>
@@ -467,6 +473,7 @@ static {
         for (size_t k = 0; k < c.done.len; k++) {
             if (c.done[k] == func) return;
         }
+        gpu_uses_body(g, func);
         c.done.push(func);
         c.open.push(func);
         c.chain.push(name);
@@ -492,10 +499,169 @@ static {
         c.chain.len--;
     }
 
+    // A GPU function's code, made once: gfx's draw is a macro with a
+    // gpu.draw for each kind of target, and a program draws many times
+    // with the same functions.
+    struct GlslMade {
+        str.Buf glsl;
+        [GpuArg]list.List args;
+        [GpuLeaf]list.List leaves;
+        size_t push_size, bindings;
+        int needs;
+    };
+
+    // What the code of function func of m is made from besides its body: its
+    // generic's types now (gl_bind), what calls it; and the module whose
+    // code asks (gpu_uses_body: each marks the bodies it uses). Into key.
+    void gpu_func_key(const GpuCheck *c, program.File *m, ast.Node *func, str.Buf *key) {
+        char s[120];
+        void *asks = walking && !walking_kept ? walking.parts ? (void *)walking.parts : (void *)walking : NULL;
+        snprintf(s, sizeof s, "%p %p %p %p %d %s", asks, (void *)m, (void *)func, (void *)gl_bind.def, c.into,
+                 c.call ? c.call : "");
+        key.add(str.from_c(s));
+        for (size_t k = 0; gl_bind.def && k < gl_bind.count; k++) {
+            key.push('|');
+            print(gl_bind.types[k], "", TY_EMIT, key);
+        }
+    }
+
+    // gpu_check_func, not again for a function found fine before.
+    void gpu_check_once(GpuCheck *c, program.File *m, ast.Node *func, str.Str name) {
+        static [str.Str, bool]map.Map *fine;
+        if (!fine) fine = map.create_map();
+        str.Buf key = {};
+        defer key.free();
+        gpu_func_key(c, m, func, &key);
+        str.Str k = key;
+        if (fine.get_ptr(&k)) return;
+        gpu_check_func(c, m, func, name);
+        if (c.failed) return;
+        k = str.from_c(program.keep(the_prog, key));
+        bool yes = true;
+        fine.insert(&k, &yes);
+    }
+
+    // gpu_glsl, its result kept for the next call with the same things.
+    bool gpu_glsl_once(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], int dims,
+                       const size_t local[3], str.Buf *out, [GpuArg]list.List *args,
+                       [GpuLeaf]list.List *leaves, size_t *push_size, int *needs, GlDraw *draw) {
+        static [str.Str, GlslMade *]map.Map *made;
+        if (!made) made = map.create_map();
+        str.Buf key = {};
+        defer key.free();
+        gpu_func_key(c, m, func, &key);
+        char s[200];
+        snprintf(s, sizeof s, "|%d %zu %zu %zu|", dims, local[0], local[1], local[2]);
+        key.add(str.from_c(s));
+        for (size_t k = 0; k < axis.len; k++) {
+            key.add_int(axis[k]);
+            key.push(' ');
+        }
+        if (draw) {
+            snprintf(s, sizeof s, "|%d %zu %zu %p %zu %d|", draw.stage, draw.binding, draw.push,
+                     (void *)draw.file, draw.tok, draw.outs);
+            key.add(str.from_c(s));
+            if (draw.corner) print(draw.corner, "", TY_EMIT, &key);
+            key.push('|');
+            if (draw.ret) print(draw.ret, "", TY_EMIT, &key);
+        }
+        str.Str k = key;
+        GlslMade **had = made.get_ptr(&k);
+        if (had) {
+            GlslMade *g = *had;
+            out.clear();
+            out.add(g.glsl);
+            for (size_t i = 0; i < g.args.len; i++) args.push(g.args[i]);
+            for (size_t i = 0; i < g.leaves.len; i++) leaves.push(g.leaves[i]);
+            *push_size = g.push_size;
+            *needs = g.needs;
+            if (draw) draw.bindings = g.bindings;
+            return true;
+        }
+        if (!gpu_glsl(c, m, func, axis, dims, local, out, args, leaves, push_size, needs, draw)) return false;
+        GlslMade *g = mem.zero_bytes(sizeof(GlslMade));
+        g.glsl.add(*out);
+        for (size_t i = 0; i < args.len; i++) g.args.push((*args)[i]);
+        for (size_t i = 0; i < leaves.len; i++) g.leaves.push((*leaves)[i]);
+        g.push_size = *push_size;
+        g.needs = *needs;
+        if (draw) g.bindings = draw.bindings;
+        k = str.from_c(program.keep(the_prog, key));
+        made.insert(&k, &g);
+        return true;
+    }
+
+    // Is token at inside an #if in the function whose { is open? (What it
+    // names may be there only in that #if.)
+    bool in_if_branch(Typer *w, size_t open, size_t at) {
+        int deep = 0;
+        for (size_t i = open; i < at; i++) {
+            const text.Token *t = &w.toks[i];
+            if (t.kind != text.DIRECTIVE) continue;
+            str.Str rest;
+            if (names.directive_word(t, "if", &rest) || names.directive_word(t, "ifdef", &rest) ||
+                names.directive_word(t, "ifndef", &rest)) {
+                deep++;
+            } else if (names.directive_word(t, "endif", &rest)) {
+                deep--;
+            }
+        }
+        return deep > 0;
+    }
+
+    // A table a GPU call at token at needs (a kernel's SPIR-V, Params ...):
+    // its name into out, and "static const type name[] = { items };" after
+    // the { of the function the call is in (once for the same table). The C
+    // compiler then has nothing to build when the call runs, and little to
+    // work through. In an #if, or a field.ITER's copies: written in the
+    // call, (const type[]){ items }.
+    void gpu_table(Typer *w, size_t at, const char *type, TText *items, TText *out) {
+        ast.Node *func = w.nested ? w.nested : w.f.tree.kids[w.item];
+        if (func.kind == ast.GENERIC_DEF) func = func.kids[0];
+        if (func.kind != ast.FUNC || !func.kids.len || w.copy_texts ||
+            in_if_branch(w, func.kids[0].first, at)) {
+            tt_add(out, "(const ");
+            tt_add(out, str.from_c(type));
+            tt_add(out, "[]){ ");
+            generic_text(items.text, items.types[0..items.count], &out.text);
+            tt_add(out, " }");
+            return;
+        }
+        str.Buf body = {};
+        defer body.free();
+        body.add(str.from_c(type));
+        body.push(' ');
+        body.push('|');
+        generic_text(items.text, items.types[0..items.count], &body);
+        if (w.tables_of != func) {
+            w.tables.clear();
+            w.tables_of = func;
+        }
+        uint64_t key = hash.bytes(body.ptr, body.len, 1);
+        size_t k = 0;
+        while (k < w.tables.len && w.tables[k] != key) k++;
+        char name[40];
+        snprintf(name, sizeof name, "cl_gpu_%zu", k + 1);
+        tt_add(out, str.from_c(name));
+        if (k < w.tables.len) return;
+        w.tables.push(key);
+        TText t = {};
+        defer t.text.free();
+        tt_add(&t, " static const ");
+        tt_add(&t, str.from_c(type));
+        tt_add(&t, " ");
+        tt_add(&t, str.from_c(name));
+        tt_add(&t, "[] = { ");
+        generic_text(items.text, items.types[0..items.count], &t.text);
+        tt_add(&t, " };");
+        wrap_typed(w, func.kids[0].first, NULL, &t);
+    }
+
     // A slice of structs' fields (its Leafs), after a ", ": each { offsetof(T,
     // path), its place there, sizeof the field, conv, cols }, and how many.
-    void gpu_write_leaves(TText *head, Type *st, const GpuLeaf leaves[..]) {
-        tt_add(head, ", (const cl_module_std_gpu_Leaf[]){ ");
+    void gpu_write_leaves(Typer *w, size_t at, TText *out, Type *st, const GpuLeaf leaves[..]) {
+        TText items = {}, *head = &items;
+        defer items.text.free();
         for (size_t j = 0; j < leaves.len; j++) {
             str.Str lp = str.from_c(leaves[j].path);
             if (j) tt_add(head, ", ");
@@ -515,8 +681,10 @@ static {
             head.text.add_uint(leaves[j].cols);
             tt_add(head, " }");
         }
-        tt_add(head, " }, ");
-        head.text.add_uint(leaves.len);
+        tt_add(out, ", ");
+        gpu_table(w, at, "cl_module_std_gpu_Leaf", &items, out);
+        tt_add(out, ", ");
+        out.text.add_uint(leaves.len);
     }
 
     // Is t a pointer to std/window's Window (gpu.draw(win, ...))?
@@ -528,43 +696,51 @@ static {
     }
 
     // The SPIR-V as strings of SPIRV_PIECE bytes (std/gpu: MSVC's limit),
-    // each in pieces of 64 for the eye, then its length: "(const char
-    // *const[]){ "\x03..." }, 1234".
-    void gpu_write_spirv(TText *head, str.Str spv) {
-        tt_add(head, "(const char *const[]){ ");
+    // each in pieces of 64 for the eye: a table (gpu_table), then its
+    // length: "cl_gpu_1, 1234".
+    void gpu_write_spirv(Typer *w, size_t at, TText *out, str.Str spv) {
+        TText items = {}, *head = &items;
+        defer items.text.free();
         if (!spv.len) tt_add(head, "NULL");
+        head.text = head.text.reserve(spv.len * 4 + spv.len / 16 + 16);
         for (size_t i = 0; i < spv.len; i++) {
             if (i % SPIRV_PIECE == 0) tt_add(head, i ? "\", \"" : "\"");
             else if (i % 64 == 0) tt_add(head, "\" \"");
-            char hex[8];
-            snprintf(hex, sizeof hex, "\\x%02x", (unsigned char)spv[i]);
-            tt_add(head, str.from_c(hex));
+            unsigned char c = (unsigned char)spv[i];
+            char hex[4] = {'\\', 'x', "0123456789abcdef"[c >> 4], "0123456789abcdef"[c & 15]};
+            tt_add(head, hex[0..4]);
         }
         if (spv.len) head.text.push('"');
-        tt_add(head, " }, ");
-        head.text.add_uint(spv.len);
+        gpu_table(w, at, "char *const", &items, out);
+        tt_add(out, ", ");
+        out.text.add_uint(spv.len);
     }
 
     // The kernel std/gpu runs for func (of file m), after its GLSL and
-    // SPIR-V: &(cl_module_std_gpu_Kernel){ ... }. arg_base: its
+    // SPIR-V: a table of one (gpu_table). arg_base: its
     // arguments' first place in the call's void *[] (a draw's pixel
     // function: after the corner function's).
-    void gpu_write_kernel(TText *head, program.File *m, ast.Node *func, str.Str spv,
+    void gpu_write_kernel(Typer *w, size_t at, TText *out, program.File *m, ast.Node *func, str.Str spv,
                           const GpuArg args[..], const GpuLeaf leaves[..], size_t push_size, int dims,
                           int needs, const size_t local[3], size_t arg_base) {
         str.Str fname = m.tokens[func.name].text;
-        tt_add(head, "&(cl_module_std_gpu_Kernel){ \"");
+        TText kernel = {}, params = {}, *head = &kernel;
+        defer {
+            kernel.text.free();
+            params.text.free();
+        }
+        tt_add(head, "{ \"");
         tt_add(head, fname);
         tt_add(head, "\", ");
         head.text.add_uint(args.len);
         tt_add(head, ", ");
-        gpu_write_spirv(head, spv);
+        gpu_write_spirv(w, at, head, spv);
         // each argument (a struct value: each field): { kind, sizeof (a
         // slice's item, a value), offset, conv, cols, which argument, its
         // place in it (a field's offsetof) }
         // (no parameters, a draw's pixel function's: NULL; an empty
         // (T[]){ } isn't C11, and MSVC fails on it)
-        tt_add(head, args.len ? ", (const cl_module_std_gpu_Param[]){ " : ", NULL");
+        head = &params;
         for (size_t k = 0; k < args.len; k++) {
             if (k) tt_add(head, ", ");
             tt_add(head, "{ ");
@@ -605,7 +781,7 @@ static {
                 tt_add(head, "0");
             }
             if (args[k].conv == 5) {             // a slice of structs: its fields
-                gpu_write_leaves(head, r.elem, leaves[args[k].leaf_first..args[k].leaf_first +
+                gpu_write_leaves(w, at, head, r.elem, leaves[args[k].leaf_first..args[k].leaf_first +
                                                        args[k].leaf_count]);
                 tt_add(head, ", ");
                 head.text.add_uint(args[k].gpu_size);
@@ -614,7 +790,11 @@ static {
             }
             tt_add(head, " }");
         }
-        tt_add(head, args.len ? " }, " : ", ");
+        head = &kernel;
+        tt_add(head, ", ");
+        if (args.len) gpu_table(w, at, "cl_module_std_gpu_Param", &params, head);
+        else tt_add(head, "NULL");
+        tt_add(head, ", ");
         head.text.add_uint(push_size);
         tt_add(head, ", ");
         head.text.add_int(dims);
@@ -626,6 +806,7 @@ static {
             head.text.add_uint(local[d]);
         }
         tt_add(head, " } }");
+        gpu_table(w, at, "cl_module_std_gpu_Kernel", &kernel, out);
     }
 
     // A gpu.run's (or draw's) { }: each argument in a one-item array of
@@ -670,14 +851,14 @@ static {
         defer head.text.free();
         if (form < 0) {                          // gpu.run(t, f, { }): run_into(t, &kernel, { })
             tt_add(&head, ", ");
-            gpu_write_kernel(&head, m, func, spv, args, leaves, push_size, dims, needs, local, 0);
+            gpu_write_kernel(w, n.first, &head, m, func, spv, args, leaves, push_size, dims, needs, local, 0);
             tw_set(w, callee.first, "cl_module_std_gpu_run_into");
             wrap_typed(w, count.last, NULL, &head);
             for (size_t i = fn.first; i <= fn.last + 1; i++) tw_set(w, i, "");   // f and its ,
             gpu_write_items(w, items, m, func, true);
             return;
         }
-        gpu_write_kernel(&head, m, func, spv, args, leaves, push_size, dims, needs, local, 0);
+        gpu_write_kernel(w, n.first, &head, m, func, spv, args, leaves, push_size, dims, needs, local, 0);
         tt_add(&head, ", ");
         if (form == GPU_RUN) {
             tw_set(w, callee.first, "cl_module_std_gpu_launch");
@@ -717,6 +898,21 @@ static {
 
 }
 
+// GPU code of the file being typed (walking) uses the body of function
+// func of file g: noted if g is another module or that code stays when g's
+// bodies are left out (this one isn't, again: load/known.c-l); if it was
+// left out now, clc starts again with every body.
+void gpu_uses_body(program.File *g, ast.Node *func) {
+    if (walking && !walking_kept && program.same_module(walking, g)) return;
+    func.flags |= ast.BODY_USED;
+    if (func.flags & ast.LEFT_OUT) the_prog.need_whole = true;
+}
+
+// Does function func of f wait for its group (for a module's record)?
+bool gpu_waits_for(program.File *f, ast.Node *func) {
+    return gpu_imported(f) && gpu_waits(f, func);
+}
+
 // Does function func (of file f) wait for its group: gpu.wait_group() in
 // it, or in a function it calls (seen: the ones on the way, for loops)?
 static bool gpu_waits_in(program.File *f, ast.Node *n, [ast.Node *]list.List *seen);
@@ -725,6 +921,7 @@ static bool gpu_func_waits(program.File *f, ast.Node *func, [ast.Node *]list.Lis
     if (!func) return false;
     if (func.kind == ast.GENERIC_DEF) func = func.kids.len ? func.kids[0] : NULL;
     if (!func || func.kind != ast.FUNC || !func.kids.len) return false;
+    if (func.flags & ast.LEFT_OUT) return (func.flags & ast.WAITS) != 0;
     for (size_t k = 0; k < seen.len; k++) {
         if (seen.ptr[k] == func) return false;
     }
@@ -796,6 +993,7 @@ static void gpu_mark_calls(program.File *f, ast.Node *n);
 void gpu_mark_group(program.File *f, ast.Node *func) {
     if (func && func.kind == ast.GENERIC_DEF) func = func.kids.len ? func.kids[0] : NULL;
     if (!func || func.kind != ast.FUNC || gpu_is_group_func(func)) return;
+    gpu_uses_body(f, func);
     group_funcs.push(func);
     if (func.kids.len) gpu_mark_calls(f, func.kids[0]);
 }
@@ -980,7 +1178,7 @@ bool gpu_store_call(Typer *w, ast.Node *n) {
     tt_add(&close, "), ");
     close.text.add_int(conv);
     if (conv == 5) {
-        gpu_write_leaves(&close, elem, leaves);
+        gpu_write_leaves(w, n.first, &close, elem, leaves);
         tt_add(&close, ", ");
         close.text.add_uint(gpu_size);
     } else {
@@ -1240,7 +1438,7 @@ bool gpu_reduce_call(Typer *w, ast.Node *n) {
             error_w(w, fn.first, msg);
             return true;
         }
-        gpu_check_func(&c, m, item, fname);
+        gpu_check_once(&c, m, item, fname);
         if (c.failed) return true;
     }
     str.Buf glsl = {}, spv = {}, why = {};
@@ -1259,7 +1457,7 @@ bool gpu_reduce_call(Typer *w, ast.Node *n) {
              w.f.path.ptr, w.toks[callee.first].line);
     the_prog.glsl.add(str.from_c(where));
     the_prog.glsl.add(glsl);
-    if (!the_prog.glsl_only && !platform.spirv(glsl, &spv, &why)) {
+    if (!the_prog.glsl_only && !the_prog.need_whole && !platform.spirv(glsl, &spv, &why)) {
         why.push('\0');
         error_w(w, callee.first, why.ptr);
         return true;
@@ -1277,7 +1475,7 @@ bool gpu_reduce_call(Typer *w, ast.Node *n) {
         close.text.free();
         tail.text.free();
     }
-    gpu_write_spirv(&head, spv);
+    gpu_write_spirv(w, n.first, &head, spv);
     tt_add(&head, ", ");
     head.text.add_int(needs);
     tt_add(&head, ", \"");
@@ -1552,8 +1750,10 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
     c.w = w;
     c.at = callee.first;
     c.call = "gpu.draw";
-    gpu_check_func(&c, mv, kv, vname);
-    gpu_check_func(&c, mf, kf, fname);
+    gl_bind = bind_v;
+    gpu_check_once(&c, mv, kv, vname);
+    gl_bind = bind_f;
+    gpu_check_once(&c, mf, kf, fname);
     if (c.failed) return true;
     // the two shaders
     [int]list.List axv = {}, axf = {};
@@ -1580,10 +1780,10 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
     int needs_v = 0, needs_f = 0;
     GlDraw dv = {1, 0, 4, ct, mv, kv.name, 0, 0, NULL};
     gl_bind = bind_v;
-    if (!gpu_glsl(&c, mv, kv, axv, 1, one, &glv, &argv, &leafv, &push_v, &needs_v, &dv)) return true;
+    if (!gpu_glsl_once(&c, mv, kv, axv, 1, one, &glv, &argv, &leafv, &push_v, &needs_v, &dv)) return true;
     GlDraw df = {2, dv.bindings, (push_v + 3) & ~(size_t)3, ct, mv, kv.name, 0, outs, ft};
     gl_bind = bind_f;
-    if (!gpu_glsl(&c, mf, kf, axf, 1, one, &glf, &argf, &leaff, &push_f, &needs_f, &df)) return true;
+    if (!gpu_glsl_once(&c, mf, kf, axf, 1, one, &glf, &argf, &leaff, &push_f, &needs_f, &df)) return true;
     if (push_f > VALUES_MOST) {
         error_w(w, callee.first, "gpu.draw: the two functions' values take more than 64 KB");
         return true;
@@ -1602,7 +1802,7 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
              (int)fname.len, fname.ptr, (int)w.f.path.len, w.f.path.ptr, where_tok.line);
     the_prog.glsl.add(str.from_c(where));
     the_prog.glsl.add(glf);
-    if (!the_prog.glsl_only && (!platform.spirv_stage(glv, "vertex", &spv_v, &why) ||
+    if (!the_prog.glsl_only && !the_prog.need_whole && (!platform.spirv_stage(glv, "vertex", &spv_v, &why) ||
                                 !platform.spirv_stage(glf, "fragment", &spv_f, &why))) {
         why.push('\0');
         error_w(w, callee.first, why.ptr);
@@ -1640,10 +1840,10 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
         close.text.free();
     }
     gl_bind = bind_v;
-    gpu_write_kernel(&head, mv, kv, spv_v, argv, leafv, push_v, 1, needs_v, one, 0);
+    gpu_write_kernel(w, n.first, &head, mv, kv, spv_v, argv, leafv, push_v, 1, needs_v, one, 0);
     tt_add(&head, ", ");
     gl_bind = bind_f;
-    gpu_write_kernel(&head, mf, kf, spv_f, argf, leaff, push_f, 1, needs_f | outs << 8, one, iv.kids.len);
+    gpu_write_kernel(w, n.first, &head, mf, kf, spv_f, argf, leaff, push_f, 1, needs_f | outs << 8, one, iv.kids.len);
     tt_add(&head, ", ");
     if (to_window) {                             // after win's ,: the kernels
         wrap_typed(w, count.first, &head, NULL);
@@ -1897,7 +2097,7 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
     c.w = w;
     c.at = callee.kind == ast.MEMBER ? callee.name : callee.first;
     c.into = into_kind;
-    gpu_check_func(&c, m, item, fname);
+    gpu_check_once(&c, m, item, fname);
     if (c.failed) return true;
     // the GLSL (step 2b: made into SPIR-V)
     [int]list.List axis = {};
@@ -1913,7 +2113,7 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
     int needs = 0;
     [GpuLeaf]list.List leaves = {};
     defer leaves.free();
-    if (!gpu_glsl(&c, m, item, axis, dims, local, &glsl, &args, &leaves, &push_size, &needs, NULL)) {
+    if (!gpu_glsl_once(&c, m, item, axis, dims, local, &glsl, &args, &leaves, &push_size, &needs, NULL)) {
         return true;
     }
     const text.Token *where_tok = &w.toks[callee.kind == ast.MEMBER ? callee.name : callee.first];
@@ -1929,7 +2129,7 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
         spv.free();
         why.free();
     }
-    if (!the_prog.glsl_only && !platform.spirv(glsl, &spv, &why)) {
+    if (!the_prog.glsl_only && !the_prog.need_whole && !platform.spirv(glsl, &spv, &why)) {
         why.push('\0');
         error_w(w, callee.first, why.ptr);
         return true;

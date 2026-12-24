@@ -25,7 +25,19 @@ struct ItemRef {
     int rank;
 };
 
+// An enum's constant: its declaration, the enum's { and the constant's token.
+struct EnumRef {
+    ast.Node *decl;
+    size_t open;
+    size_t tok;
+};
+
 struct Index {
+    // a module's type name -> its token (the first one of its top names)
+    [str.Str, size_t, ALLOC = arena.Arena]map.Map *types;
+    size_t types_seen;       // how many of its top names are in types
+    // enum constant -> where it is (the first one)
+    [str.Str, EnumRef, ALLOC = arena.Arena]map.Map *enums;
     // tag -> its token in  struct tag {  (the first one in the file)
     [str.Str, size_t, ALLOC = arena.Arena]map.Map *tags;
     // typedef name -> its token (the first one)
@@ -64,6 +76,26 @@ static {
         for (size_t k = 0; k < d.names.len; k++) {
             size_t tok = d.names[k];
             x.typedefs.add(&toks[tok].text, &tok);
+        }
+    }
+
+    void index_enums(program.File *g, Index *x, ast.Node *d) {
+        text.Token toks[..] = g.tokens;
+        for (size_t j = d.first; j < d.last; j++) {
+            if (!text.is_name(&toks[j], "enum")) continue;
+            size_t k = j + 1;
+            if (toks[k].kind == text.NAME) k++;
+            if (!text.is_punct(&toks[k], "{")) continue;
+            size_t close = text.match(toks, k);
+            for (size_t c = k + 1; c < close; c++) {
+                // a constant: a name right after { or ,
+                if (toks[c].kind == text.NAME &&
+                    (text.is_punct(&toks[c - 1], "{") || text.is_punct(&toks[c - 1], ","))) {
+                    EnumRef r = { d, k, c };
+                    x.enums.add(&toks[c].text, &r);
+                }
+            }
+            j = close;
         }
     }
 
@@ -109,6 +141,8 @@ Index *index_of(program.File *g) {
     arena.Arena *mem = &the_prog.mem;
     Index *x = mem.alloc(sizeof(Index));
     memset(x, 0, sizeof(Index));
+    x.types = map.create_map(64, mem);
+    x.enums = map.create_map(64, mem);
     x.tags = map.create_map(64, mem);
     x.typedefs = map.create_map(64, mem);
     x.generic_funcs = map.create_map(64, mem);
@@ -128,6 +162,7 @@ Index *index_of(program.File *g) {
     }
     for (size_t i = 0; i < g.tree.kids.len; i++) {
         if (g.tree.kids[i].kind == ast.GENERIC_DEF) x.generics.push(g.tree.kids[i]);
+        if (g.tree.kids[i].kind == ast.DECL) index_enums(g, x, g.tree.kids[i]);
     }
     index_items(g, x);
     x.ifs = list.with(mem);
@@ -136,4 +171,15 @@ Index *index_of(program.File *g) {
     index_twins(g, x);
     gen.index = x;
     return x;
+}
+
+// g's module types: name -> token (its top names are found after its tree
+// is made: the ones new since the last time are added).
+[str.Str, size_t, ALLOC = arena.Arena]map.Map *module_types(program.File *g) {
+    Index *x = index_of(g);
+    for (; x.types_seen < g.top.len; x.types_seen++) {
+        program.Top *t = &g.top[x.types_seen];
+        if (t.is_type) x.types.add(&g.tokens[t.tok].text, &t.tok);
+    }
+    return x.types;
 }

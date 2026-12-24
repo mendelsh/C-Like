@@ -2212,6 +2212,7 @@ void note_written(const char *name) {
 // its own) writes those it uses itself.
 void forget_written() {
     written.len = 0;
+    pow_used = false;
 }
 
 // A split build (a program as units, each module's C apart, linked): a

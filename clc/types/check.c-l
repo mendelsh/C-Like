@@ -241,7 +241,17 @@ static {
         str.Str iter_n, iter_field;
         [IterUse]list.List iters;   // the field.ITERs typed (their copies)
         ast.Node *nested;        // the nested function walked (its return), or NULL
+        size_t stamp;            // the types kept on the nodes with this stamp are
+                                 // this walk's (0: none yet)
+        ast.Node *tables_of;     // the function whose GPU calls' tables these are:
+        [uint64_t]list.List tables;     // each one's hash (gpu_table)
     };
+
+    // A new stamp for w: the types its nodes have are worked out again.
+    void fresh_types(Typer *w) {
+        static size_t last;
+        w.stamp = ++last;
+    }
 
     // A member's name (x.n inside field.ITER: the field's).
     str.Str member_name(Typer *w, size_t tok) {
@@ -272,6 +282,7 @@ static {
         if (!n || n.kind != ast.CALL || !t) return;
         w.want_node.push(n);
         w.want_type.push(t);
+        fresh_types(w);                              // (n's type may follow from t)
     }
 
     // The type call n's result goes into, or NULL.
@@ -303,30 +314,12 @@ static {
     // Where enum constant name is in g: its declaration (*decl), the
     // enum's { (*open), the constant's token (*tok). false if g has none.
     bool enum_at(program.File *g, str.Str name, ast.Node **decl, size_t *open, size_t *tok) {
-        text.Token toks[..] = g.tokens;
-        for (size_t i = 0; i < g.tree.kids.len; i++) {
-            ast.Node *d = g.tree.kids[i];
-            if (d.kind != ast.DECL) continue;
-            for (size_t j = d.first; j < d.last; j++) {
-                if (!text.is_name(&toks[j], "enum")) continue;
-                size_t k = j + 1;
-                if (toks[k].kind == text.NAME) k++;
-                if (!text.is_punct(&toks[k], "{")) continue;
-                size_t close = text.match(toks, k);
-                for (size_t c = k + 1; c < close; c++) {
-                    // a constant: a name right after { or ,
-                    if (toks[c].kind == text.NAME && str.eq(toks[c].text, name) &&
-                        (text.is_punct(&toks[c - 1], "{") || text.is_punct(&toks[c - 1], ","))) {
-                        *decl = d;
-                        *open = k;
-                        *tok = c;
-                        return true;
-                    }
-                }
-                j = close;
-            }
-        }
-        return false;
+        EnumRef *r = g.tree ? index_of(g).enums.get_ptr(&name) : NULL;
+        if (!r) return false;
+        *decl = r.decl;
+        *open = r.open;
+        *tok = r.tok;
+        return true;
     }
 
     // Is token i of f an enum constant (RED, geo.RED, or RED from a module
@@ -1164,8 +1157,20 @@ static {
         return substitute(owner, def, types[0..def.names.len], function_type(owner, func, func.name));
     }
 
-    // The type of expression n, if it can be worked out (NULL if not).
+    // The type of expression n, if it can be worked out (NULL if not). Kept
+    // on n: a tree of operators asks for its parts' types at each level.
     Type *expr_type(Typer *w, ast.Node *n) {
+        if (w.skip_unknown_calls) return work_type(w, n);
+        if (!w.stamp) fresh_types(w);
+        if (n.type_stamp == w.stamp) return (Type *)n.type;
+        size_t stamp = w.stamp;
+        Type *t = work_type(w, n);
+        n.type = t;
+        n.type_stamp = stamp;
+        return t;
+    }
+
+    Type *work_type(Typer *w, ast.Node *n) {
         text.Token toks[..] = w.toks;
         Type *t = NULL;
 
@@ -1579,6 +1584,7 @@ static {
     // every return is  return l;  (l that parameter). Then x.f(...); as a
     // statement writes the result back: x = f(x, ...);
     bool returns_first_param(program.File *g, ast.Node *func) {
+        if (func.flags & ast.LEFT_OUT) return (func.flags & ast.GIVES_BACK) != 0;
         if (func.kind != ast.FUNC || func.names.len == 0 || func.kids.len == 0) {
             return false;                            // (a prototype: no body)
         }
@@ -2708,4 +2714,9 @@ bool receiver_target(Type *xt, str.Str name, str.Buf *cname, Type **pt, bool *gi
     *pt = func.names.len ? param_type(fo, func, func.names[0]) : NULL;
     *gives_back = returns_first_param(fo, func);
     return *pt != NULL;
+}
+
+// returns_first_param, for a module's record (load/known.c-l).
+bool returns_first(program.File *g, ast.Node *func) {
+    return returns_first_param(g, func);
 }

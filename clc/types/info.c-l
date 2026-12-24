@@ -13,6 +13,7 @@
 #import std/list
 #import std/arena
 #import std/map
+#import std/hash
 #import text
 #import ast
 #import program
@@ -41,12 +42,12 @@ static {
         for (size_t k = 0; k < n; k++) {
             program.File *m = seen_file(f, k);
             if (!m.module.len) continue;
-            for (size_t j = 0; j < m.top.len; j++) {
-                if (m.top[j].is_type && is_c_name(c, m.c_module, m.tokens[m.top[j].tok].text)) {
-                    *file = m;
-                    *tok = m.top[j].tok;
-                    return 1;
-                }
+            str.Str name = c_name_in(c, m.c_module);
+            size_t *at = name.len && m.tree ? module_types(m).get_ptr(&name) : NULL;
+            if (at) {
+                *file = m;
+                *tok = *at;
+                return 1;
             }
         }
         return -1;
@@ -289,13 +290,19 @@ static const char *kept_c_name(program.File *f, size_t i, const char *c) {
     return was[0] ? was : NULL;
 }
 
+// The <name> of C name c, "cl_module_<module>_<name>"; empty if c is no
+// name of this module.
+str.Str c_name_in(const char *c, str.Str module) {
+    str.Str none = {};
+    if (strncmp(c, "cl_module_", 10) != 0) return none;
+    c += 10;
+    if (strncmp(c, module.ptr, module.len) != 0 || c[module.len] != '_') return none;
+    return str.from_c(c + module.len + 1);
+}
+
 // Is c the C name "cl_module_<module>_<name>"?
 bool is_c_name(const char *c, str.Str module, str.Str name) {
-    str.Str s = str.from_c(c);
-    if (!str.starts_with(s, "cl_module_")) return false;
-    s = s[10..];
-    return str.starts_with(s, module) && s.len > module.len && s[module.len] == '_' &&
-           str.eq(s[module.len + 1..], name);
+    return name.len && str.eq(c_name_in(c, module), name);
 }
 
 // The files whose top-level names can be seen from f: f itself, the
@@ -437,6 +444,12 @@ struct Bound {
 
 static Bound bound;
 
+// The file whose types are worked on (type_rewrites, generic_expand).
+static program.File *walking;
+// ... in a part of it that is in other files' C too (a generic, an
+// inline function): it stays when the module's bodies are left out.
+static bool walking_kept;
+
 // A field.ITER block being typed for one field: inside it (tokens first ..
 // last of file) the name t is that field's type.
 struct IterBound {
@@ -540,29 +553,25 @@ bool is_typedef_name(const Type *t) {
 // they are: reading one again made a new tree in the types' arena each
 // time (a big module asked millions of times: gigabytes). Each use gets
 // its own top node (a shallow copy), as before.
-static [str.Str, Type *]map.Map *read_cache;
+struct Read_Key {
+    const program.File *f;
+    size_t tok;
+    str.Str field;
+};
 
-static str.Str cache_key(const program.File *f, size_t tok, str.Str field) {
-    char buf[64];
-    int n = snprintf(buf, sizeof buf, "%p:%zu:", (const void *)f, tok);
-    char *k = alloc((size_t)n + field.len);
-    memcpy(k, buf, (size_t)n);
-    memcpy(k + n, field.ptr, field.len);
-    return k[0..(size_t)n + field.len];
+static uint64_t read_key_hash(const Read_Key *k) {
+    return hash.u64((uint64_t)(uintptr_t)k.f, k.tok) ^ (k.field.len ? hash.bytes(k.field.ptr, k.field.len, 0) : 0);
 }
 
-static Type **cache_find(const program.File *f, size_t tok, str.Str field, str.Str *key) {
-    if (!read_cache) read_cache = map.create_map();
-    char buf[64];
-    int n = snprintf(buf, sizeof buf, "%p:%zu:", (const void *)f, tok);
-    char tmp[512];
-    if ((size_t)n + field.len > sizeof tmp) return NULL;
-    memcpy(tmp, buf, (size_t)n);
-    memcpy(tmp + n, field.ptr, field.len);
-    str.Str probe = tmp[0..(size_t)n + field.len];
-    Type **hit = read_cache.get_ptr(&probe);
-    if (!hit) *key = cache_key(f, tok, field);
-    return hit;
+static bool read_key_same(const Read_Key *a, const Read_Key *b) {
+    return a.f == b.f && a.tok == b.tok && str.eq(a.field, b.field);
+}
+
+static [Read_Key, Type *, read_key_same, read_key_hash]map.Map *read_cache;
+
+static Type **cache_find(const Read_Key *key) {
+    if (!read_cache) read_cache = map.create_map(1024);
+    return read_cache.get_ptr(key);
 }
 
 Type *typedef_of(const Type *t) {
@@ -572,12 +581,12 @@ Type *typedef_of(const Type *t) {
         Type *raw = type_of_name(t.def_file, item.first, item.last + 1, t.def_tok);
         return substitute(t.def_file, g, t.args, raw);
     }
-    str.Str key = {};
-    Type **hit = cache_find(t.def_file, t.def_tok, "", &key);
+    Read_Key key = { t.def_file, t.def_tok, "" };
+    Type **hit = cache_find(&key);
     if (hit) return *hit ? copy(*hit) : NULL;
     ast.Node *d = decl_of(t.def_file, t.def_tok);
     Type *r = d ? type_of_name(t.def_file, d.first, d.last + 1, t.def_tok) : NULL;
-    if (key.len) read_cache.insert(&key, &r);
+    read_cache.insert(&key, &r);
     return r ? copy(r) : NULL;
 }
 
@@ -975,8 +984,8 @@ Type *field_type(const Type *t, str.Str field) {
     size_t open, close;
     if (!struct_body(t, &g, &open, &close)) return NULL;
     Type *ft = NULL;
-    str.Str key = {};
-    Type **hit = cache_find(g, open, field, &key);
+    Read_Key key = { g, open, field };
+    Type **hit = cache_find(&key);
     if (hit) {
         ft = *hit ? copy(*hit) : NULL;
         return field_type_for(t, ft);
@@ -997,7 +1006,7 @@ Type *field_type(const Type *t, str.Str field) {
             ft = field_type(&inner, field);
         }
     }
-    if (key.len) read_cache.insert(&key, &ft);
+    read_cache.insert(&key, &ft);
     return field_type_for(t, ft ? copy(ft) : NULL);
 }
 

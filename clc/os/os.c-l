@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <sys/stat.h>
 #if defined(_WIN32)
 #include <windows.h>
@@ -180,6 +181,17 @@ bool make_dir(str.Str path) {
     return is_dir(path);
 }
 
+// May files be made in folder path? (Windows: true, not known before.)
+bool can_write_in(str.Str path) {
+    char p[PATH_LEN];
+    if (!c_path(path, p, sizeof p)) return false;
+#if defined(_WIN32)
+    return is_dir(path);
+#else
+    return access(p, W_OK) == 0;
+#endif
+}
+
 // Renames file from to to, replacing to if it is there (C's rename
 // doesn't on Windows), in one step: a reader sees the old file or the
 // new one. true if it was renamed.
@@ -211,6 +223,13 @@ bool place_file(str.Str from, str.Str to) {
     if (stat(b, &st) == 0) return false;
     return rename(a, b) == 0;            // (a file system with no links)
 #endif
+}
+
+// A clock, in milliseconds (for times: the difference of two).
+double now_ms() {
+    struct timespec t;
+    timespec_get(&t, TIME_UTC);
+    return (double)t.tv_sec * 1000.0 + (double)t.tv_nsec / 1e6;
 }
 
 // This program's process number (for names of temporary files).
@@ -319,6 +338,31 @@ int system_status(str.Str command) {
     if (WIFEXITED(status)) return WEXITSTATUS(status);
     return 1;
 #endif
+}
+
+// This program again, with the same arguments and name=value in its
+// environment, in its place: its exit code (it never comes back where the
+// system can do that).
+int run_again(int argc, char **argv, const char *name, const char *value) {
+    str.Buf exe = {};
+    defer exe.free();
+    if (!exe_path(argv[0], &exe)) exe.add(str.from_c(argv[0]));
+    fflush(stdout);
+    fflush(stderr);
+#if defined(_WIN32)
+    _putenv_s(name, value);
+#else
+    setenv(name, value, 1);
+    execv(str.c(&exe), argv);                    // (only comes back if it can't)
+#endif
+    str.Buf cmd = {};
+    defer cmd.free();
+    quote(&cmd, exe);
+    for (int i = 1; i < argc; i++) {
+        cmd.push(' ');
+        quote(&cmd, str.from_c(argv[i]));
+    }
+    return system_status(cmd);
 }
 
 // Is the error output (stderr) a terminal (so colors can be used)?

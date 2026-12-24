@@ -566,6 +566,8 @@ static {
                 while (is_name_char(*c)) c++;
                 if (*s >= '0' && *s <= '9') continue;
                 if (c - s > 3 && memcmp(s, "cl_", 3) == 0 && s[3] >= '0' && s[3] <= '9') {
+                    // (-checks' own helper is in every unit)
+                    if (str.eq(s[0..(size_t)(c - s)], text.PREFIX "check_failed")) continue;
                     u.nested = NESTED_YES;
                     continue;
                 }
@@ -1073,6 +1075,13 @@ static {
             str.Buf d = {};
             d.add(dir);
             own_dirs.push(d);
+        }
+        had = false;
+        for (size_t i = 0; i < own_files.len && !had; i++) had = str.eq(own_files[i], full);
+        if (!had) {
+            str.Buf d = {};
+            d.add(full);
+            own_files.push(d);
         }
         copy_to(e, s.ptr);
         e.out.add("#include \"");
@@ -2022,13 +2031,30 @@ bool wrote_unused_mark() {
 // folder, once): clc compiles with -I each (what x includes by the
 // library's own -I paths, as "krml/internal/types.h", is found there).
 static [str.Buf]list.List own_dirs;
+static [str.Buf]list.List own_files;         // and the files themselves
 
 size_t own_include_dirs() {
     return own_dirs.len;
 }
 
+// (Each module's own: build_units asks after each unit.)
+void forget_own_dirs() {
+    for (size_t i = 0; i < own_dirs.len; i++) own_dirs[i].free();
+    own_dirs.len = 0;
+    for (size_t i = 0; i < own_files.len; i++) own_files[i].free();
+    own_files.len = 0;
+}
+
 str.Str own_include_dir(size_t i) {
     return own_dirs[i];
+}
+
+size_t own_included_files() {
+    return own_files.len;
+}
+
+str.Str own_included_file(size_t i) {
+    return own_files[i];
 }
 
 void note_unused_mark() {

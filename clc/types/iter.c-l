@@ -199,7 +199,9 @@ bool field_iter_call(Typer *w, ast.Node *n) {
         w.copy_first = block.first;
         w.iter_n = nn;
         w.iter_field = fields[k].name;
+        fresh_types(w);                              // (t is another type now)
         type_visit(w, block);
+        fresh_types(w);
         w.copy_texts = NULL;
         iter_bound = was;
         for (size_t j = 0; j < nodes.len; j++) {
