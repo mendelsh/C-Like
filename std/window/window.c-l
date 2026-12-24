@@ -170,8 +170,9 @@ static {
         int cursor;                  // win.cursor's shape
         void *cursor_handle;         // (X11: its Cursor, 0 none yet; Win32: its HCURSOR)
         void *im, *ic;               // X11: its input method and context (typed text), or NULL
-        unsigned long seen_time[8];  // X11: the last key events taken (an input method can send one
-        int seen_code[8], seen_type[8], seen_at;   // back later: not taken twice)
+        uint32_t key_time;           // X11: the last key event taken (an input method can send one back
+        int seen_code[16], seen_type[16], seen;   // later: not taken twice), those of that time
+        int ask_held;                // X11: the keyboard came back: ask which keys are down (frames)
         str.Buf clip;                // the text it copied (X11: given while it owns the clipboard)
         str.Buf drop_names;          // dropped paths, '\0' after each; drop_at: where each starts
         [size_t]list.List drop_at;
@@ -294,6 +295,14 @@ static {
             int left = KEY_LEFT_SHIFT + (k - KEY_LEFT_SHIFT) % 4;
             key_set(s, KEY_SHIFT + (k - KEY_LEFT_SHIFT) % 4, s.held[left] || s.held[left + 4]);
         }
+    }
+
+    // Key k is down, and was before the window could see it (not pressed now).
+    void key_held(Sys *s, int k) {
+        int at = key_place(k);
+        if (at < 0) return;
+        s.held[at] = true;
+        if (k >= KEY_LEFT_SHIFT && k <= KEY_RIGHT_SUPER) s.held[KEY_SHIFT + (k - KEY_LEFT_SHIFT) % 4] = true;
     }
 
 }

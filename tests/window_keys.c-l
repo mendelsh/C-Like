@@ -6,10 +6,15 @@
 // NumLock off are KEY_KP_*; a side's Shift (Ctrl, Alt) also KEY_SHIFT
 // while either is held. The mouse wheel (buttons 4, 5: away, toward): its
 // steps since the last next() in win.wheel. (In Xvfb: the runner's.)
+// An input method sends key events back, sometimes much later: such a copy
+// changes nothing. A key held while another window has the keyboard for a
+// moment (real keys: XTest) is held again after.
+#define _DEFAULT_SOURCE
 #import std/window
 #include <stdio.h>
 #include <string.h>
 #include <dlfcn.h>
+#include <unistd.h>
 
 typedef unsigned char (*KeysymToKeycode_f)(void *, unsigned long);
 typedef int (*SendEvent_f)(void *, unsigned long, int, long, void *);
@@ -17,7 +22,9 @@ typedef int (*Sync_f)(void *, int);
 
 KeysymToKeycode_f to_code;
 SendEvent_f send;
-Sync_f sync;
+Sync_f x_sync;
+typedef int (*FakeKey_f)(void *, unsigned, int, unsigned long);
+typedef int (*SetFocus_f)(void *, unsigned long, int, unsigned long);
 unsigned long when = 1000;
 
 // Key sym of win's display down (or up); false if this keyboard has none.
@@ -40,8 +47,56 @@ bool send_key(window.Window *win, unsigned long sym, bool down) {
     memcpy((char *)ev + 84, &kc, 4);
     memcpy((char *)ev + 88, &one, 4);
     send(dpy, xwin, 0, down ? 1L : 2L, ev);
-    sync(dpy, 0);                                // (here before the next next())
+    x_sync(dpy, 0);                                // (here before the next next())
     return true;
+}
+
+// Up to a second of next()s, until key k is (or isn't) held. pressed in one
+// of them: *went.
+bool until(window.Window *win, int k, bool held, bool *went) {
+    for (int i = 0; i < 200; i++) {
+        win.next();
+        *went = *went || win.pressed(k);
+        if (win.key(k) == held) return true;
+        usleep(5000);
+    }
+    return false;
+}
+
+// W and Shift held, the keyboard away and back.
+void focus_test(void *x11) {
+    void *xtst = dlopen("libXtst.so.6", RTLD_NOW), *p = xtst ? dlsym(xtst, "XTestFakeKeyEvent") : NULL;
+    if (!p) {
+        printf("no libXtst\n");
+        return;
+    }
+    FakeKey_f fake;
+    SetFocus_f focus;
+    memcpy(&fake, &p, sizeof p);
+    p = dlsym(x11, "XSetInputFocus");
+    memcpy(&focus, &p, sizeof p);
+    window.Window *win = window.open("window_keys", 100, 80);
+    if (!win) return;
+    defer win.close();
+    void *dpy, *unused;
+    unsigned long xwin;
+    window.native(win, &dpy, &unused, &xwin);
+    usleep(100000);                              // (on the screen: it can have the keyboard)
+    win.next();
+    unsigned w = to_code(dpy, 'w'), shift = to_code(dpy, 0xffe1);
+    bool went = false, again = false;
+    focus(dpy, xwin, 1, 0);
+    fake(dpy, w, 1, 0);
+    fake(dpy, shift, 1, 0);
+    bool a = until(win, 'W', true, &went) && until(win, window.KEY_SHIFT, true, &went) && went;
+    focus(dpy, 1, 1, 0);                         // (1: PointerRoot, no window's)
+    bool b = until(win, 'W', false, &again) && !win.key(window.KEY_SHIFT);
+    focus(dpy, xwin, 1, 0);
+    bool c = until(win, 'W', true, &again) && until(win, window.KEY_SHIFT, true, &again) && !again;
+    fake(dpy, w, 0, 0);
+    fake(dpy, shift, 0, 0);
+    bool d = until(win, 'W', false, &again) && until(win, window.KEY_SHIFT, false, &again);
+    printf("held %d, away %d, back %d, let go %d\n", a, b, c, d);
 }
 
 // The mouse button b of win's display pressed (4, 5: the wheel's steps).
@@ -60,7 +115,7 @@ void send_button(window.Window *win, unsigned int b) {
     memcpy((char *)ev + 84, &b, 4);
     memcpy((char *)ev + 88, &one, 4);
     send(dpy, xwin, 0, 4L, ev);                  // (ButtonPressMask)
-    sync(dpy, 0);
+    x_sync(dpy, 0);
 }
 
 struct Case {
@@ -102,7 +157,7 @@ int main() {
     p = dlsym(x11, "XSendEvent");
     memcpy(&send, &p, sizeof p);
     p = dlsym(x11, "XSync");
-    memcpy(&sync, &p, sizeof p);
+    memcpy(&x_sync, &p, sizeof p);
     window.Window *win = window.open("window_keys", 100, 80);
     if (!win) {
         printf("no window: %s\n", window.why());
@@ -153,5 +208,24 @@ int main() {
     float rolled = win.wheel;
     win.next();
     printf("wheel: %g, then %g\n", rolled, win.wheel);
+
+    // W held (it repeats), copies of its first events sent back late
+    send_key(win, 'w', false);
+    unsigned long old = when;
+    for (int i = 0; i < 30; i++) send_key(win, 'w', true);
+    win.next();
+    bool held = win.key('W') && win.pressed('W');
+    unsigned long now = when;
+    when = old - 10;
+    send_key(win, 'w', false);                   // (the release from before)
+    win.next();
+    bool still = win.key('W') && !win.pressed('W');
+    when = now;
+    send_key(win, 'w', false);
+    when = old;
+    send_key(win, 'w', true);                    // (its first press)
+    win.next();
+    printf("late copies: held %d, still %d, let go %d\n", held, still, !win.key('W'));
+    focus_test(x11);
     return 0;
 }

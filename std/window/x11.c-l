@@ -38,6 +38,8 @@ static {
     typedef int (*XNextEvent_f)(void *, void *);
     typedef int (*XPeekEvent_f)(void *, void *);
     typedef unsigned long (*XLookupKeysym_f)(void *, int);
+    typedef int (*XQueryKeymap_f)(void *, char *);
+    typedef int (*XkbSetDetectableAutoRepeat_f)(void *, int, int *);
     typedef int (*XFlush_f)(void *);
     typedef void *(*XGetImage_f)(void *, unsigned long, int, int, unsigned int, unsigned int,
                                  unsigned long, int);
@@ -102,6 +104,8 @@ static {
         XNextEvent_f NextEvent;
         XPeekEvent_f PeekEvent;
         XLookupKeysym_f LookupKeysym;
+        XQueryKeymap_f QueryKeymap;
+        XkbSetDetectableAutoRepeat_f DetectableRepeat;
         XFlush_f Flush;
         XGetImage_f GetImage;
         XSync_f Sync;
@@ -189,6 +193,7 @@ static {
     #define X_WIDTH 56
     #define X_HEIGHT 60
     #define X_DATA0 56
+    #define X_FOCUS_DETAIL 44                    // (after its mode)
 
     bool xl_load(void) {
     #if defined(_WIN32)
@@ -247,6 +252,8 @@ static {
         XL(ConvertSelection);
         XL(CheckTypedWindowEvent);
         #define XL_MAYBE(name, sym) { void *p = dlsym(h, sym); xl.name = mem.load(&p); }
+        XL_MAYBE(QueryKeymap, "XQueryKeymap");
+        XL_MAYBE(DetectableRepeat, "XkbSetDetectableAutoRepeat");
         XL_MAYBE(Utf8LookupString, "Xutf8LookupString");
         XL_MAYBE(OpenIM, "XOpenIM");
         XL_MAYBE(CreateIC, "XCreateIC");
@@ -512,19 +519,48 @@ static {
         }
     }
 
-    // Was this key event taken already (an input method's, sent back)?
-    // If not, it is now.
+    // Was this key event taken already (an input method's, sent back: ibus
+    // may take a second)? If not, it is now. X's times don't go back: an
+    // event older than the last one taken is one sent back, however late;
+    // of the same time, those taken are kept. (Time 0: another program's
+    // XSendEvent, not known: taken.)
     bool key_seen(Sys *s, int type, XEv *e) {
-        unsigned long time = ev_ulong(e, X_TIME);
+        uint32_t time = (uint32_t)ev_ulong(e, X_TIME);
         int code = ev_int(e, X_CODE);
-        for (int i = 0; i < 8; i++) {
-            if (s.seen_type[i] == type && s.seen_code[i] == code && s.seen_time[i] == time) return true;
+        if (!time) return false;
+        int32_t later = (int32_t)(time - s.key_time);        // (32 bits of milliseconds: they wrap)
+        if (s.key_time && later < 0) return true;
+        if (later > 0) s.seen = 0;
+        s.key_time = time;
+        for (int i = 0; i < s.seen; i++) {
+            if (s.seen_type[i] == type && s.seen_code[i] == code) return true;
         }
-        s.seen_type[s.seen_at] = type;
-        s.seen_code[s.seen_at] = code;
-        s.seen_time[s.seen_at] = time;
-        s.seen_at = (s.seen_at + 1) % 8;
+        if (s.seen < 16) {
+            s.seen_type[s.seen] = type;
+            s.seen_code[s.seen++] = code;
+        }
         return false;
+    }
+
+    // The keys that are down, asked of X (the keyboard just came back: those
+    // held since before gave no event here). false: events came meanwhile
+    // (they may say otherwise): ask again after them.
+    bool x11_held(Sys *s) {
+        char down[32];
+        if (!xl.QueryKeymap) return true;
+        xl.QueryKeymap(s.dpy, down);
+        if (xl.Pending(s.dpy) > 0) return false;
+        for (int code = 8; code < 256; code++) {
+            if (!(down[code / 8] >> (code % 8) & 1)) continue;
+            XEv e;
+            mem.set_zero(&e, 1);
+            int type = X_KEY_PRESS;
+            mem.copy_bytes((char *)&e, &type, 4);
+            mem.copy_bytes((char *)&e + 24, &s.dpy, sizeof s.dpy);
+            mem.copy_bytes((char *)&e + X_CODE, &code, 4);
+            key_held(s, x11_key(xl.LookupKeysym(&e, 0), xl.LookupKeysym(&e, 1)));
+        }
+        return true;
     }
 
     // The X11 font cursor for shape (cursorfont.h's)
@@ -725,6 +761,7 @@ static {
         xl.SelectInput(s.dpy, s.xwin, X_INPUT_MASK);
         s.wm_delete = xl.InternAtom(s.dpy, "WM_DELETE_WINDOW", 0);
         xl.SetWMProtocols(s.dpy, s.xwin, &s.wm_delete, 1);   // (its close button: an event)
+        if (xl.DetectableRepeat) xl.DetectableRepeat(s.dpy, 1, NULL);   // (a held key: presses alone)
         x11_input(s);
         win.scale = x11_scale(s);
         static const char *const names[16] = {"CLIPBOARD", "UTF8_STRING", "TARGETS", "CLC_PASTE", "XdndAware",
@@ -740,6 +777,20 @@ static {
     }
 
     void x11_events(Window *win, Sys *s) {
+        x11_take(win, s);
+        // the keyboard came back: the keys held (for some frames: Xwayland may
+        // be told of them after the window)
+        for (int i = 0; s.ask_held && !s.away && i < 4; i++) {
+            if (x11_held(s)) {
+                s.ask_held--;
+                break;
+            }
+            x11_take(win, s);
+        }
+    }
+
+    // The events that are here.
+    void x11_take(Window *win, Sys *s) {
         XEv e;
         while (xl.Pending(s.dpy) > 0) {
             xl.NextEvent(s.dpy, &e);
@@ -752,8 +803,9 @@ static {
             if (type == X_KEY_PRESS || type == X_KEY_RELEASE) {
                 int k = x11_key(xl.LookupKeysym(&e, 0), xl.LookupKeysym(&e, 1));
                 bool fresh = !key_seen(s, type, &e);
-                // a key held down repeats as release + press at one time:
-                // not a release, a repeat (and its character again)
+                // a key held down repeats as release + press at one time (an
+                // X without XkbSetDetectableAutoRepeat): not a release, a
+                // repeat (and its character again)
                 if (type == X_KEY_RELEASE && xl.Pending(s.dpy) > 0) {
                     XEv after;
                     xl.PeekEvent(s.dpy, &after);
@@ -772,6 +824,12 @@ static {
                 continue;
             }
             if (filtered) continue;
+            // (about the pointer or a window inside, not the keyboard: detail
+            // NotifyInferior, NotifyPointer)
+            if (type == X_FOCUS_IN || type == X_FOCUS_OUT) {
+                int detail = ev_int(&e, X_FOCUS_DETAIL);
+                if (detail == 2 || detail == 5) continue;
+            }
             if (type == X_BUTTON_PRESS || type == X_BUTTON_RELEASE) {
                 int b = ev_int(&e, X_CODE);       // 1 left, 2 middle, 3 right (4, 5: the wheel)
                 if (type == X_BUTTON_PRESS && (b == 4 || b == 5)) win.wheel += b == 4 ? 1 : -1;
@@ -829,6 +887,7 @@ static {
                 mem.set_zero(s.held, KEYS);
                 win.buttons = 0;
                 s.away = true;
+                s.ask_held = 0;
                 if (s.held_mouse) {               // (the mouse is the other window's)
                     xl.UngrabPointer(s.dpy, 0);
                     s.held_mouse = false;
@@ -836,6 +895,7 @@ static {
                 if (s.ic && xl.UnsetICFocus) xl.UnsetICFocus(s.ic);
             } else if (type == X_FOCUS_IN) {
                 s.away = false;
+                s.ask_held = 15;
                 if (s.ic && xl.SetICFocus) xl.SetICFocus(s.ic);
             }
         }
