@@ -60,8 +60,7 @@
 #import std/slab
 #import std/lifo
 #import std/frame
-// MSVC: fopen and fscanf, not fopen_s and fscanf_s (the height field's and
-// the recording's files; the same for numbers and bytes). Once, here, before
+// MSVC: fopen, not fopen_s (the recording's files). Once, here, before
 // the first #include: clc moves it to the top of the C, before any system
 // header (in a header of the module's it came too late; in each file, a
 // second #define of it started a new section of clc's C).

@@ -13,6 +13,9 @@
 // flat rows (every reader takes them).
 #module image
 
+// MSVC calls sscanf "unsafe" (warning C4996); it is C's own.
+#define _CRT_SECURE_NO_WARNINGS
+
 #import std/file
 #import std/mem
 #include <stdio.h>

@@ -33,6 +33,9 @@
 // picture is the font's "missing" box). std/gfx/font draws text with it.
 #module truetype
 
+// MSVC calls getenv "unsafe" (warning C4996); it is C's own.
+#define _CRT_SECURE_NO_WARNINGS
+
 #import std/str
 #import std/mem
 #import std/file

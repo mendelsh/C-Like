@@ -4,6 +4,9 @@
 // std/physics/collision; see collision.c-l.
 #module collision
 
+// MSVC calls fopen and fscanf "unsafe" (warning C4996); they are C's own.
+#define _CRT_SECURE_NO_WARNINGS
+
 #import c
 #import std/vec
 #import std/math
@@ -1524,7 +1527,7 @@ void destroy_height_field(HeightFieldData *height_field) {
 }
 
 void dump_height_data(const HeightFieldDef *data, const char *file_name) {
-    FILE *file = fopen(file_name, "w");      // (MSVC: rigid.c-l's _CRT_SECURE_NO_WARNINGS)
+    FILE *file = fopen(file_name, "w");
     if (file == NULL) {
         return;
     }
