@@ -1,0 +1,10 @@
+#module m
+#import std/atomic
+#include "h.h"
+
+[T] T twice(T x) { return x + x; }
+
+// (each: T from the field)
+void off(Thing *t) { atomic.store(&t.flag, 0); }
+double both(Thing *t) { return twice(t.in.x) + twice(t.v[1]); }
+unsigned next_flag(Thing *t) { return twice(t.next.flag); }     // (. on a pointer field: ->)

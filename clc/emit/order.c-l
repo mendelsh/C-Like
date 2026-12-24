@@ -21,8 +21,10 @@
 // #if / #elif / #else / #endif) is written part by part, each inside the
 // same #if lines: its types with the types, its functions' prototypes with
 // the prototypes, its variables, its bodies. A generic's version using one
-// of its types goes in it too, after that type (its prototype and body in
-// the same #if lines). Another group (with a #define, #include, ...)
+// of its types (or another version that does) goes in the same #if lines
+// too, in each branch that has the type: a function's with the group's; a
+// type's too if the group's own types use it, else sorted with the types.
+// Another group (with a #define, #include, ...)
 // moves as one piece, to the latest part of what is in it; its functions
 // get prototypes in part 3 inside the same #if lines (unless the group
 // has a #define or #undef).
@@ -108,9 +110,9 @@ static {
         bool has_func;            // P_GROUP: a function inside
         bool split;               // P_GROUP: written part by part (part 0: not sorted)
         bool types_written;       // P_GROUP split: its types are written (sorted with the others)
-        int group;                // P_VERSION: in group piece group - 1 (0: none)
-        size_t group_at;          //   after its element group_at
-        int own_part;             //   its part (it has part 0: the group writes it)
+        int group;                // P_VERSION: uses a type of group piece group - 1 (0: none)
+        [size_t]list.List at;     //   after these of its elements (one per #if branch that has the type)
+        bool in_group;            //   the group writes it (part 0); a type's else sorted, in the #if lines
         types.Instance *version;  // P_VERSION
         [PName]list.List pnames;  // what it declares
         [Need]list.List needs;    // the names it uses
@@ -758,16 +760,56 @@ static {
         }
     }
 
-    // A generic's version using a type a split group declares goes in that
-    // group, after the type (versions of functions: their prototypes'
-    // names as their needs).
+    // Can elements a and b (a < b) of a group both be in one build? No if
+    // they are in two branches of one #if.
+    bool other_branch(Order *o, size_t file, size_t a, size_t b) {
+        [Elem]list.List el = o.elems[file];
+        int depth = 0, lowest = 0;               // (0: a's own)
+        int other = 1;                           // the depth of the #if whose next branch we are in (1: none)
+        for (size_t k = a + 1; k < b; k++) {
+            if (el[k].item) continue;
+            const text.Token *t = &o.em[file].toks[el[k].tok];
+            if (opens_if(t)) {
+                depth++;
+            } else if (directive_is(t, "endif")) {
+                if (other == depth) other = 1;
+                depth--;
+                if (depth < lowest) lowest = depth;
+            } else if (depth == lowest && other > 0) {   // #elif, #else of an #if around a
+                other = depth;
+            }
+        }
+        return other <= 0;
+    }
+
+    // A type a split group declares, or a version of a generic using one.
+    struct IfName {
+        str.Str text;
+        size_t at;               // the group's element it comes with
+    };
+
+    bool needs_name(Piece *p, str.Str name) {
+        for (size_t i = 0; i < p.needs.len; i++) {
+            if (str.eq(p.needs[i].text, name)) return true;
+        }
+        return false;
+    }
+
+    bool is_type_version(Piece *p) {
+        return p.kind == P_VERSION && p.version.def.kids[0].kind != ast.FUNC;
+    }
+
+    // A generic's version using a type a split group declares, or another
+    // version that does (a map's [Slot]list.List, a Slot with a Key in it),
+    // goes in the group's #if lines: in each branch that has the type.
+    // (Versions of functions: their prototypes' names as their needs.)
     void attach_versions(Order *o) {
         bool any = false;
         for (size_t g = 0; g < o.pieces.len && !any; g++) any = o.pieces[g].kind == P_GROUP && o.pieces[g].split;
         if (!any) return;
         for (size_t k = 0; k < o.pieces.len; k++) {   // (a function version's needs: its head's)
             Piece *v = &o.pieces[k];
-            if (v.kind != P_VERSION || v.version.def.kids[0].kind != ast.FUNC) continue;
+            if (v.kind != P_VERSION || is_type_version(v)) continue;
             Emitter sub;
             str.Buf b = {};
             defer b.free();
@@ -777,33 +819,72 @@ static {
             text_needs(o, v, b, false);
         }
         for (size_t g = 0; g < o.pieces.len; g++) {
-            if (o.pieces[g].kind != P_GROUP || !o.pieces[g].split) continue;
             Piece *gp = &o.pieces[g];
-            Emitter *e = &o.em[gp.file];
+            if (gp.kind != P_GROUP || !gp.split) continue;
             [Elem]list.List el = o.elems[gp.file];
+            [IfName]list.List found = {};
+            defer found.free();
             for (size_t k = gp.first; k <= gp.last; k++) {
                 if (!el[k].item) continue;
                 Piece declared = {};
-                item_info(o, e, &declared, el[k].item);
-                for (size_t m = 0; m < o.pieces.len; m++) {
-                    Piece *v = &o.pieces[m];
-                    if (v.kind != P_VERSION) continue;
-                    bool uses = false;
-                    for (size_t i = 0; i < v.needs.len && !uses; i++) {
-                        for (size_t n = 0; n < declared.pnames.len && !uses; n++) {
-                            uses = declared.pnames[n].kind != N_FUNC && declared.pnames[n].kind != N_VAR &&
-                                   str.eq(declared.pnames[n].text, v.needs[i].text);
-                        }
-                    }
-                    if (!uses) continue;
-                    if (!v.group) v.own_part = v.part;
-                    v.group = (int)g + 1;
-                    v.group_at = k;
-                    v.part = 0;                  // (the group writes it)
-                    gp = &o.pieces[g];
+                item_info(o, &o.em[gp.file], &declared, el[k].item);
+                for (size_t n = 0; n < declared.pnames.len; n++) {
+                    int kind = declared.pnames[n].kind;
+                    if (kind != N_FUNC && kind != N_VAR) found.push({declared.pnames[n].text, k});
                 }
                 declared.pnames.free();
                 declared.needs.free();
+            }
+            for (size_t i = 0; i < found.len; i++) {     // (it grows: the versions' names)
+                for (size_t m = 0; m < o.pieces.len; m++) {
+                    Piece *v = &o.pieces[m];
+                    if (v.kind != P_VERSION || !needs_name(v, found[i].text)) continue;
+                    if (v.group != (int)g + 1) v.at.clear();   // (types of two groups: the later one)
+                    v.group = (int)g + 1;
+                    bool had = false;
+                    for (size_t n = 0; n < v.at.len && !had; n++) had = v.at[n] == found[i].at;
+                    if (had) continue;
+                    v.at.push(found[i].at);
+                    if (is_type_version(v)) found.push({v.pnames[0].text, found[i].at});
+                }
+            }
+        }
+        for (size_t m = 0; m < o.pieces.len; m++) {
+            Piece *v = &o.pieces[m];
+            if (!v.group) continue;
+            Piece *gp = &o.pieces[v.group - 1];
+            // after the last type it uses, once in each branch
+            [size_t]list.List last = {};
+            for (size_t i = 0; i < v.at.len; i++) {
+                bool keep = true;
+                for (size_t n = 0; n < v.at.len && keep; n++) {
+                    keep = v.at[n] <= v.at[i] || other_branch(o, gp.file, v.at[i], v.at[n]);
+                }
+                if (keep) last.push(v.at[i]);
+            }
+            v.at.free();
+            v.at = last;
+            v.section = gp.section;
+            if (!is_type_version(v)) {
+                v.in_group = true;
+                v.part = 0;                      // (the group writes it)
+            }
+        }
+        // a type's version that the group's own types use (struct Key { };
+        // struct Two { [Key]pair.Pair p; };) is written in the group; the
+        // others are sorted with the types, each in the #if lines
+        for (bool more = true; more;) {
+            more = false;
+            for (size_t m = 0; m < o.pieces.len; m++) {
+                Piece *v = &o.pieces[m];
+                if (!v.group || v.in_group) continue;
+                Piece *gp = &o.pieces[v.group - 1];
+                if (!needs_name(gp, v.pnames[0].text)) continue;
+                v.in_group = true;
+                v.part = 0;
+                for (size_t i = 0; i < v.needs.len; i++) gp.needs.push(v.needs[i]);
+                gp.pnames.push(v.pnames[0]);
+                more = true;
             }
         }
     }
@@ -1125,23 +1206,111 @@ static {
             } else if (ip == part && it.kind != ast.GENERIC_DEF && it.kind != ast.STATIC_MARK) {
                 put_item(e, it);
             }
-            for (size_t m = 0; m < o.pieces.len; m++) {   // its versions, after their types
+            if (part == PART_TYPE) put_group_types(o, gi, k);
+            for (size_t m = 0; m < o.pieces.len; m++) {   // its functions' versions
                 Piece *v = &o.pieces[m];
-                if (v.kind != P_VERSION || v.group != (int)gi + 1 || v.group_at != k) continue;
-                Emitter *ve = &o.em[v.file];
-                bool func = v.version.def.kids[0].kind == ast.FUNC;
-                if (func && part == PART_PROTO) {
-                    put_version(ve, v.version, true, version_way(o, v.version));
-                } else if (func && part == PART_FUNC) {
-                    put_version(ve, v.version, false, version_way(o, v.version));
-                    v.done = true;
-                } else if (!func && part == PART_TYPE) {
-                    if (!types.generic_is_typedef(v.version.owner, v.version.def)) emit_version_typedef(ve, v.version);
-                    put_version(ve, v.version, false, version_way(o, v.version));
-                    v.done = true;
-                }
+                if (!written_at(v, gi, k) || is_type_version(v)) continue;
+                if (part != PART_PROTO && part != PART_FUNC) continue;
+                put_version(&o.em[v.file], v.version, part == PART_PROTO, version_way(o, v.version));
+                if (part == PART_FUNC) v.done = true;
             }
         }
+    }
+
+    // Is version v written by group piece gi, after its element k?
+    bool written_at(Piece *v, size_t gi, size_t k) {
+        if (v.kind != P_VERSION || !v.in_group || v.group != (int)gi + 1) return false;
+        for (size_t i = 0; i < v.at.len; i++) {
+            if (v.at[i] == k) return true;
+        }
+        return false;
+    }
+
+    // Group gi's types' versions after its element k, each after the ones
+    // it uses.
+    void put_group_types(Order *o, size_t gi, size_t k) {
+        [size_t]list.List left = {};
+        defer left.free();
+        for (size_t m = 0; m < o.pieces.len; m++) {
+            if (written_at(&o.pieces[m], gi, k) && is_type_version(&o.pieces[m])) left.push(m);
+        }
+        while (left.len) {
+            size_t next = 0;                         // (all wait: a loop, the C compiler's error)
+            for (size_t i = 0; i < left.len; i++) {
+                bool waits = false;
+                for (size_t n = 0; n < left.len && !waits; n++) {
+                    waits = n != i && holds(&o.pieces[left[i]], &o.pieces[left[n]].pnames[0]);
+                }
+                if (waits) continue;
+                next = i;
+                break;
+            }
+            Piece *v = &o.pieces[left[next]];
+            put_version(&o.em[v.file], v.version, false, version_way(o, v.version));
+            v.done = true;
+            for (size_t i = next + 1; i < left.len; i++) left[i - 1] = left[i];
+            left.len--;
+        }
+    }
+
+    // Does p need the piece declaring nm before it (more than a pointer to
+    // a struct)?
+    bool holds(Piece *p, PName *nm) {
+        for (size_t i = 0; i < p.needs.len; i++) {
+            if (str.eq(p.needs[i].text, nm.text) && !(nm.kind == N_TAG && p.needs[i].pointer)) return true;
+        }
+        return false;
+    }
+
+    // Type version v of a split group's type, sorted with the types: in the
+    // group's #if lines (without the inner #if ... #endif parts it isn't in).
+    void put_version_in_ifs(Order *o, Piece *v) {
+        Piece *p = &o.pieces[v.group - 1];
+        Emitter *e = &o.em[p.file];
+        [Elem]list.List el = o.elems[p.file];
+        for (size_t k = p.first; k <= p.last; k++) {
+            bool here = false;
+            for (size_t i = 0; i < v.at.len && !here; i++) here = v.at[i] == k;
+            if (here) put_type_version(o, v);
+            if (el[k].item) continue;
+            const text.Token *t = &e.toks[el[k].tok];
+            if (opens_if(t)) {
+                size_t end = k;
+                int depth = 0;
+                for (; end <= p.last; end++) {
+                    if (el[end].item) continue;
+                    const text.Token *dt = &e.toks[el[end].tok];
+                    if (opens_if(dt)) depth++;
+                    if (directive_is(dt, "endif") && --depth == 0) break;
+                }
+                bool inside = false;
+                for (size_t i = 0; i < v.at.len && !inside; i++) inside = v.at[i] > k && v.at[i] < end;
+                if (!inside) {
+                    k = end;
+                    continue;
+                }
+            }
+            start_at(e, el[k].tok);                  // (not the comment above it again)
+            copy_tokens(e, el[k].tok, el[k].tok + 1);
+        }
+    }
+
+    // A type's version p (a .h, a module's C code: it can be in several,
+    // so once only).
+    void put_type_version(Order *o, Piece *p) {
+        Emitter *e = &o.em[p.file];
+        if (!o.header && !o.library) {
+            put_version(e, p.version, false, version_way(o, p.version));
+            return;
+        }
+        str.Str name = str.from_c(p.version.name);
+        e.out.add("\n#ifndef ");
+        e.out.add(name);
+        e.out.add("_DEFINED\n#define ");
+        e.out.add(name);
+        e.out.add("_DEFINED");
+        put_version(e, p.version, false, INLINE_AS_WRITTEN);
+        e.out.add("\n#endif");
     }
 
     // The split groups of section, their part.
@@ -1216,19 +1385,9 @@ static {
             put_group(o, p);
             break;
         case P_VERSION:
-            if (p.version.def.kids[0].kind != ast.FUNC && (o.header || o.library)) {
-                // a struct version can be in several .h files: once only
-                str.Str name = str.from_c(p.version.name);
-                e.out.add("\n#ifndef ");
-                e.out.add(name);
-                e.out.add("_DEFINED\n#define ");
-                e.out.add(name);
-                e.out.add("_DEFINED");
-                put_version(e, p.version, false, INLINE_AS_WRITTEN);
-                e.out.add("\n#endif");
-            } else {
-                put_version(e, p.version, false, version_way(o, p.version));
-            }
+            if (!is_type_version(p)) put_version(e, p.version, false, version_way(o, p.version));
+            else if (p.group) put_version_in_ifs(o, p);
+            else put_type_version(o, p);
             break;
         }
         p.done = true;
@@ -1270,19 +1429,16 @@ static {
         return false;
     }
 
-    // Is p (or nothing) waiting for a split #if group's types?
-    bool blocked_by_group(Order *o, Piece *p) {
-        if (!p) return true;
+    // Does p use a type of a split #if group that isn't written yet? (Its
+    // typedef is in the group too: a pointer to it waits as well.)
+    bool waits_for_group(Order *o, Piece *p) {
         for (size_t i = 0; i < p.needs.len; i++) {
-            for (size_t k = 0; k < o.pieces.len; k++) {
-                Piece *q = &o.pieces[k];
+            size_t *head = o.decl_first.get_ptr(&p.needs[i].text);
+            for (size_t r = head ? *head : 0; r; r = o.decl_refs[r - 1].next) {
+                Piece *q = &o.pieces[o.decl_refs[r - 1].piece];
                 if (q.kind != P_GROUP || !q.split || q.types_written || q.section != p.section) continue;
-                for (size_t m = 0; m < q.pnames.len; m++) {
-                    if (q.pnames[m].kind != N_FUNC && q.pnames[m].kind != N_VAR &&
-                        str.eq(q.pnames[m].text, p.needs[i].text)) {
-                        return true;
-                    }
-                }
+                int kind = q.pnames[o.decl_refs[r - 1].pname].kind;
+                if (kind != N_FUNC && kind != N_VAR) return true;
             }
         }
         return false;
@@ -1311,16 +1467,18 @@ static {
     bool put_sorted(Order *o, int part, int section) {
         index_decls(o);
         for (;;) {
-            Piece *next = NULL, *first_left = NULL;
+            Piece *next = NULL, *first_left = NULL, *pointer_only = NULL;
             for (size_t k = 0; k < o.pieces.len && !next; k++) {
                 Piece *p = &o.pieces[k];
                 if (p.part != part || p.section != section || p.done) continue;
                 if (!first_left) first_left = p;
-                if (!blocked(o, p)) next = p;
+                if (blocked(o, p)) continue;
+                if (part != PART_TYPE || !waits_for_group(o, p)) next = p;
+                else if (!pointer_only) pointer_only = p;
             }
-            // the types: a split #if group (its types, in its #if lines) as
-            // soon as what it uses is written, before a type that uses it
-            if (part == PART_TYPE && (!next || blocked_by_group(o, first_left))) {
+            // the types: a split #if group (its types, in its #if lines) when
+            // the types left use one, once what it uses is written
+            if (part == PART_TYPE && !next) {
                 bool wrote = false;
                 for (size_t g = 0; g < o.pieces.len && !wrote; g++) {
                     Piece *gp = &o.pieces[g];
@@ -1334,6 +1492,7 @@ static {
                     wrote = true;
                 }
                 if (wrote) continue;
+                next = pointer_only;                 // (struct x *p; the group holds this one)
             }
             if (!first_left) return true;
             if (!next && part == PART_TYPE) {
@@ -1517,7 +1676,7 @@ static {
             for (size_t i = 0; i < o.files.len; i++) o.out.add(o.files[i].tag_forward);
             for (size_t k = 0; k < o.pieces.len; k++) {
                 Piece *p = &o.pieces[k];
-                if (p.kind == P_VERSION && p.part == PART_TYPE &&
+                if (is_type_version(p) &&
                     !types.generic_is_typedef(p.version.owner, p.version.def)) {
                     emit_version_typedef(&o.em[p.file], p.version);
                 }
@@ -1634,6 +1793,7 @@ static {
             for (size_t k = 0; k < o.pieces.len; k++) {
                 o.pieces[k].pnames.free();
                 o.pieces[k].needs.free();
+                o.pieces[k].at.free();
             }
             o.pieces.free();
             o.em.free();

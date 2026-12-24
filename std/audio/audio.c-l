@@ -518,7 +518,7 @@ void pitch(Sound *s, float p) {
     Sound_Sys *ss = s.sys;
     // isPitchDisabled: read by miniaudio's mix each time (atomic), not
     // only at init; its own setter for it doesn't exist (0.11.26)
-    if (p != 1) [ma_uint32]atomic.store((ma_uint32 *)&ss.s.engineNode.isPitchDisabled, 0);
+    if (p != 1) atomic.store(&ss.s.engineNode.isPitchDisabled, 0);
     ma_sound_set_pitch(&ss.s, p);
 }
 

@@ -1,0 +1,13 @@
+// A C struct's field declared through a function-like macro (miniaudio's
+// MA_ATOMIC(4, ma_bool32) isPitchDisabled;): clc knows its type.
+#import m
+#include "m/h.h"
+#include <stdio.h>
+
+int main(void) {
+    Thing b = {.flag = 21};
+    Thing a = {.flag = 1, .in = {1.5}, .name = "field", .v = {1, 2, 3}, .next = &b};
+    m.off(&a);
+    printf("%u %g %u %s\n", a.flag, m.both(&a), m.next_flag(&a), a.name);
+    return 0;
+}

@@ -101,6 +101,159 @@ static {
         return h;
     }
 
+    // --- fields declared through a macro ---
+    //
+    //     struct s { MA_ATOMIC(4, ma_bool32) disabled; };
+    //
+    // A header is only read for its types, so such a use is replaced by the
+    // macro's text without its attributes (ma_bool32). Which #if branch's
+    // #define is on doesn't matter then: used only if all of them give the
+    // same (else the field's type stays unknown).
+
+    // t's ( ... ) belongs to it and is no part of the type.
+    bool is_attribute(const text.Token *t) {
+        static const char *const words[] = {
+            "__attribute__", "__attribute", "__declspec", "_Alignas", "alignas",
+        };
+        for (size_t i = 0; i < sizeof words / sizeof words[0]; i++) {
+            if (t.kind == text.NAME && str.eq(t.text, str.from_c(words[i]))) return true;
+        }
+        return false;
+    }
+
+    // Macro name's use with args, by the #define line def: its tokens
+    // without attributes, added to *out. *is_it: def defines name, with ( ).
+    // false if it can't be done (#, ##, ..., another number of arguments).
+    bool field_macro(str.Str def, str.Str name, const text.Token args[..], [text.Token]list.List *out,
+                     bool *is_it) {
+        *is_it = false;
+        size_t c = 1;                                    // after the #
+        while (c < def.len && (def[c] == ' ' || def[c] == '\t')) c++;
+        if (!str.starts_with(def[c..], "define")) return true;
+        c += 6;
+        while (c < def.len && (def[c] == ' ' || def[c] == '\t')) c++;
+        if (!str.starts_with(def[c..], name) || c + name.len >= def.len || def[c + name.len] != '(') return true;
+        *is_it = true;
+        [text.Token]list.List d = {};
+        defer d.free();
+        if (!text.lex_line(def[c..], &d)) return false;
+        size_t close = 2;                                // NAME ( a , b ) body END
+        while (close < d.len && !text.is_punct(&d[close], ")")) close++;
+        if (close >= d.len) return false;
+        for (size_t i = close + 1; i + 1 < d.len; i++) {
+            const text.Token *t = &d[i];
+            if (text.is_punct(t, "#") || text.is_punct(t, "##")) return false;
+            if (is_attribute(t) && i + 1 < d.len && text.is_punct(&d[i + 1], "(")) {
+                i = text.match(d, i + 1);
+                continue;
+            }
+            bool param = false;
+            for (size_t k = 2; k < close && !param; k += 2) {
+                if (t.kind != text.NAME || !str.eq(d[k].text, t.text)) continue;
+                param = true;
+                if (!add_arg(args, (k - 2) / 2, out)) return false;
+            }
+            if (!param) out.push(*t);
+        }
+        return true;
+    }
+
+    // Argument number k of args (the tokens between the call's ( and )),
+    // added to *out. false if there is none.
+    bool add_arg(const text.Token args[..], size_t k, [text.Token]list.List *out) {
+        size_t n = 0;
+        bool any = false;
+        for (size_t i = 0; i < args.len; i++) {
+            if (text.is_punct(&args[i], ",")) {
+                n++;
+                continue;
+            }
+            size_t end = text.is_open(&args[i]) ? text.match(args, i) : i;
+            for (; i <= end && i < args.len; i++) {
+                if (n != k) continue;
+                out.push(args[i]);
+                any = true;
+            }
+            i--;
+        }
+        return any;
+    }
+
+    // What the field macro use at token i (NAME (, close its )) is, added
+    // to *out. false if it is no macro of h or the headers it includes, or
+    // its #defines don't agree.
+    bool field_macro_use(File *h, size_t i, size_t close, [text.Token]list.List *out) {
+        bool found = false;
+        for (size_t k = 0; k <= h.headers.len; k++) {
+            File *g = k < h.headers.len ? h.headers[k] : h;
+            if (g.path.len && g.path[0] == '<') continue;    // (a system header's text has none)
+            for (size_t j = 0; j < g.tokens.len; j++) {
+                if (g.tokens[j].kind != text.DIRECTIVE) continue;
+                [text.Token]list.List one = {};
+                defer one.free();
+                bool is_it;
+                bool ok = field_macro(g.tokens[j].text, h.tokens[i].text, h.tokens[i + 2..close], &one, &is_it);
+                if (!is_it) continue;
+                if (!ok || one.len == 0) return false;
+                if (!found) {
+                    for (size_t n = 0; n < one.len; n++) out.push(one[n]);
+                    found = true;
+                    continue;
+                }
+                if (one.len != out.len) return false;
+                for (size_t n = 0; n < one.len; n++) {
+                    if (!str.eq(one[n].text, out.ptr[n].text)) return false;
+                }
+            }
+        }
+        return found;
+    }
+
+    void expand_field_macros(File *h) {
+        [text.Token]list.List out = {};
+        [bool]list.List in_struct = {};                  // for each { we are in
+        defer in_struct.free();
+        bool changed = false, body_next = false;
+        for (size_t i = 0; i < h.tokens.len; i++) {
+            const text.Token *t = &h.tokens[i];
+            if (text.is_name(t, "struct") || text.is_name(t, "union")) body_next = true;
+            else if (text.is_punct(t, ";") || text.is_punct(t, ")") || text.is_punct(t, "=")) body_next = false;
+            if (text.is_punct(t, "{")) {
+                in_struct.push(body_next);
+                body_next = false;
+            } else if (text.is_punct(t, "}") && in_struct.len) {
+                in_struct.pop();
+            }
+            // NAME ( ... ) name;  right in a struct
+            if (t.kind == text.NAME && in_struct.len && in_struct[in_struct.len - 1] &&
+                i + 1 < h.tokens.len && text.is_punct(&h.tokens[i + 1], "(") && !is_attribute(t)) {
+                size_t close = text.match(h.tokens, i + 1);
+                bool field = close + 1 < h.tokens.len &&
+                             (h.tokens[close + 1].kind == text.NAME || text.is_punct(&h.tokens[close + 1], "*"));
+                [text.Token]list.List made = {};
+                defer made.free();
+                if (field && field_macro_use(h, i, close, &made)) {
+                    if (!changed) {
+                        changed = true;
+                        for (size_t k = 0; k < i; k++) out.push(h.tokens[k]);
+                    }
+                    for (size_t k = 0; k < made.len; k++) {
+                        text.Token m = made[k];
+                        m.line = t.line;
+                        m.col = t.col;
+                        out.push(m);
+                    }
+                    i = close;
+                    continue;
+                }
+            }
+            if (changed) out.push(*t);
+        }
+        if (!changed) return;
+        h.tokens.free();
+        h.tokens = out;
+    }
+
     // Reads one header to learn its types (the headers it includes
     // first). NULL if there is none.
     File *load_header(Program *prog, str.Str path) {
@@ -124,6 +277,7 @@ static {
         set_real_path(prog, h, real);
 
         load_headers(prog, h);
+        expand_field_macros(h);
 
         [str.Str]list.List types = {};
         defer types.free();

@@ -1,0 +1,76 @@
+// Types declared inside #if, used by generics that use other generics: each
+// copy goes in the #if lines, after the type, in each branch that has it.
+#import box
+#import std/list
+#import std/map
+#include <stdio.h>
+
+#if 1                                            // one branch
+struct Key { int a; };
+#endif
+
+#if 0                                            // each branch its own (the last isn't the one built)
+struct Side { char c; };
+#elif 1
+struct Side { int c, d; };
+#else
+struct Side { long c, d, e; };
+#endif
+
+#if 1                                            // in an inner #if, next to another type
+typedef int Id;
+#if 0
+struct Row { Id id; };
+#else
+struct Row { Id id; double v; };
+struct Rows { [Row]box.Box all; int n; };        // (a type of the group itself uses a copy)
+#endif
+#endif
+
+#if defined(NOWHERE_AT_ALL)
+struct Never { int a; };
+void use_never(Never n) {
+    [Never]box.Box b = {};
+    b.put(n);
+}
+#endif
+
+struct Holder { Key *first; [Key]box.Box keys; };    // outside, holding a copy by value
+struct Both { Key k; Side s; };
+
+int main(void) {
+    Holder h = {};
+    defer h.keys.free();
+    h.keys.put({7});
+    h.keys.put({8});
+    h.first = h.keys.item(0);
+    printf("%d %d %zu\n", h.first.a, h.keys.item(1).a, h.keys.items.len);
+
+    [Side]box.Box s = {};
+    defer s.free();
+    s.put({1, 2});
+    printf("%d %zu\n", s.item(0).d, sizeof *s.item(0) / sizeof(int));
+
+    Rows r = {};
+    defer r.all.free();
+    r.all.put({3, 1.5});
+    printf("%d %g\n", r.all.item(0).id, r.all.item(0).v);
+
+    [Key, Holder]map.Map *m = map.create_map();  // one from the #if, one outside that needs it
+    defer m.free();
+    Key k = {5};
+    m.add(&k, &h);
+    printf("%d\n", m.get_ptr(&k).first.a);
+
+    [Side, Key]map.Map *two = map.create_map();  // types of two groups
+    defer two.free();
+    Side side = {1, 2};
+    two.insert(&side, &k);
+    printf("%d\n", two.get_ptr(&side).a);
+
+    [Both]list.List l = {};
+    defer l.free();
+    l.push({k, side});
+    printf("%d %d\n", l[0].k.a, l[0].s.d);
+    return 0;
+}

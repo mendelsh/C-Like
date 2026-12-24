@@ -1,0 +1,13 @@
+// A generic module that puts its own struct in another generic's list.
+#module box
+
+#generic T
+
+#import std/stable_list
+
+struct Item { T x; };
+struct Box { [Item]stable_list.List items; };
+
+void put(Box *b, T x) { b.items.push({x}); }
+T *item(Box *b, size_t i) { return &b.items.at(i).x; }
+void free(Box *b) { b.items.free(); }
