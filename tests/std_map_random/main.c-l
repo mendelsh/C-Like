@@ -1,7 +1,8 @@
-// std/map against a plain array: random adds, inserts, removes and lookups,
-// with an allocator that sometimes has no memory. Values never move, and
-// every slot is used again.
+// std/map and std/stable_map against a plain array: random adds, inserts,
+// removes and lookups, with an allocator that sometimes has no memory. In a
+// stable_map values never move, and every slot is used again.
 #import std/map
+#import std/stable_map
 #import std/random
 #import tight
 #include <stdio.h>
@@ -10,61 +11,100 @@
 
 struct Value { uint32_t key, n; };
 
-int main(void) {
-    tight.Tight t = {.r = random.seeded(5)};
-    random.Rand r = random.seeded(9);
-    int wrong = 0, refused = 0;
-    for (int round = 0; round < 20; round++) {
-        t.fails = false;
-        [uint32_t, Value, ALLOC = tight.Tight]map.Map *m = map.create_map(round, &t);
-        t.fails = round % 2 == 1;
-        static uint32_t n_of[KEYS];              // 0: not there
-        static Value *at[KEYS];
-        size_t count = 0, keys = 20 + (size_t)round * 150;
-        for (uint32_t k = 0; k < KEYS; k++) n_of[k] = 0;
-        for (uint32_t step = 1; step < 40000; step++) {
-            // (it fills in the first half of each 10000 steps, then empties)
-            uint32_t k = (uint32_t)(r.u64() % keys), what = (uint32_t)(r.u64() % 10);
-            bool more = step % 10000 < 5000;
-            Value v = {k, step};
-            if (what < (more ? 5u : 1u)) {
-                bool ok = m.add(&k, &v);
-                if (n_of[k] ? ok : !ok && !t.fails) wrong++;
-                if (!n_of[k] && !ok) refused++;
-                if (ok) { n_of[k] = step; at[k] = m.at(&k); count++; }
-            } else if (what < 6 && (n_of[k] || more)) {
-                bool ok = m.insert(&k, &v);
-                if (!ok && (n_of[k] || !t.fails)) wrong++;
-                if (ok && !n_of[k]) { at[k] = m.at(&k); count++; }
-                if (ok) n_of[k] = step;
-            } else if (what < (more ? 7u : 9u)) {
-                if (m.remove(&k) != (n_of[k] != 0)) wrong++;
-                if (n_of[k]) count--;
-                n_of[k] = 0;
-            } else {
-                Value *p = m.at(&k);
-                if ((p != NULL) != (n_of[k] != 0) || (p && (p != at[k] || p.key != k || p.n != n_of[k]))) wrong++;
-            }
-            if (m.count != count) wrong++;
-        }
-        for (uint32_t k = 0; k < keys; k++) {
-            Value *p = m.at(&k);
-            if (n_of[k] ? p != at[k] || p.n != n_of[k] : p != NULL) wrong++;
-        }
-        if (m.bytes() != t.used) wrong++;
-        m.free();
-        if (t.used) wrong++;
-    }
+typedef [uint32_t, Value, ALLOC = tight.Tight]map.Map Fast;
+typedef [uint32_t, Value, ALLOC = tight.Tight]stable_map.Map Stable;
 
-    // removes ask for no memory
-    [uint32_t, Value, ALLOC = tight.Tight]map.Map *m = map.create_map(32, &t);
-    defer m.free();
-    t.fails = false;
+int wrong = 0, refused = 0;
+
+// random work on m, with keys keys (moves: its values may move)
+[M] void work(M *m, size_t keys, bool moves, tight.Tight *t, random.Rand *r) {
+    static uint32_t n_of[KEYS];                  // 0: not there
+    static Value *at[KEYS];
+    size_t count = 0;
+    for (uint32_t k = 0; k < KEYS; k++) n_of[k] = 0;
+    for (uint32_t step = 1; step < 40000; step++) {
+        // (it fills in the first half of each 10000 steps, then empties)
+        uint32_t k = (uint32_t)(r.u64() % keys), what = (uint32_t)(r.u64() % 10);
+        bool more = step % 10000 < 5000;
+        Value v = {k, step};
+        if (what < (more ? 5u : 1u)) {
+            bool ok = m.add(&k, &v);
+            if (n_of[k] ? ok : !ok && !t.fails) wrong++;
+            if (!n_of[k] && !ok) refused++;
+            if (ok) { n_of[k] = step; at[k] = m.at(&k); count++; }
+        } else if (what < 6 && (n_of[k] || more)) {
+            bool ok = m.insert(&k, &v);
+            if (!ok && (n_of[k] || !t.fails)) wrong++;
+            if (ok && !n_of[k]) { at[k] = m.at(&k); count++; }
+            if (ok) n_of[k] = step;
+        } else if (what < (more ? 7u : 9u)) {
+            if (m.remove(&k) != (n_of[k] != 0)) wrong++;
+            if (n_of[k]) count--;
+            n_of[k] = 0;
+        } else {
+            Value *p = m.at(&k);
+            if ((p != NULL) != (n_of[k] != 0)) wrong++;
+            else if (p && ((p != at[k] && !moves) || p.key != k || p.n != n_of[k])) wrong++;
+        }
+        if (m.count != count) wrong++;
+    }
+    for (uint32_t k = 0; k < keys; k++) {
+        Value *p = m.at(&k);
+        if (n_of[k] ? !p || (p != at[k] && !moves) || p.n != n_of[k] : p != NULL) wrong++;
+    }
+    if (m.bytes() != t.used) wrong++;
+}
+
+// removes ask for no memory: how much m asked for since, with 1000 keys
+// added, removed, and added again
+[M] size_t again(M *m, tight.Tight *t) {
     for (uint32_t k = 0; k < 1000; k++) m.add(&k, &(Value){k, k});
     size_t asked = t.asked;
     for (uint32_t k = 0; k < 1000; k++) m.remove(&k);
     for (uint32_t k = 0; k < 1000; k++) m.add(&k, &(Value){k, k});
+    return t.asked - asked;
+}
+
+int main(void) {
+    tight.Tight t = {.r = random.seeded(5)};
+    random.Rand r = random.seeded(9);
+    for (int round = 0; round < 20; round++) {
+        size_t keys = 20 + (size_t)round * 150;
+        t.fails = false;
+        Fast *f = map.create_map(round, &t);
+        t.fails = round % 2 == 1;
+        work(f, keys, true, &t, &r);
+        f.free();
+        if (t.used) wrong++;
+        t.fails = false;
+        Stable *s = stable_map.create_map(round, &t);
+        t.fails = round % 2 == 1;
+        work(s, keys, false, &t, &r);
+        s.free();
+        if (t.used) wrong++;
+    }
+    t.fails = false;
+
+    Fast *f = map.create_map(32, &t);
+    defer f.free();
+    Stable *s = stable_map.create_map(32, &t);
+    defer s.free();
+    size_t asked = again(f, &t) + again(s, &t);
+
+    // no memory to grow: every place is used, then add is false, and all
+    // that was there still is
+    for (size_t cap = 1; cap < 200; cap += 7) {
+        t.none = false;
+        Fast *full = map.create_map(cap, &t);
+        defer full.free();
+        t.none = true;
+        uint32_t n = 0;
+        while (n < 1000 && full.add(&n, &(Value){n, n})) n++;
+        if (n < cap || n < full.capacity || full.count != n || n == 1000) wrong++;
+        for (uint32_t k = 0; k < 1000; k++) if ((full.at(&k) != NULL) != (k < n)) wrong++;
+        if (!full.insert(&(uint32_t){0}, &(Value){0, 7}) || full.at(&(uint32_t){0}).n != 7) wrong++;
+    }
     printf("wrong: %d; some were refused: %s; memory asked for by removes: %zu\n", wrong,
-           refused ? "yes" : "no", t.asked - asked);
+           refused ? "yes" : "no", asked);
     return 0;
 }

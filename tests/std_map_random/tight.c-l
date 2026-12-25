@@ -7,11 +7,13 @@
 struct Tight {
     size_t used, asked;      // bytes in use, how many times memory was asked for
     random.Rand r;
-    bool fails;
+    bool fails;              // sometimes
+    bool none;               // always
 };
 
 void *alloc(Tight *t, size_t n) {
     t.asked++;
+    if (t.none) return NULL;
     if (t.fails && t.r.u64() % 3 == 0) return NULL;
     t.used += n;
     return heap.alloc(NULL, n);

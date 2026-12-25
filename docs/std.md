@@ -9,7 +9,8 @@ All examples build and run (`docs/check.sh`).
 |---|---|
 | [`list`](#list) | growing array that is also a slice |
 | [`stable_list`](#stable_list) | growing list whose items never move |
-| [`map`](#map) | hash map, any key type |
+| [`map`](#map) | fast hash map, any key type |
+| [`stable_map`](#stable_map) | the same, but pairs never move: pointers to values stay good |
 | [`str`](#str) | string views (`Str`) and builders (`Buf`) |
 | [`file`](#file) | read / write files, lines |
 | [`watch`](#watch) | a folder's changes as they happen (files added, written, removed) |
@@ -131,20 +132,22 @@ int main(void) {
 acts empty). Keys are hashed and compared by `std/hash`: numbers, structs
 field by field, `char *` and `str.Str` by their text. Keys and values are
 passed by pointer and copied in. **No iteration**: keep the keys in a list
-if you need to walk them. A pair never moves: a pointer to a value stays
-good while the map grows, until its key is removed.
+if you need to walk them. The pairs **move when the map grows**: a pointer
+from `at` is good until the next `add` or `insert`. To keep such pointers,
+use [`stable_map`](#stable_map).
 
 | call | |
 |---|---|
 | `m.add(&k, &v)` | false if `k` is there (or no memory) |
 | `m.insert(&k, &v)` | add or replace |
 | `m.get(&k, &v)` | true if found (`v` gets a copy); `m.get(&k)` just tests |
-| `m.at(&k)` | `V *` into the map, or NULL (good until `k` is removed; `get_ptr` is the same) |
+| `m.at(&k)` | `V *` into the map, or NULL (good until the next `add` or `insert`; `get_ptr` is the same) |
 | `m.at_many(keys, found)` | `found[i] = m.at(&keys[i])` for slices `K keys[..]`, `V *found[..]`: in a big map much faster than one by one |
 | `m.remove(&k)` | |
 | `m.count`, `m.capacity`, `m.bytes()` | keys; keys before the table grows; its memory |
 | `m.free()` | |
 | `[K, V, same, hash_fn]map.Map` | your own `bool same(const K *, const K *)`, `uint64_t hash_fn(const K *)` |
+| `map.create_map(1000)` | room for 1000 keys from the start: no growing on the way |
 | `map.create_map(64, &arena)` with `ALLOC = arena.Arena` | another allocator |
 
 ```c
@@ -173,6 +176,37 @@ int main(void) {
 ```
 
 A `str.Str` key points at its text: the text must outlive the map entry.
+
+## stable_map
+
+`[K, V]stable_map.Map *m = stable_map.create_map();`: every function of
+[`map`](#map), and a pair never moves: a pointer to a value stays good
+while the map grows, until its key is removed.
+
+Which one: `map` finds and removes faster. `stable_map` is for keeping
+pointers to values, and for filling a map with big values (from about 64
+bytes): growing copies none of them, so that is about 2 to 3 times faster,
+in half the memory.
+
+```c
+#include <stdio.h>
+#import std/stable_map
+
+int main(void) {
+    [int, double]stable_map.Map *m = stable_map.create_map();
+    defer m.free();
+    int first = 1;
+    m.add(&first, &(double){0.5});
+    double *kept = m.at(&first);
+    for (int i = 2; i < 10000; i++) m.add(&i, &(double){0});
+    *kept += 1;                              // still the value of key 1
+    printf("%g\n", *m.at(&first));
+    return 0;
+}
+```
+```output
+1.5
+```
 
 ## str
 

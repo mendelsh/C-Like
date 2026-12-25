@@ -64,6 +64,7 @@
 #import std/slab
 #import std/sort
 #import std/stable_list
+#import std/stable_map
 #import std/str
 #import std/thread
 #import std/time

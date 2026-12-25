@@ -1,7 +1,7 @@
 // strict
-// std/map: pointers to values stay good while it grows, at_many, a weak
+// std/stable_map: pointers to values stay good while it grows, at_many, a weak
 // hash, an arena, and random adds, inserts and removes against an array.
-#import std/map
+#import std/stable_map
 #import std/arena
 #import std/str
 #include <stdio.h>
@@ -19,7 +19,7 @@ bool same_int(const int *a, const int *b) { return *a == *b; }
 
 int main(void) {
     // values never move, a removed pair's place is used again
-    [int, int]map.Map *m = map.create_map();
+    [int, int]stable_map.Map *m = stable_map.create_map();
     int *p[200];
     for (int i = 0; i < 200; i++) {
         int v = i * 3;
@@ -53,8 +53,8 @@ int main(void) {
     printf("%d %d\n", found[0] == NULL && found[2] == NULL, m.at(&k) == NULL && m.bytes() == 0);
 
     // random work against an array, with a good hash and a weak one
-    [int, int]map.Map *a = map.create_map(1000);
-    [int, int, same_int, weak]map.Map *w = map.create_map();
+    [int, int]stable_map.Map *a = stable_map.create_map(1000);
+    [int, int, same_int, weak]stable_map.Map *w = stable_map.create_map();
     defer { a.free(); w.free(); }
     enum { N = 300 };
     int value[N];
@@ -92,7 +92,7 @@ int main(void) {
 
     // struct keys, in an arena
     arena.Arena ar = {};
-    [Key, str.Str, ALLOC = arena.Arena]map.Map *s = map.create_map(4, &ar);
+    [Key, str.Str, ALLOC = arena.Arena]stable_map.Map *s = stable_map.create_map(4, &ar);
     for (int64_t i = 0; i < 1000; i++) {
         str.Str text = "text";
         s.add(&(Key){i, i * 2, -i}, &text);

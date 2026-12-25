@@ -1,0 +1,93 @@
+// strict
+// std/map: many lookups at once, a weak hash, text keys (their hashes are
+// kept), big values, struct keys in an arena, a map with no memory yet.
+#import std/map
+#import std/arena
+#import std/str
+#include <stdio.h>
+
+struct Key { int64_t a, b, c; };                 // (hashed as one block)
+struct Big { int64_t at[40]; };
+
+uint64_t weak(const int *k) { return (uint64_t)*k % 7; }     // 7 hashes for all keys
+uint64_t none(const int *k) { (void)k; return 0; }           // one
+bool same_int(const int *a, const int *b) { return *a == *b; }
+
+int main(void) {
+    int bad = 0;
+    // empty: nothing asked for until the first add
+    [int, int]map.Map *m = map.create_map();
+    defer m.free();
+    int k = 5, v = -1;
+    printf("%d %d %zu\n", m.at(&k) == NULL, m.remove(&k), m.capacity);
+
+    for (int i = 0; i < 100000; i++) bad += !m.add(&i, &(int){i * 3});
+    for (int i = 0; i < 100000; i += 3) bad += !m.remove(&i);
+    for (int i = -10; i < 100010; i++) {
+        int *p = m.at(&i);
+        bool there = i >= 0 && i < 100000 && i % 3 != 0;
+        bad += (p != NULL) != there || (p && *p != i * 3);
+    }
+    printf("%zu %d\n", m.count, m.bytes() > 100000 * 8);
+
+    // many at once: the same as one by one, some not there
+    int keys[1000], *found[1000];
+    for (int i = 0; i < 1000; i++) keys[i] = i * 199 % 150000;
+    m.at_many(keys, found);
+    int there = 0;
+    for (int i = 0; i < 1000; i++) {
+        bad += found[i] != m.at(&keys[i]);
+        there += found[i] != NULL;
+    }
+    printf("%d\n", there > 300 && there < 700);
+    [int, int]map.Map *no = NULL;                // (a NULL map: empty)
+    no.at_many(keys[0..3], found[0..3]);
+    printf("%d %d\n", found[0] == NULL && found[2] == NULL, no.bytes() == 0);
+
+    // weak hashes: slower, not wrong
+    [int, int, same_int, weak]map.Map *w = map.create_map();
+    [int, int, same_int, none]map.Map *o = map.create_map();
+    defer { w.free(); o.free(); }
+    for (int i = 0; i < 2000; i++) bad += !w.add(&i, &i) + !o.add(&i, &i);
+    for (int i = 0; i < 2000; i += 2) bad += !w.remove(&i) + !o.remove(&i);
+    for (int i = 0; i < 2000; i++) bad += (w.at(&i) != NULL) != (i % 2 == 1) || (o.at(&i) != NULL) != (i % 2 == 1);
+    for (int i = 0; i < 2000; i += 2) bad += !w.add(&i, &v) + !o.insert(&i, &v);
+    printf("%zu %zu %d %d\n", w.count, o.count, *w.at(&(int){8}), *o.at(&(int){9}));
+
+    // text keys, made and looked for in other memory
+    [str.Str, int]map.Map *t = map.create_map();
+    defer t.free();
+    static char text[3000][16];
+    for (int i = 0; i < 3000; i++) {
+        str.Str s = text[i][0..(size_t)snprintf(text[i], 16, "key %d", i)];
+        bad += !t.add(&s, &i);
+    }
+    for (int i = 0; i < 3000; i++) {
+        char other[16];
+        str.Str s = other[0..(size_t)snprintf(other, 16, "key %d", i)];
+        int *p = t.at(&s);
+        bad += !p || *p != i;
+    }
+
+    // big values
+    [int, Big]map.Map *b = map.create_map();
+    defer b.free();
+    Big big = {};
+    for (int i = 0; i < 100; i++) {
+        big.at[39] = i;
+        bad += !b.add(&i, &big);
+        for (int j = 0; j <= i; j++) bad += b.at(&j).at[39] != j;
+    }
+
+    // struct keys, in an arena
+    arena.Arena ar = {};
+    defer ar.free_all();
+    [Key, str.Str, ALLOC = arena.Arena]map.Map *s = map.create_map(4, &ar);
+    for (int64_t i = 0; i < 1000; i++) {
+        str.Str word = "text";
+        s.add(&(Key){i, i * 2, -i}, &word);
+    }
+    printf("%zu %d %d\n", s.count, s.at(&(Key){7, 14, -7}) != NULL, s.at(&(Key){7, 14, 7}) != NULL);
+    printf("wrong: %d\n", bad);
+    return 0;
+}
