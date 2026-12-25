@@ -1,4 +1,4 @@
-# The GPU and 3D
+# The GPU
 
 With `std/gpu` an ordinary c-like function runs on the GPU: for each item of
 an array, for each corner of a triangle, or for each pixel. There is no
@@ -246,6 +246,8 @@ int main(void) {
   pixel.
 - Both functions can be generic. Their slices must be `const`.
 
+A draw costs the CPU about 2 microseconds.
+
 `examples/triangle.c-l` saves this picture as a file.
 
 ## Settings of a draw
@@ -269,11 +271,12 @@ gpu.Draw how = {.clear = 0xff000000, .depth = true, .cull = gpu.CULL_BACK};
 | setting | what it does |
 |---|---|
 | `.depth` | near things hide far ones |
-| `.depth_test` | which pixel wins: `gpu.LESS` (default), `LESS_EQUAL`, `EQUAL`, `GREATER`, `GREATER_EQUAL`, `ALWAYS` |
+| `.depth_test` | (turns `.depth` on) which pixel wins: `gpu.LESS` (default), `LESS_EQUAL`, `EQUAL`, `GREATER`, `GREATER_EQUAL`, `ALWAYS` |
 | `.see_through` | with `.depth`: hidden by nearer things, but hides nothing itself (glass) |
 | `.cull` | skip triangles seen from behind (`gpu.CULL_BACK`) or from the front (`CULL_FRONT`); the front has its corners counterclockwise |
 
-`EQUAL` is for a second draw of the same thing. `GREATER` and
+`EQUAL`, with `.see_through`, is for drawing the same thing a second time: only
+its visible pixels are painted. `GREATER` and
 `GREATER_EQUAL` are for a reversed depth, more precise far away: the depth is
 then cleared to 0.
 
@@ -285,8 +288,8 @@ then cleared to 0.
 | `.shape` | `gpu.TRIANGLES` (default), `LINES`, `POINTS` |
 | `.index` | a list of corner numbers, so that triangles can share corners; `gpu.INDEX` is then `index[k]` |
 | `.instances` | draw it this many times; `gpu.INSTANCE` in the corner function's `{ }` says which copy |
-| `.area` | draw into this part of the picture: `{x, y, w, h}` |
-| `.clip` | cut away everything outside this part |
+| `.area` | squeeze the draw into this part of the picture: `{x, y, w, h}` (`.clear` still clears all of it) |
+| `.clip` | cut away everything outside this part; nothing moves |
 
 **For shadow maps**
 
@@ -326,10 +329,17 @@ Give it to the pixel function: `paint, {gpu.CORNER, photo}`. Free it with
 - `t.aniso`: sharpness at flat angles, up to 16 (after `gpu.mipmap`: 4; 0:
   the fastest).
 - `t.nearest = true` shows square pixels instead of smooth ones.
-- `gpu.sample` works on the CPU too.
+- `gpu.sample` works on the CPU too (the first time it reads the pixels back).
 - Textures can be made, changed and dropped between draws, without waiting.
+  `gpu.update(t, px, x, y, w, h)` gives a part of one new pixels.
+- `gpu.texture_floats(px, w, h, channels)` takes float pixels, brighter than
+  white too.
+- `gpu.bytes_of(t)` is its memory on the GPU, `gpu.format_of(t)` its format.
+  `gpu.bytes_for(format, w, h, levels)`: before you make it.
 - A function can take many textures as a slice, `const gpu.Texture all[..]`
-  (up to 256), and choose one for each pixel.
+  (up to 256), and choose one for each pixel: `gpu.sample(all[c.material], uv)`.
+  A number past the end takes the last. One such slice a draw or run; hand it
+  whole to the functions it calls. `all.len` and `all[i].w` work.
 
 **Other ways to read one**
 
@@ -400,18 +410,35 @@ bool two_steps(uint32_t img[..], size_t w, size_t h) {
 
 - **Smooth edges**: `gpu.target(w, h, gpu.HALF, 4)` takes 4 samples a pixel.
 - **Shadows**: a pixel function with a `gpu.Shadow map` parameter calls
-  `gpu.shadow(map, uv, z)`: 1 in the light, 0 in the shadow.
+  `gpu.shadow(map, uv, z)`: 1 in the light (and past the map's edges), 0 in the
+  shadow, soft between them. `gpu.sample(map, uv).x` is the depth itself.
 - **Mip levels**: `gpu.target_levels(w, h, gpu.HALF, 0)` (0: all of them). Draw
-  into one with `t.level(k)`, reading another.
+  into one with `t.level(k)`, reading another. A draw can't read the part it
+  draws into.
 - **All around you**: `gpu.cube(256, gpu.HALF, 0)` has six faces, `c.face(f)` in
   the order +x, -x, +y, -y, +z, -z. Read it along a direction with a
-  `gpu.Cube c` parameter: `gpu.sample_dir(c, dir)`.
+  `gpu.Cube c` parameter: `gpu.sample_dir(c, dir)`, or a certain level with
+  `gpu.sample_dir_level(c, dir, 2)`. (Which way each face lies:
+  [below](#a-cubes-faces).)
 - **Several at once**: `gpu.draw(gpu.targets(a, b, c), ...)`. The pixel function
-  returns a struct with a field for each.
+  returns a struct with a field for each. 2 to 4 targets of one size, without
+  levels, faces or extra samples, and not `DEPTH`.
 - **Without triangles**: `gpu.run(t, f, {gpu.X, gpu.Y, ...})` sets each pixel of
-  the target to what `f` returns.
+  the target to what `f` returns (a `vec.vec4`, or a float for red). Its slices
+  are only read. Not into `SRGB`, `DEPTH` or smooth-edge targets.
+- **Decided while it runs**: `gpu.draw(canvas, ...)` with a `gpu.Canvas`:
+  `{.win}`, `{.tex}`, or `{.px, .w, .h}`.
 
 Draws into targets are sent together and not waited for.
+
+### A cube's faces
+
+For face `f`, `u` goes right and `v` down, seen from inside:
+
+| face | 0: +x | 1: -x | 2: +y | 3: -y | 4: +z | 5: -z |
+|---|---|---|---|---|---|---|
+| `u` goes to | -z | +z | +x | +x | +x | -x |
+| `v` goes to | -y | -y | +z | -z | -y | -y |
 
 ## Draw in a window
 
@@ -454,7 +481,7 @@ int play(void) {
 ```
 
 The mouse, typed text, the clipboard and dropped files:
-[std.md](std.md#gpu-window-graphics).
+[std.md](std.md#window).
 
 `gpu.present(win, gpu.MAILBOX)` sets the pace of the frames:
 
@@ -476,8 +503,12 @@ write the draws itself, without the CPU reading anything back:
 3. `gpu.draw(t, 0, corner, {...}, paint, {...}, (gpu.Draw){.indirect = args})`
    draws them all.
 
-`.indirect_count = counts` (a stored slice) limits how many of them are used.
-With `.index`, use `.indirect_indexed` and `gpu.DrawIndexedArgs`.
+- `gpu.INSTANCE` counts from `first_instance`: use it to know which object it
+  is.
+- `.indirect_count = counts` (a stored slice): its first item says how many of
+  them are used, where the GPU can do that.
+- With `.index`, use `.indirect_indexed` and `gpu.DrawIndexedArgs`. Its `offset`
+  is added to each index.
 
 ## Read pixels back, measure time
 
@@ -495,13 +526,16 @@ bool answered(uint32_t ticket, uint32_t px[..]) {    // px: 16 * 16; ask each fr
 }
 ```
 
+That works for targets with 4 bytes a pixel, and up to 8 can be on their way.
+`gpu.read_done(ticket, px, true)` waits.
+
 **The window's frames** (a video): call `gpu.grab(win)` before `win.show()`.
 A frame or two later `gpu.grabbed(win, px)` gives the oldest one that's ready,
-or 0 if there is none yet. `gpu.grabbed(win, px, true)` waits for it.
+or 0 if there is none yet (else the frame's number). `gpu.grabbed(win, px, true)` waits for it.
 
 **Time**: `gpu.mark(win, "shadows")` names the draws after it. Two frames
 later `gpu.times(win, t)` fills `gpu.Time t[8]` with each name and its time on
-the GPU: `t[i].name`, `t[i].ms`.
+the GPU: `t[i].name`, `t[i].ms`. Up to 32 sections a frame; the name `""` ends one.
 
 ## 3D with std/gfx
 
@@ -541,87 +575,8 @@ void turning_cube(void) {
 arguments. Write your own the same way: it takes a `gfx.Corner c` first
 (`c.world`, `c.normal`, `c.uv`, `c.uv2`, `c.color`).
 
-### Drawing: std/gfx
-
-- **Meshes**: `gfx.cube()`, `gfx.sphere(n)`, `gfx.plane()`, or your own arrays:
-  `{.pos = p, .index = ix}`. `m.store()` keeps one on the GPU.
-- **Where to draw**: `gfx.window(win)`, `gfx.picture(w, h, px)`,
-  `gfx.texture(t)`. `gfx.canvas(t)` gives any of them to your own `gpu.draw`.
-- **Many copies in one draw**: `gfx.draw_instanced_with`, a matrix for each;
-  `gfx.draw_instanced_moved` also moves their corners (wind).
-- **Bent by a skeleton**: `gfx.Skin`, `gfx.draw_skinned_with`.
-- **Changing shape**: `gfx.Morph`, `gfx.draw_morphed_with`.
-- **See-through**: draw into `gfx.blended(t)`, the farthest first.
-- **Text**: `gfx.text(t, x, y, "60 fps")`, its size `gfx.text_width` and
-  `gfx.text_height`. With TrueType fonts: `std/gfx/font`.
-- **Only what's visible**: `m.bounds()`, `cam.frustum(aspect)`,
-  `gfx.visible(&f, b)`, `gfx.cull` for many at once.
-- **What's under the mouse**: `gfx.picker`, `gfx.draw_id`, `gfx.pick`,
-  `gfx.picked`.
-- **A mesh's texture places**: `gfx.uv_at(c, r)` reads the uv set and
-  transform a `gfx.UV` names.
-
-### Simple light and shadows: std/gfx/light
-
-- **Light**: `light.shade`, or `light.textured` with a texture. `light.Sun` is
-  a direction and a color, `light.Look` the surface.
-- **A shadow**: `light.shadow(size)` once, then `light.aim` and
-  `light.cast` for each thing that casts one. Draw with `light.shadowed` or
-  `light.textured_shadowed`.
-- **Shadows over a large world**: `light.cascades(2048, 3)` once, then each
-  frame `light.fit` and `light.cast_all`. Draw with `light.shadowed_cascades`.
-- **Lamps and spotlights**: `light.atlas(4096, 512)` holds the shadows of many;
-  `light.spot_tiles`, `light.point_tiles`, `light.cast_tiles`.
-- **Other casters**: each `cast` has forms ending in `_skinned`, `_morphed`
-  and `_instanced`. A texture and a number at the end (`..., leaves, 0.5f`)
-  cut holes.
-- **In your own pixel function**: `light.cascade_seen`, `light.atlas_seen`.
-
-### Realistic light: std/gfx/pbr and std/gfx/post
-
-- **Light**: `pbr.shade` with `pbr.Light`s (`pbr.SUN`, `pbr.POINT`,
-  `pbr.SPOT`) and a `pbr.Sky`.
-- **A frame**: `pbr.begin(&f, screen)` gives a target for bright light, draw
-  into it, `pbr.end(&f, screen, exposure)` puts it on the screen.
-  `pbr.finish` does the same with more choices: `pbr.ACES`, `AGX`, `NEUTRAL`
-  or `CLAMP` as the tone map, bloom, exposure.
-- **Light from a photo**: `pbr.environment` with a panorama, `pbr.shade_env`.
-- **Hundreds of lamps**: `pbr.clusters`, `pbr.cluster`, `pbr.shade_clustered`.
-- **Your own material**: `pbr.surface_of`, change it, `pbr.light_surface`.
-- **After the frame**: `post.bloom`, `post.exposure` (the eye getting used to
-  the light), `post.fxaa` (smooth edges), `post.fsr` and `post.upscale` (draw
-  small, show large).
-
-### Models: std/gltf and std/gfx/model
-
-`std/gltf` reads a glTF file into plain data, `std/gfx/model` makes it ready
-to draw.
-
-- **Load**: `gltf.load("duck.glb")`, then `model.of(&g)`;
-  `model.of(&g, model.FULL)` with every texture, for `pbr`.
-- **Draw**: each of `m.parts` with `gfx.draw_mesh_with`, or with
-  `model.draw`, which also handles bent and changing ones. See-through parts:
-  `model.back_to_front` gives their order.
-- **Move**: `gltf.animate(&g, k, seconds)`, then `model.update(&m, &g)`.
-- **What's in the file**: `g.meshes`, `g.nodes`, `g.materials`, `g.textures`,
-  `g.images`, `g.animations`, `g.skins`, `g.scenes`, `g.cameras`, `g.lights`,
-  `g.variants`. What it couldn't read is in `g.report` and `m.report`.
-- **Without std/gfx**: `gltf.draws_of`, `gltf.joint_matrices`,
-  `gltf.skin_matrix`, `gltf.morph`, `gltf.uv_set`, `gltf.uv_at`.
-- **Extensions**: `gltf.reads_extension(name)` says if one is read. They are:
-  `KHR_mesh_quantization`, `KHR_texture_transform`, `KHR_lights_punctual`,
-  `KHR_node_visibility`, `KHR_animation_pointer`, `KHR_xmp_json_ld`
-  (`gltf.xmp_of`), `EXT_mesh_gpu_instancing`, `KHR_materials_variants`
-  (`gltf.material_for`), and the materials' `unlit`, `emissive_strength`,
-  `ior`, `dispersion`, `specular`, `clearcoat`, `transmission`, `volume`,
-  `sheen`, `iridescence`, `anisotropy`, `diffuse_transmission` and
-  `pbrSpecularGlossiness` (`spec_gloss`).
-
-### Large worlds
-
-`std/gfx/terrain` (the ground), `std/gfx/stream` (more textures than fit in
-memory) and `std/pieces` (a world loaded around the camera):
-[std.md](std.md#gpu-window-graphics).
+**[gfx.md](gfx.md)** goes on from here: shadows, realistic light, 3D models,
+text, picking with the mouse, effects, large worlds.
 
 ## Example programs
 

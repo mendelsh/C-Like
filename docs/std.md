@@ -24,11 +24,11 @@ All examples build and run (`docs/check.sh`).
 | [`thread`](#thread) | threads, mutex, condition, once, thread-local |
 | [`net`](#net) | TCP, UDP, addresses, Poll (IPv4 and IPv6) |
 | `atomic` | `atomic.add(&n, 1)`, `compare_swap`, `load`, `store` (threads, GPU) |
-| `sha256`, `zlib`, `image` | SHA-256; inflate + crc32; PNG / JPEG / BMP load, BMP save |
+| [`image`](#image-bc-ktx-mesh) | load PNG, JPEG, BMP; save BMP |
+| `sha256`, `zlib` | SHA-256; unpack zlib data (`zlib.inflate(data, &out)`), `zlib.crc32(data)` |
 | [`crypto/mlkem`, `crypto/mldsa`](#crypto) | post-quantum key agreement (ML-KEM) and signatures (ML-DSA), from verified C |
 | [`crypto/x25519`, `crypto/ed25519`, `crypto/aead`](#crypto) | key agreement, signatures, encryption (ChaCha20-Poly1305), from HACL*'s verified C |
-| `bc` | GPU texture compression on the CPU: `bc.encode(px, w, h, bc.BC7, out)` (BC1, BC4, BC5, BC7; threads), `bc.decode`, `bc.bytes`, `bc.half` (a mipmap level), `bc.mipmapped` (all levels) |
-| `ktx` | KTX2 texture files: `ktx.load(path)` (`t.level[k]`: level k's bytes), `ktx.save(path, ktx.BC7_SRGB, w, h, levels)`, some levels only: `ktx.head(path)`, `ktx.load_levels(path, &head, from, to)` |
+| [`bc`, `ktx`, `mesh`](#image-bc-ktx-mesh) | textures compressed for the GPU; .ktx2 files; meshes with fewer triangles |
 | [`vec`](#vec) | vectors, matrices, quaternions (`vec3`, `mat4`, `@`) |
 | [`simd`](#simd), `simd8` | four floats at once (SSE2, NEON, plain C: the same numbers), 3D vectors in registers and four at a time; eight at once (AVX2) |
 | [`ode`](#ode) | stepping a system through time: motion (Euler, Verlet, Yoshida 4) and any `y' = f(t, y)` (RK4, RK45 with error control) |
@@ -41,7 +41,13 @@ All examples build and run (`docs/check.sh`).
 | [`physics/scene`](#physicsscene) | the solvers in one scene: a rigid world and articulated trees touching (a link's shape is a body in the rigid world that follows it; what rigid bodies push it with goes back to the tree's joints) |
 | [`physics/soft`](#physicssoft) | soft bodies by XPBD: points, rods (stiff or springy), tetrahedra keeping their volume, walls and balls with friction; ropes, cloth, jelly |
 | [`physics/space`](#physicsspace) | which points are near which: a grid (spatial hash) built in O(n), `near` and `pairs` within a radius; boxes, rays, and `physics/space/bvh`: a dynamic tree of boxes (query, ray and box casts) |
-| [`gpu`, `window`, `gfx`, `gltf`](#gpu-window-graphics) | Vulkan compute and drawing, windows, 3D, glTF |
+| [`gpu`](gpu.md) | run functions on the GPU, draw, textures: a guide |
+| [`gfx`, `gfx/...`, `gltf`](gfx.md) | 3D: meshes, light, shadows, models, effects, large worlds |
+| [`window`](#window) | a window, its keys and mouse |
+| [`ui`](#ui) | buttons, sliders, menus, panels |
+| [`dialog`](#dialog) | the system's "open file" and "save" windows |
+| [`gamepad`](#gamepad) | gamepads |
+| [`truetype`](#truetype) | reads fonts |
 | [`audio`](#audio) | sound: play files (WAV, FLAC, MP3), mix, loop, fade, pitch, 3D; your own samples (`fill`); files read into floats; from miniaudio |
 
 ## list
@@ -1709,57 +1715,323 @@ bool opened = aead.open(back, sealed, key, nonce);    // false: changed or forge
 Each has `wipe(p)` for secrets you're done with. No RSA: none of the
 verified libraries has one.
 
-## GPU, window, graphics
+## gpu and gfx
 
-These need Vulkan to run and `glslc` to build (the Vulkan SDK on Windows).
-**[gpu.md](gpu.md) is the guide to them, step by step**; the table below is
-the full list. See also the whole programs in `examples/` (`make examples`): `triangle` (the
-smallest draw), `texture`, `cube`, `window` (a lit cube in a window),
-`model` / `pbr` (glTF files), `nbody` (compute), `curtain` (cloth,
-std/physics/soft).
+The GPU and 3D have pages of their own:
 
-| module | in one line |
-|---|---|
-| `gpu` | `gpu.run(n, f, {gpu.INDEX, a, b, out})` runs a plain c-like function per item on the GPU; `gpu.draw(...)` rasterizes; a run's or draw's values (its arguments that aren't slices or textures: numbers, vectors, matrices, structs) up to 64 KB (Vulkan's push constants up to 128 bytes; past that the batch copies them to a buffer, the same in GPU code); a draw costs the CPU about 2 us (its small read-only slices copied into the batch's one buffer, the same unchanged one copied once a batch; draws with the same slices and textures share one descriptor set); `gpu.texture(px, w, h)` (format `gpu.SRGB`, `gpu.R8`, `gpu.RG8`: red alone, red and green; compressed: `gpu.BC1`, `BC1_SRGB`, `BC4`, `BC5`, `BC7`, `BC7_SRGB`, encoded here; `gpu.texture_levels(format, w, h, levels)`: ready-made levels, a .ktx2 file's; `gpu.add_levels(t, format, w, h, levels)`: larger ones on top, `gpu.drop_levels(t, n)`: its n largest gone, t the same texture (its id) all along (`gfx/stream` does it as they're needed); `gpu.bytes_of(t)`, `gpu.bytes_for(format, w, h, levels)`: its memory on the GPU; `gpu.format_of(t)`; made, changed (`gpu.update`) and dropped (`gpu.drop_texture`: freed once the frames that use it are done) while the program draws, without waiting for the GPU; nothing of them kept in the program's memory: `gpu.sample` on the CPU reads the pixels back the first time), `gpu.mipmap(t)` (then `t.aniso`: 4, 0 trilinear, 16; `t.nearest`, `t.repeat`); targets `gpu.target(w, h, gpu.DEPTH)` (a depth alone, a shadow map: `gpu.sample(t, uv).x` its depth, or a `gpu.Shadow` parameter and `gpu.shadow(map, uv, z)`: 1 lit, 0 behind something nearer, 2 x 2 blended, 1 past its edges), `gpu.R11G11B10F` (HDR color in 4 bytes), `gpu.RG16F`, `gpu.R16F`; `.clip = {x, y, w, h}` (pixels outside it cut, nothing moved: a panel's contents), `gpu.Draw`'s `.area = {x, y, w, h}` (into that part of the picture, -1 .. 1 spanning it; a clear clears all, so `.keep` for the next parts), `.cull = gpu.CULL_BACK` (front: counterclockwise as drawn, y up; `CULL_FRONT`), `.depth_bias` and `.slope_bias` (shadow maps), `.depth_clamp`, `.depth_test = gpu.LESS_EQUAL` (`gpu.LESS` the default; `EQUAL`: after a depth prepass, with `.see_through`, each pixel painted once; `GREATER`, `GREATER_EQUAL`: reverse-Z, its depth cleared to 0, precise far away; `ALWAYS`; any but LESS turns `.depth` on), `.index = idx` (n indices: the corner function's `gpu.INDEX` is `idx[k]`, a shared corner run about once) and `.instances = n` (`gpu.INSTANCE` in the corner function's `{ }`: which copy; std/gfx's meshes and `draw_instanced_with` use both); in a pixel (paint) function `gpu.discard()`: no pixel there, its depth not written (a cut-out; a reflection's cut); `gpu.texture_floats(px, w, h, channels)`: float pixels (3 or 4 a pixel; light past 1, an HDR picture), kept as half floats; `gpu.update(t, px, x, y, w, h)`: new pixels for part of a texture (in order with the draws; not waited for); many textures in one draw or run (materials by index): a `const gpu.Texture texs[..]` parameter (1 to 256 plain textures, different sizes fine), `gpu.sample(texs[i], uv)` with any index (per copy, per pixel; past the end: the last), `texs.len`, `texs[i].w`; one such slice a run or draw, given to the functions it calls as it is (`blend(texs, uv)`, not a part of it); `gpu.sample_grad(t, uv, dx, dy)`: as sharp as for a pixel whose neighbors are at uv + dx and uv + dy (`gpu.ddx(uv)`, `gpu.ddy(uv)`, worked out before an `if` or a loop): textures read only where they show; where the GPU has descriptor indexing (nearly all); indirect draws (GPU-driven culling: no read-back): `gpu.Draw`'s `.indirect = args`, a stored slice (`gpu.store`) of `gpu.DrawArgs {count, instances, first, first_instance}` a `gpu.run` filled, one draw an item (`instances` 0: not drawn; `gpu.INSTANCE` counts from `first_instance`: which object), gpu.draw's n ignored (0); with `.index`, `.indirect_indexed` (`gpu.DrawIndexedArgs`, its `offset` added to each index); `.indirect_count`, a stored `uint32_t` slice: how many of them (its first; where the GPU has VK_KHR_draw_indirect_count); into any of a window, a target or a picture, told when it runs: `gpu.draw(canvas, n, corner, {...}, paint, {...}, how)`, a `gpu.Canvas` (`{.win}`, `{.tex}` or `{.px, .w, .h}`; `gfx.canvas(t)` of a `gfx.Target`); several targets in one draw (MRT: a prepass writing normals and motion, a G-buffer): `gpu.draw(gpu.targets(a, b, c, d), n, corner, {...}, paint, {...}, how)`, 2 to 4 plain targets of one size (not DEPTH, MSAA, levels or faces), paint giving a struct of one `vec.vec4` (or float: red) a target, in order; `.depth`: the first one's; it can't read one of them; pixels written by a run (a post pass, a blur with group memory, a level from the one before): `gpu.run(t, f, {gpu.X, gpu.Y, ...})` runs f once per pixel of target t (or a part: `t.level(k)`, `c.face(f)`), its value (a `vec.vec4`, or a float: red) that pixel's; sent with the draws into targets, in order, not waited for (a gpu.mark section counts it); its slices only read; it can't read the part it writes; not `gpu.SRGB`, `gpu.DEPTH` or MSAA targets (draw into those); mip levels drawn into: `gpu.target_levels(w, h, format, levels)` (0: all, down to 1 x 1; each level drawn alone, `gpu.draw(t.level(k), ...)`, read alone through `t.level(k)`: a draw into level k + 1 reading level k, a bloom chain; a draw can't read the part it draws into), `gpu.sample_level(t, uv, lod)`, `t.level(k).w`; cubes: `gpu.cube(size, format, levels)` (six faces, +x, -x, +y, -y, +z, -z, Vulkan's: face f's (u, v), u right and v down seen from inside, run along +x: (-z, -y), -x: (+z, -y), +y: (+x, +z), -y: (+x, -z), +z: (+x, -y), -z: (-x, -y); `gpu.DEPTH` too), drawn a face at a time (`c.face(f)`, `c.level(k).face(f)`), read by a `gpu.Cube` parameter: `gpu.sample_dir(c, dir)`, `gpu.sample_dir_level(c, dir, lod)` (`c.level(k)`: that level alone), a face by a `gpu.Texture` one (`c.face(f)`); a target's pixels read back without waiting: `uint32_t ticket = gpu.read(t, x, y, w, h)` (after the draws and runs into targets before it; 4-byte-pixel targets; 8 on their way at most, the oldest dropped), `gpu.read_done(ticket, px, block)` (true once the GPU has done it: px its w x h; never waits unless block); a window's frames read back (a video): `gpu.grab(win)` before `win.show()` copies that frame on the GPU as it's shown, `size_t f = gpu.grabbed(win, px)` a frame or two later gives the oldest ready one (its number, `gpu.frame`'s; 0: none ready; never waits, `gpu.grabbed(win, px, true)` does: the last one); a frame's GPU time by section (a profiler): `gpu.mark(win, "shadows")` starts a section (each draw after it, into the window or a texture, until the next mark or `win.show()`; `""`: none open; a name again: the same section; runs into textures counted too, other runs not; 32 a frame), `gpu.Time t[8]; size_t n = gpu.times(win, t, &frame)` about two frames later gives the oldest drawn frame's sections in order (`t[i].name`, `t[i].ms`: its draws' time on the GPU, not the gaps; 0: none ready; never waits); a batch used again: `b.submit()` after `b.wait()` runs the same adds (their slices read again), `b.reset()` empties it for new ones; `gpu.why()` after a false; `defer gpu.close();` |
-| `window` | `window.Window *win = window.open("t", w, h); defer win.close(); while (win.next()) { ... win.show(); }`, `win.title("60 fps")`, `win.fullscreen(true)` (`win.full`), `win.lock_mouse(true)`: pointer hidden and held, `win.mouse_dx`, `win.mouse_dy` its moves each `next()` (a mouse-turned camera); `win.text`: what was typed since the last `next()` (UTF-8: the layout's characters, Shift, dead keys; none with Ctrl or Alt held; Enter, Backspace are keys); `win.repeated(k)`: went down or repeats while held (Backspace in a text field); `win.cursor(window.CURSOR_TEXT)` (`ARROW`, `TEXT`, `HAND`, `RESIZE_H`, `RESIZE_V`, `MOVE`, `CROSS`, `WAIT`, `NONE`: not shown, the mouse free to leave (a game's own pointer)); `win.clicked`: the buttons gone down since the last `next()` (`& 1`: left; also a tap let go before it, that `win.buttons`, the held ones, never shows); `win.scale`: the screen's (1 at 96 dpi, 1.5, 2; X11's Xft.dpi, Windows' own); the clipboard: `win.copy(text)`, `win.paste(&buf)` (a `str.Buf`; false: no text; X11: waits up to a second for the program that copied it); `win.dropped`: the files dropped on it since the last `next()` (`str.Str` paths; `mouse_x`, `mouse_y` where); `examples/input.c-l` tries them all; `win.grab(px)`: the pixels on the screen now (waits for them: a test's check; X11 through shared memory where it can; a video: `gpu.grab`) (X11, Win32; not macOS yet) |
-| `dialog` | the system's dialogs to open files, choose where to save, or a folder, while the program goes on: `dialog.Kind kinds[2] = {{"Pictures", "*.png *.jpg"}, {"All files", "*"}};`, `dialog.Dialog *d = dialog.open({.title = "Open a picture", .kinds = kinds, .many = true, .win = win})`, `dialog.save({.name = "one.map", .folder = "maps"})`, `dialog.folder()` (every setting may be left out; NULL: `dialog.why()`); then each frame `if (d && d.done()) { ... d.paths[i] ...; d.close(); d = NULL; }` (whole paths; none: cancelled). `d.close()` earlier takes it away. `save` gives the path as typed: add your ending if it has none. Windows: its own dialog, in a thread; Linux: `zenity` or `kdialog`, one of them must be installed (Ubuntu has zenity); macOS: not yet |
-| `gamepad` | gamepads, plugged in and out at any time; no window needed: `gamepad.Pads *pads = gamepad.open(); defer pads.close();`, each frame `pads.next()` once, then `gamepad.Pad *p = pads.first()` (NULL: none) or, for several players, `pads.pad[k]` (`.connected`, `.name`; a pad keeps its place). `p.left`, `p.right`: the sticks (`vec2`, right and up +, at most 1 long, 0 at rest: `pads.dead`, 0.15), `p.left_trigger`, `p.right_trigger` (0 .. 1), `p.pressed(b)` (went down since the last `next`), `p.held(b)`; `b`: `gamepad.A` (the lowest of the four, whatever is written on it), `B`, `X`, `Y`, `LB`, `RB`, `LT`, `RT`, `LS`, `RS`, `BACK`, `START`, `GUIDE`, `UP`, `DOWN`, `LEFT`, `RIGHT`, or several (`A \| B`); `p.rumble(strong, weak, seconds)`. Linux: the kernel's event devices; Windows: XInput (Xbox pads and what acts as one; a PlayStation pad needs Steam or the like) |
-| `mesh` | meshes made cheaper to draw (index lists, positions; no GPU): `size_t n = mesh.simplify(dst, idx, pos, target_count, 0.01f, &err)` (levels of detail: quadric edge collapses onto existing vertices, borders kept, seams (two vertices at one place: a uv or normal seam) collapsed along themselves, both sides together, never cracked, no flips; the error a fraction of the mesh's size), `mesh.optimize_cache(dst, idx, vertex_count)` (Tipsify: the vertex cache's order), `mesh.acmr(idx, vertex_count)` (cache misses a triangle), `mesh.optimize_fetch(remap, idx)` with `mesh.remap_indices`, `mesh.remap_items` (vertices in the order they're used) |
-| `gfx` | meshes, cameras, transforms on top of `gpu` (`gfx.cube()`, `gfx.draw_mesh(...)`); `cam.clip = {nx, ny, nz, d}`: a plane, nothing drawn where n . p + d < 0 (every draw with that camera: its near plane made that plane; the camera on the cut side: a water reflection's, mirrored under it); glTF's alpha MASK is a cut-out in `gfx/pbr` (`look.alpha`, `look.cutoff`: `gpu.discard()` under it), `gfx/light`'s `look.cutoff`; picking (what's under the mouse): `gfx.Picker p = gfx.picker(w, h)` (`p.drop()`), `gfx.pick_begin(&p)`, `gfx.draw_id(&p, &m, &cam, tr, id)` (ids from 1, up to 2^24 - 1; the nearest wins), `gfx.pick(&p, x, y)`, then `gfx.picked(&p, &id)` a frame or so later (never waits; `block`: it does; 0: nothing); a program's own draws: `gfx.id_color(id)`; culling: `gfx.Bounds b = m.bounds()` (a box `lo .. hi` and a sphere `center`, `radius`; `gfx.bounds_of(points)`), `b.moved(gfx.matrix(&tr))` (in the world), `gfx.Frustum f = cam.frustum(gfx.aspect(t))` (6 planes, inward; `gfx.frustum_of(view_projection)`: a light's), `gfx.visible(&f, b)`, many at once `size_t n = gfx.cull(&f, bounds, keep)` (the visible ones' indices; `gfx.cull_spheres(&f, spheres, keep)`: packed `vec4` spheres, the fastest, about 6 ns each), `gfx.sees_sphere(f, center, r)`, `gfx.sees_box(f, lo, hi)` (values: GPU code calls them, a culling `gpu.run` for indirect draws); copies whose corners move (wind in trees): `gfx.draw_instanced_moved(t, &m, &cam, tr, places, Wind, sway, wind, paint, ...)`, `sway` your GPU function `vec.vec3 sway(gfx.Corner c, vec.vec3 local, uint32_t copy, Wind w)` giving each corner's place in the world (from `c.world`, `local` its place in the mesh), `wind` a value of your type `Wind`; text: `gfx.text(screen, 10, 10, "60 fps")` (a built-in font, ASCII, any whole size, color; a char buffer works as it is), `gfx.text_width(s)`; TrueType text: `gfx/font` (below); `gfx/light` (cascaded shadows for the sun: `light.Cascades cs = light.cascades(size, n)` (n tiles of one gpu.DEPTH texture), each frame `light.fit(&cs, &cam, aspect, sun, distance)` (the view cut part log, part even; a sphere a part, steady as the camera turns, moved by whole texels), `light.cast_all(&cs, &m, tr)` (into each cascade it reaches; `cast_cascade(&cs, k, ...)`; `light.cast_all_skinned(&cs, &m, &skin, tr, center, radius)`: as posed, somewhere within radius of center in the world; `cast_all_morphed(&cs, &m, &mo, skin_or_NULL, tr, center, radius)`; `cast_all_instanced(&cs, &m, tr, places)`: each cascade the copies that reach it, in one draw; `[Wind, sway]light.cast_all_moved(&cs, &m, places, wind, reach)`: copies drawn by `gfx.draw_instanced_moved`; every caster takes a cut-out last, `..., texture, cutoff`: no shadow where its alpha is under cutoff, leaves; your own draws: `light.cascade_target(&cs, k)`, `&cs.from[k]`, `light.depth`, `light.cascade_reaches(&cs, k, center, radius)`), drawn with `light.shadowed_cascades` (`suns, eye, look, cs.map, cs.to_map, cs.spheres`), or `light.cascade_seen(world, map, to_map, spheres, fade = 0.4f)` in any paint function: pbr's `light_surface(..., seen)` (each cascade blends into the next over the outer `fade` of its radius, the last into no shadow; 0: a hard edge, a little cheaper, but it can be seen as an arc on the ground that moves with the camera); `cs.drop()`; spot and point lights' shadows in an atlas (one gpu.DEPTH texture of square tiles): `light.Atlas a = light.atlas(side, tile)` (`a.release()`), each frame `a.restart()`, `light.Tiles t = light.spot_tiles(&a, pos, dir, outer, range)` (one tile, the cone's view) or `light.point_tiles(&a, pos, range)` (six: +x, -x, +y, -y, +z, -z, a little over 90 degrees each; count 0: the atlas full), `light.cast_tiles(&a, t, &m, tr)` (`cast_tiles_skinned(&a, t, &m, &skin, tr)`, `cast_tiles_morphed`, `cast_tiles_instanced(&a, t, &m, tr, places)`, a cut-out last too), read by `light.atlas_seen(world, light_pos, a.map, a.to_map, a.rects, t)` (a point's: the face its way; out of view: lit) or `pbr.shade_atlas` (`..., a.map, a.to_map, a.rects, tiles`: light i's tiles[i]); a `gfx.Target`'s `.area`, `.depth_bias`, `.slope_bias`, `.cull`: its draws' settings; `.reverse_z = true`: its depth reversed (1 near, 0 far, a GREATER test, cleared to 0, its cameras' projections reversed: no z-fighting far away; with `cam.far = 1e30f` no far plane; `pbr.begin`'s target keeps it)), `gfx/pbr` (its pieces, for a program's own materials or lighting, GPU code: `pbr.Surface s = pbr.surface_of(c, look, base, normal, metal, occl, emis, uvs)` (glTF's material at the pixel: `world`, `normal`, `albedo`, `alpha`, `metallic`, `roughness`, `occlusion`, `emitted`), `pbr.light_surface(s, lights, sky, eye, seen)`; below them `pbr.incoming(light, world)` (`.dir` toward it, `.color` there), `pbr.direct(s, v, l, color)` (one light's Cook-Torrance), `pbr.ambient(s, v, sky)`, `pbr.ggx`, `pbr.smith`, `pbr.fresnel`, `pbr.env_brdf`, `pbr.f0_of(s)`; `pbr.shade` is `light_surface(surface_of(...))`), clustered lights (many points and spots, each pixel only the ones reaching its cell): `pbr.Clusters cl = pbr.clusters(16, 9, 24)` (tiles across, down, depth slices; `cl.release()`), each frame `pbr.cluster(&cl, &cam, aspect, w, h, lights)` (on the CPU: each light's range against the cells; a perspective camera), drawn with `pbr.shade_clustered` (`suns, lights, sky, eye, look, ..., uvs, cl.cells, cl.index, cl.view`), or `pbr.cell_of(view, pixel, world, eye)` in a program's own; image-based light: `pbr.Env env = pbr.environment(px, w, h, 256)` (an equirectangular panorama, `image.load_hdr`'s: its specular cube prefiltered by roughness, its diffuse light as 9 spherical harmonics and a small cube; `defer env.drop()`), drawn with `pbr.shade_env` (`lights, env.specular, env.diffuse, env.levels, eye, look, ...`), or a program's own: `pbr.ambient_env(s, v, env.specular, env.diffuse, env.levels)`, `pbr.light_surface_env`; `pbr.diffuse_at(&env, n)` on the CPU; `pbr.finish(&f, t, (pbr.Finish){.exposure, .tone = pbr.AGX, .bloom = b.out, .bloom_mix})` (tone maps `pbr.ACES` (the default; `pbr.end`'s), `AGX`, `NEUTRAL` (Khronos PBR Neutral), `CLAMP`; `pbr.tone(rgb, kind)` in GPU code too; `pbr.end`'s as a paint function for your own draw, into a `gpu.Batch` say: `b.draw(size, px, 6, pbr.screen_corner, {gpu.INDEX}, pbr.tone_map, {gpu.CORNER, f.hdr, exposure}, how)`); `gfx/post`: bloom, `post.Bloom b = {}; post.bloom(&b, f.hdr)` (`b.out`: the picture's light spread wide and narrow, a mip chain down (13 taps; Karis' average first: no fireflies) and back up (a tent); as bright on average as the picture; `b.drop()`; `post.Bloom b = {.quarter = true}`: starts at a quarter of the picture's size, less than half the GPU's time), auto exposure: `post.Exposure e = {.speed = 1.5f, .key = 0.18f}` each frame `post.exposure(&e, f.hdr, dt)`, then `pbr.Finish{.auto_exposure = e.now}` (the picture's average log brightness measured on the GPU, followed at speed; nothing read back; `e.drop_exposure()`), FXAA: `post.fxaa(ldr, screen)` (`ldr`: pbr.finish into a gpu.target), upscale: `post.upscale(small, screen, sharpness)` (one pass: blended up, AMD's RCAS sharpening), FSR 1: `post.Fsr u = {}; post.fsr(&u, small, screen, 0.8f)` (AMD's EASU, an edge-directed blend up that follows slants, no ringing, into `u`'s texture at the screen's size, then RCAS; `u.drop_fsr()`), `post.easu(small, screen)` (EASU alone); `gfx/model` (`model.of(&g, model.FULL, {.aniso = 16, .compress = model.COMPRESS_ALL})`: its settings, each zero the default; by default colors BC7, normal maps BC5, occlusion BC4, metallic-roughness BC1; `COMPRESS_DATA`: not the colors (faster to load), `COMPRESS_NONE`; `.cache = "folder"`: compressed textures kept there as .ktx2, made once) |
-| `gfx/stream` | textures that don't all fit in memory, each a .ktx2 file: `stream.Textures *s = stream.open({.limit_mb = 512, .small = 128, .upload_mb = 4, .threads = 2}); defer s.close();` (zeros: these), `gpu.Texture t = s.add(path)` (its levels up to 128 x 128 read now and always there; `t.id` 0: `stream.why()`), then each frame, for what's drawn, `s.see(t, bounds, &cam, height, size)` (bounds in the world; size: how wide 0..1 of its uv is there) or `s.use(t, pixels)`, and one `s.next()` (never waits: what the threads read goes to the GPU, the next is asked for). `t` stays the same texture and gets sharper from the next draw on; what's not seen gives its memory back first; if what's seen is more than the limit, all of it is `s.blur` levels less sharp. `s.finish()` waits till it's all there; `s.drop(t)`; `s.used`, `s.wanted`, `s.loading` to look at. A model's: `model.of(&g, model.FULL, {.cache = "cache", .stream = s})`, `model.see(&m, s, place, &cam, height)` each frame (close s after `m.free()`) |
-| `land` | the ground of a world as one file, any size: heights, a mix of up to 8 layers, holes; no GPU (below, `## land`) |
-| `pieces` | a world in pieces around the camera, loaded and dropped within a limit; what's in one is the program's (below, `## pieces`) |
-| `gfx/terrain` | a `std/land` ground drawn, however large: as fine near the camera as the file has it, coarser away from it, no cracks, no jumps, only what's around in memory (`limit_mb`: 32): `terrain.Terrain *t = terrain.open(m); defer t.close();` (NULL: `terrain.why()`; `{.limit_mb, .detail = 3, .threads}`), each frame `t.look(&cam)` once (never waits; `t.finish(&cam)` does, for a picture or a camera that jumped), then `terrain.draw_with(into, t, &cam, paint, args...)`: `paint(gfx.Corner c, args...)` as for a mesh (`c.uv`: x, z in the world). Ready: `terrain.lit` (args: suns, cam.pos, a light.Look, `t.map`, looks, layers), `terrain.shadowed_cascades` (then cs.map, cs.to_map, cs.spheres). `looks`: a `gpu.Texture` slice, a color and a normal texture a layer (or colors alone), `.repeat`, mipmapped; `layers`: a slice of `terrain.Layer {.size = 4, .roughness, .bumps, .upright}` (size: its texture's width on the ground; upright: rock on cliffs isn't stretched), up to 8; far away a texture is read larger, so its repeats don't show (`.pattern`: not so, paving). In a paint of one's own (std/gfx/pbr): `terrain.Blend b = terrain.blend(c, map, looks, layers)` (`.color`, `.normal`, `.roughness`; no pixel in a hole), or `terrain.cut(c, map)` for the holes alone. Shadows: `t.cast_all(&cs)` after `cs.fit`, `t.cast(into, &from)`. A 1080p frame of 450 000 triangles, 3 layers: 4 to 7 ms on a Vega 8. Grass: `terrain.Grass g = {.layer = 0, .thick = 40, .tall = 0.45f, .reach = 50, .low, .top, .wind = {0.4f, 0.1f}, .time = seconds}` (zeros: these, no wind), then `terrain.draw_grass(into, t, &cam, g, paint, args...)`, the paint a mesh's (`light.shade`, `light.shadowed_cascades`): on its layer only, none in holes or on cliffs, thinner away from the camera, with the ground as it's changed; made on the GPU at each draw (no memory; 2 ms) |
-| `gfx/font` | text in a TrueType font: `font.Face face = font.face(tt, 18)` (a `truetype.Font` at 18 px; `face.atlas.id` 0: `font.why()`), `defer face.free();`, `face.write(screen, x, y, "Hello, שלום", color)` (UTF-8, `'\n'`: a line down, `face.line_height`; the letters' pictures made on the GPU as they come), `face.width(s)`, `face.height(s)`. Letters the font hasn't: from its fallbacks, `face.fallback(tt2)` (asked in order; emoji: `truetype.Font *emoji = truetype.emoji(); defer emoji.free(); if (emoji) face.fallback(emoji);`); a color letter drawn in its own colors. Left to right as written: right-to-left text isn't reordered yet; one code point a letter (an emoji's ZWJ sequences, flags, skin tones come as their parts) |
-| `ui` | an immediate-mode GUI on std/gfx (an editor's panels, a game's menus): `ui.Ui u = ui.make(&face)` (a `gfx/font` Face: its size sets the rest), `defer u.free();`; each frame `u.begin(screen, ui.input(win))` (or a `ui.Input` you fill: tests, another input), then `if (u.panel("Inspector", x, y, w, h)) { ...; u.panel_end(); }` (moved by its title, resized by its corner, scrolled by the wheel, the one clicked in front, its contents cut at its edges), its widgets: `u.label(s)`, `u.button(s)` (true: clicked), `u.check(s, &on)`, `u.slider(s, &v, lo, hi)`, `u.slider_int`, `u.field(s, &buf)` (a `str.Buf`: typing, Backspace, Delete, arrows, Home, End; Shift with them or a mouse drag selects, Ctrl+A all; Ctrl+C / X the selection (none: all), Ctrl+V; typing replaces the selection), `u.text_area(s, &buf, lines)` (many lines: Enter, Up, Down; scrolled to its caret), `u.tree(s)` ... `u.tree_end()`, `u.separator()`, `u.space(h)`, `u.row(n)` (the next n side by side), `u.selectable(s, chosen)` (a list's row); pop-ups over all panels: `if (u.menu_bar()) { if (u.menu("File")) { if (u.item("Open", "Ctrl+O")) ...; if (u.menu("Recent")) { ...; u.menu_end(); } u.item("Grid", "", &grid); u.menu_end(); } u.menu_bar_end(); }` (before the panels: they stay under it; a menu opens on a click, the others by hovering while one's open; a press outside, Esc or a chosen item closes them), `u.combo("mode", &i, names)`, `u.context("name")` (a right-click on the last widget: a menu at the mouse, then `u.menu_end()`), `u.tooltip(s)` (the last widget's, after the mouse rests); docking: `u.dock_space()` (after the menu bar, before the panels: the rest of the target), then a panel dragged by its title shows where it would go: a place's middle (into its tabs) or a band along a side (the place split), elsewhere it stays floating; docked panels share a place as tabs (only the chosen one's `u.panel` is true; a tab dragged off floats it again), the bars between places resize them; `u.layout_save(&buf)`, `u.layout_load(s)` (the places as text: keep it in a file); drag and drop: `u.drag_source("asset", &id, "rock.png")` after the widget dragged (any type; its label follows the mouse; the widget isn't clicked), `if (u.drop_target("asset", &id))` after the one that takes it (only its kind, its type; outlined while one's over it); tabs in a panel: `if (u.tabs("name")) { if (u.tab("Mesh")) ...; if (u.tab("Material")) ...; u.tabs_end(); }`; then `u.end(win)` (drawn; copied text and the pointer's shape to the window). A widget is known by its label within its panel (`"Save##2"`: the part after `##` not shown). Its look, `u.style`: `ui.make` takes `ui.dark(face.line_height)`, `u.style = ui.light(face.line_height)` another; each color settable (`u.style.accent = ui.rgb(0x3a7bd5)`: the usual hex; Style's colors are 0xAABBGGRR), and `radius` (corners), `soft` (shadows), `pad`, `row`, `gap`, `border`, `shadow`; its own drawing in a widget: `u.box(x0, y0, x1, y1, color, radius, border, width)`, `u.box4` (each corner), `u.shadow(...)`, `u.gradient(x0, y0, x1, y1, from, to, down)` (a color running across), `u.text_at(x, y, s, color)`, `u.fill(...)`; in no panel these draw on the target, under all panels. For a game's menu: `u.keyboard = true` (Up and Down choose a widget, Left and Right move a slider, Enter clicks; the mouse, moved, chooses too; a gamepad: set `in.up`, `in.down`, `in.enter` of the `ui.Input`), `u.choose("Resume")` (in its panel: the one the keys start on), `if (u.area("menu", x, y, w, h)) { ...; u.panel_end(); }` (widgets with no title, frame or moving; `h` 0: down to the target's bottom), `u.push_face(&big)` ... `u.pop_face()` (another size of text, its widgets as tall), `u.fade = 0.5f` (what's added from here on, half seen; 1 again each frame), `u.want_cursor = window.CURSOR_NONE` just before `u.end(win)` (your own pointer drawn). `examples/ui.c-l` |
-| `truetype` | fonts (stb_truetype, vendored). **For fonts the program ships, not ones from strangers: a font file made to break it can read and write out of bounds.** `truetype.Font *f = truetype.load(path)` (or `truetype.from(bytes)`; NULL: `truetype.why()`), `f.free()`; at a size in pixels (its em): `f.line(px)` (`ascent`, `descent`, `gap`), `f.glyph(cp, px)` (`advance`, `x0`, `y0`, `w`, `h`, `found`), `f.kern(a, b, px)`, `f.width(text, px)`, `f.render(cp, px, out, stride)` (its coverage, 0 .. 255), `f.has(cp)`, `truetype.next(s, &i)` (UTF-8's next code point). Color letters (emoji): `f.colored(cp)`, `f.render_color(cp, px, out, stride)` (0xAABBGGRR): COLR version 0's layers (Windows' Segoe UI Emoji) and CBDT's pictures (Noto Color Emoji; a font of only those opens too), not COLR version 1 or SVG; `truetype.emoji()`: the system's color emoji font (NULL: none, macOS's included) |
-| `gltf` | glTF 2.0 files to plain data (no GPU): meshes, nodes, animations, skins, morphs, materials |
-| `image` | `image.load(path, &w, &h)` (PNG, JPEG, BMP) → `uint32_t[..]` pixels 0xAABBGGRR; `image.save_bmp`; HDR (light past 1): `float px[..] = image.load_hdr(path, &w, &h)` (Radiance .hdr, RGBE, its run-length rows; 3 floats a pixel), `image.read_hdr(bytes, &w, &h)`, `image.save_hdr(path, px, w, h)` |
-| `bc` | `bc.encode(px, w, h, bc.BC5, out[0..bc.bytes(bc.BC5, w, h)])`: BC1 color, BC4 one channel, BC5 two, BC7 color + alpha (best, slower) (std/gpu uses it: `gpu.BC7`, ...); `bc.decode`, `bc.half(px, w, h, out, srgb)`, `bc.mipmapped(px, w, h, format, srgb, at, &n)` (every level, encoded) |
-| `ktx` | `ktx.Texture t = ktx.load("rock.ktx2"); defer t.free();` then `gpu.texture_levels(gpu.BC7_SRGB, t.w, t.h, t.level[0..t.levels])`; `ktx.save(path, format, w, h, levels)`; 2D, BCn and 8-bit formats, no supercompression |
+- **[gpu.md](gpu.md)**: run your functions on the GPU, draw, textures. A guide,
+  step by step.
+- **[gfx.md](gfx.md)**: meshes, light and shadows, 3D models, effects, large
+  worlds (`gfx`, `gfx/light`, `gfx/pbr`, `gfx/post`, `gfx/font`, `gltf`,
+  `gfx/model`, `gfx/stream`, `gfx/terrain`).
+
+Building such a program needs `glslc` (Ubuntu: `sudo apt install glslc`;
+Windows: the Vulkan SDK), running it needs Vulkan.
+
+## window
+
+A window, its keys and its mouse (Linux and Windows; not macOS yet).
 
 ```c
 #include <stdio.h>
-#import std/gpu
+#import std/window
 
-void add(size_t i, const float a[..], const float b[..], float out[..]) {
-    out[i] = a[i] + b[i];
-}
-
-int main(void) {
-    defer gpu.close();
-    float a[4] = {1, 2, 3, 4}, b[4] = {10, 20, 30, 40}, out[4];
-    if (!gpu.run(4, add, {gpu.INDEX, a, b, out})) {
-        add(0, a, b, out);                   // no GPU: the same function on the CPU
-        for (size_t i = 1; i < 4; i++) add(i, a, b, out);
+int play(void) {
+    window.Window *win = window.open("my game", 800, 600);
+    if (!win) {
+        printf("no window: %s\n", window.why());
+        return 1;
     }
-    printf("%g %g\n", out[0], out[3]);
+    defer win.close();
+    while (win.next()) {                             // once a frame; false when it's closed
+        if (win.pressed(window.KEY_ESCAPE)) break;   // just pressed
+        if (win.key('W')) printf("walking\n");       // held down
+        if (win.clicked & 1) printf("click at %d, %d\n", win.mouse_x, win.mouse_y);
+        // ... draw ...
+        win.show();
+    }
     return 0;
 }
 ```
-```output
-11 44
+
+To draw in it, see [gpu.md](gpu.md#draw-in-a-window).
+
+**Keys**: `'A'`, `'1'`, `' '`, or names like `window.KEY_F1`, `KEY_LEFT`,
+`KEY_LEFT_SHIFT`, `KEY_KP_7`.
+
+| keys and text | |
+|---|---|
+| `win.key(k)` | it's held down |
+| `win.pressed(k)` | it went down since the last `next()` |
+| `win.repeated(k)` | the same, and again while it's held (Backspace in a text field) |
+| `win.text` | what was typed since the last `next()`, as UTF-8 text; Enter and Backspace are keys, not text |
+
+| mouse | |
+|---|---|
+| `win.mouse_x`, `win.mouse_y` | where it is |
+| `win.mouse_dx`, `win.mouse_dy` | how far it moved |
+| `win.wheel` | the wheel's steps |
+| `win.buttons` | the buttons held (`& 1`: left) |
+| `win.clicked` | the buttons that went down, even for a very short tap |
+| `win.lock_mouse(true)` | hides the pointer and holds it: for a camera turned by the mouse |
+| `win.cursor(window.CURSOR_TEXT)` | its shape: `ARROW`, `TEXT`, `HAND`, `RESIZE_H`, `RESIZE_V`, `MOVE`, `CROSS`, `WAIT`; `NONE` hides it, for a pointer of your own |
+
+| the window | |
+|---|---|
+| `win.w`, `win.h` | its size |
+| `win.title("60 fps")` | its title |
+| `win.fullscreen(true)` | the whole screen (`win.full`: is it?) |
+| `win.scale` | the screen's scale: 1, 1.5, 2 |
+| `win.copy(text)`, `win.paste(&buf)` | the clipboard; `paste` is false if there's no text |
+| `win.dropped` | the files dropped on it since the last `next()`: a slice of paths |
+| `win.grab(px)` | the pixels on the screen now. It waits: for tests. For a video use `gpu.grab` |
+
+`examples/input.c-l` tries them all.
+
+## ui
+
+Buttons, sliders, menus and panels, for tools and for a game's menus. There are
+no objects to keep: each frame you call a function for each button, and it tells
+you if it was clicked.
+
+```c
+#import std/gfx
+#import std/gfx/font
+#import std/str
+#import std/ui
+#import std/window
+
+void editor(window.Window *win, font.Face *face) {
+    ui.Ui u = ui.make(face);                         // the font's size sets all the sizes
+    defer u.free();
+    gfx.Target screen = gfx.window(win);
+    float speed = 1;
+    bool grid = true;
+    str.Buf name = {};
+    defer name.free();
+
+    while (win.next()) {
+        gfx.clear(screen, 0xff303030);
+        u.begin(screen, ui.input(win));
+        if (u.menu_bar()) {
+            if (u.menu("File")) {
+                if (u.item("Open", "Ctrl+O")) { /* open a file */ }
+                u.item("Grid", "", &grid);
+                u.menu_end();
+            }
+            u.menu_bar_end();
+        }
+        if (u.panel("Inspector", 20, 60, 300, 400)) {
+            u.field("name", &name);
+            u.slider("speed", &speed, 0, 10);
+            if (u.button("Reset")) speed = 1;
+            u.panel_end();
+        }
+        u.end(win);
+        win.show();
+    }
+}
 ```
+
+**In a panel**
+
+| call | |
+|---|---|
+| `u.label(s)` | text |
+| `u.button(s)` | true: clicked |
+| `u.check(s, &on)` | on or off |
+| `u.slider(s, &v, lo, hi)`, `u.slider_int` | a number |
+| `u.field(s, &buf)` | one line of text (a `str.Buf`) |
+| `u.text_area(s, &buf, lines)` | many lines |
+| `u.combo(s, &i, names)` | choose one from a list that opens |
+| `u.selectable(s, chosen)` | a row in a list |
+| `if (u.tree(s)) { ...; u.tree_end(); }` | opens and closes |
+| `if (u.tabs(s)) { if (u.tab("Mesh")) ...; u.tabs_end(); }` | tabs |
+| `u.row(n)` | the next `n` side by side |
+| `u.separator()`, `u.space(h)` | a line; room |
+
+- A panel is moved by its title, resized by its corner and scrolled by the
+  wheel.
+- Text fields have a caret, selection, and Ctrl+A, C, X, V.
+- Two things with the same name in a panel: `"Save##1"` and `"Save##2"`. What
+  comes after `##` isn't shown.
+
+**Menus over everything**
+
+- `u.menu_bar()` goes before the panels. Menus can hold menus.
+- `if (u.context("name")) { ...; u.menu_end(); }`: a menu on a right-click on
+  the last widget.
+- `u.tooltip(s)`: shown when the mouse rests on the last widget.
+
+**Panels in places** (docking): call `u.dock_space()` after the menu bar. Then
+panels can be dragged to a side, or onto each other as tabs, and the bars
+between them moved. `u.layout_save(&buf)` and `u.layout_load(s)` keep the places
+as text.
+
+**Drag and drop**: `u.drag_source("asset", &id, "rock.png")` after the widget that
+can be dragged, `if (u.drop_target("asset", &id))` after the one that takes it.
+The value can be of any type, the same on both sides.
+
+**Its look**: `u.style = ui.light(face.line_height)`, or `ui.dark` (the default).
+Change any part: `u.style.accent = ui.rgb(0x3a7bd5)`; also `radius`, `soft`
+(shadows), `pad`, `row`, `gap`, `border`, `shadow`. Colors are 0xAABBGGRR;
+`ui.rgb` takes the usual 0xRRGGBB.
+
+**Your own drawing**: `u.box(x0, y0, x1, y1, color, radius, border, width)`,
+`u.box4` (each corner its own radius), `u.shadow`, `u.fill`, `u.text_at(x, y, s,
+color)`, `u.gradient(x0, y0, x1, y1, from, to, down)`.
+
+**A game's menu**
+
+| call | |
+|---|---|
+| `if (u.area("menu", x, y, w, h)) { ...; u.panel_end(); }` | a place with no frame or title (`h` 0: down to the bottom) |
+| `u.keyboard = true` | the arrows choose, Enter clicks |
+| `u.choose("Resume")` | where the keys start |
+| `u.push_face(&big)` ... `u.pop_face()` | another size of text |
+| `u.fade = 0.5f` | what comes next is half see-through |
+| `u.want_cursor = window.CURSOR_NONE` | just before `u.end(win)`: a pointer of your own |
+
+For a gamepad or a test, fill a `ui.Input` yourself: `in.up`, `in.down`,
+`in.enter`. All of it at work: `examples/ui.c-l`.
+
+## dialog
+
+The system's own "open file" and "save" windows. Your program goes on while
+one is open.
+
+```c
+#include <stdio.h>
+#import std/dialog
+#import std/window
+
+void run(window.Window *win) {
+    dialog.Kind kinds[2] = {{"Pictures", "*.png *.jpg"}, {"All files", "*"}};
+    dialog.Dialog *d = NULL;
+    while (win.next()) {
+        if (win.pressed('O') && !d) d = dialog.open({.title = "Open a picture", .kinds = kinds, .win = win});
+        if (d && d.done()) {
+            for (size_t i = 0; i < d.paths.len; i++) printf("%.*s\n", (int)d.paths[i].len, d.paths[i].ptr);
+            d.close();                               // (no paths: it was cancelled)
+            d = NULL;
+        }
+        win.show();
+    }
+    if (d) d.close();
+}
+```
+
+- `.many = true` lets the user choose several files.
+- `dialog.save({.name = "one.map", .folder = "maps"})` asks where to save. You get
+  the path as typed: add the ending if it has none.
+- `dialog.folder()` asks for a folder.
+- They return NULL if it can't be shown: `dialog.why()`.
+- Linux needs `zenity` or `kdialog` (Ubuntu has `zenity`). Not on macOS yet.
+
+## gamepad
+
+Gamepads, plugged in and out at any time. No window is needed.
+
+```c
+#include <stdio.h>
+#import std/gamepad
+#import std/thread
+
+int play_with_pad(void) {
+    gamepad.Pads *pads = gamepad.open();
+    if (!pads) return 1;
+    defer pads.close();
+    while (true) {
+        pads.next();                                 // once a frame
+        gamepad.Pad *p = pads.first();               // NULL: none is plugged in
+        if (p) {
+            if (p.pressed(gamepad.A)) p.rumble(0.8f, 0, 0.3f);   // strong, weak, seconds
+            if (p.pressed(gamepad.START)) return 0;
+            printf("\rmove %.2f %.2f ", (double)p.left.x, (double)p.left.y);
+        }
+        thread.sleep(1 / 60.0f);
+    }
+}
+```
+
+- **Sticks**: `p.left`, `p.right`, -1 to 1, right and up are positive. Small
+  movements count as 0 (`pads.dead`: 0.15).
+- **Triggers**: `p.left_trigger`, `p.right_trigger`, 0 to 1.
+- **Buttons**: `p.pressed(b)` (just now) and `p.held(b)`. They are named by their
+  place on an Xbox pad: `gamepad.A` (the lowest of the four), `B`, `X`, `Y`,
+  `LB`, `RB`, `LT`, `RT`, `LS`, `RS`, `BACK`, `START`, `GUIDE`, `UP`, `DOWN`,
+  `LEFT`, `RIGHT`. Several at once: `gamepad.A | gamepad.B`.
+- **Several players**: `pads.pad[k]`, with `.connected` and `.name`. A pad keeps
+  its number.
+- **Windows** sees Xbox pads, and others that act like one. A PlayStation pad
+  needs Steam or the like there.
+
+## truetype
+
+Reads fonts. To write text on the screen use [`gfx/font`](gfx.md#text), which
+is built on it.
+
+**Only for fonts you ship with your program**: a font file made to do harm can
+read and write outside its memory.
+
+| call | |
+|---|---|
+| `truetype.Font *f = truetype.load(path);` | NULL: `truetype.why()`. From memory: `truetype.from(bytes)` |
+| `f.free()` | |
+| `f.has(cp)` | does it have this letter? |
+| `f.width(text, px)` | how wide a text is at a size of `px` pixels |
+| `f.line(px)` | a line's `ascent`, `descent` and `gap` |
+| `f.glyph(cp, px)` | one letter: `advance`, `x0`, `y0`, `w`, `h`, `found` |
+| `f.kern(a, b, px)` | how much closer two letters go |
+| `f.render(cp, px, out, stride)` | its picture, 0 to 255 a pixel |
+| `f.colored(cp)`, `f.render_color(cp, px, out, stride)` | color letters, 0xAABBGGRR |
+| `truetype.next(s, &i)` | the next letter of a UTF-8 text |
+| `truetype.emoji()` | the system's emoji font (NULL: none; also on macOS) |
+
+Color letters: the simple layered kind (COLR version 0: Windows' emoji) and
+pictures (CBDT: Noto Color Emoji), not COLR version 1 or SVG.
+
+## image, bc, ktx, mesh
+
+**image**: pictures as a slice of `uint32_t` pixels, 0xAABBGGRR, the top row
+first.
+
+| call | |
+|---|---|
+| `image.load(path, &w, &h)` | PNG, JPEG or BMP; from memory: `image.read(bytes, &w, &h)`; `image.why()` |
+| `image.save_bmp(path, px, w, h)` | |
+| `image.load_hdr(path, &w, &h)` | a .hdr picture (light brighter than white): 3 floats a pixel; `image.read_hdr`, `image.save_hdr` |
+
+**bc**: compresses textures for the GPU, on all cores. (`gpu.texture` can do it
+for you.)
+
+| call | |
+|---|---|
+| `bc.encode(px, w, h, bc.BC7, out)` | `out` has `bc.bytes(bc.BC7, w, h)` bytes; `bc.decode` goes back |
+| `bc.half(px, w, h, out, srgb)` | the picture at half its size |
+| `bc.mipmapped(px, w, h, format, srgb, at, &n)` | all the smaller sizes, compressed |
+
+`BC1`: color. `BC4`: one value. `BC5`: two values. `BC7`: color and alpha, the
+best and the slowest.
+
+**ktx**: files that hold textures as the GPU wants them (.ktx2).
+
+| call | |
+|---|---|
+| `ktx.Texture t = ktx.load("rock.ktx2");` | `t.format`, `t.w`, `t.h`, `t.level[k]`; `t.free()`; `ktx.why()` |
+| `gpu.texture_levels(gpu.BC7_SRGB, t.w, t.h, t.level[0..t.levels])` | onto the GPU |
+| `ktx.save(path, ktx.BC7_SRGB, w, h, levels)` | |
+| `ktx.Head h = ktx.head(path);` `ktx.load_levels(path, &h, from, to)` | only some of the sizes |
+
+2D textures only, BC and 8-bit formats, without extra compression inside.
+
+**mesh**: makes meshes cheaper to draw.
+
+| call | |
+|---|---|
+| `mesh.simplify(dst, idx, pos, target, 0.01f, &err)` | fewer triangles, for things far away. It stops before the shape changes by more than 0.01 of its size; edges and texture seams stay closed |
+| `mesh.optimize_cache(dst, idx, vertex_count)` | the same triangles in an order the GPU draws faster; `mesh.acmr(idx, vertex_count)` measures it |
+| `mesh.optimize_fetch(remap, idx)` | corners in the order they're used, then `mesh.remap_indices`, `mesh.remap_items` |
 
 ## audio
 

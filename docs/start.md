@@ -6,8 +6,8 @@ c-like. **Write c-like, not C**: use the features below and `std/` instead
 of hand-rolled C.
 
 Docs: this page → [language.md](language.md) (every feature, with
-examples) → [std.md](std.md) (the library) → [gpu.md](gpu.md) (the GPU
-and 3D) → [app.md](app.md) (layout,
+examples) → [std.md](std.md) (the library) → [gpu.md](gpu.md) (the GPU)
+and [gfx.md](gfx.md) (3D) → [app.md](app.md) (layout,
 build, a complete program). `README.md` is the short syntax sheet.
 
 ## Get clc

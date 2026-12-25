@@ -53,7 +53,7 @@ install glslc`; Windows: the Vulkan SDK) and Vulkan to run.
 **New here? Read [docs/start.md](docs/start.md) first**:
 the language in one page, then [docs/language.md](docs/language.md) (every
 feature, gotchas), [docs/std.md](docs/std.md) (the library),
-[docs/gpu.md](docs/gpu.md) (the GPU and 3D) and
+[docs/gpu.md](docs/gpu.md) (the GPU), [docs/gfx.md](docs/gfx.md) (3D) and
 [docs/app.md](docs/app.md) (layout, building, a complete program). Every
 example in `docs/` is built and run by `docs/check.sh`. This file is the
 short syntax sheet.
@@ -327,10 +327,10 @@ an example. The comment at the top of each file in `std/` has the details.
 
 | module | what it's for |
 |---|---|
-| [`window`](docs/std.md#gpu-window-graphics) | a window, its keys and mouse |
-| [`ui`](docs/std.md#gpu-window-graphics) | buttons, sliders, menus, panels |
-| [`dialog`](docs/std.md#gpu-window-graphics) | the system's "open file" and "save" windows |
-| [`gamepad`](docs/std.md#gpu-window-graphics) | gamepads |
+| [`window`](docs/std.md#window) | a window, its keys and mouse |
+| [`ui`](docs/std.md#ui) | buttons, sliders, menus, panels |
+| [`dialog`](docs/std.md#dialog) | the system's "open file" and "save" windows |
+| [`gamepad`](docs/std.md#gamepad) | gamepads |
 | [`audio`](docs/std.md#audio) | play and mix sound |
 
 **GPU and 3D**
@@ -338,11 +338,11 @@ an example. The comment at the top of each file in `std/` has the details.
 | module | what it's for |
 |---|---|
 | [`gpu`](docs/gpu.md) | run your functions on the GPU, draw |
-| [`gfx`](docs/gpu.md#3d-with-stdgfx) | meshes, cameras; `gfx/light`, `gfx/pbr`, `gfx/post`: light, shadows, effects |
-| [`gltf`, `gfx/model`](docs/gpu.md#models-stdgltf-and-stdgfxmodel) | load 3D models and draw them |
-| [`gfx/font`, `truetype`](docs/std.md#gpu-window-graphics) | text in any font |
-| [`image`, `bc`, `ktx`, `mesh`](docs/std.md#gpu-window-graphics) | pictures, compressed textures, simpler meshes |
-| [`land`](docs/std.md#land), [`pieces`](docs/std.md#pieces), [`gfx/terrain`, `gfx/stream`](docs/std.md#gpu-window-graphics) | worlds larger than memory |
+| [`gfx`](docs/gfx.md) | meshes, cameras; `gfx/light`, `gfx/pbr`, `gfx/post`: light, shadows, effects |
+| [`gltf`, `gfx/model`](docs/gfx.md#gltf-and-gfxmodel-3d-models) | load 3D models and draw them |
+| [`gfx/font`](docs/gfx.md#text), [`truetype`](docs/std.md#truetype) | text in any font |
+| [`image`, `bc`, `ktx`, `mesh`](docs/std.md#image-bc-ktx-mesh) | pictures, compressed textures, simpler meshes |
+| [`land`](docs/std.md#land), [`pieces`](docs/std.md#pieces), [`gfx/terrain`](docs/gfx.md#gfxterrain-a-land-drawn), [`gfx/stream`](docs/gfx.md#gfxstream-more-textures-than-fit-in-memory) | worlds larger than memory |
 
 **Physics**
 
@@ -402,7 +402,8 @@ Drawing works the same way: one function places the corners, another gives
 each pixel its color. `std/gfx` adds meshes, cameras, light and models.
 
 **[docs/gpu.md](docs/gpu.md)** goes through it step by step, from this
-example to 3D in a window. Whole programs are in `examples/`: start with
+example to 3D in a window; [docs/gfx.md](docs/gfx.md) goes on with light,
+shadows and models. Whole programs are in `examples/`: start with
 `triangle.c-l`, then `window.c-l`.
 
 ## License
