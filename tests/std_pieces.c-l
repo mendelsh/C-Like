@@ -1,0 +1,276 @@
+// std/pieces: a world walked through: each piece loaded once, shown in its
+// steps, dropped once, all of them those near; never a hole nor two pieces
+// over each other in three levels, near ones fine, far ones simple; a
+// limit kept to, evenly; a frame's time kept to; two players; a piece that
+// can't be loaded (its simpler one stays); one reloaded; closed while
+// loading: all that was loaded is dropped.
+#import std/atomic
+#import std/math
+#import std/mem
+#import std/pieces
+#import std/thread
+#import std/time
+#import std/vec
+#include <stdio.h>
+
+struct Block {
+    int level, x, z;
+    int shown;                   // its steps done
+    bool on;
+    int *made;                   // (each load's own memory: a leak or two frees show)
+};
+
+struct Game {
+    int loads, shows, drops, wrong;      // (loads: atomic)
+    int steps;                           // a piece's
+    size_t bytes;                        // a piece's
+    int bad_x, bad_z;                    // level 0's that can't be loaded (bad: on)
+    bool bad;
+    float slow;                          // a load's time, seconds
+    float slow_show;
+    int version;
+    int top;                             // (one thread) the last level: must be loaded before level 0
+    bool fine;                           // (a level 0 one was)
+};
+
+bool load(Game *g, pieces.Piece *p, Block *b) {
+    if (g.slow > 0) thread.sleep(g.slow);
+    if (g.bad && p.level == 0 && p.x == g.bad_x && p.z == g.bad_z) return false;
+    atomic.add(&g.loads, 1);
+    if (g.top) {
+        g.fine |= p.level == 0;
+        g.wrong += p.level == g.top && g.fine;
+    }
+    *b = (Block){.level = p.level, .x = p.x, .z = p.z, .made = [int]mem.alloc(1)};
+    *b.made = g.version;
+    p.bytes = g.bytes;
+    return true;
+}
+
+bool show(Game *g, pieces.Piece *p, Block *b) {
+    g.wrong += b.level != p.level || b.x != p.x || b.z != p.z || p.step != b.shown || !b.made;
+    if (g.slow_show > 0) {
+        uint64_t t = time.now_ns();
+        while (time.since(t) < g.slow_show) {}
+    }
+    b.shown++;
+    g.shows++;
+    return b.shown == g.steps;
+}
+
+void drop(Game *g, pieces.Piece *p, Block *b) {
+    g.wrong += b.x != p.x || b.on || p.step != b.shown || !b.made;
+    mem.free(b.made);
+    b.made = NULL;
+    g.drops++;
+}
+
+void turn(Game *g, pieces.Piece *p, Block *b, bool on) {
+    g.wrong += b.on == on || b.shown != g.steps || p.x != b.x;
+    b.on = on;
+}
+
+// How often the ground at (x, z) is covered by what's visible.
+int covers([Game, Block]pieces.World *w, float x, float z, int *level) {
+    int n = 0;
+    for (size_t k = 0; k < w.visible.len; k++) {
+        pieces.Piece *p = w.visible[k].piece;
+        if (x < p.at.x || z < p.at.z || x >= p.at.x + p.size || z >= p.at.z + p.size) continue;
+        n++;
+        *level = p.level;
+        if (!w.visible[k].data.on) n = 100;
+    }
+    return n;
+}
+
+int main(void) {
+    {
+        Game g = {.steps = 3, .bytes = 1000};
+        [Game, Block]pieces.World *w = pieces.open(&g, load, show, drop, {.size = 10, .reach = 25}, turn);
+        if (!w) return 1;
+        w.see({5, 0, 5});
+        w.finish();
+        int level = 0, wrong = 0;
+        for (int z = -10; z < 11; z++) {
+            for (int x = -10; x < 11; x++) {
+                float px = (float)x * 10 + 5, pz = (float)z * 10 + 5;
+                float dx = math.max(math.abs(px - 5) - 5, 0.0f), dz = math.max(math.abs(pz - 5) - 5, 0.0f);
+                bool should = dx * dx + dz * dz <= 625;
+                wrong += covers(w, px, pz, &level) != should || (w.at(px, pz) != NULL) != should;
+            }
+        }
+        printf("one level: %d of %d ready, %zu visible, %d wrong; %d loads, %d shows, %zu bytes\n", w.ready, w.wanted,
+               w.visible.len, wrong, g.loads, g.shows, w.used);
+        // back and forth over a piece's edge: nothing is loaded again
+        int before = g.loads;
+        for (int f = 0; f < 50; f++) {
+            w.see({f % 2 ? 9.9f : 10.1f, 0, 5});
+            w.finish();
+        }
+        int moved = g.loads - before;
+        before = g.loads;
+        for (int f = 0; f < 50; f++) {
+            w.see({f % 2 ? 9.9f : 10.1f, 0, 5});
+            w.finish();
+        }
+        printf("over an edge and back: %d loaded, then %d\n", moved, g.loads - before);
+        // two players far apart, then one
+        w.see({5, 0, 5});
+        w.see({1005, 0, -495});
+        w.finish();
+        printf("two players: %d pieces, both there %d; ", w.wanted, w.at(5, 5) && w.at(1005, -495));
+        w.see({1005, 0, -495});
+        w.finish();
+        printf("one left: %d, the other's gone %d\n", w.wanted, !w.at(5, 5));
+        g.version = 7;
+        w.reload(1005, -495);
+        w.finish();
+        w.finish();
+        printf("reloaded: %d, its neighbor not: %d\n", *w.at(1005, -495).made, *w.at(1015, -495).made);
+        w.close();
+        printf("closed: %d not dropped, %d wrong\n", g.loads - g.drops, g.wrong);
+    }
+    {
+        // nothing moves: nothing to go through; a reach changed is seen
+        Game g = {.steps = 1, .bytes = 10};
+        [Game, Block]pieces.World *w = pieces.open(&g, load, show, drop, {.size = 10, .reach = 15}, turn);
+        if (!w) return 1;
+        w.see({5, 0, 5});
+        w.finish();
+        uint64_t gone = w.clock;
+        for (int f = 0; f < 100; f++) {
+            w.see({5 + (float)(f % 5) * 0.1f, 0, 5});
+            w.next();
+        }
+        gone = w.clock - gone;
+        w.set.reach = 5;
+        w.next();
+        printf("standing: gone through %d times of 100; less reach: %d pieces\n", (int)gone, w.wanted);
+        w.reload(5, 5);
+        w.next();
+        printf("reloaded: there %d", w.at(5, 5) != NULL);
+        for (int f = 0; f < 1000 && !w.at(5, 5); f++) {
+            thread.sleep(0.001);
+            w.next();
+        }
+        printf(", then %d\n", w.at(5, 5) != NULL);
+        w.close();
+        printf("closed: %d not dropped, %d wrong\n", g.loads - g.drops, g.wrong);
+    }
+    {
+        // three levels, a walk with loads that take time, all caught up with
+        // every 15 frames (at most 11 m: less than what's there past what's
+        // looked at, on a slow computer too)
+        Game g = {.steps = 2, .bytes = 100000, .slow = 0.0005f};
+        [Game, Block]pieces.World *w = pieces.open(&g, load, show, drop, {.size = 10, .reach = 20, .levels = 3}, turn);
+        if (!w) return 1;
+        w.see({0, 0, 0});
+        w.finish();
+        int holes = 0, twice = 0, coarse = 0, first = atomic.load(&g.loads);
+        for (int f = 0; f < 1500; f++) {
+            vec.vec3 at = {(float)f * 0.4f, 50, 60 * math.sin((float)f * 0.01f)};
+            w.see(at);
+            w.next();
+            for (int k = 0; k < 60; k++) {
+                float turned = (float)k * 0.7f, r = (float)(k % 12) * 6;
+                int level = 0, n = covers(w, at.x + r * math.cos(turned), at.z + r * math.sin(turned), &level);
+                holes += n == 0;
+                twice += n > 1;
+                coarse += r < 12 && level > 0;
+            }
+            if (f % 15 == 14) {
+                w.see(at);
+                w.finish();
+            }
+        }
+        printf("three levels, 1500 frames: %d holes, %d twice; %s\n", holes, twice, atomic.load(&g.loads) > first + 100 ? "many loaded" : "FEW");
+        w.finish();
+        int by[3] = {0, 0, 0}, near_coarse = 0;
+        for (size_t k = 0; k < w.visible.len; k++) by[w.visible[k].piece.level]++;
+        vec.vec3 at = {1499 * 0.4f, 50, 60 * math.sin(14.99f)};
+        for (int k = 0; k < 100; k++) {
+            int level = 9;
+            covers(w, at.x + 19 * math.cos((float)k), at.z + 19 * math.sin((float)k), &level);
+            near_coarse += level != 0;
+        }
+        printf("then: fine %d, simple %d, simplest %d; %d simple ones near\n", by[0] > 0, by[1] > 0, by[2] > 0, near_coarse);
+        if (coarse > 100000) printf("%d\n", coarse);
+        // one that can't be loaded
+        g.bad = true;
+        g.bad_x = 200;
+        g.bad_z = 200;
+        w.see({2005, 0, 2005});
+        w.finish();
+        int level = 9, n = covers(w, 2005, 2005, &level);
+        printf("one that can't be loaded: its simpler one's there %d (level %d), failed %d\n", n, level, w.failed);
+        w.close();
+        printf("closed: %d not dropped, %d wrong\n", g.loads - g.drops, g.wrong);
+    }
+    {
+        // the last level's come first: what covers the ground
+        Game g = {.steps = 1, .bytes = 10, .top = 2};
+        [Game, Block]pieces.World *w = pieces.open(&g, load, show, drop, {.size = 10, .reach = 20, .levels = 3, .threads = 1});
+        if (!w) return 1;
+        w.see({0, 0, 0});
+        w.finish();
+        w.close();
+        printf("the last level first: %d wrong, %d not dropped\n", g.wrong, g.loads - g.drops);
+    }
+    {
+        // a limit: 64 of 1 MB; all levels reach less far
+        Game g = {.steps = 1, .bytes = 1 << 20};
+        [Game, Block]pieces.World *w = pieces.open(&g, load, show, drop, {.size = 10, .reach = 60, .levels = 2, .limit_mb = 64}, turn);
+        if (!w) return 1;
+        size_t most = 0;
+        int holes = 0;
+        for (int f = 0; f < 60; f++) {
+            w.see({(float)f * 7, 0, 0});
+            w.finish();
+            most = math.max(most, w.used);
+            int level = 9;
+            holes += covers(w, (float)f * 7 + 3, 1, &level) != 1 || level != 0;
+        }
+        printf("a limit of 64: %zu at most, %.1f of the reach fits, the nearest always fine: %d\n", most >> 20, (double)w.fits, holes == 0);
+        int before = g.loads;
+        for (int f = 0; f < 50; f++) {
+            w.see({59 * 7, 0, 0});
+            w.finish();
+        }
+        printf("standing still: %d loaded\n", g.loads - before);
+        w.close();
+        printf("closed: %d not dropped, %d wrong\n", g.loads - g.drops, g.wrong);
+    }
+    {
+        // a frame's time: shows of 1 ms, 2 ms a frame
+        Game g = {.steps = 4, .bytes = 10, .slow_show = 0.001f};
+        [Game, Block]pieces.World *w = pieces.open(&g, load, show, drop, {.size = 10, .reach = 25, .show_ms = 2}, turn);
+        if (!w) return 1;
+        int most = 0, frames = 0;
+        for (; frames < 1000; frames++) {
+            int before = g.shows;
+            w.see({5, 0, 5});
+            w.next();
+            most = math.max(most, g.shows - before);
+            if (w.wanted && w.ready == w.wanted) break;
+            thread.sleep(0.001);
+        }
+        printf("shows of 1 ms, 2 ms a frame: %d a frame at most, all there %d, over several frames %d\n", most, w.ready == w.wanted,
+               frames > 40);
+        w.close();
+        printf("closed: %d not dropped, %d wrong\n", g.loads - g.drops, g.wrong);
+    }
+    {
+        // closed, and gone far, while loads are on their way
+        Game g = {.steps = 1, .bytes = 10, .slow = 0.002f};
+        [Game, Block]pieces.World *w = pieces.open(&g, load, show, drop, {.size = 10, .reach = 40, .threads = 4});
+        if (!w) return 1;
+        for (int f = 0; f < 60; f++) {
+            w.see({(float)(f / 3) * 500, 0, 0});
+            w.next();
+            thread.sleep(0.001);
+        }
+        w.close();
+        printf("jumping about, closed while loading: %d not dropped, %d wrong\n", g.loads - g.drops, g.wrong);
+    }
+    return 0;
+}

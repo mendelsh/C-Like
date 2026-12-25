@@ -1,0 +1,19 @@
+one level: 29 of 29 ready, 29 visible, 0 wrong; 29 loads, 87 shows, 29000 bytes
+over an edge and back: 6 loaded, then 0
+two players: 62 pieces, both there 1; one left: 29, the other's gone 1
+reloaded: 7, its neighbor not: 0
+closed: 0 not dropped, 0 wrong
+standing: gone through 0 times of 100; less reach: 5 pieces
+reloaded: there 0, then 1
+closed: 0 not dropped, 0 wrong
+three levels, 1500 frames: 0 holes, 0 twice; many loaded
+then: fine 1, simple 1, simplest 1; 0 simple ones near
+one that can't be loaded: its simpler one's there 1 (level 1), failed 1
+closed: 0 not dropped, 0 wrong
+the last level first: 0 wrong, 0 not dropped
+a limit of 64: 64 at most, 0.4 of the reach fits, the nearest always fine: 1
+standing still: 0 loaded
+closed: 0 not dropped, 0 wrong
+shows of 1 ms, 2 ms a frame: 2 a frame at most, all there 1, over several frames 1
+closed: 0 not dropped, 0 wrong
+jumping about, closed while loading: 0 not dropped, 0 wrong

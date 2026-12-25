@@ -1,5 +1,7 @@
 // examples/terrain: a land of 2 x 2 km (std/land, std/gfx/terrain,
-// std/physics/ground): walked on, flown over, balls thrown on it.
+// std/physics/ground) with trees (std/pieces: only those around are there;
+// far away a piece's trees are one simple mesh): walked on, flown over,
+// balls thrown on it.
 //
 //     clc -run terrain.c-l              (clc -run terrain.c-l 5: ends after 5 s)
 //
@@ -16,6 +18,7 @@
 #import std/math
 #import std/physics/ground
 #import std/physics/rigid
+#import std/pieces
 #import std/time
 #import std/vec
 #import std/window
@@ -92,6 +95,86 @@ gpu.Texture spotted(vec.vec3 color, float strong) {
     return t;
 }
 
+/// A piece of the world's trees: level 0 with trunks (solid), the simpler
+/// ones a cone each.
+struct Trees {
+    [vec.vec3]list.List pos, normal, roots;
+    [vec.vec4]list.List color;
+    [rigid.Body]list.List trunks;
+    gfx.Mesh mesh;               // (its corners in the lists)
+    gfx.Bounds bounds;
+};
+
+/// A cone's side (or a trunk's: top as wide as low), n flat faces.
+void cone(Trees *t, vec.vec3 at, float low, float top, float tall, int n, vec.vec4 color) {
+    for (int k = 0; k < n; k++) {
+        float a = 2 * math.PI_F * (float)k / (float)n, b = 2 * math.PI_F * (float)(k + 1) / (float)n;
+        vec.vec3 u = {math.sin(a), 0, math.cos(a)}, v = {math.sin(b), 0, math.cos(b)}, up = {0, tall, 0};
+        vec.vec3 four[4] = {at + u * low, at + v * low, at + u * top + up, at + v * top + up};
+        vec.vec3 out = vec.normalize(vec.cross(four[1] - four[0], four[2] - four[0]));
+        static const int two[6] = {0, 1, 2, 2, 1, 3};
+        for (int i = 0; i < (top > 0 ? 6 : 3); i++) {
+            t.pos.push(four[two[i]]);
+            t.normal.push(out);
+            t.color.push(color);
+        }
+    }
+}
+
+/// In a thread: where piece p's trees stand (the same each time), their mesh.
+bool grow(rigid.World *world, pieces.Piece *p, Trees *t) {
+    enum { APART = 8 };
+    int n = (int)p.size / APART;
+    for (int j = 0; j < n; j++) {
+        for (int i = 0; i < n; i++) {
+            int gx = p.x * n + i, gz = p.z * n + j;
+            if (gx < 0 || gz < 0 || chance(gx, gz + 7000) > 0.4f) continue;
+            float x = ((float)gx + chance(gx + 900, gz)) * APART, z = ((float)gz + chance(gx, gz + 900)) * APART;
+            if (x > SIDE || z > SIDE || math.abs(x - HOLE_X) + math.abs(z - HOLE_Z) < 30) continue;
+            float y = hill(x, z), slope = vec.length((vec.vec2){hill(x + 1, z) - y, hill(x, z + 1) - y});
+            if (y > 118 || slope > 0.6f) continue;
+            float tall = 5 + 6 * chance(gx, gz);
+            vec.vec3 at = {x, y - 0.3f, z};
+            vec.vec4 green = {0.1f + 0.08f * chance(gx + 50, gz), 0.27f + 0.1f * chance(gx, gz + 50), 0.1f, 1};
+            if (p.level > 0) {
+                cone(t, at, tall * 0.25f, 0, tall, 4, green);
+                continue;
+            }
+            t.roots.push(at);
+            cone(t, at, 0.25f, 0.2f, tall * 0.3f, 6, {0.3f, 0.2f, 0.12f, 1});
+            for (int k = 0; k < 3; k++) {
+                float part = (float)k * 0.2f;
+                cone(t, at + (vec.vec3){0, tall * (0.2f + part), 0}, tall * (0.27f - part * 0.35f), 0, tall * 0.4f, 9, green);
+            }
+        }
+    }
+    t.mesh.pos = t.pos[0..t.pos.len];
+    t.mesh.normal = t.normal[0..t.normal.len];
+    t.mesh.color = t.color[0..t.color.len];
+    if (t.pos.len) t.bounds = t.mesh.bounds();
+    p.bytes = 2 * t.pos.len * (2 * sizeof(vec.vec3) + sizeof(vec.vec4));     // (here and on the GPU)
+    return true;
+}
+
+/// Into the world: the mesh to the GPU, then the trunks, some at a time.
+bool plant(rigid.World *world, pieces.Piece *p, Trees *t) {
+    if (p.step == 0 && t.pos.len) t.mesh.store();
+    for (int k = 0; k < 8 && t.trunks.len < t.roots.len; k++) {
+        t.trunks.push(world.add(rigid.solid(rigid.pill(1.5f, 0.25f), t.roots[t.trunks.len] + (vec.vec3){0, 1.5f, 0}, 0)));
+    }
+    return t.trunks.len == t.roots.len;
+}
+
+void fell(rigid.World *world, pieces.Piece *p, Trees *t) {
+    for (size_t k = 0; k < t.trunks.len; k++) t.trunks[k].destroy();
+    t.mesh.free();
+    t.pos.free();
+    t.normal.free();
+    t.color.free();
+    t.roots.free();
+    t.trunks.free();
+}
+
 int main(int argc, char **argv) {
     double end = argc > 1 ? atof(argv[1]) : 0;          // (seconds; 0: until closed)
     const char file[..] = "terrain_example.land";
@@ -124,6 +207,9 @@ int main(int argc, char **argv) {
     defer world.destroy();
     ground.Ground *solid = ground.open(world, m);
     defer solid.close();
+    [rigid.World, Trees]pieces.World *woods = pieces.open(&world, grow, plant, fell, {.size = 64, .reach = 150, .levels = 4});
+    if (!woods) return 1;
+    defer woods.close();
 
     gpu.Texture looks[3] = {spotted({0.25f, 0.42f, 0.16f}, 0.8f), spotted({0.46f, 0.43f, 0.4f}, 0.9f),
                             spotted({0.9f, 0.92f, 0.95f}, 0.1f)};
@@ -131,6 +217,7 @@ int main(int argc, char **argv) {
     light.Sun sun = {.dir = {-0.6f, -0.7f, -0.35f}};
     const light.Sun suns[1] = {sun};
     light.Look ground_look = {.color = {1, 1, 1, 1}, .ambient = 0.3f};
+    light.Look tree_look = {.color = {1, 1, 1, 1}, .ambient = 0.35f};
     light.Look ball_look = {.color = {0.9f, 0.3f, 0.1f, 1}, .ambient = 0.3f, .shine = 40};
     light.Cascades cs = light.cascades(1024, 3);
     defer cs.drop();
@@ -141,6 +228,8 @@ int main(int argc, char **argv) {
 
     vec.vec3 at = {1000, 0, 1015};
     at.y = m.height(at.x, at.z) + 1.7f;
+    woods.see(at);
+    woods.finish();                                      // (all there before the first frame)
     float turn = 0.4f, tilt = -0.2f, fall = 0;
     bool fly = false;
     win.lock_mouse(true);
@@ -154,9 +243,9 @@ int main(int argc, char **argv) {
         before = now;
         frames++;
         if (now - shown > 0.5) {
-            char title[120];
-            snprintf(title, sizeof title, "terrain: %.0f frames a second, %zu parts, %zu balls (%s, F)",
-                     frames / (now - shown), t.parts, balls.len, fly ? "flying" : "walking");
+            char title[160];
+            snprintf(title, sizeof title, "terrain: %.0f frames a second, %zu parts, %zu pieces of woods, %zu balls (%s, F)",
+                     frames / (now - shown), t.parts, woods.visible.len, balls.len, fly ? "flying" : "walking");
             win.title(title);
             shown = now;
             frames = 0;
@@ -191,6 +280,8 @@ int main(int argc, char **argv) {
             balls.push(world.add(s));
         }
 
+        woods.see(at);
+        woods.next();
         solid.near(at, 5);
         solid.update();
         world.step(dt > 0 ? dt : 1 / 60.0f);
@@ -200,15 +291,27 @@ int main(int argc, char **argv) {
         cs.fit(&cam, gfx.aspect(screen), sun, 250);
         t.cast_all(&cs);
         for (size_t k = 0; k < balls.len; k++) {
-            gfx.Transform place = {.pos = balls[k].position(), .turn = balls[k].rotation(), .scale = {0.4f, 0.4f, 0.4f}};
+            gfx.Transform place = {.pos = balls[k].position(), .turn = balls[k].rotation(), .scale = {0.8f, 0.8f, 0.8f}};
             cs.cast_all(&ball, place);
+        }
+        gfx.Transform here = {.scale = {1, 1, 1}};
+        gfx.Frustum sight = cam.frustum(gfx.aspect(screen));
+        for (size_t k = 0; k < woods.visible.len; k++) {
+            Trees *w = woods.visible[k].data;
+            if (w.pos.len && woods.visible[k].piece.level == 0) cs.cast_all(&w.mesh, here);
         }
         gfx.clear(screen, 0xffe8c8a0u);
         terrain.draw_with(screen, t, &cam, terrain.shadowed_cascades, suns, cam.pos, ground_look, t.map, looks, layers,
                           cs.map, cs.to_map, cs.spheres);
         for (size_t k = 0; k < balls.len; k++) {
-            gfx.Transform place = {.pos = balls[k].position(), .turn = balls[k].rotation(), .scale = {0.4f, 0.4f, 0.4f}};
+            gfx.Transform place = {.pos = balls[k].position(), .turn = balls[k].rotation(), .scale = {0.8f, 0.8f, 0.8f}};
             gfx.draw_mesh_with(screen, &ball, &cam, place, light.shadowed_cascades, suns, cam.pos, ball_look, cs.map,
+                               cs.to_map, cs.spheres);
+        }
+        for (size_t k = 0; k < woods.visible.len; k++) {
+            Trees *w = woods.visible[k].data;
+            if (!w.pos.len || !gfx.sees_box(sight, w.bounds.lo, w.bounds.hi)) continue;
+            gfx.draw_mesh_with(screen, &w.mesh, &cam, here, light.shadowed_cascades, suns, cam.pos, tree_look, cs.map,
                                cs.to_map, cs.spheres);
         }
         win.show();

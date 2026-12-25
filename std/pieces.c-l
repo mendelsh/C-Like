@@ -1,0 +1,615 @@
+// std/pieces: a world too large for memory, in pieces: those around the
+// camera (or each player) are loaded by threads, put into the world a
+// little each frame, and dropped when it's gone from there, within a
+// memory limit. What's in a piece is the program's: three functions of it
+// say how one is loaded, shown and dropped. No GPU here: a server too.
+//
+//     #import std/pieces
+//
+//     struct Block { Prop props[..]; gfx.Mesh mesh; };              // a piece's, yours
+//
+//     // in a thread: read its file, decode it. false: it can't be (asked again after 10 s)
+//     bool load(Game *g, pieces.Piece *p, Block *b) {
+//         ... "world/%d_%d_%d", p.level, p.x, p.z ...
+//         p.bytes = ...;                            // about what it takes, memory and GPU
+//         return true;
+//     }
+//     // in w.next: into the world (textures, bodies, entities). true: done; false: again,
+//     // for the next part of it (p.step: 0, 1, ...), this frame if there's time left
+//     bool show(Game *g, pieces.Piece *p, Block *b) { ... }
+//     // in w.next, w.close: out of it, all freed (also one loaded and not shown: p.step 0)
+//     void drop(Game *g, pieces.Piece *p, Block *b) { ... }
+//
+//     [Game, Block]pieces.World *w = pieces.open(&game, load, show, drop, {.size = 64, .reach = 200});
+//     defer w.close();
+//     while (...) {                                 // each frame:
+//         w.see(cam.pos);                           // (each player's; for a fast car also where
+//         w.next();                                 //  it will be in two seconds)
+//         for (size_t i = 0; i < w.visible.len; i++) draw(w.visible[i].data);
+//     }
+//
+// The pieces: squares of the ground, size wide; piece (x, z) from x * size
+// to (x + 1) * size, all heights. Those within reach of what w.see said
+// (since the last next) are there; one goes when it's a tenth farther.
+//
+// Far away, simpler (.levels = 3): a piece of level 1 stands for four of
+// level 0 (twice as wide: one mesh of all its houses, no bodies), one of
+// level 2 for four of those; each level reaches twice as far as the one
+// before. The simple one is shown until the four that replace it are all
+// ready, and kept under them: no holes, coming or going. (Its load is told
+// p.level. The last level's are loaded before all others: only when even
+// those come too late, the reach is empty at its edge.) turn, a fourth function after the settings, is told when one
+// is shown or hidden: its entities on or off.
+//
+// limit_mb: what the pieces say they take (p.bytes), in all. When what's
+// near doesn't fit, all levels reach less far, evenly (w.fits: how much of
+// it, 1: all). A piece's bytes are known once it was loaded; before, those
+// like it are taken as a guess, so the limit can be passed by a piece or
+// so for a moment.
+//
+// A frame: w.next takes show_ms at most for shows and drops (at least one
+// of each if there are any: keep each call short, a large piece in steps).
+// load runs in several threads at once: it only reads *ctx, or locks.
+// All else is called by the thread that calls next. w.finish() waits till
+// everything is there (a loading screen: w.ready of w.wanted; a teleport).
+// w.at(x, z) is the data there, NULL if it isn't ready (don't walk there
+// yet); w.reload(x, z) loads it again (an editor saved it). To keep what
+// changed in a piece: write it in drop.
+#module pieces
+
+#import std/list
+#import std/map
+#import std/math
+#import std/mem
+#import std/thread
+#import std/time
+#import std/vec
+#include <stdlib.h>
+
+/// Every field's zero is the default.
+struct Settings {
+    float size;                  // a piece's width (0: 64); level k's: 2^k times it
+    float reach;                 // level 0's are there this near (0: 3 times size); level k's: 2^k times it
+    int levels;                  // (0: 1: no simpler ones)
+    int limit_mb;                // all pieces' bytes (0: 1024)
+    float show_ms;               // for shows and drops, a next (0: 2)
+    int threads;                 // that load (0: 2; 16 at most)
+};
+
+/// Which piece.
+struct Piece {
+    int level, x, z;
+    float size;                  // its width
+    vec.vec3 at;                 // its corner in the world (x and z the least; y 0)
+    int step;                    // how many times show was called for it
+    size_t bytes;                // what it takes (load sets it)
+};
+
+/// One that's shown.
+[P] struct Shown {
+    Piece *piece;
+    P *data;
+};
+
+static {
+
+    #define KEEP 0.9f                    // (one there counts as this much nearer: no to and fro)
+    #define RETRY_NS 10000000000ull      // (one that couldn't be loaded: again after)
+    #define MAX_THREADS 16
+    #define MAX_PIECE_LEVELS 16
+
+    struct Key {
+        int level, x, z;
+    };
+
+    enum { ASKED, LOADED, READY, FAILED };
+
+    [P] struct Item {
+        Piece piece;
+        P data;
+        int state;
+        bool ok;                         // (the thread's: load's answer)
+        bool stale;                      // (reload: not kept)
+        size_t guess;                    // what it was taken for while it's loaded
+        uint64_t wanted, seen;           // the next it was last kept, shown in
+        uint64_t failed_at;
+    };
+
+    // Pieces that come together: four that replace one, or one of the last
+    // level; how near, 0 .. 1 of its level's reach.
+    struct Group {
+        int level, x, z, n;
+        float key;
+    };
+
+    int by_key(const void *a, const void *b) {
+        const Group *p = a, *q = b;
+        if (p.key != q.key) return p.key < q.key ? -1 : 1;
+        if (p.level != q.level) return q.level - p.level;
+        if (p.x != q.x) return p.x < q.x ? -1 : 1;
+        return p.z < q.z ? -1 : p.z > q.z;
+    }
+
+    // A thread: loads what's asked for, till close.
+    [C, P] void loader([C, P]World *w) {
+        w.lock.lock();
+        defer w.lock.unlock();
+        while (true) {
+            while (!w.stop && !w.asked.len) w.more.wait(&w.lock);
+            if (w.stop) return;
+            [P]Item *it = w.asked[0];
+            for (size_t k = 1; k < w.asked.len; k++) w.asked[k - 1] = w.asked[k];
+            w.asked.len--;
+            w.lock.unlock();
+            it.ok = w.do_load(w.ctx, &it.piece, &it.data);
+            w.lock.lock();
+            w.done.push(it);
+            w.came.signal();
+        }
+    }
+
+    [C, P] [P]Item *item_at([C, P]World *w, int level, int x, int z) {
+        Key k = {level, x, z};
+        [P]Item **found = w.items.at(&k);
+        return found ? *found : NULL;
+    }
+
+    [C, P] float width([C, P]World *w, int level) {
+        return w.set.size * (float)(1 << level);
+    }
+
+    // How far the nearest of what's seen is from piece (x, z) of level,
+    // over the ground.
+    [C, P] float away([C, P]World *w, int level, int x, int z) {
+        float wide = width(w, level), least = 1e30f;
+        for (size_t k = 0; k < w.eyes.len; k++) {
+            float dx = math.max(math.max((float)x * wide - w.eyes[k].x, w.eyes[k].x - (float)(x + 1) * wide), 0.0f);
+            float dz = math.max(math.max((float)z * wide - w.eyes[k].z, w.eyes[k].z - (float)(z + 1) * wide), 0.0f);
+            least = math.min(least, math.sqrt(dx * dx + dz * dz));
+        }
+        return least;
+    }
+
+    // The four that replace piece (x, z) of level, where they're near, and
+    // theirs. key: its own (theirs is no less: it comes first).
+    [C, P] void refine([C, P]World *w, int level, int x, int z, float key) {
+        if (level == 0) return;
+        float k = away(w, level, x, z) / (w.set.reach * (float)(1 << (level - 1)));
+        if (item_at(w, level - 1, 2 * x, 2 * z)) k *= KEEP;
+        if (k > 1) return;
+        k = math.max(k, key);
+        w.groups.push((Group){level - 1, 2 * x, 2 * z, 4, k});
+        for (int c = 0; c < 4; c++) refine(w, level - 1, 2 * x + (c & 1), 2 * z + (c >> 1), k);
+    }
+
+    // The bytes piece k takes, or will: as it was before, or those like it.
+    [C, P] size_t bytes_of([C, P]World *w, Key k) {
+        [P]Item *it = item_at(w, k.level, k.x, k.z);
+        if (it && (it.state == LOADED || it.state == READY)) return it.piece.bytes;
+        size_t *known = w.known.at(&k);
+        if (known) return *known;
+        if (w.loads[k.level]) return (size_t)(w.sums[k.level] / w.loads[k.level]);
+        uint64_t sum = 0, n = 0;
+        for (int l = 0; l < w.set.levels; l++) {
+            sum += w.sums[l];
+            n += w.loads[l];
+        }
+        return n ? (size_t)(sum / n) : 0;
+    }
+
+    // Which pieces to keep, the nearest first (w.plan), as many as fit.
+    [C, P] void make_plan([C, P]World *w) {
+        int top = w.set.levels - 1;
+        float wide = width(w, top), far = w.set.reach * (float)(1 << top), look = far / KEEP;
+        w.groups.clear();
+        w.plan.clear();
+        for (size_t e = 0; e < w.eyes.len; e++) {
+            int x0 = (int)math.floor((w.eyes[e].x - look) / wide), x1 = (int)math.floor((w.eyes[e].x + look) / wide);
+            int z0 = (int)math.floor((w.eyes[e].z - look) / wide), z1 = (int)math.floor((w.eyes[e].z + look) / wide);
+            for (int z = z0; z <= z1; z++) {
+                for (int x = x0; x <= x1; x++) {
+                    bool had = false;            // (by an eye before)
+                    for (size_t b = 0; b < e && !had; b++) {
+                        had = x >= (int)math.floor((w.eyes[b].x - look) / wide) && x <= (int)math.floor((w.eyes[b].x + look) / wide) &&
+                              z >= (int)math.floor((w.eyes[b].z - look) / wide) && z <= (int)math.floor((w.eyes[b].z + look) / wide);
+                    }
+                    if (had) continue;
+                    float k = away(w, top, x, z) / far;
+                    if (item_at(w, top, x, z)) k *= KEEP;
+                    if (k > 1) continue;
+                    w.groups.push((Group){top, x, z, 1, k});
+                    refine(w, top, x, z, k);
+                }
+            }
+        }
+        if (w.groups.len) qsort(w.groups.ptr, w.groups.len, sizeof(Group), by_key);
+        size_t limit = (size_t)w.set.limit_mb << 20, sum = 0;
+        w.fits = 1;
+        w.wanted = 0;
+        for (size_t g = 0; g < w.groups.len; g++) {
+            Group r = w.groups[g];
+            size_t bytes = 0;
+            for (int c = 0; c < r.n; c++) bytes += bytes_of(w, (Key){r.level, r.x + (c & 1), r.z + (c >> 1)});
+            if (sum + bytes > limit) {
+                w.fits = r.key;
+                break;
+            }
+            sum += bytes;
+            for (int c = 0; c < r.n; c++) {
+                Key k = {r.level, r.x + (c & 1), r.z + (c >> 1)};
+                [P]Item *it = item_at(w, k.level, k.x, k.z);
+                if (it && !it.stale) it.wanted = w.clock;
+                w.plan.push(k);
+                w.wanted++;
+            }
+        }
+        // the order they're loaded and shown in: the last level's first (one
+        // missing is a hole; any other has a simpler one there), then the
+        // nearest
+        w.order.clear();
+        for (int rest = 0; rest < 2; rest++) {
+            for (size_t k = 0; k < w.plan.len; k++) {
+                if ((w.plan[k].level != top) == rest) w.order.push(w.plan[k]);
+            }
+        }
+    }
+
+    // Out of the lists; its memory freed (its data was dropped, or never was).
+    [C, P] void forget([C, P]World *w, [P]Item *it) {
+        Key k = {it.piece.level, it.piece.x, it.piece.z};
+        w.items.remove(&k);
+        for (size_t i = 0; i < w.all.len; i++) {
+            if (w.all[i] != it) continue;
+            w.all[i] = w.all[w.all.len - 1];
+            w.all.len--;
+            break;
+        }
+        mem.free(it);
+    }
+
+    // What the threads have loaded.
+    [C, P] void take([C, P]World *w) {
+        while (true) {
+            w.lock.lock();
+            [P]Item *it = NULL;
+            if (w.done.len) {
+                it = w.done[0];
+                for (size_t k = 1; k < w.done.len; k++) w.done[k - 1] = w.done[k];
+                w.done.len--;
+            }
+            w.lock.unlock();
+            if (!it) return;
+            w.loading--;
+            w.coming -= it.guess;
+            if (!it.ok) {
+                it.state = FAILED;
+                it.failed_at = time.now_ns();
+                it.piece.bytes = 0;
+                w.failed++;
+                continue;
+            }
+            it.state = LOADED;
+            w.used += it.piece.bytes;
+            w.sums[it.piece.level] += it.piece.bytes;
+            w.loads[it.piece.level]++;
+            Key k = {it.piece.level, it.piece.x, it.piece.z};
+            w.known.insert(&k, &it.piece.bytes);
+        }
+    }
+
+    // The visible ones: this one, or the four that replace it, once all are
+    // ready.
+    [C, P] void find_visible([C, P]World *w, [P]Item *it) {
+        int l = it.piece.level - 1, x = 2 * it.piece.x, z = 2 * it.piece.z;
+        [P]Item *four[4];
+        bool all = l >= 0;
+        for (int c = 0; c < 4 && all; c++) {
+            four[c] = item_at(w, l, x + (c & 1), z + (c >> 1));
+            all = four[c] && four[c].wanted == w.clock && four[c].state == READY;
+        }
+        if (all) {
+            for (int c = 0; c < 4; c++) find_visible(w, four[c]);
+            return;
+        }
+        w.visible.push(([P]Shown){&it.piece, &it.data});
+        w.now.push(it);
+    }
+
+    [C, P] void turn_visible([C, P]World *w) {
+        // (those of the last time are in w.before)
+        w.before.clear();
+        for (size_t k = 0; k < w.now.len; k++) w.before.push(w.now[k]);
+        w.now.clear();
+        w.visible.clear();
+        for (size_t k = 0; k < w.plan.len; k++) {
+            if (w.plan[k].level != w.set.levels - 1) continue;
+            [P]Item *it = item_at(w, w.plan[k].level, w.plan[k].x, w.plan[k].z);
+            if (it && it.wanted == w.clock && it.state == READY) find_visible(w, it);
+        }
+        w.turns++;
+        for (size_t k = 0; k < w.now.len; k++) {
+            bool was = w.now[k].seen == w.turns - 1;
+            w.now[k].seen = w.turns;
+            if (!was && w.do_turn) w.do_turn(w.ctx, &w.now[k].piece, &w.now[k].data, true);
+        }
+        for (size_t k = 0; k < w.before.len; k++) {
+            if (w.before[k].seen != w.turns && w.do_turn) {
+                w.do_turn(w.ctx, &w.before[k].piece, &w.before[k].data, false);
+            }
+        }
+    }
+
+    // Those not kept, dropped, till end (ns; at least one).
+    [C, P] void drop_some([C, P]World *w, uint64_t end) {
+        bool any = false;
+        w.left = 0;
+        for (size_t i = 0; i < w.all.len; i++) {
+            [P]Item *it = w.all[i];
+            if (it.wanted == w.clock) continue;
+            if (it.state == ASKED) {             // (not begun: never mind; else when it's come)
+                bool waiting = false;
+                w.lock.lock();
+                for (size_t k = 0; k < w.asked.len; k++) {
+                    if (w.asked[k] == it) waiting = true;
+                    else if (waiting) w.asked[k - 1] = w.asked[k];
+                }
+                if (waiting) w.asked.len--;
+                w.lock.unlock();
+                if (!waiting) continue;
+                w.loading--;
+                w.coming -= it.guess;
+            } else if (it.state != FAILED) {
+                if (any && time.now_ns() >= end) {
+                    w.left++;
+                    continue;
+                }
+                any = true;
+                w.used -= it.piece.bytes;
+                w.do_drop(w.ctx, &it.piece, &it.data);
+            }
+            forget(w, it);
+            i--;
+        }
+    }
+
+    // Those that came, into the world, till end (at least one step).
+    [C, P] void show_some([C, P]World *w, uint64_t end) {
+        bool any = false;
+        w.ready = 0;
+        for (size_t k = 0; k < w.order.len; k++) {
+            [P]Item *it = item_at(w, w.order[k].level, w.order[k].x, w.order[k].z);
+            if (!it || it.wanted != w.clock) continue;
+            while (it.state == LOADED && (!any || time.now_ns() < end)) {
+                any = true;
+                bool done = w.do_show(w.ctx, &it.piece, &it.data);
+                it.piece.step++;
+                if (done) it.state = READY;
+            }
+            w.ready += it.state == READY;
+        }
+    }
+
+    // The next ones asked of the threads, as far as there's room.
+    [C, P] void ask([C, P]World *w) {
+        size_t limit = (size_t)w.set.limit_mb << 20;
+        for (size_t k = 0; k < w.order.len && w.loading < 2 * w.nthreads; k++) {
+            Key key = w.order[k];
+            [P]Item *it = item_at(w, key.level, key.x, key.z);
+            if (it && it.state == FAILED && time.now_ns() - it.failed_at > RETRY_NS) {
+                forget(w, it);
+                it = NULL;
+            }
+            if (it) continue;
+            size_t bytes = bytes_of(w, key);
+            if (w.used + w.coming + bytes > limit && w.used + w.coming > 0) return;
+            it = mem.zero(1);
+            if (!it) return;
+            float wide = width(w, key.level);
+            it.piece = (Piece){.level = key.level, .x = key.x, .z = key.z, .size = wide,
+                               .at = {(float)key.x * wide, 0, (float)key.z * wide}};
+            it.guess = bytes;
+            it.wanted = w.clock;
+            if (!w.items.add(&key, &it)) {
+                mem.free(it);
+                return;
+            }
+            w.all.push(it);
+            w.loading++;
+            w.coming += bytes;
+            w.lock.lock();
+            if (key.level == w.set.levels - 1) w.asked.insert(0, it);    // (before finer ones asked for)
+            else w.asked.push(it);
+            w.more.signal();
+            w.lock.unlock();
+        }
+    }
+
+    // Is all as it should be, and what's seen where it was (within a 16th
+    // of a piece)?
+    [C, P] bool steady([C, P]World *w) {
+        if (w.changed || w.loading || w.left || w.ready != w.wanted || w.eyes.len != w.planned.len ||
+            w.set.reach != w.planned_reach || w.set.limit_mb != w.planned_limit) return false;
+        for (size_t k = 0; k < w.eyes.len; k++) {
+            float dx = w.eyes[k].x - w.planned[k].x, dz = w.eyes[k].z - w.planned[k].z;
+            if (dx * dx + dz * dz > w.set.size * w.set.size / 256) return false;
+        }
+        return true;
+    }
+
+    [C, P] void go_on([C, P]World *w, uint64_t end) {
+        w.clock++;
+        w.changed = false;
+        w.planned.clear();
+        for (size_t k = 0; k < w.eyes.len; k++) w.planned.push(w.eyes[k]);
+        w.planned_reach = w.set.reach;
+        w.planned_limit = w.set.limit_mb;
+        take(w);
+        make_plan(w);
+        turn_visible(w);                         // (hidden before they're dropped)
+        drop_some(w, end);
+        show_some(w, end);
+        turn_visible(w);
+        ask(w);
+    }
+
+}
+
+/// A world's pieces (pieces.open). The numbers are to be read.
+[C, P] struct World {
+    [[P]Shown]list.List visible;     // the ones shown now
+    int wanted, ready;               // how many should be there; how many are
+    int loading;                     // asked of the threads
+    int failed;                      // times one couldn't be loaded
+    size_t used;                     // the bytes of those there
+    float fits;                      // how much of the reach the limit lets be there (1: all)
+    Settings set;                    // (reach, limit_mb, show_ms can be changed)
+    // its own
+    C *ctx;
+    bool (*do_load)(C *, Piece *, P *);
+    bool (*do_show)(C *, Piece *, P *);
+    void (*do_drop)(C *, Piece *, P *);
+    void (*do_turn)(C *, Piece *, P *, bool);
+    [vec.vec3]list.List eyes;        // what's seen
+    bool fresh;                      // (the next see begins a new list)
+    [vec.vec3]list.List planned;     // what was seen when it was last gone through, and
+    float planned_reach;             // the settings then
+    int planned_limit;
+    bool changed;                    // (reload)
+    int left;                        // to be dropped still
+    uint64_t clock, turns;
+    [Key, [P]Item *]map.Map *items;
+    [Key, size_t]map.Map *known;     // each piece's bytes, once loaded
+    [[P]Item *]list.List all, now, before;
+    [Group]list.List groups;
+    [Key]list.List plan, order;      // what to keep, the nearest first; as it's loaded
+    size_t coming;                   // what the ones being loaded are taken for
+    uint64_t[MAX_PIECE_LEVELS] sums, loads;
+    [[P]Item *]list.List asked, done;    // (lock)
+    bool stop;                           // (lock)
+    thread.Mutex lock;
+    thread.Cond more, came;
+    thread.Thread[MAX_THREADS] threads;
+    int nthreads;
+};
+
+/// The pieces of a world, none there yet (w.see, then w.next). ctx is given
+/// to the functions; turn (none: NULL) is told when a piece is shown (on)
+/// or hidden. NULL: no memory, or no thread.
+[C, P] [C, P]World *open(C *ctx, bool (*load)(C *, Piece *, P *), bool (*show)(C *, Piece *, P *),
+                         void (*drop)(C *, Piece *, P *), Settings set = {},
+                         void (*turn)(C *, Piece *, P *, bool) = NULL) {
+    if (set.size <= 0) set.size = 64;
+    if (set.reach <= 0) set.reach = 3 * set.size;
+    set.levels = math.min(math.max(set.levels, 1), MAX_PIECE_LEVELS);
+    if (set.limit_mb <= 0) set.limit_mb = 1024;
+    if (set.show_ms <= 0) set.show_ms = 2;
+    set.threads = set.threads <= 0 ? 2 : math.min(set.threads, MAX_THREADS);
+    [C, P]World *w = mem.zero(1);
+    if (!w) return NULL;
+    w.ctx = ctx;
+    w.do_load = load;
+    w.do_show = show;
+    w.do_drop = drop;
+    w.do_turn = turn;
+    w.set = set;
+    w.fits = 1;
+    w.fresh = true;
+    w.changed = true;
+    w.turns = 1;
+    w.items = map.create_map();
+    w.known = map.create_map();
+    for (int k = 0; w.items && w.known && k < set.threads; k++) {
+        thread.Thread t = thread.start([C, P]loader, w);
+        if (!t.ok) break;
+        w.threads[w.nthreads++] = t;
+    }
+    if (!w.nthreads) {
+        w.close();
+        return NULL;
+    }
+    return w;
+}
+
+/// All dropped, its threads ended (a load that has begun is waited for).
+[C, P] void close([C, P]World *w) {
+    if (!w) return;
+    w.lock.lock();
+    w.stop = true;
+    w.more.broadcast();
+    w.lock.unlock();
+    for (int k = 0; k < w.nthreads; k++) w.threads[k].join();
+    if (w.items && w.known) take(w);
+    for (size_t k = 0; k < w.now.len && w.do_turn; k++) w.do_turn(w.ctx, &w.now[k].piece, &w.now[k].data, false);
+    for (size_t k = 0; k < w.all.len; k++) {
+        [P]Item *it = w.all[k];
+        if (it.state == LOADED || it.state == READY) w.do_drop(w.ctx, &it.piece, &it.data);
+        mem.free(it);
+    }
+    w.items.free();
+    w.known.free();
+    w.visible.free();
+    w.eyes.free();
+    w.planned.free();
+    w.all.free();
+    w.now.free();
+    w.before.free();
+    w.groups.free();
+    w.plan.free();
+    w.order.free();
+    w.asked.free();
+    w.done.free();
+    mem.free(w);
+}
+
+/// The pieces around pos are needed (its y doesn't matter). Each frame,
+/// for each camera or player, before next; none since the last next: as
+/// it was.
+[C, P] void see([C, P]World *w, vec.vec3 pos) {
+    if (w.fresh) w.eyes.clear();
+    w.fresh = false;
+    // (past what an int counts, or not a number: nowhere)
+    if (!(math.abs(pos.x) < w.set.size * 1e9f && math.abs(pos.z) < w.set.size * 1e9f)) return;
+    w.eyes.push(pos);
+}
+
+/// Once a frame: what was loaded is shown, what's far is dropped (show_ms
+/// at most), the next ones are asked for. Doesn't wait for a load.
+[C, P] void next([C, P]World *w) {
+    w.fresh = true;
+    if (steady(w)) return;
+    go_on(w, time.now_ns() + (uint64_t)(w.set.show_ms * 1e6f));
+}
+
+/// As next, but waits till all that should be there is (or can't be
+/// loaded), and what shouldn't be is gone.
+[C, P] void finish([C, P]World *w) {
+    w.fresh = true;
+    while (true) {
+        go_on(w, UINT64_MAX);
+        if (!w.loading) return;
+        w.lock.lock();
+        while (!w.done.len) w.came.wait(&w.lock);
+        w.lock.unlock();
+    }
+}
+
+/// The data of level's piece at (x, z) in the world; NULL: it isn't ready.
+[C, P] P *at([C, P]World *w, float x, float z, int level = 0) {
+    if (level < 0 || level >= w.set.levels) return NULL;
+    float wide = width(w, level);
+    [P]Item *it = item_at(w, level, (int)math.floor(x / wide), (int)math.floor(z / wide));
+    return it && it.state == READY ? &it.data : NULL;
+}
+
+/// What's at (x, z) changed (its file was saved): each level's piece there
+/// is dropped by the next next, then loaded again.
+[C, P] void reload([C, P]World *w, float x, float z) {
+    for (int l = 0; l < w.set.levels; l++) {
+        float wide = width(w, l);
+        Key k = {l, (int)math.floor(x / wide), (int)math.floor(z / wide)};
+        [P]Item *it = item_at(w, k.level, k.x, k.z);
+        if (it) it.stale = true;
+        w.changed = true;
+        w.known.remove(&k);
+    }
+}

@@ -54,6 +54,7 @@
 #import std/physics/soft
 #import std/physics/space
 #import std/physics/space/bvh
+#import std/pieces
 #import std/random
 #import std/sha256
 #import std/simd

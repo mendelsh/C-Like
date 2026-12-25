@@ -41,3 +41,6 @@ tests/**
 !/examples/*.c-l
 # object files (MSVC: .obj)
 *.obj
+
+# lands made by examples/terrain (46 MB)
+*.land
