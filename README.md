@@ -1,3 +1,5 @@
+<img src="docs/logo.svg" width="140" alt="C-L">
+
 # c-like
 
 C with a few more features. Valid C is valid c-like: paste C in, use C

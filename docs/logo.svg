@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img">
+<title>C-L</title>
+<circle cx="60" cy="60" r="54" fill="#5CC596"/>
+<circle cx="57" cy="56" r="47" fill="#8FE3BF"/>
+<circle cx="60" cy="60" r="54" fill="none" stroke="#0E3B2E" stroke-width="6"/>
+<path d="M22 37.500 A44 44 0 0 1 41 20.500" fill="none" stroke="#FFFFFF" stroke-width="6" stroke-linecap="round"/>
+<path d="M50.500 17 L51.500 16.700" fill="none" stroke="#FFFFFF" stroke-width="6" stroke-linecap="round"/>
+<g fill="none" stroke-width="11" stroke-linecap="round" stroke-linejoin="round">
+<path d="M55.2 45.8 A20.5 20.5 0 1 0 55.2 76.2 M66.5 61 H71.5 M85 41 V81 H96.5" stroke="#D8FBEA" transform="translate(2 2.500)"/>
+<path d="M55.2 45.8 A20.5 20.5 0 1 0 55.2 76.2 M66.5 61 H71.5 M85 41 V81 H96.5" stroke="#0E3B2E"/>
+</g>
+</svg>
