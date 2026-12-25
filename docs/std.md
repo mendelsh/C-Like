@@ -746,15 +746,15 @@ loaded, shown and dropped. No GPU in it: a server too.
 
 | | |
 |---|---|
-| `[Game, Block]pieces.World *w = pieces.open(&game, load, show, drop, {.size = 64, .reach = 200})` | `defer w.close();` (all dropped; NULL: no memory); `.levels` (1), `.limit_mb` (1024: what the pieces say they take, `p.bytes`), `.show_ms` (2: for shows and drops, a frame), `.threads` (2) |
+| `[Game, Block]pieces.World *w = pieces.open(&game, load, show, drop, {.size = 64, .reach = 200})` | `defer w.close();` (all dropped; NULL: no memory); `.levels` (1), `.limit_mb` (1024: what the pieces say they take, `p.bytes`), `.show_ms` (2: for shows and drops, a frame), `.threads` (2), `.fade`, `.cubes` (below) |
 | `bool load(Game *g, pieces.Piece *p, Block *b)` | in a thread, several at once: read, decode (`p.level`, `p.x`, `p.z`: which; `p.at`, `p.size`: where; set `p.bytes`); false: it can't be (asked again after 10 s) |
 | `bool show(Game *g, pieces.Piece *p, Block *b)` | the caller's thread, in `next`: textures, bodies, entities; false: again, for the next part of it (`p.step`: 0, 1, ...) |
 | `void drop(Game *g, pieces.Piece *p, Block *b)` | the caller's thread: all of it freed (also one loaded, never shown: `p.step` 0); what changed can be saved here |
 | `void turn(Game *g, pieces.Piece *p, Block *b, bool on)` | after the settings, if wanted: a piece is visible from now on, or hidden (its entities on, off) |
 | `w.see(pos)`, `w.next()` | each frame: `see` for each camera or player (a fast car: also where it will be in two seconds), then one `next` (never waits for a load) |
-| `w.visible` | a list: `w.visible[i].data`, `.piece`: what to draw |
+| `w.visible` | a list: `w.visible[i].data`, `.piece`, `.fade`: what to draw |
 | `w.finish()` | waits till all is there: a loading screen, a teleport |
-| `w.at(x, z)` | the data there, NULL if it isn't ready |
+| `w.at(x, z)` | the data there, NULL if it isn't ready (`w.at(x, z, level, y)`) |
 | `w.reload(x, z)` | dropped and loaded again: its file was saved |
 | `w.ready`, `w.wanted`, `w.loading`, `w.failed`, `w.used`, `w.fits` | to look at; `fits`: how much of the reach the limit lets be there (1: all) |
 
@@ -764,6 +764,18 @@ level reaches twice as far as the one before. The simpler one is shown until
 all four are ready and stays under them, and the last level's are loaded
 before all others, so nothing is missing unless even those come too late. When
 what's near doesn't fit the limit, every level reaches less far, evenly.
+
+`.fade = 0.4f` (seconds): no popping. While the four take over, both they and
+the simpler one are in `w.visible`, each with its `.fade`; so are those at the
+edge of the reach as they come and go. A paint function that begins with
+`gfx.fade(c, fade)` (`fade` an argument of its own) draws that part of its
+pixels, no blending needed; the two together are exactly all of them. `turn`
+is called for each as it becomes visible or stops, so both can be on for that
+long. `w.finish()` and a teleport skip the fades.
+
+`.cubes = true`: cut in height too, for floors above each other and caves:
+piece (`p.x`, `p.y`, `p.z`), `size` high, eight for one of the next level; how
+near counts the height. Else a piece is as high as the world (`p.y` 0).
 
 ```c
 #include <stdio.h>

@@ -14,6 +14,7 @@
 #import std/list
 #import std/window
 #import std/mem
+#import std/math
 #include <stdio.h>
 
 /// What gfx's corner function gives a pixel function (blended over the
@@ -276,4 +277,17 @@ bool clear(Target t, uint32_t color) {
     if (!prepare(t, m, cam, tr, color)) return false;
     if (!prepared.corners) return true;
     return DRAW_PREPARED(t, unlit, gpu.CORNER);
+}
+
+/// A paint function's first line, for a thing that comes or goes a little
+/// at a time without blending: only a part of its pixels, in a fine even
+/// pattern. fade: 1 all of it, 0 .. 1 that part as it comes; 0 .. -1 the
+/// part of one that goes, exactly the pixels the one that comes with 1 +
+/// fade hasn't (std/pieces' w.visible[i].fade; two levels of detail).
+void fade(Corner c, float fade) {
+    if (fade >= 1 || fade <= -1) return;
+    float n = c.at.x * 0.06711056f + c.at.y * 0.00583715f;           // (Jimenez's noise)
+    n = 52.9829189f * (n - math.floor(n));
+    n = n - math.floor(n);
+    if (fade >= 0 ? n >= fade : n < 1 + fade) gpu.discard();
 }

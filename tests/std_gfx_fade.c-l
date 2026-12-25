@@ -1,0 +1,47 @@
+// gfx.fade: one that comes and the one that goes for it: each pixel one of
+// the two, never both, as many of each as asked.
+#import std/gfx
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+
+enum { SIDE = 128 };
+
+vec.vec4 part(gfx.Corner c, vec.vec4 color, float fade) {
+    gfx.fade(c, fade);
+    return color;
+}
+
+static uint32_t px[SIDE * SIDE];
+
+int main(void) {
+    defer gpu.close();
+    gfx.Mesh m = gfx.plane();
+    defer m.free();
+    gpu.Texture to = gpu.target(SIDE, SIDE);
+    gfx.Target into = gfx.texture(to);
+    gfx.Camera cam = {.pos = {0, 1, 0.001f}, .near = 0.1f, .far = 10};
+    gfx.Transform flat = {.scale = {9, 1, 9}};
+    float at[5] = {0, 0.25f, 0.5f, 0.9f, 1};
+    for (int k = 0; k < 5; k++) {
+        int coming[2] = {0, 0}, going = 0, none = 0;
+        for (int both = 0; both < 2; both++) {
+            gfx.clear(into, 0);
+            gfx.draw_mesh_with(into, &m, &cam, flat, part, (vec.vec4){1, 0, 0, 1}, at[k]);
+            flat.pos.y = 0.1f;                   // (the other over it: it would cover it)
+            if (both) gfx.draw_mesh_with(into, &m, &cam, flat, part, (vec.vec4){0, 1, 0, 1}, at[k] - 1);
+            flat.pos.y = 0;
+            if (!gpu.read_done(gpu.read(to, 0, 0, SIDE, SIDE), px, true)) printf("%s\n", gpu.why());
+            for (int i = 0; i < SIDE * SIDE; i++) {
+                coming[both] += (px[i] & 0xff) > 0;
+                going += both && (px[i] & 0xff00) > 0;
+                none += both && (px[i] & 0xffff) == 0;
+            }
+        }
+        float share = (float)coming[0] / (SIDE * SIDE);
+        printf("%.2f: %s, none on %d pixels, both on %d\n", (double)at[k], share > at[k] - 0.03f && share < at[k] + 0.03f ? "as many" : "WRONG",
+               none, coming[0] - coming[1]);
+        if (at[k] > 0 && at[k] < 1 && !going) printf("nothing goes\n");
+    }
+    return 0;
+}

@@ -195,6 +195,13 @@ void fell(Woods *w, pieces.Piece *p, Trees *t) {
     t.trunks.free();
 }
 
+// The trees' paint: light.shadowed_cascades, a part of them while they fade.
+vec.vec4 leaves(gfx.Corner c, float fade, const light.Sun suns[..], vec.vec3 eye, light.Look look, gpu.Shadow map,
+                const vec.mat4 to_map[..], const vec.vec4 spheres[..]) {
+    gfx.fade(c, fade);
+    return light.shadowed_cascades(c, suns, eye, look, map, to_map, spheres);
+}
+
 int main(int argc, char **argv) {
     double end = argc > 1 ? atof(argv[1]) : 0;          // (seconds; 0: until closed)
     const char file[..] = "terrain_example.land";
@@ -228,7 +235,7 @@ int main(int argc, char **argv) {
     ground.Ground *solid = ground.open(world, m);
     defer solid.close();
     Woods wd = {world, m};
-    [Woods, Trees]pieces.World *woods = pieces.open(&wd, grow, plant, fell, {.size = 64, .reach = 150, .levels = 4});
+    [Woods, Trees]pieces.World *woods = pieces.open(&wd, grow, plant, fell, {.size = 64, .reach = 150, .levels = 4, .fade = 0.4f});
     if (!woods) return 1;
     defer woods.close();
 
@@ -386,7 +393,7 @@ int main(int argc, char **argv) {
         for (size_t k = 0; k < woods.visible.len; k++) {
             Trees *w = woods.visible[k].data;
             if (!w.pos.len || !gfx.sees_box(sight, w.bounds.lo, w.bounds.hi)) continue;
-            gfx.draw_mesh_with(screen, &w.mesh, &cam, here, light.shadowed_cascades, suns, cam.pos, tree_look, cs.map,
+            gfx.draw_mesh_with(screen, &w.mesh, &cam, here, leaves, woods.visible[k].fade, suns, cam.pos, tree_look, cs.map,
                                cs.to_map, cs.spheres);
         }
         win.show();
