@@ -1,4 +1,4 @@
-# c-like standard library (std/)
+# C-Like standard library (std/)
 
 `#import std/NAME`. Every std type is freed with `x.free()`; write the
 `defer x.free();` right after making it. The full comment at the top of
@@ -37,7 +37,7 @@ All examples build and run (`docs/check.sh`).
 | [`physics/exact`](#physicsexact) | balls, boxes and walls where each contact matters (billiards, Newton's cradle, bounces, rolling, a box sliding, landing, stacked): double, hard contacts, each impact at its time, Newton's law, the exact friction cone, solved to a tolerance |
 | [`physics/fluid`](#physicsfluid) | liquids by SPH (weakly compressible): particles, a tank's walls, pressure and viscosity between neighbours (momentum kept), steps cut for the speed of sound; on the GPU too |
 | [`physics/particles`](#physicsparticles) | forces on point masses for your force function: N-body gravity (exact, threads), uniform gravity, drag, springs; energy and momentum |
-| [`physics/rigid`](#physicsrigid) | rigid bodies in 3D on Box3D: a `World` you step, bodies and shapes that stack, rest, roll, slide and bounce, joints, queries, events; Box3D's API in c-like names |
+| [`physics/rigid`](#physicsrigid) | rigid bodies in 3D on Box3D: a `World` you step, bodies and shapes that stack, rest, roll, slide and bounce, joints, queries, events; Box3D's API in C-Like names |
 | [`physics/scene`](#physicsscene) | the solvers in one scene: a rigid world and articulated trees touching (a link's shape is a body in the rigid world that follows it; what rigid bodies push it with goes back to the tree's joints) |
 | [`physics/soft`](#physicssoft) | soft bodies by XPBD: points, rods (stiff or springy), tetrahedra keeping their volume, walls and balls with friction; ropes, cloth, jelly |
 | [`physics/space`](#physicsspace) | which points are near which: a grid (spatial hash) built in O(n), `near` and `pairs` within a radius; boxes, rays, and `physics/space/bvh`: a dynamic tree of boxes (query, ray and box casts) |
@@ -1101,7 +1101,7 @@ rolling at 1.428571 m/s (5/7 of 2)
 ## physics/collision
 
 Shapes and how they meet, for any solver (physics/rigid stands on it):
-Box3D's collision (Erin Catto's, MIT), in c-like. Shapes:
+Box3D's collision (Erin Catto's, MIT), in C-Like. Shapes:
 `collision.Sphere {center, radius}`, `Capsule {center1, center2, radius}`,
 `HullData` (convex: `create_hull(points, n, max)` / `destroy_hull`,
 `make_box_hull(hx, hy, hz)`: a `BoxHull`, its `.base`), `MeshData`
@@ -1386,7 +1386,7 @@ puts the same known answers to them):
 | `physics/exact` | few balls and walls where each contact matters: billiards, the cradle, rolling | small scenes, double | impacts at their times, Newton's law, the exact friction cone: to 1e-9 and better |
 
 Rigid bodies in 3D (float), on [Box3D](https://github.com/erincatto/box3d)
-(Erin Catto's engine, MIT), in c-like (`std/physics/rigid/SOURCE.md`); its
+(Erin Catto's engine, MIT), in C-Like (`std/physics/rigid/SOURCE.md`); its
 general parts are physics/space (boxes, the tree) and physics/collision
 (shapes, casts, contact points).
 
@@ -1404,7 +1404,7 @@ quaternion), `vel`, `spin`, `friction` (0.6), `restitution` (0), `events`
 `w.weld(a, b, anchor)`.
 
 What `add` gives is Box3D's body, and all of Box3D's API is there in
-c-like names, called on its handles (`rigid.World`, `Body`, `Shape`,
+C-Like names, called on its handles (`rigid.World`, `Body`, `Shape`,
 `Joint` and each kind of joint, `Contact`): `b.position()`, `rotation()`,
 `linear_velocity()`, `angular_velocity()`, `b.set_transform(p, q)`,
 `set_linear_velocity`, `apply_force`, `mass()`, `b.set_friction(f)` (all
@@ -1657,7 +1657,7 @@ box 3 (data 30)
 ## crypto
 
 From formally verified C, vendored unchanged (each `native/SOURCE.md`
-says the version and what's proved); c-like's interface on top.
+says the version and what's proved); C-Like's interface on top.
 
 ```c
 #import std/crypto/mlkem

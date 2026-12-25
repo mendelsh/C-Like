@@ -1,13 +1,13 @@
-# Other people's code in c-like
+# Other people's code in C-Like
 
-c-like is under the MIT license ([LICENSE](LICENSE)). Some modules of `std/`
+C-Like is under the MIT license ([LICENSE](LICENSE)). Some modules of `std/`
 hold or follow other people's work, each under its own license. All of them
 allow any use, also in closed and paid programs.
 
 **Shipping a program?** Its binary holds the parts of `std/` it uses. Put
-c-like's `LICENSE` with it, and the texts below for the modules it imports,
+C-Like's `LICENSE` with it, and the texts below for the modules it imports,
 also through another module (a file of credits, or a page in the program, is
-enough). A module that isn't in the list needs only c-like's own.
+enough). A module that isn't in the list needs only C-Like's own.
 
 | module | from | license | its text |
 |---|---|---|---|

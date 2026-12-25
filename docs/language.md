@@ -1,8 +1,8 @@
-# c-like language reference
+# C-Like language reference
 
-Everything c-like adds to C, with examples that build with the current
+Everything C-Like adds to C, with examples that build with the current
 `clc` (`docs/check.sh` builds and runs every one). Valid C stays valid
-c-like, so anything not listed here is plain C11.
+C-Like, so anything not listed here is plain C11.
 
 Contents: [Built in](#built-in) · [`.` and `->`](#-on-pointers) ·
 [Arrays](#arrays-type-before-the-name) · [Slices](#slices) ·
@@ -59,7 +59,7 @@ in the struct, also a C header's.
 
 ## Arrays: type before the name
 
-| c-like | C | |
+| C-Like | C | |
 |---|---|---|
 | `int[4] a, b;` | `int a[4], b[4];` | both arrays |
 | `int[] c = {5, 6, 7};` | `int c[] = {...};` | length from the items (any type: `Spot[] s = {{1, 2}, {3, 4}};`) |
@@ -677,7 +677,7 @@ reported by clc at that use.
 
 ## Macros
 
-clc expands macros itself, so c-like works inside them (`p.x` on a pointer,
+clc expands macros itself, so C-Like works inside them (`p.x` on a pointer,
 slices, generics). `#macro ... #endmacro` is a macro over several lines with no
 `\`. A block argument `{ ... }` keeps its commas. Macros in a module get its
 prefix outside (`list.MAX`).
@@ -719,7 +719,7 @@ int main(void) {
 
 `#if` / `#ifdef` are worked out as the C compiler would (its predefined
 macros, `-D`, headers). The C output keeps the `#if` lines, so one `.c`
-file still builds on every platform; c-like works inside every branch.
+file still builds on every platform; C-Like works inside every branch.
 A type or function declared in several branches is, in code under the same
 condition, that branch's own; elsewhere, the one the C compiler reads.
 

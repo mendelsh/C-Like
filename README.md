@@ -1,6 +1,6 @@
-<h1><img src="docs/logo.svg" width="72" align="center" alt="">&nbsp; c-like</h1>
+<h1><img src="docs/logo.svg" width="72" align="center" alt="">&nbsp; C-Like</h1>
 
-C with a few more features. Valid C is valid c-like: paste C in, use C
+C with a few more features. Valid C is valid C-Like: paste C in, use C
 headers, move code over bit by bit. `clc` turns `.c-l` files into **one**
 `.c` file and builds it with gcc, clang or MSVC. Tested on 64-bit Linux and
 Windows; written for macOS too, but not tried there yet.
@@ -22,7 +22,7 @@ inlines across modules (clc itself runs ~20% faster that way).
 
 ## Build it
 
-All it needs is a C compiler; clc is written in c-like, and
+All it needs is a C compiler; clc is written in C-Like, and
 `bootstrap/clc.c` is its C.
 
 Linux (also the way to try macOS), in this folder:
@@ -229,7 +229,7 @@ on the GPU.
 #define MAX 8               // in a module: list.MAX outside it
 ```
 
-clc expands macros itself, so c-like works inside them. `#if` / `#ifdef`
+clc expands macros itself, so C-Like works inside them. `#if` / `#ifdef`
 are worked out like the C compiler does (its own macros, `-D`, headers).
 
 ## Vectors and matrices (std/vec)
@@ -414,7 +414,7 @@ and what to put with a program you ship.
 
 ## Thanks
 
-c-like stands on other people's work. Thank you to:
+C-Like stands on other people's work. Thank you to:
 
 - **Erin Catto** for [Box3D](https://github.com/erincatto/box3d), the heart of
   the rigid body physics, and **Dirk Gregorius** and **Cairn Overturf** for

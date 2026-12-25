@@ -1,8 +1,8 @@
-# c-like in one page
+# C-Like in one page
 
-c-like is C11 plus a few features, compiled by `clc` into **one** `.c` file
+C-Like is C11 plus a few features, compiled by `clc` into **one** `.c` file
 and built with gcc, clang or MSVC (Linux, Windows; macOS isn't tried yet). Valid C is valid
-c-like. **Write c-like, not C**: use the features below and `std/` instead
+C-Like. **Write C-Like, not C**: use the features below and `std/` instead
 of hand-rolled C.
 
 Docs: this page → [language.md](language.md) (every feature, with
@@ -66,7 +66,7 @@ int main(void) {
 9 90 3 3 hi 3 1024
 ```
 
-## What c-like adds, at a glance
+## What C-Like adds, at a glance
 
 | feature | example | details |
 |---|---|---|
@@ -85,7 +85,7 @@ int main(void) {
 | generics | `[T] T max(T a, T b)`, `[int]list.List` | [language](language.md#generics) |
 | generic modules | `#generic T, CAP = 16` | [language](language.md#generic-modules) |
 | compile-time types | `type.kind(T, struct)`, `field.ITER(...)` | [language](language.md#types-and-fields-at-compile-time) |
-| macros | `#macro ... #endmacro`; c-like inside macros | [language](language.md#macros) |
+| macros | `#macro ... #endmacro`; C-Like inside macros | [language](language.md#macros) |
 
 ## Rules that bite
 

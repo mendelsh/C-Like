@@ -1,4 +1,4 @@
-# Writing an app in c-like
+# Writing an app in C-Like
 
 How to lay out, build, debug and ship a real program, with a complete
 example. Read [start.md](start.md) first for the language in one page.
@@ -7,7 +7,7 @@ example. Read [start.md](start.md) first for the language in one page.
 
 ```text
 myapp/
-  main.c-l          plain c-like: main(), no #module (its names have no prefix)
+  main.c-l          plain C-Like: main(), no #module (its names have no prefix)
   counter.c-l       #module counter     -> #import counter, counter.make()
   net/              a folder module: every .c-l in it starts with #module net
     socket.c-l
@@ -96,7 +96,7 @@ app: main.c-l $(wildcard *.c-l)
 
 ## Idioms
 
-| C habit | c-like |
+| C habit | C-Like |
 |---|---|
 | `#include <stdint.h>`, `<stdbool.h>`, `<stddef.h>` | nothing: built in |
 | `typedef struct point point;` | nothing: `point p;` works |

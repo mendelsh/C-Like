@@ -1,6 +1,6 @@
 # The GPU
 
-With `std/gpu` an ordinary c-like function runs on the GPU: for each item of
+With `std/gpu` an ordinary C-Like function runs on the GPU: for each item of
 an array, for each corner of a triangle, or for each pixel. There is no
 second language to write and nothing to set up. `std/gfx` builds on it:
 meshes, cameras, lights, models.
