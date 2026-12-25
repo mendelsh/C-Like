@@ -2,7 +2,8 @@
 
 C with a few more features. Valid C is valid c-like: paste C in, use C
 headers, move code over bit by bit. `clc` turns `.c-l` files into **one**
-`.c` file and builds it with gcc, clang or MSVC (Linux, macOS, Windows).
+`.c` file and builds it with gcc, clang or MSVC. Tested on 64-bit Linux and
+Windows; written for macOS too, but not tried there yet.
 
 ```sh
 clc foo.c-l              # the program foo
@@ -18,6 +19,36 @@ looks), `-print-glsl` (each `gpu.run`'s function as GLSL), `-O2`, `-g`, `-Wall`,
 each module apart and keep it (`~/.cache/clc/obj`): a rebuild reads and
 compiles only what changed (nothing changed: it only links, 0.1 s). `-release` compiles the program as one C unit, so the C compiler
 inlines across modules (clc itself runs ~20% faster that way).
+
+## Build it
+
+All it needs is a C compiler; clc is written in c-like, and
+`bootstrap/clc.c` is its C.
+
+Linux (also the way to try macOS), in this folder:
+
+```sh
+make                          # build/clc
+export PATH=$PWD/build:$PATH  # so that clc is found (to keep it: in ~/.bashrc, with this folder's whole path)
+clc -run examples/hello.c-l
+make test                     # all the tests (some minutes)
+```
+
+Windows, with MSVC (in the "x64 Native Tools Command Prompt"), or with
+gcc or clang:
+
+```bat
+mkdir build
+cl /std:c11 /O2 /w /Fobuild\ /Fe:build\clc.exe bootstrap\clc.c
+gcc -std=c11 -O2 -w -o build\clc.exe bootstrap\clc.c
+set CC=gcc
+build\clc -run examples\hello.c-l
+```
+
+(One of the two compile lines; `set CC` names the compiler clc then uses:
+`cl`, `gcc` or `clang`.) Keep `build/` in this folder: clc finds `std/` beside
+it. Programs with GPU code also need `glslc` to build (Ubuntu: `sudo apt
+install glslc`; Windows: the Vulkan SDK) and Vulkan to run.
 
 **New here? Read [docs/start.md](docs/start.md) first**:
 the language in one page, then [docs/language.md](docs/language.md) (every
@@ -430,3 +461,9 @@ both functions can be generic (`[float]corner`, or worked out from the `{ }` and
 and generic structs go to the GPU too (`[Skin, 2]Vert v[..]`, a `[float]Lit` corner; their
 left-out fields aren't there, `type.kind` keeps only the branch a version takes);
 both functions' slices are `const`, the picture starts cleared.
+
+## License
+
+MIT: [LICENSE](LICENSE). Some modules of `std/` hold other people's work,
+under licenses of the same kind: [THIRD_PARTY.md](THIRD_PARTY.md) lists them,
+and what to put with a program you ship.

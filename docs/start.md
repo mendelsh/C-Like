@@ -1,7 +1,7 @@
 # c-like in one page
 
 c-like is C11 plus a few features, compiled by `clc` into **one** `.c` file
-and built with gcc, clang or MSVC (Linux, macOS, Windows). Valid C is valid
+and built with gcc, clang or MSVC (Linux, Windows; macOS isn't tried yet). Valid C is valid
 c-like. **Write c-like, not C**: use the features below and `std/` instead
 of hand-rolled C.
 

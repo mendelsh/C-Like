@@ -1,0 +1,13 @@
+// The smallest program: clc -run examples/hello.c-l
+#include <stdio.h>
+#import std/list
+
+int main(void) {
+    [int]list.List squares = {};
+    defer squares.free();
+    for (int i = 1; i <= 5; i++) squares.push(i * i);
+    printf("hello from c-like:");
+    for (size_t i = 0; i < squares.len; i++) printf(" %d", squares[i]);
+    printf("\n");
+    return 0;
+}
