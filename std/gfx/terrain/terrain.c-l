@@ -49,6 +49,9 @@
 // light sees it, t.cast_all(&cascades) into each cascade, at the detail
 // the camera has.
 //
+// A land changed while it's open (std/land's brushes): drawn so from the
+// next t.look.
+//
 // Solid for std/physics: std/physics/ground (the same triangles as level
 // 0's here, the same holes).
 #module terrain
@@ -183,6 +186,32 @@ static {
         return true;
     }
 
+    // A patch that was read, as it is now (changed since, maybe).
+    const land.Patch *now_of(Terrain *t, const Job *j) {
+        const land.Patch *now = t.land.changed_at(j.level, j.i, j.j) ? t.land.patch(j.level, j.i, j.j) : NULL;
+        return now ? now : j.data;
+    }
+
+    // The patches in the map that changed since the last look, again.
+    void take_changes(Terrain *t) {
+        land.Map *m = t.land;
+        for (size_t k = 0; k < m.changes.len; k++) {
+            if (m.changes[k].version <= t.version) continue;
+            int l = m.changes[k].level, i = m.changes[k].i, j = m.changes[k].j;
+            float lo, hi;
+            m.range(l, i, j, &lo, &hi);
+            t.tallest[l] = math.max(t.tallest[l], hi - lo);
+            uint32_t at = t.place[number(t, l, i, j)];
+            const land.Patch *p = at < t.nslots ? m.patch(l, i, j) : NULL;
+            if (!p) continue;                    // (not in it: as it is now once it's read)
+            const uint32_t *px = p.px[0];
+            if (!gpu.update(t.map, px[0..TILE_W * TILE_H], at % t.columns * TILE_W, at / t.columns * TILE_H, TILE_W, TILE_H)) {
+                fail("the map", gpu.why());
+            }
+        }
+        t.version = m.version;
+    }
+
     // What the threads have read, into the map (at most n).
     void take(Terrain *t, int n) {
         for (int k = 0; k < n; k++) {
@@ -201,7 +230,7 @@ static {
             if (!j.data) {
                 fail("a part of the land couldn't be read");
                 t.failed++;
-            } else if (put(t, patch, j.data)) {
+            } else if (put(t, patch, now_of(t, &j))) {
                 t.loads++;
             }
             mem.free(j.data);
@@ -352,6 +381,7 @@ struct Terrain {
     float[land.MAX_LEVELS] reach;      // how far each level is used
     float[land.MAX_LEVELS] tallest;    // its tallest patch
     vec.vec3 eye;
+    uint64_t version;            // the land's, at the last look
     uint64_t clock;              // looks
     size_t nslots, columns;
     Slot *slots;
@@ -395,6 +425,7 @@ Terrain *open(land.Map *m, Settings set = {}) {
     }
     t.land = m;
     t.set = set;
+    t.version = m.version;
     t.clock = 1;
     // the map: as square as it can be, at most 16384 a side
     size_t want = math.max(((size_t)set.limit_mb << 20) / sizeof(land.Patch), (size_t)16);
@@ -474,6 +505,7 @@ void close(Terrain *t) {
 /// what was read since goes to the GPU, what's needed next is asked for.
 /// Each frame, before its draws. Doesn't wait.
 void look(Terrain *t, const gfx.Camera *cam) {
+    if (t.land.version != t.version) take_changes(t);
     take(t, TAKES);
     t.clock++;
     t.eye = cam.pos;

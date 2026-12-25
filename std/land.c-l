@@ -18,6 +18,20 @@
 //     vec.vec3 n = m.normal(x, z);
 //     if (m.hole(x, z)) ...
 //
+// Changed while it's open (an editor's brushes, a crater): std/gfx/terrain
+// draws it so from its next look, std/physics/ground has it solid a few
+// updates later. In memory, until m.save_changes() writes what changed to the file:
+//
+//     m.begin();                                    // (a stroke, to undo: when the button goes down)
+//     m.raise(at, 12, 5 * dt);                      // each frame: 12 m around at, up 5 m a second
+//     m.smooth(at, 12, 0.2f);  m.flatten(at, 12, height, 0.2f);  m.paint(at, 12, 2, 0.1f);
+//     m.cut(at, 3);  m.mend(at, 3);                 // a hole there; none
+//     land.Stroke *s = m.end();                     // when it's let go
+//     m.swap(s);                                    // undone; again: redone (s.free())
+//     vec.vec3 at;  if (m.ray(cam.pos, dir, 1000, &at)) ...     // where the mouse points
+//
+// m.brush: a brush of one's own; m.get, m.put: its points, as numbers.
+//
 // The grid: w x h cells, cell wide each; point (i, j) at x = i * cell,
 // z = j * cell from m.at (yours to set: 0, 0, 0), y its height. A cell is
 // two triangles, cut from its corner (i + 1, j) to (i, j + 1), as
@@ -35,10 +49,13 @@
 #module land
 
 #import std/file
+#import std/list
+#import std/map
 #import std/vec
 #import std/math
 #import std/mem
 #import std/str
+#import std/thread
 #include <stdio.h>
 #include <string.h>
 
@@ -86,6 +103,21 @@ static {
         int level, i, j;
         uint64_t used;                   // (0: free)
         Patch *patch;
+    };
+
+    // A patch that isn't as the file had it when it was opened.
+    struct Change {
+        int level, i, j;
+        uint64_t version;                // the land's when it last changed
+        Patch *patch;                    // (NULL: saved, the file has it)
+        float *exact;                    // level 0: its heights, not cut to 16 bits
+    };
+
+    // A level 0 patch as it was before a stroke (or after, once swapped).
+    struct Before {
+        int i, j;
+        Patch *patch;
+        float *exact;
     };
 
     char why_text[300];
@@ -196,6 +228,202 @@ static {
         }
     }
 
+    Change *change_of(const Map *m, int level, int i, int j) {
+        if (!m.changes.len) return NULL;
+        uint64_t k = patch_number(m, level, i, j);
+        uint32_t *at = m.changed.at(&k);
+        return at ? &((Map *)m).changes[*at] : NULL;
+    }
+
+    // Patch (i, j) of level to be written to (as it is now): it's changed
+    // from here on. NULL: it can't be read, no memory.
+    Change *to_change(Map *m, int level, int i, int j) {
+        Change *c = change_of(m, level, i, j);
+        if (!c || !c.patch) {
+            const Patch *now = m.patch(level, i, j);
+            Patch *own = mem.alloc(1);
+            float *exact = level ? NULL : [float]mem.alloc(POINTS * POINTS);
+            if (!m.changed) m.changed = map.create_map();
+            uint64_t number = patch_number(m, level, i, j);
+            uint32_t at = (uint32_t)m.changes.len;
+            if (!now || !own || (!level && !exact) || !m.changed) {
+                mem.free(own);
+                mem.free(exact);
+                fail(now ? "no memory" : "the land can't be read");
+                return NULL;
+            }
+            *own = *now;
+            for (int z = 0; z < POINTS && exact; z++) {
+                for (int x = 0; x < POINTS; x++) exact[z * POINTS + x] = m.height_in(own, x, z);
+            }
+            for (int k = 0; k < KEPT; k++) {     // (once saved, it's read anew)
+                Kept *e = &m.kept[k];
+                if (e.used && e.level == level && e.i == i && e.j == j) e.used = 0;
+            }
+            m.lock.lock();
+            if (!c && m.changed.add(&number, &at)) {
+                m.changes.push((Change){.level = level, .i = i, .j = j});
+                if (m.changes.len > at) c = &m.changes[at];
+                else m.changed.remove(&number);
+            }
+            if (c) {
+                c.patch = own;
+                c.exact = exact;
+            }
+            m.lock.unlock();
+            if (!c) {
+                mem.free(own);
+                mem.free(exact);
+                fail("no memory");
+                return NULL;
+            }
+            m.unsaved++;
+        }
+        if (level == 0 && m.stroke) {
+            Stroke *s = m.stroke;
+            for (size_t k = 0; k < s.patches.len; k++) {
+                if (s.patches[k].i == i && s.patches[k].j == j) return c;
+            }
+            Before b = {.i = i, .j = j, .patch = mem.alloc(1), .exact = mem.alloc(POINTS * POINTS)};
+            if (!b.patch || !b.exact) {
+                mem.free(b.patch);
+                mem.free(b.exact);
+                fail("no memory");
+                return NULL;
+            }
+            *b.patch = *c.patch;
+            mem.copy(b.exact, c.exact, POINTS * POINTS);
+            s.patches.push(b);
+        }
+        return c;
+    }
+
+    // Patch (i, j) of level l from the four of the level before, once for
+    // m.version.
+    bool make_coarser(Map *m, int l, int i, int j) {
+        if (m.changed_at(l, i, j) == m.version) return true;
+        Patch *kids[4] = {};
+        uint16_t lo = 0xffff, hi = 0;
+        Change *c = to_change(m, l, i, j);
+        if (!c) return false;
+        for (int k = 0; k < 4; k++) {
+            int ci = 2 * i + (k & 1), cj = 2 * j + (k >> 1);
+            if (ci >= m.nx[l - 1] || cj >= m.nz[l - 1]) continue;
+            kids[k] = (Patch *)m.patch(l - 1, ci, cj);       // (the last few stay)
+            if (!kids[k]) return fail("the land can't be read");
+            uint64_t ck = patch_number(m, l - 1, ci, cj);
+            lo = math.min(lo, m.ranges[2 * ck]);
+            hi = math.max(hi, m.ranges[2 * ck + 1]);
+        }
+        m.lock.lock();
+        coarser(kids, c.patch);
+        m.lock.unlock();
+        c.version = m.version;
+        uint64_t n = patch_number(m, l, i, j);
+        m.ranges[2 * n] = lo;
+        m.ranges[2 * n + 1] = hi;
+        return true;
+    }
+
+    // A changed level 0 patch's range, its version.
+    void touched(Map *m, Change *c) {
+        uint64_t n = patch_number(m, 0, c.i, c.j);
+        range_of(c.patch, &m.ranges[2 * n], &m.ranges[2 * n + 1]);
+        c.version = m.version;
+    }
+
+    // The heights of points (x0 .. x1, z0 .. z1), row by row.
+    bool heights_in(Map *m, int x0, int z0, int x1, int z1, float out[..]) {
+        size_t w = (size_t)(x1 - x0 + 1);
+        Point[POINTS] row;
+        for (int z = z0; z <= z1; z++) {
+            for (int x = x0; x <= x1; x += POINTS) {
+                int n = math.min(x1 - x + 1, (int)POINTS);
+                if (!m.get(x, z, n, 1, row[0..n])) return false;
+                for (int k = 0; k < n; k++) out[(size_t)(z - z0) * w + (size_t)(x - x0 + k)] = row[k].height;
+            }
+        }
+        return true;
+    }
+
+    // How far along a ray leaves lo .. hi, one way.
+    float leaves(float o, float go, float lo, float hi) {
+        return go > 0 ? (hi - o) / go : go < 0 ? (lo - o) / go : 1e30f;
+    }
+
+    // A place's cell, kept in patch i.
+    int inside(float at, int i, int n) {
+        return math.min(math.max((int)math.floor(at), i * CELLS), math.min((i + 1) * CELLS, n) - 1);
+    }
+
+    // How far along a ray meets a cell's triangle: the plane y = a + bx * x
+    // / wide + bz * z / wide, over its first half (or its second). 1e30: not.
+    float plane(vec.vec3 o, vec.vec3 dir, float a, float bx, float bz, float wide, bool first) {
+        float down = dir.y - (bx * dir.x + bz * dir.z) / wide, over = o.y - a - (bx * o.x + bz * o.z) / wide;
+        if (down == 0) return 1e30f;
+        float t = -over / down, x = (o.x + dir.x * t) / wide, z = (o.z + dir.z * t) / wide, e = 1e-4f;
+        if (!(t >= 0) || x < -e || z < -e || x > 1 + e || z > 1 + e) return 1e30f;
+        return (first ? x + z <= 1 + e : x + z >= 1 - e) ? t : 1e30f;
+    }
+
+    // What the ready brushes are given.
+    struct Dab {
+        float by, height;
+        int layer;
+        uint32_t seed;
+        const float means[..];           // (smooth's: the points' around them)
+        int x0, z0, across;
+    };
+
+    void raise_one(Dab *d, Point *p, int x, int z, float near) {
+        (void)x;
+        (void)z;
+        p.height += d.by * near;
+    }
+
+    void flatten_one(Dab *d, Point *p, int x, int z, float near) {
+        (void)x;
+        (void)z;
+        p.height += (d.height - p.height) * math.min(d.by * near, 1.0f);
+    }
+
+    void smooth_one(Dab *d, Point *p, int x, int z, float near) {
+        float mean = d.means[(size_t)(z - d.z0) * (size_t)d.across + (size_t)(x - d.x0)];
+        p.height += (mean - p.height) * math.min(d.by * near, 1.0f);
+    }
+
+    // Some of the other layers' 15ths given to layer: as many as it should
+    // be on the average (15ths are too coarse for a little each frame).
+    void paint_one(Dab *d, Point *p, int x, int z, float near) {
+        if (p.mix == HOLE) return;
+        uint32_t r = ((uint32_t)x * 0x9e3779b1u ^ (uint32_t)z * 0x85ebca77u ^ d.seed * 0xc2b2ae3du) * 0x27d4eb2fu;
+        r ^= r >> 15;
+        int have = (int)(p.mix >> (4 * d.layer) & 15);
+        int n = (int)((float)(15 - have) * math.min(d.by * near, 1.0f) + (float)(r & 0xffff) / 65536);
+        for (n = math.min(n, 15 - have); n > 0; n--) {
+            int most = -1;                       // (from the one with the most)
+            for (int k = 0; k < LAYERS; k++) {
+                if (k != d.layer && (p.mix >> (4 * k) & 15) &&
+                    (most < 0 || (p.mix >> (4 * k) & 15) > (p.mix >> (4 * most) & 15))) most = k;
+            }
+            if (most < 0) return;
+            p.mix += (1u << (4 * d.layer)) - (1u << (4 * most));
+        }
+    }
+
+    // (a point's cell is there or not: by the cell's middle, not the point)
+    struct Holes {
+        float x, z, radius;                      // (in cells)
+        uint32_t mix;                            // HOLE; or for those that are holes
+    };
+
+    void hole_one(Holes *h, Point *p, int x, int z, float near) {
+        (void)near;
+        float dx = (float)x + 0.5f - h.x, dz = (float)z + 0.5f - h.z;
+        if (dx * dx + dz * dz > h.radius * h.radius) return;
+        if (h.mix == HOLE || p.mix == HOLE) p.mix = h.mix;
+    }
+
     // The level 0 patch around (x, z) (in cells), and the cell in it.
     const Patch *patch_under(Map *m, float x, float z, int *cx, int *cz, float *fx, float *fz) {
         float gx = math.min(math.max((x - m.at.x) / m.cell, 0.0f), (float)m.w);
@@ -210,6 +438,11 @@ static {
 
 }
 
+/// What a stroke changed (m.end): for m.swap; yours to free.
+struct Stroke {
+    [Before]list.List patches;
+};
+
 /// A land opened (land.open). at: where its point (0, 0) at height 0 is in
 /// the world; yours to set.
 struct Map {
@@ -219,6 +452,8 @@ struct Map {
     vec.vec3 at;
     int levels;                  // of detail: 0 the finest
     int[MAX_LEVELS] nx, nz;      // each level's patches
+    uint64_t version;            // counts its changes (0: none since it was opened)
+    int unsaved;                 // patches changed and not saved
     // its own
     uint64_t[MAX_LEVELS] first;  // each level's first patch in the file
     uint64_t patches;            // all of them
@@ -227,6 +462,12 @@ struct Map {
     file.File file;              // (m.patch's)
     Kept[KEPT] kept;
     uint64_t clock;
+    [Change]list.List changes;   // (its patches: under lock)
+    [uint64_t, uint32_t]map.Map *changed;    // a patch's number: which of them (lock)
+    [Point]list.List points;     // a brush's
+    [float]list.List work;
+    Stroke *stroke;              // (since m.begin)
+    thread.Mutex lock;           // (threads: m.read)
 };
 
 /// Why the last call failed.
@@ -426,30 +667,59 @@ Map *open(const char path[..]) {
         return NULL;
     }
     mem.copy(m.path, path.ptr, path.len);
+    setvbuf(f, NULL, _IONBF, 0);                 // (what m.save_changes writes is seen, not a copy from before)
     m.file = f;
     return m;
 }
 
+/// Its memory freed; changes that weren't saved are gone.
 void close(Map *m) {
     if (!m) return;
     m.file.close();
+    for (size_t k = 0; k < m.changes.len; k++) {
+        mem.free(m.changes[k].patch);
+        mem.free(m.changes[k].exact);
+    }
+    m.changes.free();
+    m.changed.free();
+    m.points.free();
+    m.work.free();
+    m.stroke.free();
     for (int k = 0; k < KEPT; k++) mem.free(m.kept[k].patch);
     mem.free(m.ranges);
     mem.free(m.path);
     mem.free(m);
 }
 
-/// Patch (i, j) of level into *out, from f, a file of its own opened by
-/// m.reader() (threads: one each). false if it can't be read.
+/// Patch (i, j) of level into *out as it is now, from f, a file of its own
+/// opened by m.reader() (threads: one each), or changed. false if it can't
+/// be read.
 bool read(const Map *m, file.File f, int level, int i, int j, Patch *out) {
     if (!f || level < 0 || level >= m.levels || i < 0 || j < 0 || i >= m.nx[level] || j >= m.nz[level]) return false;
+    Map *own = (Map *)m;                         // (its lock)
+    own.lock.lock();
+    const Change *c = m.change_of(level, i, j);
+    bool here = c && c.patch;
+    if (here) *out = *c.patch;
+    own.lock.unlock();
+    if (here) return true;
     return f.seek(patch_at(m, patch_number(m, level, i, j))) &&
            f.read(((char *)out)[0..sizeof(Patch)]).len == sizeof(Patch);
 }
 
 /// The land's file opened once more, for m.read (f.close() it).
 file.File reader(const Map *m) {
-    return file.open(str.from_c(m.path), "rb");
+    file.File f = file.open(str.from_c(m.path), "rb");
+    if (f) setvbuf(f, NULL, _IONBF, 0);
+    return f;
+}
+
+/// The land's version when patch (i, j) of level last changed (0: not
+/// since it was opened). What's made from a patch: made again when this is
+/// more than it was.
+uint64_t changed_at(const Map *m, int level, int i, int j) {
+    const Change *c = m.change_of(level, i, j);
+    return c ? c.version : 0;
 }
 
 /// The lowest and highest ground of patch (i, j) of level (in the world:
@@ -474,6 +744,8 @@ uint32_t mix_in(const Patch *p, int x, int z) {
 /// Patch (i, j) of level, read now or kept from before (the last 64 are, 34
 /// KB each): good until the next call. NULL if it can't be. One thread.
 const Patch *patch(Map *m, int level, int i, int j) {
+    const Change *c = m.change_of(level, i, j);
+    if (c && c.patch) return c.patch;
     Kept *oldest = &m.kept[0];
     m.clock++;
     for (int k = 0; k < KEPT; k++) {
@@ -548,4 +820,356 @@ uint32_t mix_at(Map *m, float x, float z) {
     float fx, fz;
     const Patch *p = patch_under(m, x, z, &cx, &cz, &fx, &fz);
     return p ? mix_in(p, cx, cz) : HOLE;
+}
+
+/// The points (x .. x + w - 1, z .. z + h - 1) of the grid (all in the
+/// land: 0 .. m.w, 0 .. m.h), row by row, into out (w * h of them); their
+/// heights without m.at. false (land.why()) if they can't be read.
+bool get(Map *m, int x, int z, int w, int h, Point out[..]) {
+    if (w < 1 || h < 1) return true;
+    if (x < 0 || z < 0 || w > m.w + 1 - x || h > m.h + 1 - z || out.len < (size_t)w * (size_t)h) {
+        return fail("land.get: points past its edge, or no room for them");
+    }
+    int i1 = math.min((x + w - 1) / CELLS, m.nx[0] - 1), j1 = math.min((z + h - 1) / CELLS, m.nz[0] - 1);
+    for (int j = math.min(z / CELLS, j1); j <= j1; j++) {
+        for (int i = math.min(x / CELLS, i1); i <= i1; i++) {
+            const Patch *p = m.patch(0, i, j);
+            if (!p) return fail("the land can't be read");
+            const Change *c = m.change_of(0, i, j);
+            const float *exact = c ? c.exact : NULL;
+            int x0 = i * CELLS, z0 = j * CELLS;
+            for (int gz = math.max(z, z0); gz <= math.min(z + h - 1, z0 + CELLS); gz++) {
+                for (int gx = math.max(x, x0); gx <= math.min(x + w - 1, x0 + CELLS); gx++) {
+                    int px = gx - x0, pz = gz - z0;
+                    out[(size_t)(gz - z) * (size_t)w + (size_t)(gx - x)] =
+                        (Point){exact ? exact[pz * POINTS + px] : m.height_in(p, px, pz), mix_in(p, px, pz)};
+                }
+            }
+        }
+    }
+    return true;
+}
+
+/// Those points as in gives them (heights cut to m.lo .. m.hi), and all
+/// that follows from them: normals, the coarser levels. What's past the
+/// land's edge is left out. false (land.why()) if it can't be.
+bool put(Map *m, int x, int z, int w, int h, const Point in[..]) {
+    if (w < 1 || h < 1) return true;
+    if (in.len < (size_t)w * (size_t)h) return fail("land.put: w * h points");
+    int x0 = math.max(x, 0), z0 = math.max(z, 0), x1 = math.min(x + w - 1, m.w), z1 = math.min(z + h - 1, m.h);
+    if (x0 > x1 || z0 > z1) return true;
+    // the patches with one of them, or a point beside one (its normal)
+    int i0 = math.max(x0 - 1, 0) / CELLS, j0 = math.max(z0 - 1, 0) / CELLS;
+    if (i0 > 0 && math.max(x0 - 1, 0) % CELLS == 0) i0--;        // (an edge is in both)
+    if (j0 > 0 && math.max(z0 - 1, 0) % CELLS == 0) j0--;
+    int i1 = math.min((x1 + 1) / CELLS, m.nx[0] - 1), j1 = math.min((z1 + 1) / CELLS, m.nz[0] - 1);
+    i0 = math.min(i0, i1);
+    j0 = math.min(j0, j1);
+    for (int j = j0; j <= j1; j++) {             // (all there before any is changed)
+        for (int i = i0; i <= i1; i++) {
+            if (!to_change(m, 0, i, j)) return false;
+        }
+    }
+    m.version++;
+    float step = 65535 / (m.hi - m.lo);
+    for (int j = j0; j <= j1; j++) {
+        for (int i = i0; i <= i1; i++) {
+            Change *c = m.change_of(0, i, j);
+            int px = i * CELLS, pz = j * CELLS;
+            m.lock.lock();
+            for (int gz = math.max(z0, pz); gz <= math.min(z1, pz + CELLS); gz++) {
+                for (int gx = math.max(x0, px); gx <= math.min(x1, px + CELLS); gx++) {
+                    Point p = in[(size_t)(gz - z) * (size_t)w + (size_t)(gx - x)];
+                    float y = math.min(math.max(p.height, m.lo), m.hi);
+                    uint32_t *at = &c.patch.px[gz - pz][gx - px];
+                    c.exact[(gz - pz) * POINTS + gx - px] = y;
+                    *at = (*at & 0xffff0000u) | (uint32_t)math.min((y - m.lo) * step + 0.5f, 65535.0f);
+                    at[POINTS] = gx < m.w && gz < m.h ? p.mix : HOLE;
+                }
+            }
+            m.lock.unlock();
+        }
+    }
+    // normals: of these points and those beside them
+    int nx0 = math.max(x0 - 1, 0), nz0 = math.max(z0 - 1, 0), nx1 = math.min(x1 + 1, m.w), nz1 = math.min(z1 + 1, m.h);
+    int gx0 = math.max(nx0 - 1, 0), gz0 = math.max(nz0 - 1, 0), gx1 = math.min(nx1 + 1, m.w), gz1 = math.min(nz1 + 1, m.h);
+    size_t across = (size_t)(gx1 - gx0 + 1), n = across * (size_t)(gz1 - gz0 + 1);
+    m.work.resize(n);
+    if (m.work.len != n) return fail("no memory");
+    if (!heights_in(m, gx0, gz0, gx1, gz1, m.work[0..])) return false;
+    for (int j = j0; j <= j1; j++) {
+        for (int i = i0; i <= i1; i++) {
+            Change *c = m.change_of(0, i, j);
+            int px = i * CELLS, pz = j * CELLS;
+            m.lock.lock();
+            // (its points past the land's edge: as the edge's)
+            int xs = nx1 == m.w ? px + CELLS : math.min(nx1, px + CELLS), zs = nz1 == m.h ? pz + CELLS : math.min(nz1, pz + CELLS);
+            for (int az = math.max(nz0, pz); az <= zs; az++) {
+                for (int ax = math.max(nx0, px); ax <= xs; ax++) {
+                    int gx = math.min(ax, m.w), gz = math.min(az, m.h);
+                    int l = math.max(gx - 1, 0), r = math.min(gx + 1, m.w), u = math.max(gz - 1, 0), d = math.min(gz + 1, m.h);
+                    size_t row = (size_t)(gz - gz0) * across, col = (size_t)(gx - gx0);
+                    float dx = m.work[row + (size_t)(r - gx0)] - m.work[row + (size_t)(l - gx0)];
+                    float dz = m.work[(size_t)(d - gz0) * across + col] - m.work[(size_t)(u - gz0) * across + col];
+                    if (ax > m.w) dx = 0;
+                    if (az > m.h) dz = 0;
+                    vec.vec3 up = vec.normalize((vec.vec3){-dx / ((float)(r - l) * m.cell), 1, -dz / ((float)(d - u) * m.cell)});
+                    uint32_t *at = &c.patch.px[az - pz][ax - px], high = *at & 0xffffu;
+                    if (ax > m.w || az > m.h) {
+                        float y = m.work[row + col];
+                        c.exact[(az - pz) * POINTS + ax - px] = y;
+                        high = (uint32_t)math.min((y - m.lo) * step + 0.5f, 65535.0f);
+                    }
+                    *at = high | packed(up.x) << 16 | packed(up.z) << 24;
+                }
+            }
+            m.lock.unlock();
+            touched(m, c);
+        }
+    }
+    for (int l = 1; l < m.levels; l++) {
+        for (int j = j0 >> l; j <= j1 >> l; j++) {
+            for (int i = i0 >> l; i <= i1 >> l; i++) {
+                if (!make_coarser(m, l, i, j)) return false;
+            }
+        }
+    }
+    return true;
+}
+
+/// A brush: each point within radius of at (in the world; its y doesn't
+/// matter) given to f, which changes it: p.height (without m.at), p.mix;
+/// (x, z) its place in the grid; near: 1 in the middle, 0 at the rim,
+/// smooth between. false (land.why()) if it can't be.
+[C] bool brush(Map *m, vec.vec3 at, float radius, void (*f)(C *ctx, Point *p, int x, int z, float near), C *ctx) {
+    float cx = (at.x - m.at.x) / m.cell, cz = (at.z - m.at.z) / m.cell, r = radius / m.cell;
+    // (as numbers first: far off the land is past what an int holds)
+    if (!(r > 0 && cx + r >= 0 && cz + r >= 0 && cx - r <= (float)m.w && cz - r <= (float)m.h)) return true;
+    int x0 = (int)math.ceil(math.max(cx - r, 0.0f)), z0 = (int)math.ceil(math.max(cz - r, 0.0f));
+    int x1 = (int)math.floor(math.min(cx + r, (float)m.w)), z1 = (int)math.floor(math.min(cz + r, (float)m.h));
+    if (x0 > x1 || z0 > z1) return true;
+    int w = x1 - x0 + 1, h = z1 - z0 + 1;
+    m.points.resize((size_t)w * (size_t)h);
+    if (m.points.len != (size_t)w * (size_t)h) return fail("no memory");
+    if (!m.get(x0, z0, w, h, m.points[0..])) return false;
+    for (int z = z0; z <= z1; z++) {
+        for (int x = x0; x <= x1; x++) {
+            float dx = (float)x - cx, dz = (float)z - cz, t = 1 - math.sqrt(dx * dx + dz * dz) / r;
+            if (t > 0) f(ctx, &m.points[(size_t)(z - z0) * (size_t)w + (size_t)(x - x0)], x, z, t * t * (3 - 2 * t));
+        }
+    }
+    return m.put(x0, z0, w, h, m.points[0..]);
+}
+
+/// The ground within radius of at raised by by in the middle (less than 0:
+/// lowered), nothing at the rim. Small steps add up (its exact heights are
+/// kept until m.save_changes).
+bool raise(Map *m, vec.vec3 at, float radius, float by) {
+    Dab d = {.by = by};
+    return m.brush(at, radius, raise_one, &d);
+}
+
+/// ... drawn to height (in the world) by strength (0 .. 1) of the way.
+bool flatten(Map *m, vec.vec3 at, float radius, float height, float strength) {
+    Dab d = {.by = strength, .height = height - m.at.y};
+    return m.brush(at, radius, flatten_one, &d);
+}
+
+/// ... each point drawn to the mean of the 5 x 5 around it.
+bool smooth(Map *m, vec.vec3 at, float radius, float strength) {
+    enum { AROUND = 2 };
+    float cx = (at.x - m.at.x) / m.cell, cz = (at.z - m.at.z) / m.cell, r = radius / m.cell;
+    if (!(r > 0 && cx + r >= 0 && cz + r >= 0 && cx - r <= (float)m.w && cz - r <= (float)m.h)) return true;
+    int x0 = (int)math.max(cx - r, 0.0f), z0 = (int)math.max(cz - r, 0.0f);
+    int x1 = (int)math.min(cx + r + 1, (float)m.w), z1 = (int)math.min(cz + r + 1, (float)m.h);
+    int gx0 = math.max(x0 - AROUND, 0), gz0 = math.max(z0 - AROUND, 0);
+    int gx1 = math.min(x1 + AROUND, m.w), gz1 = math.min(z1 + AROUND, m.h);
+    size_t across = (size_t)(gx1 - gx0 + 1), n = across * (size_t)(gz1 - gz0 + 1), w = (size_t)(x1 - x0 + 1);
+    float *all = mem.alloc(n), *means = mem.alloc(w * (size_t)(z1 - z0 + 1));
+    defer mem.free(all);
+    defer mem.free(means);
+    if (!all || !means) return fail("no memory");
+    if (!heights_in(m, gx0, gz0, gx1, gz1, all[0..n])) return false;
+    for (int z = z0; z <= z1; z++) {
+        for (int x = x0; x <= x1; x++) {
+            float sum = 0;
+            int count = 0;
+            for (int gz = math.max(z - AROUND, 0); gz <= math.min(z + AROUND, m.h); gz++) {
+                for (int gx = math.max(x - AROUND, 0); gx <= math.min(x + AROUND, m.w); gx++) {
+                    sum += all[(size_t)(gz - gz0) * across + (size_t)(gx - gx0)];
+                    count++;
+                }
+            }
+            means[(size_t)(z - z0) * w + (size_t)(x - x0)] = sum / (float)count;
+        }
+    }
+    Dab d = {.by = strength, .means = means[0..w * (size_t)(z1 - z0 + 1)], .x0 = x0, .z0 = z0, .across = (int)w};
+    return m.brush(at, radius, smooth_one, &d);
+}
+
+/// ... layer (0 .. 7) given strength (0 .. 1) of the other layers' shares.
+bool paint(Map *m, vec.vec3 at, float radius, int layer, float strength) {
+    if (layer < 0 || layer >= LAYERS) return fail("land.paint: a layer, 0 to 7");
+    Dab d = {.by = strength, .layer = layer, .seed = (uint32_t)m.version + 1};
+    return m.brush(at, radius, paint_one, &d);
+}
+
+/// A hole: no ground in the cells whose middle is within radius of at.
+bool cut(Map *m, vec.vec3 at, float radius) {
+    Holes h = {(at.x - m.at.x) / m.cell, (at.z - m.at.z) / m.cell, radius / m.cell, HOLE};
+    return m.brush(at, radius + m.cell, hole_one, &h);
+}
+
+/// No holes there any more: ground of layer in the cells that were.
+bool mend(Map *m, vec.vec3 at, float radius, int layer = 0) {
+    if (layer < 0 || layer >= LAYERS) return fail("land.mend: a layer, 0 to 7");
+    Holes h = {(at.x - m.at.x) / m.cell, (at.z - m.at.z) / m.cell, radius / m.cell, 15u << (4 * layer)};
+    return m.brush(at, radius + m.cell, hole_one, &h);
+}
+
+/// A stroke begins: from here to m.end, each patch is kept as it was before
+/// it first changed (51 KB each).
+void begin(Map *m) {
+    m.stroke.free();
+    m.stroke = mem.zero(1);
+}
+
+/// What changed since m.begin, for m.swap (s.free() it). NULL: nothing did.
+Stroke *end(Map *m) {
+    Stroke *s = m.stroke;
+    m.stroke = NULL;
+    if (s && !s.patches.len) {
+        s.free();
+        return NULL;
+    }
+    return s;
+}
+
+/// Undoes a stroke (what it changed is as before it), and keeps what it
+/// undid: the next swap does it again. The last stroke first, as they were
+/// made. false (land.why()) if it can't be.
+bool swap(Map *m, Stroke *s) {
+    if (!s) return true;
+    for (size_t k = 0; k < s.patches.len; k++) {
+        if (!to_change(m, 0, s.patches[k].i, s.patches[k].j)) return false;
+    }
+    m.version++;
+    for (size_t k = 0; k < s.patches.len; k++) {
+        Before *b = &s.patches[k];
+        Change *c = m.change_of(0, b.i, b.j);
+        m.lock.lock();
+        Patch *patch = c.patch;
+        float *exact = c.exact;
+        c.patch = b.patch;
+        c.exact = b.exact;
+        m.lock.unlock();
+        b.patch = patch;
+        b.exact = exact;
+        touched(m, c);
+    }
+    for (int l = 1; l < m.levels; l++) {         // (a level whole before the next)
+        for (size_t k = 0; k < s.patches.len; k++) {
+            if (!make_coarser(m, l, s.patches[k].i >> l, s.patches[k].j >> l)) return false;
+        }
+    }
+    return true;
+}
+
+void free(Stroke *s) {
+    if (!s) return;
+    for (size_t k = 0; k < s.patches.len; k++) {
+        mem.free(s.patches[k].patch);
+        mem.free(s.patches[k].exact);
+    }
+    s.patches.free();
+    mem.free(s);
+}
+
+/// What changed written into the land's file (its patches only, in their
+/// places), its memory freed. false (land.why()) if it can't be written:
+/// all is still in memory.
+bool save_changes(Map *m) {
+    if (!m.unsaved) return true;
+    file.File f = file.open(str.from_c(m.path), "r+b");
+    if (!f) return fail("can't write", str.from_c(m.path));
+    bool ok = true;
+    for (size_t k = 0; k < m.changes.len && ok; k++) {
+        const Change *c = &m.changes[k];
+        if (!c.patch) continue;
+        ok = f.seek(patch_at(m, patch_number(m, c.level, c.i, c.j))) && f.write(bytes_of(c.patch, sizeof *c.patch));
+    }
+    ok = ok && f.seek(sizeof(Header)) && f.write(bytes_of(m.ranges, m.patches * 4));
+    if (!f.close() || !ok) return fail("couldn't write all of", str.from_c(m.path));
+    m.lock.lock();
+    for (size_t k = 0; k < m.changes.len; k++) {
+        mem.free(m.changes[k].patch);
+        mem.free(m.changes[k].exact);
+        m.changes[k].patch = NULL;
+        m.changes[k].exact = NULL;
+    }
+    m.lock.unlock();
+    m.unsaved = 0;
+    return true;
+}
+
+/// Where a ray from from along dir (unit) first meets the ground, within
+/// far: *hit (in the world). false: nowhere. (Holes let it through; from
+/// under the ground too.) What the mouse points at: no physics needed.
+bool ray(Map *m, vec.vec3 from, vec.vec3 dir, float far, vec.vec3 *hit) {
+    vec.vec3 o = from - m.at;
+    float[2] start = {o.x, o.z}, go = {dir.x, dir.z}, wide = {(float)m.w * m.cell, (float)m.h * m.cell};
+    float t = 0, end = far;
+    for (int k = 0; k < 2; k++) {                // (the part of it over the land)
+        if (go[k] == 0) {
+            if (start[k] < 0 || start[k] > wide[k]) return false;
+            continue;
+        }
+        float a = -start[k] / go[k], b = (wide[k] - start[k]) / go[k];
+        t = math.max(t, math.min(a, b));
+        end = math.min(end, math.max(a, b));
+    }
+    if (!(t <= end)) return false;
+    // cell by cell; a whole patch at once where the ray is over or under all of it
+    float px = o.x + dir.x * t, pz = o.z + dir.z * t;
+    int cx = math.min(math.max((int)math.floor(px / m.cell), 0), m.w - 1);
+    int cz = math.min(math.max((int)math.floor(pz / m.cell), 0), m.h - 1);
+    while (t <= end && cx >= 0 && cz >= 0 && cx < m.w && cz < m.h) {
+        int i = cx / CELLS, j = cz / CELLS;
+        float lo, hi;
+        m.range(0, i, j, &lo, &hi);
+        lo -= m.at.y;
+        hi -= m.at.y;
+        float tx = leaves(o.x, dir.x, (float)(i * CELLS) * m.cell, (float)((i + 1) * CELLS) * m.cell);
+        float tz = leaves(o.z, dir.z, (float)(j * CELLS) * m.cell, (float)((j + 1) * CELLS) * m.cell);
+        float out = math.min(math.min(tx, tz), end), y0 = o.y + dir.y * t, y1 = o.y + dir.y * out;
+        if (math.min(y0, y1) > hi || math.max(y0, y1) < lo) {
+            if (out >= end) return false;
+            t = out;
+            cx = tx <= tz ? (dir.x > 0 ? (i + 1) * CELLS : i * CELLS - 1) : inside((o.x + dir.x * t) / m.cell, i, m.w);
+            cz = tx <= tz ? inside((o.z + dir.z * t) / m.cell, j, m.h) : (dir.z > 0 ? (j + 1) * CELLS : j * CELLS - 1);
+            continue;
+        }
+        const Patch *p = m.patch(0, i, j);
+        if (!p) return fail("the land can't be read");
+        while (t <= end && cx / CELLS == i && cz / CELLS == j && cx >= 0 && cz >= 0 && cx < m.w && cz < m.h) {
+            int x = cx - i * CELLS, z = cz - j * CELLS;
+            if (mix_in(p, x, z) != HOLE) {
+                float a = m.height_in(p, x, z), b = m.height_in(p, x + 1, z), c = m.height_in(p, x, z + 1);
+                float d = m.height_in(p, x + 1, z + 1);
+                vec.vec3 at = {(float)cx * m.cell, 0, (float)cz * m.cell};
+                float best = math.min(plane(o - at, dir, a, b - a, c - a, m.cell, true),
+                                      plane(o - at, dir, b + c - d, d - c, d - b, m.cell, false));
+                if (best <= far) {
+                    *hit = from + dir * best;
+                    return true;
+                }
+            }
+            float ax = leaves(o.x, dir.x, (float)cx * m.cell, (float)(cx + 1) * m.cell);
+            float az = leaves(o.z, dir.z, (float)cz * m.cell, (float)(cz + 1) * m.cell);
+            t = math.min(ax, az);
+            if (ax <= az) cx += dir.x > 0 ? 1 : -1;
+            else cz += dir.z > 0 ? 1 : -1;
+        }
+    }
+    return false;
 }

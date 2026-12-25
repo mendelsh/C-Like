@@ -1,14 +1,17 @@
 // examples/terrain: a land of 2 x 2 km (std/land, std/gfx/terrain,
 // std/physics/ground) with trees (std/pieces: only those around are there;
 // far away a piece's trees are one simple mesh): walked on, flown over,
-// balls thrown on it.
+// dug in and raised, balls thrown on it.
 //
 //     clc -run terrain.c-l              (clc -run terrain.c-l 5: ends after 5 s)
 //
 // The mouse looks around; W, A, S, D move (Shift: faster); F flies or
-// walks; Space throws a ball; Esc ends. The land is made the first time
+// walks; Space throws a ball; the left button raises the ground looked at,
+// the right one lowers it, C cuts a hole in it, Z undoes the last of those
+// (nothing is written to the file); Esc ends. The land is made the first time
 // (some seconds) and kept in terrain_example.land; near where it starts it
 // has a hole to throw balls through.
+#import std/file
 #import std/gfx
 #import std/gfx/light
 #import std/gfx/terrain
@@ -16,6 +19,7 @@
 #import std/land
 #import std/list
 #import std/math
+#import std/mem
 #import std/physics/ground
 #import std/physics/rigid
 #import std/pieces
@@ -95,6 +99,12 @@ gpu.Texture spotted(vec.vec3 color, float strong) {
     return t;
 }
 
+/// What the functions below need.
+struct Woods {
+    rigid.World world;
+    land.Map *land;
+};
+
 /// A piece of the world's trees: level 0 with trunks (solid), the simpler
 /// ones a cone each.
 struct Trees {
@@ -122,7 +132,14 @@ void cone(Trees *t, vec.vec3 at, float low, float top, float tall, int n, vec.ve
 }
 
 /// In a thread: where piece p's trees stand (the same each time), their mesh.
-bool grow(rigid.World *world, pieces.Piece *p, Trees *t) {
+bool grow(Woods *w, pieces.Piece *p, Trees *t) {
+    // (a piece is as wide as the land's patch of its level: the ground as it is now, dug or raised)
+    if (p.x < 0 || p.z < 0 || p.x >= w.land.nx[p.level] || p.z >= w.land.nz[p.level]) return true;
+    file.File f = w.land.reader();
+    defer f.close();
+    land.Patch *ground = mem.alloc(1);
+    defer mem.free(ground);
+    if (!ground || !w.land.read(f, p.level, p.x, p.z, ground)) return false;
     enum { APART = 8 };
     int n = (int)p.size / APART;
     for (int j = 0; j < n; j++) {
@@ -133,6 +150,7 @@ bool grow(rigid.World *world, pieces.Piece *p, Trees *t) {
             if (x > SIDE || z > SIDE || math.abs(x - HOLE_X) + math.abs(z - HOLE_Z) < 30) continue;
             float y = hill(x, z), slope = vec.length((vec.vec2){hill(x + 1, z) - y, hill(x, z + 1) - y});
             if (y > 118 || slope > 0.6f) continue;
+            y = w.land.height_in(ground, (int)((x - p.at.x) / p.size * land.CELLS + 0.5f), (int)((z - p.at.z) / p.size * land.CELLS + 0.5f));
             float tall = 5 + 6 * chance(gx, gz);
             vec.vec3 at = {x, y - 0.3f, z};
             vec.vec4 green = {0.1f + 0.08f * chance(gx + 50, gz), 0.27f + 0.1f * chance(gx, gz + 50), 0.1f, 1};
@@ -157,15 +175,15 @@ bool grow(rigid.World *world, pieces.Piece *p, Trees *t) {
 }
 
 /// Into the world: the mesh to the GPU, then the trunks, some at a time.
-bool plant(rigid.World *world, pieces.Piece *p, Trees *t) {
+bool plant(Woods *w, pieces.Piece *p, Trees *t) {
     if (p.step == 0 && t.pos.len) t.mesh.store();
     for (int k = 0; k < 8 && t.trunks.len < t.roots.len; k++) {
-        t.trunks.push(world.add(rigid.solid(rigid.pill(1.5f, 0.25f), t.roots[t.trunks.len] + (vec.vec3){0, 1.5f, 0}, 0)));
+        t.trunks.push(w.world.add(rigid.solid(rigid.pill(1.5f, 0.25f), t.roots[t.trunks.len] + (vec.vec3){0, 1.5f, 0}, 0)));
     }
     return t.trunks.len == t.roots.len;
 }
 
-void fell(rigid.World *world, pieces.Piece *p, Trees *t) {
+void fell(Woods *w, pieces.Piece *p, Trees *t) {
     for (size_t k = 0; k < t.trunks.len; k++) t.trunks[k].destroy();
     t.mesh.free();
     t.pos.free();
@@ -207,7 +225,8 @@ int main(int argc, char **argv) {
     defer world.destroy();
     ground.Ground *solid = ground.open(world, m);
     defer solid.close();
-    [rigid.World, Trees]pieces.World *woods = pieces.open(&world, grow, plant, fell, {.size = 64, .reach = 150, .levels = 4});
+    Woods wd = {world, m};
+    [Woods, Trees]pieces.World *woods = pieces.open(&wd, grow, plant, fell, {.size = 64, .reach = 150, .levels = 4});
     if (!woods) return 1;
     defer woods.close();
 
@@ -231,7 +250,15 @@ int main(int argc, char **argv) {
     woods.see(at);
     woods.finish();                                      // (all there before the first frame)
     float turn = 0.4f, tilt = -0.2f, fall = 0;
-    bool fly = false;
+    bool fly = false, brushing = false;
+    [land.Stroke *]list.List strokes = {};               // to undo
+    [vec.vec3]list.List again = {};                      // where the ground was changed
+    vec.vec3 touched = {-1000, 0, 0};
+    defer {
+        for (size_t k = 0; k < strokes.len; k++) strokes[k].free();
+        strokes.free();
+        again.free();
+    }
     win.lock_mouse(true);
     uint64_t t0 = time.now_ns();
     double before = 0, shown = 0;
@@ -282,6 +309,39 @@ int main(int argc, char **argv) {
 
         woods.see(at);
         woods.next();
+        // the ground under the middle of the screen: raised, lowered, a stroke
+        // while the button's held; Z undoes the last one
+        int held = win.buttons & 3;
+        if (held && !brushing) m.begin();
+        vec.vec3 spot = {};
+        if (held && m.ray(at, ahead, 300, &spot)) {
+            m.raise(spot, 12, (held & 1 ? 8 : -8) * dt);
+            if (vec.length(spot - touched) > 32) {
+                for (int k = 0; k < 9; k++) again.push(spot + (vec.vec3){(float)(k % 3 - 1) * 12, 0, (float)(k / 3 - 1) * 12});
+                touched = spot;
+            }
+        }
+        if (win.pressed('C') && !held && m.ray(at, ahead, 300, &spot)) {
+            m.begin();
+            m.cut(spot, 3);
+            strokes.push(m.end());
+        }
+        if (!held && brushing) {
+            land.Stroke *s = m.end();
+            if (s) strokes.push(s);
+        }
+        if (win.pressed('Z') && !held && strokes.len) {
+            land.Stroke *s = strokes[strokes.len - 1];
+            strokes.len--;
+            m.swap(s);
+            s.free();
+        }
+        if ((!held && brushing) || win.pressed('Z')) {       // (the trees there: on the new ground)
+            for (size_t k = 0; k < again.len; k++) woods.reload(again[k].x, again[k].z);
+            touched = (vec.vec3){-1000, 0, 0};
+        }
+        brushing = held != 0;
+
         solid.near(at, 5);
         solid.update();
         world.step(dt > 0 ? dt : 1 / 60.0f);

@@ -1,0 +1,110 @@
+// std/physics/ground, the land changed under it: solid so 3 updates later,
+// not before, all the way across the patches' seams; the same while it's
+// changed at each update; a crate asleep wakes and falls into a hole dug
+// under it, one on ground raised slowly goes up with it; a patch made
+// ahead before a change is solid as it is after; the same twice, bit for bit; closed in the middle.
+#import std/land
+#import std/math
+#import std/mem
+#import std/physics/ground
+#import std/physics/rigid
+#import std/vec
+#include <stdio.h>
+
+enum { W = 200, H = 140 };
+
+bool ray(rigid.World w, float x, float z, float *y) {
+    rigid.RayResult r = w.cast_ray_closest({x, 90, z}, {0, -200, 0}, rigid.default_query_filter());
+    *y = r.point.y;
+    return r.hit;
+}
+
+// How many of the rays about (64, 64), where four patches meet, don't meet
+// the land where it is now.
+int off(rigid.World w, land.Map *m) {
+    int n = 0;
+    for (int k = 0; k < 900; k++) {
+        float x = 49.03f + (float)(k % 30), z = 49.07f + (float)(k / 30), y;
+        bool hit = ray(w, x, z, &y);
+        n += m.hole(x, z) ? hit : !hit || math.abs(y - m.height(x, z)) > 0.003f;
+    }
+    return n;
+}
+
+int main(void) {
+    size_t n = (W + 1) * (H + 1);
+    float *hs = mem.alloc(n);
+    defer mem.free(hs);
+    for (size_t k = 0; k < n; k++) hs[k] = 20;
+    if (!land.save("build/std_ground_e.land", {.w = W, .h = H, .cell = 1, .lo = 0, .hi = 60}, hs[0..n])) printf("%s\n", land.why());
+    defer remove("build/std_ground_e.land");
+    vec.vec3 ends[2][6];
+    for (int twice = 0; twice < 2; twice++) {
+        land.Map *m = land.open("build/std_ground_e.land");
+        if (!m) return 1;
+        defer m.close();
+        rigid.World w = rigid.new_world({0, -10, 0}, 1);
+        defer w.destroy();
+        ground.Ground *g = ground.open(w, m);
+        defer g.close();
+        vec.vec3 mid = {64, 20, 64};
+        g.near(mid, 20);
+        g.update();
+        bool say = twice == 0;
+        if (say) printf("flat: %d off, %zu solid\n", off(w, m), g.solid);
+        m.raise(mid, 14, 9);
+        m.cut({70, 0, 60}, 2);
+        for (int k = 1; k <= 4; k++) {
+            g.near(mid, 20);
+            g.update();
+            if (say) printf("%s%d%s", k == 1 ? "changed: wrong after each update: " : "", off(w, m) > 0, k == 4 ? "\n" : " ");
+        }
+        // at each update: never more than some steps behind
+        float late = 0;
+        for (int k = 0; k < 60; k++) {
+            m.raise(mid, 14, 0.1f);
+            g.near(mid, 20);
+            g.update();
+            float y = 0;
+            ray(w, 64, 64, &y);
+            late = math.max(late, m.height(64, 64) - y);
+        }
+        for (int k = 0; k < 7; k++) g.update();
+        if (say) printf("raised at each update: %s behind; then %d off\n", late < 0.75f ? "a little" : "FAR", off(w, m));
+        // crates: one over a hole dug, one raised, one far from it all
+        rigid.Body c[6];
+        for (int k = 0; k < 6; k++) {
+            c[k] = w.add(rigid.solid(rigid.cuboid({0.5f, 0.5f, 0.5f}), {110 + 12 * (float)k, 20.6f, k == 5 ? 100 : 30}, 5));
+            g.near(c[k].position(), 2);
+        }
+        for (int f = 0; f < 200; f++) {
+            g.update();
+            w.step(1 / 60.0f);
+        }
+        if (say) printf("crates asleep: %d %d %d\n", !c[0].is_awake(), !c[1].is_awake(), !c[5].is_awake());
+        m.cut(c[0].position(), 3);
+        for (int f = 0; f < 120; f++) {
+            m.raise(c[1].position(), 5, 0.02f);
+            g.update();
+            w.step(1 / 60.0f);
+        }
+        if (say) printf("the ground gone under one: fell %d; raised by %.1f under another: up %.1f; far away: asleep %d\n",
+                        c[0].position().y < 10, (double)(m.height(122, 30) - 20), (double)(c[1].position().y - 20.5f), !c[5].is_awake());
+        for (int k = 0; k < 6; k++) ends[twice][k] = c[k].position();
+        // made ahead (not solid), then changed: solid as it is
+        g.near({20, 20, 120}, 1);
+        m.raise({20, 20, 120}, 10, 5);
+        m.raise({20, 20, 40}, 10, 5);
+        g.near({20, 20, 40}, 1);
+        float y = 0;
+        ray(w, 20, 40, &y);
+        if (say) printf("made ahead, changed, then needed: %.1f (%.1f)\n", (double)y, (double)m.height(20, 40));
+        // closed while some are made again
+        m.raise(mid, 14, -3);
+        g.update();
+    }
+    int same = 0;
+    for (int k = 0; k < 6; k++) same += vec.length(ends[0][k] - ends[1][k]) == 0;
+    printf("twice: %d of 6 the same\n", same);
+    return 0;
+}

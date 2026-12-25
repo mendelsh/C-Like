@@ -681,9 +681,23 @@ needed is read, however large it is. `gfx/terrain` draws it,
 | `land.mix({0.7f, 0.3f})`, `land.share(mix, k)` | layers' shares as one number; `land.HOLE`: the cell from this point on isn't there |
 | `land.Map *m = land.open(path)` | `defer m.close();` (NULL: `land.why()`); `m.w`, `m.h`, `m.cell`, `m.lo`, `m.hi`; `m.at`: where its corner is in the world (yours to set) |
 | `m.height(x, z)`, `m.normal(x, z)`, `m.hole(x, z)`, `m.mix_at(x, z)` | the ground there, exactly the triangle's (some 50 ns; a patch the first time: 0.04 ms); one thread |
+| `m.ray(from, dir, far, &hit)` | where a ray first meets the ground (the mouse on it; no physics; some 0.02 ms) |
+| `m.raise(at, radius, by)`, `m.flatten(at, radius, height, strength)`, `m.smooth(at, radius, strength)` | brushes: the ground around `at` changed, most in the middle; small steps each frame add up |
+| `m.paint(at, radius, layer, strength)`, `m.cut(at, radius)`, `m.mend(at, radius, layer)` | more of a layer; a hole; no holes |
+| `m.brush(at, radius, f, &ctx)` | one of your own: `f(ctx, &p, x, z, near)` changes `p.height`, `p.mix`; `near`: 1 in the middle, 0 at the rim |
+| `m.get(x, z, w, h, out)`, `m.put(x, z, w, h, in)` | the grid's points themselves (`land.Point`) |
+| `m.begin()`, `land.Stroke *s = m.end()`, `m.swap(s)` | what changed between them, undone; swapped again: done again; `s.free()` |
+| `m.save_changes()` | what changed, into the file (until then only in memory; `m.unsaved` patches of it) |
 | `m.patch(level, i, j)`, `m.read(f, level, i, j, &p)`, `m.range(...)` | a patch itself (65 x 65 points), with a thread's own file (`m.reader()`); its lowest and highest |
 
 8 bytes a point and a third more: 8 x 8 km at 1 m, 740 MB.
+
+Changes show at once: `gfx/terrain` draws them from its next `look`,
+`physics/ground` has them solid 3 updates later; the height, normals, holes
+and every coarser level follow. Heights stay between `m.lo` and `m.hi`: a land
+to be sculpted is made with room (`.lo`, `.hi`). A brush of 16 m takes some 0.2
+ms, one of 128 m 3 ms; what's changed and not saved, 51 KB a patch. All of it by
+the one thread that asks the land's heights.
 
 ```c
 #include <stdio.h>
@@ -707,11 +721,19 @@ int main(void) {
     defer m.close();
     printf("%d levels, %.1f high at 100, rock %.2f, hole %d %d\n", m.levels, m.height(100, 50),
            land.share(m.mix_at(100, 50), 1), m.hole(81, 81), m.hole(83, 81));
+    m.begin();
+    m.raise({100, 0, 50}, 20, 5);
+    land.Stroke *s = m.end();
+    printf("raised: %.1f", m.height(100, 50));
+    m.swap(s);
+    s.free();
+    printf(", undone: %.1f\n", m.height(100, 50));
     return 0;
 }
 ```
 ```output
 4 levels, 25.0 high at 100, rock 0.47, hole 1 0
+raised: 30.0, undone: 25.0
 ```
 
 ## pieces

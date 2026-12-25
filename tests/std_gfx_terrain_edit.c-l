@@ -1,0 +1,94 @@
+// std/gfx/terrain, the land changed while it's drawn: from the next look
+// the picture is the one of a terrain opened on the land as it is then:
+// the finest level near, the coarser ones far, a hole, patches still being
+// read when it changed; undone: the first picture.
+#import std/gfx
+#import std/gfx/terrain
+#import std/gpu
+#import std/land
+#import std/math
+#import std/mem
+#import std/vec
+#include <stdio.h>
+#include <string.h>
+
+enum { W = 1200, H = 900, SIDE = 256 };
+
+vec.vec4 seen(gfx.Corner c, gpu.Texture map) {
+    terrain.cut(c, map);
+    return (vec.vec4){c.world.y / 80, c.normal.x * 0.5f + 0.5f, c.normal.z * 0.5f + 0.5f, 1};
+}
+
+// t's picture from cam.
+void picture(terrain.Terrain *t, const gfx.Camera *cam, gpu.Texture to, uint32_t px[..]) {
+    gfx.Target into = gfx.texture(to);
+    gfx.clear(into, 0);
+    if (!terrain.draw_with(into, t, cam, seen, t.map)) printf("%s %s\n", terrain.why(), gpu.why());
+    if (!gpu.read_done(gpu.read(to, 0, 0, SIDE, SIDE), px, true)) printf("reading: %s\n", gpu.why());
+}
+
+int differ(const uint32_t a[..], const uint32_t b[..]) {
+    int n = 0;
+    for (size_t k = 0; k < a.len; k++) n += a[k] != b[k];
+    return n;
+}
+
+int main(void) {
+    defer gpu.close();
+    size_t n = (W + 1) * (H + 1);
+    float *hs = mem.alloc(n);
+    defer mem.free(hs);
+    for (int z = 0; z <= H; z++) {
+        for (int x = 0; x <= W; x++) hs[z * (W + 1) + x] = 20 + 10 * math.sin((float)x * 0.03f) * math.cos((float)z * 0.02f);
+    }
+    if (!land.save("build/std_terrain_e.land", {.w = W, .h = H, .cell = 1, .lo = -20, .hi = 200}, hs[0..n])) printf("%s\n", land.why());
+    defer remove("build/std_terrain_e.land");
+    land.Map *m = land.open("build/std_terrain_e.land");
+    if (!m) return 1;
+    defer m.close();
+    terrain.Terrain *t = terrain.open(m);
+    if (!t) {
+        printf("%s\n", terrain.why());
+        return 1;
+    }
+    defer t.close();
+    gpu.Texture to = gpu.target(SIDE, SIDE);
+    static uint32_t first[SIDE * SIDE], now[SIDE * SIDE], fresh[SIDE * SIDE];
+    gfx.Camera cam = {.pos = {300, 90, 200}, .target = {500, 0, 500}, .near = 0.5f, .far = 3000};
+    t.finish(&cam);
+    picture(t, &cam, to, first);
+    for (int kind = 0; kind < 3; kind++) {
+        m.begin();
+        if (kind == 0) {
+            m.raise({384, 0, 320}, 40, 30);
+            m.cut({350, 0, 280}, 8);
+        } else if (kind == 1) {
+            m.raise({750, 0, 820}, 150, 60);             // (far: coarser levels)
+        } else {
+            cam.pos = (vec.vec3){800, 90, 500};          // (elsewhere: its patches being read)
+            cam.target = (vec.vec3){900, 0, 700};
+            t.look(&cam);
+            m.raise({880, 0, 600}, 60, 20);
+        }
+        land.Stroke *s = m.end();
+        if (kind == 2) t.finish(&cam);
+        else t.look(&cam);
+        picture(t, &cam, to, now);
+        terrain.Terrain *u = terrain.open(m);
+        if (!u) return 1;
+        u.finish(&cam);
+        picture(u, &cam, to, fresh);
+        u.close();
+        int changed = differ(first, now);
+        printf("%s: %s; %d pixels not a new terrain's\n", kind == 0 ? "near" : kind == 1 ? "far" : "being read",
+               changed > 1000 ? "it shows" : "NOT SEEN", differ(now, fresh));
+        if (kind < 2) {
+            m.swap(s);
+            t.look(&cam);
+            picture(t, &cam, to, now);
+            printf("undone: %d pixels not the first picture's\n", differ(now, first));
+        }
+        s.free();
+    }
+    return 0;
+}

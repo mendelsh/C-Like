@@ -1,0 +1,191 @@
+// std/land changed while it's open: points put anywhere (edges, corners,
+// past the edge) and saved give the very file a land made so from the
+// start has: heights, normals, mixes, holes, every level, the ranges; a
+// thread reading meanwhile gets whole patches; strokes undone and done
+// again, to the bit; the brushes: small steps add up, flat, smooth, paint
+// to the full, a hole cut and mended; a ray where the ground is.
+#import std/atomic
+#import std/file
+#import std/land
+#import std/list
+#import std/math
+#import std/mem
+#import std/random
+#import std/str
+#import std/thread
+#import std/vec
+#include <stdio.h>
+#include <string.h>
+
+enum { W = 200, H = 130, N = (W + 1) * (H + 1) };
+
+// (steps of 1 / 256: each height is kept as it is)
+const land.Shape shape = {.w = W, .h = H, .cell = 1, .lo = 0, .hi = 65535.0f / 256};
+
+bool same_files(const char *a, const char *b) {
+    char x[..] = file.read_all(str.from_c(a)), y[..] = file.read_all(str.from_c(b));
+    defer mem.free(x.ptr);
+    defer mem.free(y.ptr);
+    return x.len && x.len == y.len && !memcmp(x.ptr, y.ptr, x.len);
+}
+
+struct Reads {
+    land.Map *m;
+    int stop, n, torn;
+};
+
+// Reads patch (1, 0), which is always put whole at one height.
+void read_on(Reads *r) {
+    file.File f = r.m.reader();
+    defer f.close();
+    land.Patch *p = mem.alloc(1);
+    defer mem.free(p);
+    while (!atomic.load(&r.stop)) {
+        if (!r.m.read(f, 0, 1, 0, p)) continue;
+        uint32_t h = p.px[10][10] & 0xffff;
+        for (int z = 0; z < land.POINTS; z++) {
+            for (int x = 0; x < land.POINTS; x++) r.torn += (p.px[z][x] & 0xffff) != h;
+        }
+        r.n++;
+    }
+}
+
+int main(void) {
+    float *hs = mem.alloc(N);
+    uint32_t *ms = mem.alloc(N);
+    land.Point *pts = mem.alloc(N);
+    defer mem.free(hs);
+    defer mem.free(ms);
+    defer mem.free(pts);
+    random.Rand r = random.seeded(7);
+    for (int k = 0; k < N; k++) {
+        hs[k] = (float)r.below(20000) / 256;
+        ms[k] = r.below(20) ? land.mix({(float)r.below(9), (float)r.below(9), 1}) : land.HOLE;
+    }
+    if (!land.save("build/std_land_e.land", shape, hs[0..N], ms[0..N])) printf("%s\n", land.why());
+    land.save("build/std_land_f.land", shape, hs[0..N], ms[0..N]);
+    defer remove("build/std_land_e.land");
+    defer remove("build/std_land_f.land");
+    defer remove("build/std_land_g.land");
+    {
+        land.Map *m = land.open("build/std_land_e.land");
+        if (!m) return 1;
+        defer m.close();
+        [land.Stroke *]list.List undo = {};
+        defer undo.free();
+        for (int k = 0; k < 60; k++) {
+            int w = 1 + (int)r.below(k % 10 ? 40 : 150), h = 1 + (int)r.below(40);
+            int x = (int)r.below(W + 20) - 10, z = (int)r.below(H + 20) - 10;
+            if (k % 7 == 0) x = 64 * (int)r.below(4);
+            if (k % 5 == 0) z = 64 * (int)r.below(3) - (int)r.below(2);
+            for (int j = 0; j < h; j++) {
+                for (int i = 0; i < w; i++) {
+                    land.Point p = {(float)r.below(65536) / 256, r.below(9) ? land.mix({1, (float)r.below(5)}) : land.HOLE};
+                    pts[j * w + i] = p;
+                    if (x + i < 0 || z + j < 0 || x + i > W || z + j > H) continue;
+                    hs[(z + j) * (W + 1) + x + i] = p.height;
+                    ms[(z + j) * (W + 1) + x + i] = p.mix;
+                }
+            }
+            m.begin();
+            if (!m.put(x, z, w, h, pts[0..w * h])) printf("%s\n", land.why());
+            undo.push(m.end());
+        }
+        int off = 0;
+        m.get(0, 0, W + 1, H + 1, pts[0..N]);
+        for (int k = 0; k < N; k++) {
+            bool edge = k % (W + 1) == W || k / (W + 1) == H;
+            off += pts[k].height != hs[k] || pts[k].mix != (edge ? land.HOLE : ms[k]);
+        }
+        printf("60 times put: %d points wrong; %s\n", off, m.unsaved > 0 ? "not saved" : "SAVED");
+        if (!m.save_changes()) printf("%s\n", land.why());
+        land.save("build/std_land_g.land", shape, hs[0..N], ms[0..N]);
+        printf("saved: the same file as made so: %d; %d left to save\n", same_files("build/std_land_e.land", "build/std_land_g.land"), m.unsaved);
+        for (size_t k = undo.len; k-- > 0;) {
+            if (!m.swap(undo[k])) printf("%s\n", land.why());
+        }
+        m.save_changes();
+        printf("all undone: the first file again: %d", same_files("build/std_land_e.land", "build/std_land_f.land"));
+        for (size_t k = 0; k < undo.len; k++) {
+            m.swap(undo[k]);
+            undo[k].free();
+        }
+        m.save_changes();
+        printf("; done again: %d\n", same_files("build/std_land_e.land", "build/std_land_g.land"));
+    }
+    {
+        land.Map *m = land.open("build/std_land_f.land");
+        if (!m) return 1;
+        defer m.close();
+        for (int k = 0; k < 67 * 67; k++) pts[k] = (land.Point){10, 15};
+        m.put(63, 0, 67, 67, pts[0..67 * 67]);
+        Reads rd = {.m = m};
+        thread.Thread t = thread.start(read_on, &rd);
+        for (int f = 0; f < 300; f++) {
+            for (int k = 0; k < 67 * 67; k++) pts[k].height = (float)(f % 100);
+            m.put(63, 0, 67, 67, pts[0..67 * 67]);
+            if (f % 50 == 49) m.save_changes();
+        }
+        atomic.store(&rd.stop, 1);
+        t.join();
+        printf("a thread reading meanwhile: %d torn\n", rd.torn);
+    }
+    {
+        for (int k = 0; k < N; k++) {
+            hs[k] = 50;
+            ms[k] = 15;
+        }
+        land.save("build/std_land_e.land", {.w = W, .h = H, .cell = 2, .lo = 0, .hi = 900}, hs[0..N], ms[0..N]);
+        land.Map *m = land.open("build/std_land_e.land");
+        if (!m) return 1;
+        defer m.close();
+        m.at = (vec.vec3){-100, 5, 30};
+        vec.vec3 at = {100, 0, 150};                     // (point (100, 60))
+        for (int k = 0; k < 1000; k++) m.raise(at, 20, 0.004f);      // (a step is 0.014)
+        printf("raised by 0.004, 1000 times: %.2f (4), at the rim %.2f\n", (double)(m.height(100, 150) - 55), (double)(m.height(120, 150) - 55));
+        printf("the slope half way faces out: %d\n", m.normal(110, 150).x > 0.1f && m.normal(90, 150).x < -0.1f);
+        m.flatten(at, 20, 60, 1);
+        printf("flattened to 60: %.2f\n", (double)m.height(100, 150));
+        m.raise({100, 0, 150}, 3, 30);
+        float before = m.height(100, 150);
+        for (int k = 0; k < 20; k++) m.smooth(at, 20, 1);
+        printf("a spike smoothed: %.0f, then under 62: %d\n", (double)before, m.height(100, 150) < 62);
+        for (int k = 0; k < 200; k++) m.paint(at, 20, 3, 0.03f);
+        uint32_t in = m.mix_at(100, 150), rim = m.mix_at(117, 150);
+        printf("painted a little 200 times: %.2f there, some at the rim %d, all shares 1: %d\n", (double)land.share(in, 3),
+               land.share(rim, 3) > 0 && land.share(rim, 3) < 1, land.share(rim, 3) + land.share(rim, 0) == 1);
+        m.cut(at, 5);
+        printf("cut: %d, 7 m away %d", m.hole(100.5f, 150.5f), m.hole(107, 150));
+        m.mend(at, 5, 2);
+        printf("; mended: %d, of layer 2 %d\n", m.hole(100.5f, 150.5f), land.share(m.mix_at(100.5f, 150.5f), 2) == 1);
+        // rays
+        m.raise({0, 0, 100}, 60, 40);
+        m.cut({0, 0, 100}, 4);
+        int hit = 0, off = 0, early = 0;
+        for (int k = 0; k < 2000; k++) {
+            vec.vec3 from = {-90 + (float)(k % 37) * 10, 60 + (float)(k % 11) * 9, 40 + (float)(k % 23) * 10};
+            vec.vec3 dir = vec.normalize((vec.vec3){math.sin((float)k), -0.05f - (float)(k % 7) * 0.3f, math.cos((float)k)});
+            if (m.height(from.x, from.z) > from.y) continue;
+            vec.vec3 p = {};
+            bool ok = m.ray(from, dir, 500, &p);
+            hit += ok;
+            if (ok) off += math.abs(p.y - m.height(p.x, p.z)) > 0.01f || m.hole(p.x, p.z);
+            float far = ok ? vec.length(p - from) - 0.05f : 500;
+            for (float t = 0; t < far; t += 0.25f) {
+                vec.vec3 q = from + dir * t;
+                if (!m.hole(q.x, q.z) && q.y < m.height(q.x, q.z) - 0.05f) {
+                    // (through a hole, it's under the ground from there)
+                    bool through = math.abs(q.x) < 60 && math.abs(q.z - 100) < 60;
+                    early += !through;
+                    break;
+                }
+            }
+        }
+        vec.vec3 p = {};
+        printf("rays: %d meet it, %d not on it, %d under it before\n", hit > 500, off, early);
+        bool down = m.ray({50, 200, 50}, {0, -1, 0}, 500, &p);
+        printf("straight down %d (%.1f), through the hole %d, away %d\n", down, (double)p.y,
+               m.ray({0.5f, 200, 100.5f}, {0, -1, 0}, 500, &p), m.ray({50, 200, 50}, {0, 1, 0}, 500, &p));
+    }
+    return 0;
+}
