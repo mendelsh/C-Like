@@ -1,0 +1,14 @@
+# How GitHub shows the files (nothing here changes a build).
+# c-like: its colors are C's
+*.c-l linguist-language=C
+*.h linguist-language=C
+
+# made by clc from clc/
+bootstrap/clc.c linguist-generated
+
+# other people's code (THIRD_PARTY.md)
+std/**/native/** linguist-vendored
+
+# what the tests expect, not code
+*.decls -linguist-detectable
+*.inc -linguist-detectable
