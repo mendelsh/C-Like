@@ -1,0 +1,210 @@
+// std/gfx/terrain: a land of 1000 x 700 cells drawn: near the camera each
+// pixel is where land's own height says, farther within what a coarser
+// level is off, its normals too; from 40 places no gap in it (nothing of
+// what's behind shows), also while parts of it are still being read; a
+// hole is seen through, and its shadow's; the layers' mix; a small limit
+// kept to; shadow cascades; into part of a texture, reversed z; what
+// can't be opened.
+#import std/file
+#import std/gfx
+#import std/gfx/light
+#import std/gfx/terrain
+#import std/gpu
+#import std/land
+#import std/math
+#import std/mem
+#import std/vec
+#include <stdio.h>
+
+enum { W = 1000, H = 700, SIDE = 256 };
+
+float hill(float x, float z) {
+    return 30 * math.sin(x * 0.02f) * math.cos(z * 0.025f) + 4 * math.sin(x * 0.11f + z * 0.07f) + 0.05f * x;
+}
+
+bool in_hole(float x, float z) { return x >= 500 && x < 516 && z >= 340 && z < 356; }
+
+// Each pixel's place in the world, how tall the ground, into two targets.
+struct Seen {
+    vec.vec4 at;                 // x - 500, z - 350 (16 bits each), its normal x, 1
+    float y;
+};
+
+Seen where(gfx.Corner c, gpu.Texture map) {
+    terrain.cut(c, map);
+    Seen s = {};
+    s.at = (vec.vec4){c.world.x - 500, c.world.z - 350, c.normal.x, 1};
+    s.y = c.world.y;
+    return s;
+}
+
+vec.vec4 flat(gfx.Corner c, gpu.Texture map) {
+    if (map.w == 0) gpu.discard();
+    return (vec.vec4){1, 1, 1, 1};
+}
+
+vec.vec4 mixed(gfx.Corner c, gpu.Texture map, const gpu.Texture looks[..], const terrain.Layer layers[..]) {
+    terrain.Blend b = terrain.blend(c, map, looks, layers);
+    return (vec.vec4){b.color.x, b.color.y, b.color.z, b.roughness};
+}
+
+void copy4(size_t i, gpu.Texture t, uint32_t side, vec.vec4 out[..]) {
+    vec.vec2 uv = {((float)((uint32_t)i % side) + 0.5f) / (float)side, ((float)((uint32_t)i / side) + 0.5f) / (float)side};
+    out[i] = gpu.sample_level(t, uv, 0);
+}
+
+static vec.vec4 a[SIDE * SIDE], b[SIDE * SIDE];
+static uint32_t px[SIDE * SIDE];
+uint32_t side = SIDE;
+
+gpu.Texture flat_color(uint32_t color) {
+    return gpu.texture((uint32_t[4]){color, color, color, color}, 2, 2);
+}
+
+// How many of the picture's pixels have nothing drawn (0: no gap).
+int gaps(gpu.Texture to) {
+    if (!gpu.read_done(gpu.read(to, 0, 0, SIDE, SIDE), px, true)) printf("reading: %s\n", gpu.why());
+    int n = 0;
+    for (size_t i = 0; i < SIDE * SIDE; i++) n += (px[i] & 0xffffff) == 0;
+    return n;
+}
+
+int main(void) {
+    defer gpu.close();
+    size_t n = (W + 1) * (H + 1);
+    float *hs = mem.alloc(n);
+    uint32_t *ms = mem.alloc(n);
+    defer mem.free(hs);
+    defer mem.free(ms);
+    for (int z = 0; z <= H; z++) {
+        for (int x = 0; x <= W; x++) {
+            hs[z * (W + 1) + x] = hill((float)x, (float)z);
+            ms[z * (W + 1) + x] = in_hole((float)x, (float)z) ? land.HOLE : x < 300 ? land.mix({1}) :
+                                  x < 600 ? land.mix({1, 1}) : land.mix({0, 0, 0, 0, 0, 0, 0, 1});
+        }
+    }
+    const char path[..] = "build/std_gfx_terrain.land";
+    defer remove(path.ptr);
+    if (!land.save(path, {.w = W, .h = H, .cell = 1}, hs[0..n], ms[0..n])) printf("%s\n", land.why());
+    land.Map *m = land.open(path);
+    if (!m) return 1;
+    defer m.close();
+    terrain.Terrain *t = terrain.open(m);
+    if (!t) {
+        printf("%s\n", terrain.why());
+        return 1;
+    }
+    defer t.close();
+    gpu.Texture at = gpu.target(SIDE, SIDE, gpu.HALF), tall = gpu.target(SIDE, SIDE, gpu.FLOAT);
+    gpu.Texture to = gpu.target(SIDE, SIDE);
+    gfx.Target into = gfx.texture(to);
+
+    // looking about the hole: near ground (level 0), and far
+    gfx.Camera cam = {.pos = {470, hill(470, 348) + 30, 300}, .target = {520, 0, 380}, .near = 0.5f, .far = 3000};
+    t.finish(&cam);
+    printf("read %s, missing %d, not all of it %d\n", t.loads > 10 ? "patches" : "NOTHING", t.missing, t.loads < m.patches);
+    bool ok = terrain.prepare(into, t, &cam);
+    gpu.Draw how = terrain.prepared.how;
+    how.keep = false;
+    how.clear = 0;
+    ok = ok && gpu.draw(gpu.targets(at, tall), terrain.prepared.corners, terrain.corner,
+                        {gpu.INDEX, gpu.INSTANCE, terrain.prepared.mats, terrain.prepared.nodes, terrain.prepared.map,
+                         terrain.prepared.eye, terrain.prepared.from, terrain.prepared.form}, where, {gpu.CORNER, t.map}, how);
+    ok = ok && gpu.run(SIDE * SIDE, copy4, {gpu.INDEX, at, side, a}) && gpu.run(SIDE * SIDE, copy4, {gpu.INDEX, tall, side, b});
+    if (!ok) printf("drawing: %s %s\n", terrain.why(), gpu.why());
+    int near = 0, near_off = 0, far = 0, far_off = 0, tilted = 0, holes = 0, wrong_hole = 0;
+    for (size_t i = 0; i < SIDE * SIDE; i++) {
+        if (a[i].w == 0) {
+            holes++;
+            continue;
+        }
+        float x = a[i].x + 500, z = a[i].y + 350, away = vec.length((vec.vec3){x, b[i].x, z} - cam.pos);
+        // (x and z in 16 bits: a 16th of a unit off)
+        float off = math.abs(b[i].x - m.height(x, z));
+        wrong_hole += in_hole(x - 0.3f, z - 0.3f) && in_hole(x + 0.3f, z + 0.3f);
+        if (away < 190 * 0.8f) {
+            near++;
+            near_off += off > 0.1f;
+            tilted += math.abs(a[i].z - m.normal(x, z).x) > 0.12f;
+        } else {
+            far++;
+            far_off += off > 2;
+        }
+    }
+    printf("near: %s, %d not at the land's height, %d not its slope; farther: %s, %d off by more than 2\n",
+           near > 20000 ? "many" : "FEW", near_off, tilted, far > 2000 ? "many" : "FEW", far_off);
+    printf("the hole: seen through %d, drawn over %d\n", holes > 50, wrong_hole);
+
+    // from many places, down on it: no gap (the hole aside: flat doesn't cut)
+    int worst = 0, unread = 0, still = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        terrain.Terrain *u = pass ? t : terrain.open(m, {.limit_mb = 8, .threads = 1});
+        if (!u) return 1;
+        defer if (!pass) u.close();
+        for (int k = 0; k < 40; k++) {
+            float x = 260 + (float)(k * 137 % 480), z = 260 + (float)(k * 89 % 180), up = 8 + (float)(k * 53 % 160);
+            gfx.Camera c = {.pos = {x, hill(x, z) + up, z}, .target = {x + 15, hill(x, z) - 60, z + 9}, .near = 0.2f, .far = 3000};
+            if (pass) u.finish(&c);
+            else u.look(&c);
+            gfx.clear(into, 0);
+            if (!terrain.draw_with(into, u, &c, flat, u.map)) printf("%s %s\n", terrain.why(), gpu.why());
+            int g = gaps(to);
+            if (g) printf("  place %d, %s: %d\n", k, pass ? "all read" : "not all read", g);
+            if (pass) worst = math.max(worst, g);
+            else unread = math.max(unread, g);
+            if (!pass) still += u.missing > 0;
+        }
+    }
+    printf("40 places: %d pixels of gaps at most; not all read yet (%s): %d\n", worst, still > 5 ? "so in many" : "NEVER SO", unread);
+
+    // the layers
+    gpu.Texture colors[8];
+    for (int k = 0; k < 8; k++) colors[k] = flat_color(k == 0 ? 0xff0000ffu : k == 1 ? 0xff00ff00u : k == 7 ? 0xffff0000u : 0xffffffffu);
+    terrain.Layer layers[8] = {{.roughness = 0.2f}, {.roughness = 0.6f}, {}, {}, {}, {}, {}, {.upright = true}};
+    float xs[3] = {200, 450, 800};
+    printf("layers:");
+    for (int k = 0; k < 3; k++) {
+        gfx.Camera c = {.pos = {xs[k], hill(xs[k], 200) + 20, 200}, .target = {xs[k] + 1, hill(xs[k], 200), 200}, .near = 0.5f, .far = 500};
+        t.finish(&c);
+        gfx.clear(into, 0);
+        if (!terrain.draw_with(into, t, &c, mixed, t.map, colors, layers)) printf("%s %s\n", terrain.why(), gpu.why());
+        gaps(to);
+        uint32_t p = px[SIDE * SIDE / 2 + SIDE / 2];
+        printf(" (%.1f %.1f %.1f, %.1f)", (double)(p & 255) / 255, (double)(p >> 8 & 255) / 255, (double)(p >> 16 & 255) / 255,
+               (double)(p >> 24) / 255);
+    }
+    printf("\n");
+
+    // a map of 1 MB: about 31 patches, and no more
+    {
+        terrain.Terrain *s = terrain.open(m, {.limit_mb = 1});
+        defer s.close();
+        for (int k = 0; k < 6; k++) {
+            cam.pos.x = 200 + 100 * (float)k;
+            cam.target.x = cam.pos.x + 50;
+            s.finish(&cam);
+        }
+        printf("a limit of 1 MB: a map of %d KB, some drawn coarser %d, none lost %d\n", (int)(s.map.w * s.map.h * 4 / 1024),
+               s.missing > 0, s.failed == 0);
+    }
+
+    // cascades, with the hole; part of a texture; what nothing's in
+    cam.pos = (vec.vec3){508, hill(508, 348) + 30, 320};
+    cam.target = (vec.vec3){508, hill(508, 348), 348};
+    t.finish(&cam);
+    light.Cascades cs = light.cascades(256, 3);
+    defer cs.drop();
+    if (!cs.fit(&cam, 1, {.dir = {-0.2f, -1, 0.1f}}, 200)) printf("fit: %s\n", gpu.why());
+    ok = t.cast_all(&cs);
+    printf("shadows cast %d%s\n", ok, ok ? "" : terrain.why());
+    into.area = (gpu.Area){64, 64, 128, 128};
+    gfx.clear(gfx.texture(to), 0);
+    ok = terrain.draw_with(into, t, &cam, flat, t.map);
+    int g = gaps(to);
+    printf("into a quarter of it: %d, only there %d\n", ok, g == SIDE * SIDE - 128 * 128);
+    cam.target = cam.pos + (vec.vec3){0, 10, 1};
+    t.look(&cam);
+    ok = terrain.draw_with(into, t, &cam, flat, t.map);
+    printf("looking up: %d, %zu parts\n", ok, t.parts);
+    return 0;
+}

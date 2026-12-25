@@ -762,6 +762,12 @@ struct HeightFieldDef {
 /// This material index is used to designate holes in a height field.
 #define HEIGHT_FIELD_HOLE 0xFF
 
+/// (Not Box3D's.) A cell that is another height field's, beside this one: not solid here, but the
+/// edges between them are the inside of one ground, not its end: nothing trips on the seam. A
+/// field cut from a larger ground: its own cells and a ring of these around them, with their
+/// heights (std/physics/ground).
+#define HEIGHT_FIELD_BESIDE 0xFE
+
 /// 64-bit height-field version. Useful for validating serialized data.
 #define HEIGHT_FIELD_VERSION 0x5A69A297D7ACE1CDull
 

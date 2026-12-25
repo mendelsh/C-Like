@@ -188,6 +188,7 @@ static {
         [str.Str]list.List const_names;  // const globals written
         program.File *kfile;             // the kernel
         ast.Node *kernel;
+        #define TEXARR_BIND (-1000000000)    // (bind_buf: a helper's gpu.Texture slice, the kernel's)
         bool has_texarr;                 // its gpu.Texture slice (one at most): its name token
         size_t texarr_tok;               // (sampler2D v_name[TEXARR_MAX]; cl_p.cl_len_name)
         // the kernel's buffers: its slice parameters
@@ -845,15 +846,21 @@ static {
         }
     }
 
-    // Is node n (in t's file) the kernel's buffer? Its index, else -1.
     // Is n the kernel's gpu.Texture slice parameter?
+    // (Or a helper's, given it: there is one a kernel, so the helper reads
+    // the kernel's own by name.)
     bool gl_is_texarr(Glsl *g, Typer *t, ast.Node *n) {
         while (n.kind == ast.PAREN && n.kids.len == 1) n = n.kids[0];
-        if (!g.has_texarr || n.kind != ast.NAME || t.f != g.kfile) return false;
+        if (!g.has_texarr || n.kind != ast.NAME) return false;
         Var *v = find_var(t, t.toks[n.first].text);
-        return v && v.tok == g.texarr_tok;
+        if (!v) return false;
+        for (size_t k = g.bind_tok.len; k > g.bind_base; k--) {
+            if (g.bind_file[k - 1] == t.f && g.bind_tok[k - 1] == v.tok) return g.bind_buf[k - 1] == TEXARR_BIND;
+        }
+        return t.f == g.kfile && v.tok == g.texarr_tok;
     }
 
+    // Is node n (in t's file) the kernel's buffer? Its index, else -1.
     int gl_buffer(Glsl *g, Typer *t, ast.Node *n) {
         while (n.kind == ast.PAREN && n.kids.len == 1) n = n.kids[0];
         if (n.kind != ast.NAME) return -1;
@@ -1529,7 +1536,7 @@ static {
         }
         if (m.in_std && str.eq(m.module, "gpu") &&
             (str.eq(m.tokens[name].text, "sample") || str.eq(m.tokens[name].text, "sample_level") ||
-             str.eq(m.tokens[name].text, "sample_dir") || str.eq(m.tokens[name].text, "sample_dir_level")) &&
+             str.eq(gname, "sample_grad") || str.eq(m.tokens[name].text, "sample_dir") || str.eq(m.tokens[name].text, "sample_dir_level")) &&
             args.len >= 1 &&
             gl_is_cube(gl_et(t, args[0])) != (m.tokens[name].text.len >= 10 &&
                                               str.eq(m.tokens[name].text[0..10], "sample_dir"))) {
@@ -1549,6 +1556,15 @@ static {
             b.add(", float(");
             gl_expr(g, t, args[2], b);
             b.add("))");
+            return;
+        }
+        if (m.in_std && str.eq(m.module, "gpu") && str.eq(gname, "sample_grad") && args.len == 4) {
+            b.add("textureGrad(");               // gpu.sample_grad(t, uv, dx, dy)
+            for (size_t k = 0; k < 4; k++) {
+                if (k) b.add(", ");
+                gl_expr(g, t, args[k], b);
+            }
+            b.push(')');
             return;
         }
         if (m.in_std && str.eq(m.module, "gpu") && str.eq(m.tokens[name].text, "sample_dir") &&
@@ -1630,11 +1646,17 @@ static {
                     off.free();
                     len.free();
                 }
-                if (r.elem && gl_is_texture(r.elem)) {
-                    gl_error(g, t.f, k < args.len ? args[k].first : n.first,
-                             "a gpu.Texture slice is read in the function gpu.run or gpu.draw calls "
-                             "(texs[i]), not given to another (give that one texs[i])");
-                    return;
+                if (r.elem && gl_is_texture(r.elem)) {   // (the kernel's: no argument)
+                    if (k >= args.len || !gl_is_texarr(g, t, args[k])) {
+                        gl_error(g, t.f, k < args.len ? args[k].first : n.first,
+                                 "a function's gpu.Texture slice is the whole one gpu.run or gpu.draw was "
+                                 "given (texs, not a part of it)");
+                        return;
+                    }
+                    any = true;
+                    bind.push(TEXARR_BIND);
+                    extra.push(ex);
+                    continue;
                 }
                 if (k >= args.len || !gl_slice_ref(g, t, args[k], &buf, &arr, &off, &len)) {
                     if (!g.c.failed) {
@@ -1664,6 +1686,7 @@ static {
         b.push('(');
         bool first = true;
         for (size_t k = 0; k < args.len; k++) {
+            if (k < bind.len && bind[k] == TEXARR_BIND) continue;
             if (k < bind.len && bind[k] != -1) {    // a slice: (array,) its first item, length
                 if (!first) b.add(", ");
                 first = false;
@@ -3106,7 +3129,7 @@ static {
             }
         }
         for (size_t k = 0; k < bind.len; k++) {
-            if (bind[k] == -1) continue;
+            if (bind[k] == -1 || bind[k] == TEXARR_BIND) continue;
             out.add(bind[k] >= 0 ? "_b" : "_a");
             out.add_int(bind[k] >= 0 ? bind[k] : -2 - bind[k]);
         }
@@ -3192,11 +3215,7 @@ static {
             Type *r = real(pt);
             if (r && r.kind == TY_SLICE) {
                 if (kernel) continue;            // a buffer
-                if (r.elem && gl_is_texture(r.elem)) {
-                    gl_error(g, f, p, "a gpu.Texture slice is read in the function gpu.run or gpu.draw "
-                             "calls (texs[i]), not given to another (give that one texs[i])");
-                    return;
-                }
+                if (k < bind.len && bind[k] == TEXARR_BIND) continue;   // (the kernel's own)
                 if (!(k < bind.len && bind[k] != -1)) {
                     gl_error(g, f, p, "a slice given to a function the kernel calls that clc "
                              "can't follow (a clc bug?)");

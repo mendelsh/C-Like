@@ -1,0 +1,551 @@
+// std/land: the ground of a world, as one file: its height at each point
+// of a grid, what it's made of there (a mix of up to 8 layers: grass, rock,
+// ...), and holes (caves, tunnels). Cut into patches, each at every level
+// of detail, so a program reads only the ones it needs, however large the
+// world. No GPU here: std/gfx/terrain draws it, std/physics/ground makes
+// it solid (a server too).
+//
+//     #import std/land
+//
+//     // made once: from arrays (w + 1) x (h + 1) points, row by row (z), 1 m apart
+//     land.save("hills.land", {.w = 1024, .h = 1024, .cell = 1}, heights, mixes);
+//     // or by a function, a part at a time (any size: little memory)
+//     land.make("world.land", {.w = 16384, .h = 16384, .cell = 1, .lo = -50, .hi = 900}, fill, &my);
+//
+//     land.Map *m = land.open("hills.land");        // NULL: land.why()
+//     defer m.close();
+//     float y = m.height(x, z);                     // the ground there
+//     vec.vec3 n = m.normal(x, z);
+//     if (m.hole(x, z)) ...
+//
+// The grid: w x h cells, cell wide each; point (i, j) at x = i * cell,
+// z = j * cell from m.at (yours to set: 0, 0, 0), y its height. A cell is
+// two triangles, cut from its corner (i + 1, j) to (i, j + 1), as
+// std/physics' height fields. Heights are kept in 16 bits between lo and
+// hi (900 m: steps of 1.4 cm).
+//
+// A mix: 8 layers' shares in 15ths (land.mix({0.7f, 0.3f})), one number.
+// land.HOLE (0) at point (i, j): cell (i, j) isn't there.
+//
+// Patches: 64 x 64 cells, 65 x 65 points (their edges in both). Level 0's
+// cells are the grid's; each next level's twice as wide (every other
+// point), to the last, one patch. A hole is in a coarser level only when
+// all its cells are. The file: 8 bytes a point, and a third for the
+// coarser levels.
+#module land
+
+#import std/file
+#import std/vec
+#import std/math
+#import std/mem
+#import std/str
+#include <stdio.h>
+#include <string.h>
+
+enum { CELLS = 64, POINTS = 65, LAYERS = 8, MAX_LEVELS = 20 };
+
+/// The mix of a cell that isn't there.
+#define HOLE 0u
+
+/// A land to be made: w x h cells, cell wide each (0: 1); its heights
+/// between lo and hi (both 0, land.save only: the heights' own).
+struct Shape {
+    int w, h;
+    float cell;
+    float lo, hi;
+};
+
+/// A point of it.
+struct Point {
+    float height;
+    uint32_t mix;                // (land.mix, or land.HOLE)
+};
+
+/// A patch as the file has it (and std/gfx/terrain's picture): row j's 65
+/// points' heights and normals (height 16 bits, normal x and z 8 each),
+/// then their mixes.
+struct Patch {
+    uint32_t px[POINTS][2 * POINTS];
+};
+
+static {
+
+    // The file: this, then each patch's lowest and highest (16 bits each),
+    // level 0's first, row by row, then the patches in that order.
+    struct Header {
+        char magic[8];
+        uint32_t w, h;
+        float cell, lo, hi;
+        uint32_t levels;
+    };
+    const char magic[8] = {'c', '-', 'l', 'l', 'a', 'n', 'd', '1'};
+
+    #define KEPT 64                      // (patches m.height keeps)
+
+    struct Kept {
+        int level, i, j;
+        uint64_t used;                   // (0: free)
+        Patch *patch;
+    };
+
+    char why_text[300];
+
+    bool fail(const char *what, const char path[..] = "") {
+        snprintf(why_text, sizeof why_text, "std/land: %s%s%.*s", what, path.len ? " " : "", (int)path.len, path.ptr);
+        return false;
+    }
+
+    // Levels, and how many patches each has, from the size.
+    void lay_out(Map *m) {
+        int nx = (m.w + CELLS - 1) / CELLS, nz = (m.h + CELLS - 1) / CELLS;
+        uint64_t at = 0;
+        m.levels = 0;
+        while (m.levels < MAX_LEVELS) {
+            m.nx[m.levels] = nx;
+            m.nz[m.levels] = nz;
+            m.first[m.levels] = at;
+            at += (uint64_t)nx * (uint64_t)nz;
+            m.levels++;
+            if (nx == 1 && nz == 1) break;
+            nx = (nx + 1) / 2;
+            nz = (nz + 1) / 2;
+        }
+        m.patches = at;
+    }
+
+    int64_t patch_at(const Map *m, uint64_t k) {
+        return (int64_t)(sizeof(Header) + m.patches * 4 + k * sizeof(Patch));
+    }
+
+    uint64_t patch_number(const Map *m, int level, int i, int j) {
+        return m.first[level] + (uint64_t)j * (uint64_t)m.nx[level] + (uint64_t)i;
+    }
+
+    const char[..] bytes_of(const void *p, size_t n) {
+        return ((const char *)p)[0..n];
+    }
+
+    uint32_t packed(float v) {                   // (-1 .. 1: 1 .. 255, 0 at 128)
+        return (uint32_t)(int)math.round(v * 127 + 128);
+    }
+
+    // Level 0's patch (i, j) from its points and one around them (side 67).
+    void patch_of(const Map *m, const Point pts[..], int i, int j, Patch *out) {
+        enum { SIDE = POINTS + 2 };
+        for (int z = 0; z < POINTS; z++) {
+            for (int x = 0; x < POINTS; x++) {
+                size_t k = (size_t)(z + 1) * SIDE + (size_t)x + 1;
+                float dx = pts[k + 1].height - pts[k - 1].height, dz = pts[k + SIDE].height - pts[k - SIDE].height;
+                // (at the land's edge the point beyond is the edge's own: half the way)
+                int gx = i * CELLS + x, gz = j * CELLS + z;
+                float across = gx <= 0 || gx >= m.w ? 1.0f : 2.0f, down = gz <= 0 || gz >= m.h ? 1.0f : 2.0f;
+                vec.vec3 n = vec.normalize((vec.vec3){-dx / (across * m.cell), 1, -dz / (down * m.cell)});
+                float t = m.hi > m.lo ? (pts[k].height - m.lo) / (m.hi - m.lo) : 0;
+                uint32_t h = (uint32_t)(math.min(math.max(t, 0.0f), 1.0f) * 65535 + 0.5f);
+                out.px[z][x] = h | packed(n.x) << 16 | packed(n.z) << 24;
+                out.px[z][POINTS + x] = gx < m.w && gz < m.h ? pts[k].mix : HOLE;
+            }
+        }
+    }
+
+    void range_of(const Patch *p, uint16_t *lo, uint16_t *hi) {
+        *lo = 0xffff;
+        *hi = 0;
+        for (int z = 0; z < POINTS; z++) {
+            for (int x = 0; x < POINTS; x++) {
+                uint16_t h = (uint16_t)(p.px[z][x] & 0xffff);
+                if (h < *lo) *lo = h;
+                if (h > *hi) *hi = h;
+            }
+        }
+    }
+
+    // A coarser patch from the (up to) four of the level before: every
+    // other point. kids[k] NULL: past the land.
+    void coarser(Patch *const kids[4], Patch *out) {
+        for (int z = 0; z < POINTS; z++) {
+            for (int x = 0; x < POINTS; x++) {
+                int kx = x > CELLS / 2 ? 1 : 0, kz = z > CELLS / 2 ? 1 : 0;
+                int px = 2 * x - kx * CELLS, pz = 2 * z - kz * CELLS;
+                if (!kids[kz * 2 + kx]) {        // (past it: its edge's)
+                    if (kx && !kids[kz * 2]) {
+                        kx = 0;
+                        px = CELLS;
+                    }
+                    if (kx && !kids[kz * 2 + 1]) {
+                        kx = 0;
+                        px = CELLS;
+                    }
+                    if (kz && !kids[2 + kx]) {
+                        kz = 0;
+                        pz = CELLS;
+                    }
+                }
+                const Patch *from = kids[kz * 2 + kx];
+                out.px[z][x] = from.px[pz][px];
+                // its cell: there if any of the four it covers is (a mix of one that is)
+                uint32_t mix = HOLE;
+                int cx = x < CELLS / 2 ? 0 : 1, cz = z < CELLS / 2 ? 0 : 1;
+                const Patch *cells = kids[cz * 2 + cx];
+                for (int s = 0; s < 4 && !mix && cells; s++) {
+                    int sx = 2 * x - cx * CELLS + (s & 1), sz = 2 * z - cz * CELLS + (s >> 1);
+                    if (sx < POINTS && sz < POINTS) mix = cells.px[sz][POINTS + sx];
+                }
+                out.px[z][POINTS + x] = mix;
+            }
+        }
+    }
+
+    // The level 0 patch around (x, z) (in cells), and the cell in it.
+    const Patch *patch_under(Map *m, float x, float z, int *cx, int *cz, float *fx, float *fz) {
+        float gx = math.min(math.max((x - m.at.x) / m.cell, 0.0f), (float)m.w);
+        float gz = math.min(math.max((z - m.at.z) / m.cell, 0.0f), (float)m.h);
+        int ix = math.min((int)gx, m.w - 1), iz = math.min((int)gz, m.h - 1);
+        *fx = gx - (float)ix;
+        *fz = gz - (float)iz;
+        *cx = ix % CELLS;
+        *cz = iz % CELLS;
+        return m.patch(0, ix / CELLS, iz / CELLS);
+    }
+
+}
+
+/// A land opened (land.open). at: where its point (0, 0) at height 0 is in
+/// the world; yours to set.
+struct Map {
+    int w, h;                    // cells
+    float cell;                  // a cell's width
+    float lo, hi;                // its heights are between
+    vec.vec3 at;
+    int levels;                  // of detail: 0 the finest
+    int[MAX_LEVELS] nx, nz;      // each level's patches
+    // its own
+    uint64_t[MAX_LEVELS] first;  // each level's first patch in the file
+    uint64_t patches;            // all of them
+    uint16_t *ranges;            // each patch's lowest and highest
+    char *path;
+    file.File file;              // (m.patch's)
+    Kept[KEPT] kept;
+    uint64_t clock;
+};
+
+/// Why the last call failed.
+const char *why(void) {
+    return why_text;
+}
+
+/// Shares of up to 8 layers (any numbers: their sum is taken as 1) as a
+/// mix. All 0: the first layer.
+uint32_t mix(const float shares[..]) {
+    float sum = 0;
+    float[LAYERS] left = {};
+    size_t n = shares.len < LAYERS ? shares.len : LAYERS;
+    for (size_t k = 0; k < n; k++) sum += math.max(shares[k], 0.0f);
+    if (sum <= 0) return 15;
+    uint32_t out = 0;
+    int spare = 15;
+    for (size_t k = 0; k < n; k++) {
+        float v = math.max(shares[k], 0.0f) / sum * 15;
+        int whole = (int)v;
+        left[k] = v - (float)whole;
+        spare -= whole;
+        out += (uint32_t)whole << (4 * k);
+    }
+    for (; spare > 0; spare--) {                 // (15 in all: the largest rests first)
+        size_t most = 0;
+        for (size_t k = 1; k < n; k++) {
+            if (left[k] > left[most]) most = k;
+        }
+        left[most] = -1;
+        out += 1u << (4 * most);
+    }
+    return out;
+}
+
+/// Layer k's share (0 .. 1) of a mix.
+float share(uint32_t mix, int k) {
+    return (float)(mix >> (4 * k) & 15) / 15;
+}
+
+/// A land's file at path, its points asked from fill a part at a time:
+/// fill(ctx, x, z, w, h, out) puts points (x .. x + w - 1, z .. z + h - 1),
+/// row by row, into out (w * h of them; x at most shape.w, z at most
+/// shape.h). A point can be asked for more than once. Heights past lo or
+/// hi are cut there. false (land.why()) if it can't be written.
+[C] bool make(const char path[..], Shape shape, void (*fill)(C *ctx, int x, int z, int w, int h, Point out[..]), C *ctx) {
+    enum { SIDE = POINTS + 2 };
+    why_text[0] = '\0';
+    if (shape.cell <= 0) shape.cell = 1;
+    if (shape.w < 1 || shape.h < 1 || shape.w > 1 << 24 || shape.h > 1 << 24) return fail("its size (1 cell each way, or more)");
+    if (!(shape.hi > shape.lo)) return fail("its heights' range (.lo under .hi)");
+    Map *m = mem.zero(1);
+    Point *asked = mem.alloc(SIDE * SIDE), *pts = mem.alloc(SIDE * SIDE);
+    Patch *patch = mem.alloc(1), *four = mem.alloc(4);
+    defer {
+        mem.free(asked);
+        mem.free(pts);
+        mem.free(patch);
+        mem.free(four);
+        if (m) mem.free(m.ranges);
+        mem.free(m);
+    }
+    if (!m || !asked || !pts || !patch || !four) return fail("no memory");
+    m.w = shape.w;
+    m.h = shape.h;
+    m.cell = shape.cell;
+    m.lo = shape.lo;
+    m.hi = shape.hi;
+    lay_out(m);
+    m.ranges = mem.zero(2 * m.patches);
+    if (!m.ranges) return fail("no memory");
+    file.File f = file.open(path, "w+b");
+    if (!f) return fail("can't write", path);
+    bool ok = f.seek(patch_at(m, 0));
+    for (int j = 0; j < m.nz[0] && ok; j++) {
+        for (int i = 0; i < m.nx[0] && ok; i++) {
+            int x0 = math.max(i * CELLS - 1, 0), z0 = math.max(j * CELLS - 1, 0);
+            int x1 = math.min(i * CELLS + POINTS, m.w), z1 = math.min(j * CELLS + POINTS, m.h);
+            int w = x1 - x0 + 1, h = z1 - z0 + 1;
+            fill(ctx, x0, z0, w, h, asked[0..(size_t)w * (size_t)h]);
+            for (int z = 0; z < SIDE; z++) {     // (past the land: its edge's)
+                for (int x = 0; x < SIDE; x++) {
+                    int gx = math.min(math.max(i * CELLS - 1 + x, x0), x1), gz = math.min(math.max(j * CELLS - 1 + z, z0), z1);
+                    pts[z * SIDE + x] = asked[(gz - z0) * w + gx - x0];
+                }
+            }
+            patch_of(m, pts[0..SIDE * SIDE], i, j, patch);
+            uint64_t k = patch_number(m, 0, i, j);
+            range_of(patch, &m.ranges[2 * k], &m.ranges[2 * k + 1]);
+            ok = f.write(bytes_of(patch, sizeof *patch));
+        }
+    }
+    for (int l = 1; l < m.levels && ok; l++) {
+        for (int j = 0; j < m.nz[l] && ok; j++) {
+            for (int i = 0; i < m.nx[l] && ok; i++) {
+                uint64_t k = patch_number(m, l, i, j);
+                Patch *kids[4] = {};
+                uint16_t lo = 0xffff, hi = 0;
+                for (int c = 0; c < 4 && ok; c++) {
+                    int ci = 2 * i + (c & 1), cj = 2 * j + (c >> 1);
+                    if (ci >= m.nx[l - 1] || cj >= m.nz[l - 1]) continue;
+                    uint64_t ck = patch_number(m, l - 1, ci, cj);
+                    kids[c] = &four[c];
+                    ok = f.seek(patch_at(m, ck)) && f.read(((char *)kids[c])[0..sizeof(Patch)]).len == sizeof(Patch);
+                    lo = math.min(lo, m.ranges[2 * ck]);
+                    hi = math.max(hi, m.ranges[2 * ck + 1]);
+                }
+                if (!ok) break;
+                coarser(kids, patch);
+                m.ranges[2 * k] = lo;            // (its cells' true range, not its own points')
+                m.ranges[2 * k + 1] = hi;
+                ok = f.seek(patch_at(m, k)) && f.write(bytes_of(patch, sizeof *patch));
+            }
+        }
+    }
+    Header hd = {.w = (uint32_t)m.w, .h = (uint32_t)m.h, .cell = m.cell, .lo = m.lo, .hi = m.hi,
+                 .levels = (uint32_t)m.levels};
+    memcpy(hd.magic, magic, 8);
+    ok = ok && f.seek(0) && f.write(bytes_of(&hd, sizeof hd)) && f.write(bytes_of(m.ranges, m.patches * 4));
+    if (!f.close() || !ok) return fail("couldn't write all of", path);
+    return true;
+}
+
+static {
+
+    struct Arrays {
+        const float heights[..];
+        const uint32_t mixes[..];
+        int across;
+    };
+
+    void from_arrays(Arrays *a, int x, int z, int w, int h, Point out[..]) {
+        for (int j = 0; j < h; j++) {
+            for (int i = 0; i < w; i++) {
+                size_t k = (size_t)(z + j) * (size_t)a.across + (size_t)(x + i);
+                out[j * w + i] = (Point){a.heights[k], a.mixes.len ? a.mixes[k] : 15u};
+            }
+        }
+    }
+
+}
+
+/// A land's file at path from arrays: a height for each of its (w + 1) x
+/// (h + 1) points, row by row, and a mix for each (none: all of the first
+/// layer). shape.lo and hi both 0: the heights' own range (lands side by
+/// side: give them the same). false (land.why()) if it can't.
+bool save(const char path[..], Shape shape, const float heights[..], const uint32_t mixes[..] = {}) {
+    size_t n = shape.w > 0 && shape.h > 0 ? (size_t)(shape.w + 1) * (size_t)(shape.h + 1) : 0;
+    if (!n || heights.len != n || (mixes.len && mixes.len != n)) {
+        return fail("land.save: a height (and a mix) for each of its (w + 1) x (h + 1) points");
+    }
+    if (shape.lo == 0 && shape.hi == 0) {
+        shape.lo = shape.hi = heights[0];
+        for (size_t i = 0; i < n; i++) {
+            shape.lo = math.min(shape.lo, heights[i]);
+            shape.hi = math.max(shape.hi, heights[i]);
+        }
+        if (!(shape.hi > shape.lo)) shape.hi = shape.lo + 1;   // (flat)
+    }
+    Arrays a = {heights, mixes, shape.w + 1};
+    return make(path, shape, from_arrays, &a);
+}
+
+/// The land in the file at path: its size and each patch's range read (4
+/// bytes a patch), not its ground. NULL (land.why()) if it can't.
+Map *open(const char path[..]) {
+    why_text[0] = '\0';
+    file.File f = file.open(path, "rb");
+    if (!f) {
+        fail("can't read", path);
+        return NULL;
+    }
+    Header hd = {};
+    Map *m = mem.zero(1);
+    bool ok = m && f.read(((char *)&hd)[0..sizeof hd]).len == sizeof hd && !memcmp(hd.magic, magic, 8) && hd.w && hd.h &&
+              hd.w <= 1 << 24 && hd.h <= 1 << 24 && hd.cell > 0 && hd.hi > hd.lo;
+    if (ok) {
+        m.w = (int)hd.w;
+        m.h = (int)hd.h;
+        m.cell = hd.cell;
+        m.lo = hd.lo;
+        m.hi = hd.hi;
+        lay_out(m);
+        ok = (uint32_t)m.levels == hd.levels && f.size() >= patch_at(m, m.patches);
+        m.ranges = ok ? [uint16_t]mem.alloc(2 * m.patches) : NULL;
+        m.path = mem.zero(path.len + 1);
+        ok = m.ranges && m.path && f.read(((char *)m.ranges)[0..m.patches * 4]).len == m.patches * 4;
+    }
+    if (!ok) {
+        fail("not a land's file (land.make, land.save), or cut short:", path);
+        f.close();
+        if (m) {
+            mem.free(m.ranges);
+            mem.free(m.path);
+        }
+        mem.free(m);
+        return NULL;
+    }
+    mem.copy(m.path, path.ptr, path.len);
+    m.file = f;
+    return m;
+}
+
+void close(Map *m) {
+    if (!m) return;
+    m.file.close();
+    for (int k = 0; k < KEPT; k++) mem.free(m.kept[k].patch);
+    mem.free(m.ranges);
+    mem.free(m.path);
+    mem.free(m);
+}
+
+/// Patch (i, j) of level into *out, from f, a file of its own opened by
+/// m.reader() (threads: one each). false if it can't be read.
+bool read(const Map *m, file.File f, int level, int i, int j, Patch *out) {
+    if (!f || level < 0 || level >= m.levels || i < 0 || j < 0 || i >= m.nx[level] || j >= m.nz[level]) return false;
+    return f.seek(patch_at(m, patch_number(m, level, i, j))) &&
+           f.read(((char *)out)[0..sizeof(Patch)]).len == sizeof(Patch);
+}
+
+/// The land's file opened once more, for m.read (f.close() it).
+file.File reader(const Map *m) {
+    return file.open(str.from_c(m.path), "rb");
+}
+
+/// The lowest and highest ground of patch (i, j) of level (in the world:
+/// with m.at).
+void range(const Map *m, int level, int i, int j, float *lo, float *hi) {
+    uint64_t k = patch_number(m, level, i, j);
+    float step = (m.hi - m.lo) / 65535;
+    *lo = m.at.y + m.lo + step * (float)m.ranges[2 * k];
+    *hi = m.at.y + m.lo + step * (float)m.ranges[2 * k + 1];
+}
+
+/// Point (x, z)'s height in patch p (0 .. 64 each; without m.at).
+float height_in(const Map *m, const Patch *p, int x, int z) {
+    return m.lo + (m.hi - m.lo) / 65535 * (float)(p.px[z][x] & 0xffff);
+}
+
+/// ... its mix.
+uint32_t mix_in(const Patch *p, int x, int z) {
+    return p.px[z][POINTS + x];
+}
+
+/// Patch (i, j) of level, read now or kept from before (the last 64 are, 34
+/// KB each): good until the next call. NULL if it can't be. One thread.
+const Patch *patch(Map *m, int level, int i, int j) {
+    Kept *oldest = &m.kept[0];
+    m.clock++;
+    for (int k = 0; k < KEPT; k++) {
+        Kept *e = &m.kept[k];
+        if (e.used && e.level == level && e.i == i && e.j == j) {
+            e.used = m.clock;
+            return e.patch;
+        }
+        if (e.used < oldest.used) oldest = e;
+    }
+    if (!oldest.patch) oldest.patch = mem.alloc(1);
+    oldest.used = 0;
+    if (!oldest.patch || !m.read(m.file, level, i, j, oldest.patch)) return NULL;
+    oldest.level = level;
+    oldest.i = i;
+    oldest.j = j;
+    oldest.used = m.clock;
+    return oldest.patch;
+}
+
+/// The ground's height at (x, z) in the world (past the land's edge: the
+/// edge's; a hole: as if it were there). Reads its patch the first time
+/// (some 0.05 ms), then fast near there. One thread.
+float height(Map *m, float x, float z) {
+    int cx, cz;
+    float fx, fz;
+    const Patch *p = patch_under(m, x, z, &cx, &cz, &fx, &fz);
+    if (!p) return m.at.y + m.lo;
+    float b = m.height_in(p, cx + 1, cz), c = m.height_in(p, cx, cz + 1), y;
+    if (fx + fz <= 1) {                          // (the triangle it's on)
+        float a = m.height_in(p, cx, cz);
+        y = a + (b - a) * fx + (c - a) * fz;
+    } else {
+        float d = m.height_in(p, cx + 1, cz + 1);
+        y = d + (c - d) * (1 - fx) + (b - d) * (1 - fz);
+    }
+    return m.at.y + y;
+}
+
+/// Which way the ground faces at (x, z): its triangle's (unit, up).
+vec.vec3 normal(Map *m, float x, float z) {
+    int cx, cz;
+    float fx, fz;
+    const Patch *p = patch_under(m, x, z, &cx, &cz, &fx, &fz);
+    if (!p) return (vec.vec3){0, 1, 0};
+    float b = m.height_in(p, cx + 1, cz), c = m.height_in(p, cx, cz + 1), dx, dz;
+    if (fx + fz <= 1) {
+        float a = m.height_in(p, cx, cz);
+        dx = b - a;
+        dz = c - a;
+    } else {
+        float d = m.height_in(p, cx + 1, cz + 1);
+        dx = d - c;
+        dz = d - b;
+    }
+    return vec.normalize((vec.vec3){-dx / m.cell, 1, -dz / m.cell});
+}
+
+/// Is there no ground at (x, z): a hole, or past the land's edge?
+bool hole(Map *m, float x, float z) {
+    float gx = (x - m.at.x) / m.cell, gz = (z - m.at.z) / m.cell;
+    if (gx < 0 || gz < 0 || gx > (float)m.w || gz > (float)m.h) return true;
+    int cx, cz;
+    float fx, fz;
+    const Patch *p = patch_under(m, x, z, &cx, &cz, &fx, &fz);
+    return !p || mix_in(p, cx, cz) == HOLE;
+}
+
+/// The mix at (x, z): its cell's first corner's (land.share(mix, k)).
+uint32_t mix_at(Map *m, float x, float z) {
+    int cx, cz;
+    float fx, fz;
+    const Patch *p = patch_under(m, x, z, &cx, &cz, &fx, &fz);
+    return p ? mix_in(p, cx, cz) : HOLE;
+}

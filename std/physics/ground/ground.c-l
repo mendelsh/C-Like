@@ -1,0 +1,414 @@
+// std/physics/ground: a std/land solid in a rigid world (std/physics/rigid):
+// only the parts near what moves, however large the land. The same heights
+// and holes, the same triangles as std/gfx/terrain draws near the camera.
+// No GPU: a server too.
+//
+//     #import std/land
+//     #import std/physics/ground
+//
+//     land.Map *m = land.open("world.land");
+//     ground.Ground *g = ground.open(w, m);         // w: a rigid.World
+//     defer g.close();                              // (before w.destroy(), m.close())
+//
+//     while (...) {
+//         g.near(player, 5);                        // solid now, 5 m around: a player moved by
+//         g.update();                               // casts, a new body, a ray to be cast
+//         w.step(1 / 60.0f);
+//     }
+//
+// update, before each step: the patches (64 x 64 cells) under each body
+// that moved in the last step are made solid (a body just added hasn't
+// moved: near); those with no body over them, and not asked for by near,
+// for some 2 seconds of steps are let go. A patch takes some 1.5 ms to
+// make (then 23 KB): a thread makes it ahead, where a body or a near will
+// be soon; only what's needed at once and isn't made yet is waited for.
+// When a patch turns solid doesn't depend on the thread: the same steps
+// give the same world each time. m.at is read as each turns solid: set it
+// before.
+//
+// What's hit: its shape is static, its ray's or contact's
+// user_material_id the layer there with the most share (0 .. 7: a
+// footstep's sound); settings' surfaces: each layer's friction, bounce
+// (their user_material_id then yours).
+#module ground
+
+#import std/file
+#import std/land
+#import std/list
+#import std/math
+#import std/mem
+#import std/physics/collision
+#import std/physics/rigid
+#import std/physics/space
+#import std/thread
+#import std/vec
+#include <stdio.h>
+#include <string.h>
+
+/// Every field's zero is the default.
+struct Settings {
+    collision.SurfaceMaterial surfaces[..];   // each layer's (none: friction 0.6, no bounce)
+    rigid.Filter filter;                      // what it touches (all 0: everything)
+    float ahead;                              // solid this far ahead of a body, in seconds of its speed (0: 0.1)
+    int keep;                                 // updates a patch stays with nothing near it (0: 120)
+};
+
+static {
+
+    struct Piece {
+        int i, j;
+        int state;                            // COMING, MADE, SOLID
+        rigid.Body body;                      // (SOLID, unless its field is NULL)
+        collision.HeightFieldData *field;     // (NULL: nothing but holes)
+        uint64_t used;                        // the update it was last needed in
+        bool failed;
+    };
+
+    enum { COMING, MADE, SOLID };
+
+    // A patch's field, asked of the thread and given back.
+    struct Job {
+        int i, j;
+        bool ok;                              // (false: it couldn't be read)
+        collision.HeightFieldData *field;
+    };
+
+    #define NONE 0xffffffffu
+    #define CHECKS 8                          // (patches looked at a update, to let go)
+
+    char why_text[200];
+
+    bool fail(const char *what) {
+        snprintf(why_text, sizeof why_text, "std/physics/ground: %s", what);
+        return false;
+    }
+
+    uint32_t *place_of(Ground *g, int i, int j) {
+        return &g.place[(size_t)j * (size_t)g.land.nx[0] + (size_t)i];
+    }
+
+    // The layer with the most share.
+    uint8_t most(uint32_t mix) {
+        uint8_t best = 0;
+        for (uint8_t k = 1; k < land.LAYERS; k++) {
+            if ((mix >> (4 * k) & 15) > (mix >> (4 * best) & 15)) best = k;
+        }
+        return best;
+    }
+
+    enum { FIELD = land.POINTS + 2 };         // (a field's points a side, at most)
+
+    // Patch (i, j)'s field: its cells and a ring of its neighbors' around
+    // them (theirs to be solid: here for the edges between, or things trip
+    // on the seam). f, p, heights, cells: the caller's to work in.
+    bool make_field(const land.Map *m, file.File f, Job *job, land.Patch *p, float heights[..], uint8_t cells[..]) {
+        int i = job.i, j = job.j;
+        int nx = math.min(land.CELLS, m.w - i * land.CELLS), nz = math.min(land.CELLS, m.h - j * land.CELLS);
+        float step = (m.hi - m.lo) / 65535;
+        bool any = false;
+        memset(cells.ptr, collision.HEIGHT_FIELD_HOLE, cells.len);
+        memset(heights.ptr, 0, heights.len * sizeof(float));
+        for (int dj = -1; dj <= 1; dj++) {
+            for (int di = -1; di <= 1; di++) {
+                if (i + di < 0 || j + dj < 0 || i + di >= m.nx[0] || j + dj >= m.nz[0]) continue;
+                if (!m.read(f, 0, i + di, j + dj, p)) return false;
+                // (its points and cells that are in the field: x from -1 to nx + 1, from the patch's own)
+                for (int z = math.max(-1 - dj * land.CELLS, 0); z <= math.min(nz + 1 - dj * land.CELLS, land.CELLS); z++) {
+                    for (int x = math.max(-1 - di * land.CELLS, 0); x <= math.min(nx + 1 - di * land.CELLS, land.CELLS); x++) {
+                        int fx = x + di * land.CELLS + 1, fz = z + dj * land.CELLS + 1;
+                        // (half a step up: cut to the same 16 bits there)
+                        heights[fz * (nx + 3) + fx] = ((float)(p.px[z][x] & 0xffff) + 0.5f) * step;
+                        if (x == land.CELLS || z == land.CELLS || fx > nx + 1 || fz > nz + 1) continue;
+                        uint32_t mix = land.mix_in(p, x, z);
+                        bool own = !di && !dj && x < nx && z < nz;
+                        if (mix == land.HOLE) continue;
+                        cells[fz * (nx + 2) + fx] = own ? most(mix) : collision.HEIGHT_FIELD_BESIDE;
+                        any = any || own;
+                    }
+                }
+            }
+        }
+        if (!any) return true;
+        collision.HeightFieldDef hd = {};
+        hd.heights = heights.ptr;
+        hd.material_indices = cells.ptr;
+        hd.scale = (vec.vec3){m.cell, 1, m.cell};
+        hd.count_x = nx + 3;
+        hd.count_z = nz + 3;
+        hd.global_minimum_height = 0;
+        hd.global_maximum_height = m.hi - m.lo;
+        job.field = collision.create_height_field(&hd);
+        return job.field != NULL;
+    }
+
+    // The thread: makes the fields asked for, till close.
+    void maker(Ground *g) {
+        file.File f = g.land.reader();
+        defer f.close();
+        land.Patch *p = mem.alloc(1);
+        float *heights = mem.alloc(FIELD * FIELD);
+        uint8_t *cells = mem.alloc(FIELD * FIELD);
+        defer mem.free(p);
+        defer mem.free(heights);
+        defer mem.free(cells);
+        bool ready = f && p && heights && cells;
+        g.lock.lock();
+        defer g.lock.unlock();
+        while (true) {
+            while (!g.stop && !g.asked.len) g.more.wait(&g.lock);
+            if (g.stop) return;
+            Job job = g.asked[0];
+            for (size_t k = 1; k < g.asked.len; k++) g.asked[k - 1] = g.asked[k];
+            g.asked.len--;
+            g.lock.unlock();
+            job.ok = ready && make_field(g.land, f, &job, p, heights[0..FIELD * FIELD], cells[0..FIELD * FIELD]);
+            g.lock.lock();
+            g.done.push(job);
+            g.ready.signal();
+        }
+    }
+
+    // Piece k's field, waited for. false: it couldn't be made (the piece
+    // is gone).
+    bool wait_for(Ground *g, size_t k) {
+        while (g.pieces[k].state == COMING) {
+            g.lock.lock();
+            while (!g.done.len) g.ready.wait(&g.lock);
+            Job job = g.done[g.done.len - 1];
+            g.done.len--;
+            g.lock.unlock();
+            uint32_t at = *place_of(g, job.i, job.j);
+            g.pieces[at].field = job.field;
+            g.pieces[at].state = MADE;
+            g.pieces[at].failed = !job.ok;
+        }
+        if (!g.pieces[k].failed) return true;
+        let_go(g, k);
+        return fail("the land can't be read");
+    }
+
+    // Patch (i, j)'s piece, asked of the thread if there is none; now: it's
+    // needed at once (before the others asked for).
+    uint32_t piece_of(Ground *g, int i, int j, bool now) {
+        uint32_t at = *place_of(g, i, j);
+        if (at != NONE) return at;
+        at = (uint32_t)g.pieces.len;
+        g.pieces.push((Piece){.i = i, .j = j, .state = COMING});
+        *place_of(g, i, j) = at;
+        Job job = {.i = i, .j = j};
+        g.lock.lock();
+        g.asked.push(job);
+        for (size_t k = g.asked.len - 1; now && k > 0; k--) {
+            g.asked[k] = g.asked[k - 1];
+            g.asked[k - 1] = job;
+        }
+        g.more.signal();
+        g.lock.unlock();
+        return at;
+    }
+
+    void turn_solid(Ground *g, Piece *p) {
+        const land.Map *m = g.land;
+        p.state = SOLID;
+        g.solid++;
+        if (!p.field) return;
+        rigid.BodyDef bd = rigid.default_body_def();
+        float wide = m.cell * land.CELLS;
+        bd.position = m.at + (vec.vec3){(float)p.i * wide - m.cell, m.lo, (float)p.j * wide - m.cell};
+        p.body = g.world.create_body(&bd);
+        rigid.ShapeDef sd = rigid.default_shape_def();
+        sd.materials = g.surfaces;
+        sd.material_count = land.LAYERS;
+        sd.base_material = g.surfaces[0];
+        if (g.set.filter.category_bits || g.set.filter.mask_bits) sd.filter = g.set.filter;
+        p.body.create_height_field_shape(&sd, p.field);
+    }
+
+    void let_go(Ground *g, size_t k) {
+        Piece p = g.pieces[k];
+        *place_of(g, p.i, p.j) = NONE;
+        g.solid -= p.state == SOLID;
+        if (p.field) {
+            if (p.state == SOLID) p.body.destroy();
+            collision.destroy_height_field(p.field);
+        }
+        g.pieces.len--;
+        if (k < g.pieces.len) {
+            g.pieces[k] = g.pieces[g.pieces.len];
+            *place_of(g, g.pieces[k].i, g.pieces[k].j) = (uint32_t)k;
+        }
+    }
+
+    // The patches box is over (or in): solid; or (not now) asked for.
+    bool under(Ground *g, vec.vec3 lo, vec.vec3 hi, bool now) {
+        const land.Map *m = g.land;
+        float wide = m.cell * land.CELLS;
+        // (as numbers first: a body far off the land is past what an int holds)
+        float x0 = (lo.x - m.at.x) / wide, z0 = (lo.z - m.at.z) / wide;
+        float x1 = (hi.x - m.at.x) / wide, z1 = (hi.z - m.at.z) / wide;
+        if (!(x1 >= 0 && z1 >= 0 && x0 <= (float)m.nx[0] && z0 <= (float)m.nz[0])) return true;
+        int i0 = (int)math.max(x0, 0.0f), j0 = (int)math.max(z0, 0.0f);
+        int i1 = (int)math.min(x1, (float)(m.nx[0] - 1)), j1 = (int)math.min(z1, (float)(m.nz[0] - 1));
+        bool ok = true;
+        for (int j = j0; j <= j1; j++) {
+            for (int i = i0; i <= i1; i++) {
+                uint32_t at = *place_of(g, i, j);
+                if (at != NONE && (!now || g.pieces[at].state == SOLID)) {
+                    g.pieces[at].used = g.clock;
+                    continue;
+                }
+                float low, high;
+                g.land.range(0, i, j, &low, &high);
+                if (lo.y > high + m.cell || hi.y < low - m.cell) continue;   // (high over it, or in a cave)
+                at = piece_of(g, i, j, now);
+                g.pieces[at].used = g.clock;
+                if (!now) continue;
+                if (wait_for(g, at)) turn_solid(g, &g.pieces[at]);
+                else ok = false;
+            }
+        }
+        return ok;
+    }
+
+    bool moves(rigid.Shape s, void *found) {
+        if (s.body().type() == rigid.STATIC_BODY) return true;
+        *(bool *)found = true;
+        return false;
+    }
+
+}
+
+/// A land's solid parts in a world (ground.open).
+struct Ground {
+    land.Map *land;
+    rigid.World world;
+    Settings set;
+    size_t solid;                // the patches that are, now
+    // its own
+    [Piece]list.List pieces;     // those, and the ones made ahead
+    uint32_t *place;             // each of level 0's patches: in pieces (NONE)
+    collision.SurfaceMaterial[land.LAYERS] surfaces;
+    uint64_t clock;
+    size_t next;                 // the next piece to look at
+    [Job]list.List asked, done;  // (lock)
+    bool stop;                   // (lock)
+    thread.Mutex lock;
+    thread.Cond more, ready;
+    thread.Thread thread;
+};
+
+/// Why the last call failed.
+const char *why(void) {
+    return why_text;
+}
+
+/// Land m solid in world w (both stay open, and the program's; m is read
+/// by the thread that calls these: m.height and the like there too).
+/// Nothing is yet: near, update. NULL (ground.why()): no memory.
+Ground *open(rigid.World w, land.Map *m, Settings set = {}) {
+    Ground *g = mem.zero(1);
+    if (g) g.place = mem.alloc((size_t)m.nx[0] * (size_t)m.nz[0]);
+    if (!g || !g.place) {
+        mem.free(g);
+        fail("no memory");
+        return NULL;
+    }
+    for (size_t k = 0; k < (size_t)m.nx[0] * (size_t)m.nz[0]; k++) g.place[k] = NONE;
+    if (set.ahead <= 0) set.ahead = 0.1f;
+    if (set.keep <= 0) set.keep = 120;
+    g.land = m;
+    g.world = w;
+    g.set = set;
+    for (size_t k = 0; k < land.LAYERS; k++) {
+        g.surfaces[k] = rigid.default_surface_material();
+        g.surfaces[k].user_material_id = k;
+        if (k < set.surfaces.len) g.surfaces[k] = set.surfaces[k];
+    }
+    g.thread = thread.start(maker, g);
+    if (!g.thread.ok) {
+        fail("no thread");
+        mem.free(g.place);
+        mem.free(g);
+        return NULL;
+    }
+    return g;
+}
+
+/// Its bodies out of the world, its memory freed.
+void close(Ground *g) {
+    if (!g) return;
+    g.lock.lock();
+    g.stop = true;
+    g.more.signal();
+    g.lock.unlock();
+    g.thread.join();
+    for (size_t k = 0; k < g.done.len; k++) {
+        if (g.done[k].field) collision.destroy_height_field(g.done[k].field);
+    }
+    while (g.pieces.len) let_go(g, g.pieces.len - 1);
+    g.pieces.free();
+    g.asked.free();
+    g.done.free();
+    mem.free(g.place);
+    mem.free(g);
+}
+
+/// The ground within radius of at, solid now (and 16 cells farther made
+/// ready). Each update again, while it's needed. false (ground.why()) if
+/// the land can't be read.
+bool near(Ground *g, vec.vec3 at, float radius) {
+    float more = radius + 16 * g.land.cell;
+    vec.vec3 r = {radius, radius, radius}, far = {more, more, more};
+    bool ok = under(g, at - r, at + r, true);
+    under(g, at - far, at + far, false);
+    return ok;
+}
+
+/// Before each w.step: the ground under what moved made solid, that under
+/// nothing let go. false (ground.why()) if the land can't be read.
+bool update(Ground *g) {
+    g.clock++;
+    bool ok = true;
+    rigid.BodyEvents ev = g.world.body_events();
+    float c = g.land.cell;
+    for (int k = 0; k < ev.move_count; k++) {
+        rigid.Body b = ev.move_events[k].body_id;
+        if (!b.is_valid()) continue;             // (destroyed since)
+        space.Box box = b.compute_box();
+        vec.vec3 go = b.linear_velocity() * g.set.ahead, around = {c, c, c};
+        ok = under(g, vec.min(box.lo, box.lo + go) - around, vec.max(box.hi, box.hi + go) + around, true) && ok;
+        // (and a second more of its way, two patches at most: made ready)
+        go = b.linear_velocity() * (g.set.ahead + 1);
+        float most = 2 * c * land.CELLS, far = vec.length(go);
+        if (far > most) go = go * (most / far);
+        around = around * 4;
+        under(g, vec.min(box.lo, box.lo + go) - around, vec.max(box.hi, box.hi + go) + around, false);
+    }
+    for (int k = 0; k < CHECKS && g.pieces.len; k++) {
+        if (g.next >= g.pieces.len) g.next = 0;
+        Piece *p = &g.pieces[g.next];
+        if (g.clock - p.used < (uint64_t)g.set.keep) {
+            g.next++;
+            continue;
+        }
+        if (p.state != SOLID) {                  // (made ahead for nothing)
+            if (wait_for(g, g.next)) let_go(g, g.next);
+            continue;
+        }
+        // something asleep on it (or resting, a joint away)?
+        float wide = c * land.CELLS;
+        space.Box over = {};
+        g.land.range(0, p.i, p.j, &over.lo.y, &over.hi.y);
+        over.lo = (vec.vec3){g.land.at.x + (float)p.i * wide - c, over.lo.y - c, g.land.at.z + (float)p.j * wide - c};
+        over.hi = (vec.vec3){over.lo.x + wide + 2 * c, over.hi.y + c, over.lo.z + wide + 2 * c};
+        bool found = false;
+        g.world.overlap_box(over, rigid.default_query_filter(), moves, &found);
+        if (found) {
+            p.used = g.clock;
+            g.next++;
+        } else {
+            let_go(g, g.next);
+        }
+    }
+    return ok;
+}

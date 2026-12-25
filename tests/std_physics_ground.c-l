@@ -1,0 +1,161 @@
+// std/physics/ground: a land solid in a rigid world: rays meet it where
+// land says it is (heights, normals, the layer), and not where it has a
+// hole or ends; a ball comes to rest on it, one falls through a hole; one
+// rolling across five patches has each made before it's there, those it
+// left let go; a crate asleep keeps its own; neither a ball nor a box
+// trips on the patches' seams; the same steps twice, the same places, bit
+// for bit, whatever the thread that makes them did (HEIGHT_FIELD_BESIDE: a ball did, 3 m/s and
+// more off the slope; one field alone: 0.6).
+#import std/land
+#import std/math
+#import std/mem
+#import std/physics/collision
+#import std/physics/ground
+#import std/physics/rigid
+#import std/thread
+#import std/vec
+#include <stdio.h>
+
+enum { W = 330, H = 130 };
+
+float hill(float x, float z) { return 6 * math.sin(x * 0.05f) + 4 * math.cos(z * 0.07f); }
+
+float tilt(float x) { return 40 - 0.3f * x; }
+
+int main(void) {
+    size_t n = (W + 1) * (H + 1);
+    float *hs = mem.alloc(n);
+    uint32_t *ms = mem.alloc(n);
+    defer mem.free(hs);
+    defer mem.free(ms);
+    for (int z = 0; z <= H; z++) {
+        for (int x = 0; x <= W; x++) {
+            hs[z * (W + 1) + x] = hill((float)x, (float)z);
+            ms[z * (W + 1) + x] = x >= 30 && x < 34 && z >= 30 && z < 34 ? land.HOLE : x < 100 ? land.mix({1}) :
+                                  land.mix({1, 0, 3});
+        }
+    }
+    if (!land.save("build/std_ground.land", {.w = W, .h = H, .cell = 1}, hs[0..n], ms[0..n])) printf("%s\n", land.why());
+    land.Map *m = land.open("build/std_ground.land");
+    if (!m) return 1;
+    defer remove("build/std_ground.land");
+    defer m.close();
+    m.at = (vec.vec3){-10, 3, 5};
+    {
+        rigid.World w = rigid.new_world({0, -10, 0}, 1);
+        defer w.destroy();
+        ground.Ground *g = ground.open(w, m);
+        defer g.close();
+        int off = 0, turned = 0, layers = 0, through = 0, rays = 0, blocked = 0;
+        float at_most = 0;
+        for (int k = 0; k < 3000; k++) {
+            float x = -10 + 329.9f * (float)(k * 37 % 3000) / 3000, z = 5 + 129.9f * (float)(k * 101 % 3000) / 3000;
+            g.near((vec.vec3){x, 0, z}, 20);
+            rigid.RayResult r = w.cast_ray_closest({x, 50, z}, {0, -100, 0}, rigid.default_query_filter());
+            if (m.hole(x, z)) {
+                through += !r.hit;
+                blocked += r.hit;
+                continue;
+            }
+            rays++;
+            float d = r.hit ? math.abs(r.point.y - m.height(x, z)) : 100;
+            at_most = math.max(at_most, d);
+            off += d > 0.002f;
+            turned += vec.length(r.normal - m.normal(x, z)) > 0.01f;
+            layers += r.user_material_id != (x + 10 < 100 ? 0u : 2u);
+        }
+        printf("%d rays on it: %d off its height, %d its normal, %d its layer; %s in the hole, %d blocked\n", rays, off,
+               turned, layers, through ? "some" : "none", blocked);
+        if (off) printf("  (%.4f at most)\n", (double)at_most);
+        printf("all of it solid: %zu patches (6 x 3); past its edge: %d\n", g.solid,
+               w.cast_ray_closest({-12, 50, 20}, {0, -100, 0}, rigid.default_query_filter()).hit);
+        for (int f = 0; f < 200; f++) g.update();
+        printf("nothing near for a while: %zu\n", g.solid);
+    }
+    {
+        rigid.World w = rigid.new_world({0, -10, 0}, 1);
+        defer w.destroy();
+        ground.Ground *g = ground.open(w, m);
+        defer g.close();
+        // a crate in the trough (it sleeps), a ball over the hole
+        float tx = -10 + 94.25f, tz = 5 + 44.9f;                   // (sin -1, cos -1)
+        rigid.Body crate = w.add(rigid.solid(rigid.cuboid({0.5f, 0.5f, 0.5f}), {tx, m.height(tx, tz) + 2, tz}, 10));
+        rigid.Body lost = w.add(rigid.solid(rigid.ball(0.5f), {22, m.height(22, 37) + 2, 37}, 1));
+        g.near(crate.position(), 2);
+        g.near(lost.position(), 2);
+        for (int f = 0; f < 600; f++) {
+            g.update();
+            w.step(1 / 60.0f);
+        }
+        printf("a crate: %.1f over the ground (0.5), asleep %d, its patch kept: %zu\n",
+               (double)(crate.position().y - m.height(crate.position().x, crate.position().z)), !crate.is_awake(), g.solid);
+        printf("a ball through the hole: %d\n", lost.position().y < -100);
+    }
+    // a slope of 5 patches: a ball rolls down it, a box slides
+    for (int z = 0; z <= H; z++) {
+        for (int x = 0; x <= W; x++) hs[z * (W + 1) + x] = tilt((float)x);
+    }
+    if (!land.save("build/std_ground_2.land", {.w = W, .h = H, .cell = 1}, hs[0..n])) printf("%s\n", land.why());
+    land.Map *s = land.open("build/std_ground_2.land");
+    if (!s) return 1;
+    defer remove("build/std_ground_2.land");
+    defer s.close();
+    for (int kind = 0; kind < 2; kind++) {
+        rigid.World w = rigid.new_world({0, -10, 0}, 1);
+        defer w.destroy();
+        collision.SurfaceMaterial ice[1] = {rigid.default_surface_material()};
+        ice[0].friction = 0;
+        ground.Ground *g = ground.open(w, s, {.surfaces = ice[0..(size_t)kind]});
+        defer g.close();
+        float slope = math.atan(0.3f);
+        rigid.Solid so = rigid.solid(kind ? rigid.cuboid({0.5f, 0.25f, 0.5f}) : rigid.ball(0.5f),
+                                     {5 + 0.5f * math.sin(slope), tilt(5) + 0.6f * math.cos(slope), 65}, 5);
+        so.rot = vec.quat_axis((vec.vec3){0, 0, 1}, -slope);
+        rigid.Body b = w.add(so);
+        g.near(b.position(), 2);
+        size_t most = 0;
+        float bump = 0, before = 0;
+        int f = 0;
+        for (; f < 1500 && b.position().x < 320; f++) {
+            g.update();
+            w.step(1 / 60.0f);
+            most = math.max(most, g.solid);
+            vec.vec3 v = b.linear_velocity();
+            float off = math.abs(v.x * math.sin(slope) + v.y * math.cos(slope));   // (its speed off the slope)
+            if (f > 60) bump = math.max(bump, off);
+            if (f > 60 && vec.length(v) < before) bump = math.max(bump, before - vec.length(v));
+            before = vec.length(v);
+        }
+        // without friction g sin(slope); a ball rolls at 5 / 7 of it
+        float want = 10 * math.sin(slope) * (float)f / 60 * (kind ? 1 : 5.0f / 7);
+        printf("%s: down 5 patches %d, few solid at a time %d; its speed %d%% of a slide's without bumps, %s\n",
+               kind ? "a box on ice" : "a ball", b.position().x >= 320, most <= 6,
+               (int)math.round(100 * before / want / 5) * 5, bump < (kind ? 0.2f : 1.0f) ? "none felt" : "BUMPS");
+        if (bump >= (kind ? 0.2f : 1.0f)) printf("  (%.3f m/s)\n", (double)bump);
+    }
+    // twice the same
+    vec.vec3 ends[2][20];
+    for (int k = 0; k < 2; k++) {
+        rigid.World w = rigid.new_world({0, -10, 0}, 1);
+        defer w.destroy();
+        ground.Ground *g = ground.open(w, m);
+        defer g.close();
+        rigid.Body b[20];
+        for (int i = 0; i < 20; i++) {
+            float x = 20 + 12 * (float)i, z = 30 + (float)(i * 31 % 80);
+            rigid.Solid so = rigid.solid(i % 2 ? rigid.ball(0.5f) : rigid.cuboid({0.4f, 0.5f, 0.6f}), {x, m.height(x, z) + 3, z}, 2);
+            so.vel = (vec.vec3){(float)(i % 5) * 6 - 12, 0, (float)(i % 3) * 8 - 8};
+            b[i] = w.add(so);
+        }
+        for (int f = 0; f < 400; f++) {
+            g.update();
+            w.step(1 / 60.0f);
+            if (k && f % 7 == 0) thread.sleep(0.002);
+        }
+        for (int i = 0; i < 20; i++) ends[k][i] = b[i].position();
+    }
+    int same = 0;
+    for (int i = 0; i < 20; i++) same += vec.length(ends[0][i] - ends[1][i]) == 0;
+    printf("20 bodies, twice: %d end at the same place\n", same);
+    return 0;
+}

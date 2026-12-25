@@ -314,7 +314,8 @@ versions are named like `cl_module_list_push__int`). See
 
 For a window, GPU compute or 3D drawing start from `examples/window.c-l`
 (a lit cube in a window, keys and mouse), `examples/triangle.c-l` (the
-smallest draw) or `examples/model.c-l` (a glTF model), and the GPU section
+smallest draw), `examples/model.c-l` (a glTF model) or
+`examples/terrain.c-l` (a land to walk on, balls on it), and the GPU section
 of [README.md](../README.md#gpu-compute-on-vulkan). Needs Vulkan, and
 `glslc` to build. Always `defer gpu.close();` and `defer win.close();`
 right after opening.

@@ -1,0 +1,767 @@
+// std/gfx/terrain: a world's ground drawn, however large: a std/land file
+// (its heights, its mix of layers, holes), as fine near the camera as the
+// file has it, coarser and coarser away from it, only what's around the
+// camera in memory.
+//
+//     #import std/land
+//     #import std/gfx/terrain
+//
+//     land.Map *m = land.open("world.land");
+//     defer m.close();
+//     terrain.Terrain *t = terrain.open(m);         // NULL: terrain.why()
+//     defer t.close();
+//     gpu.Texture looks[4] = {grass, grass_normal, rock, rock_normal};   // two a layer
+//     terrain.Layer layers[2] = {{.size = 2}, {.size = 4, .upright = true}};
+//
+//     while (...) {
+//         t.look(&cam);                             // each frame, once: which parts, how fine
+//         terrain.draw_with(screen, t, &cam, terrain.lit, suns, cam.pos, look, t.map, looks, layers);
+//         ... win.show();
+//     }
+//
+// How fine: a level's cells are used up to detail (3) times a patch's
+// width away: the triangles stay about the same size on the screen (some
+// 10 pixels at 1080p; .detail = 6: half that, four times the triangles).
+// Before a level gives way to the next its points slide onto the coarser
+// ground, so nothing jumps and no cracks show between them. (A land with
+// cliffs, patches taller than they're wide: its levels reach farther.)
+//
+// Memory: the ground's patches (64 x 64 cells: std/land) in one texture
+// of limit_mb (32: about 990 patches), the ones not used longest given to
+// others; read by threads as the camera moves (nothing waits; a part that
+// isn't there yet is drawn coarser). t.finish(&cam) waits till all is there.
+//
+// The shading is a paint function, as for a mesh (gfx.draw_mesh_with), so
+// those work on it: c.world, c.normal, c.uv ({x, z} in the world: metres)
+// and c.uv2 (its place in t.map, for terrain's own). Ready: terrain.lit
+// (std/gfx/light's suns), terrain.shadowed_cascades (with their shadows). For std/gfx/pbr, or a program's own:
+//
+//     vec.vec4 ground(gfx.Corner c, gpu.Texture map, const gpu.Texture looks[..],
+//                     const terrain.Layer layers[..], const pbr.Light suns[..], ...) {
+//         terrain.Blend b = terrain.blend(c, map, looks, layers);   // (no pixel in a hole)
+//         pbr.Surface s = {.world = c.world, .normal = b.normal, .albedo = b.color, .alpha = 1,
+//                          .roughness = b.roughness, .occlusion = 1};
+//         return pbr.light_surface(s, suns, sky, eye, seen);
+//     }
+//
+// A paint of its own that doesn't use blend: terrain.cut(c, map) first, if
+// the land has holes. Shadows: t.cast(target, &from) draws its depth as a
+// light sees it, t.cast_all(&cascades) into each cascade, at the detail
+// the camera has.
+//
+// Solid for std/physics: std/physics/ground (the same triangles as level
+// 0's here, the same holes).
+#module terrain
+
+#import std/gfx
+#import std/gfx/light
+#import std/gpu
+#import std/land
+#import std/file
+#import std/list
+#import std/math
+#import std/mem
+#import std/thread
+#import std/vec
+#include <stdio.h>
+#include <stdlib.h>
+
+/// How it's drawn and kept; every field's zero is the default.
+struct Settings {
+    int limit_mb;                // the ground's memory on the GPU (0: 32)
+    float detail;                // how far each level goes, in its patches' widths (0: 3; at least 2.5)
+    int threads;                 // that read the file (0: 2)
+};
+
+/// One of the land's layers (its mix's shares, in order).
+struct Layer {
+    float size;                  // how wide its texture is on the ground (0: 1)
+    float roughness;             // (0: 0.9)
+    float bumps;                 // its normal texture's strength (0: 1)
+    bool upright;                // on steep ground its texture runs up it, not stretched down (rock:
+                                 // read from three sides, up to three times the reads)
+};
+
+/// The layers at a pixel, blended (terrain.blend).
+struct Blend {
+    vec.vec3 color;
+    vec.vec3 normal;             // (in the world, unit)
+    float roughness;
+};
+
+/// What the GPU gets of a quarter of a patch (one copy of the grid).
+struct Node {
+    float x, z;                  // its patch's corner, in the land's cells
+    float cell;                  // its cells' width, in them (1, 2, 4, ...)
+    float far;                   // where its level ends (0: never)
+    float left, top;             // its patch's place in the map (pixels)
+    float across, down;          // the quarter's first cell in the patch
+};
+
+static {
+
+    enum { HALF = land.CELLS / 2, SIDE = HALF + 1, TILE_W = 2 * land.POINTS, TILE_H = land.POINTS };
+    #define READS 32                     // (patches asked of the threads at a time)
+    #define TAKES 12                     // (to the GPU a frame: 34 KB each)
+    #define MORPH_FROM 0.8f              // (a level's points slide over the last fifth of its reach)
+    #define NOT_THERE 0xffffffffu
+
+    char why_text[300];
+
+    bool fail(const char *what, const char *more = "") {
+        snprintf(why_text, sizeof why_text, "std/gfx/terrain: %s%s%s", what, more[0] ? ": " : "", more);
+        return false;
+    }
+
+    struct Slot {                        // a place in the map
+        uint64_t patch;                  // the land's patch in it + 1 (0: free)
+        uint64_t used;                   // the look it was last in
+    };
+
+    struct Job {
+        int level, i, j;
+        float away;
+        land.Patch *data;                // (NULL: it couldn't be read)
+    };
+
+    // The part drawn, its lowest and highest for the frustum.
+    struct Piece {
+        Node node;
+        vec.vec3 lo, hi;
+    };
+
+    int by_need(const void *a, const void *b) {  // (the coarsest first, then the nearest)
+        const Job *x = a, *y = b;
+        if (x.level != y.level) return y.level - x.level;
+        return x.away < y.away ? -1 : x.away > y.away;
+    }
+
+    // A thread: reads patches, till close.
+    void reader(Terrain *t) {
+        file.File f = t.land.reader();
+        defer f.close();
+        t.lock.lock();
+        defer t.lock.unlock();
+        while (true) {
+            while (!t.stop && !t.asked.len) t.more.wait(&t.lock);
+            if (t.stop) return;
+            Job j = t.asked[0];
+            for (size_t i = 1; i < t.asked.len; i++) t.asked[i - 1] = t.asked[i];
+            t.asked.len--;
+            t.lock.unlock();
+            j.data = mem.alloc(1);
+            if (j.data && !t.land.read(f, j.level, j.i, j.j, j.data)) {
+                mem.free(j.data);
+                j.data = NULL;
+            }
+            t.lock.lock();
+            t.read.push(j);
+            t.ready.signal();
+        }
+    }
+
+    uint64_t number(const Terrain *t, int level, int i, int j) {
+        return t.land.first[level] + (uint64_t)j * (uint64_t)t.land.nx[level] + (uint64_t)i;
+    }
+
+    // A patch into the map: into a free place, or the one longest not used
+    // (not in the last look). false: none.
+    bool put(Terrain *t, uint64_t patch, const land.Patch *p) {
+        size_t at = 0;
+        for (size_t k = 1; k < t.nslots; k++) {
+            if (t.slots[k].used < t.slots[at].used) at = k;
+        }
+        Slot *s = &t.slots[at];
+        if (s.patch && s.used >= t.clock) return false;
+        const uint32_t *px = p.px[0];
+        if (!gpu.update(t.map, px[0..TILE_W * TILE_H], at % t.columns * TILE_W, at / t.columns * TILE_H, TILE_W, TILE_H)) {
+            return fail("the map", gpu.why());
+        }
+        if (s.patch) t.place[s.patch - 1] = NOT_THERE;
+        *s = (Slot){patch + 1, t.clock};
+        t.place[patch] = (uint32_t)at;
+        return true;
+    }
+
+    // What the threads have read, into the map (at most n).
+    void take(Terrain *t, int n) {
+        for (int k = 0; k < n; k++) {
+            t.lock.lock();
+            Job j = {};
+            bool any = t.read.len > 0;
+            if (any) {
+                j = t.read[t.read.len - 1];
+                t.read.len--;
+            }
+            t.lock.unlock();
+            if (!any) return;
+            uint64_t patch = number(t, j.level, j.i, j.j);
+            t.place[patch] = NOT_THERE;
+            t.loading--;
+            if (!j.data) {
+                fail("a part of the land couldn't be read");
+                t.failed++;
+            } else if (put(t, patch, j.data)) {
+                t.loads++;
+            }
+            mem.free(j.data);
+        }
+    }
+
+    // Patch (i, j) of level's box in the world.
+    void box_of(const Terrain *t, int level, int i, int j, vec.vec3 *lo, vec.vec3 *hi) {
+        const land.Map *m = t.land;
+        float wide = m.cell * (float)(land.CELLS << level);
+        t.land.range(level, i, j, &lo.y, &hi.y);
+        lo.x = m.at.x + (float)i * wide;
+        lo.z = m.at.z + (float)j * wide;
+        hi.x = lo.x + wide;
+        hi.z = lo.z + wide;
+    }
+
+    float away_from(vec.vec3 eye, vec.vec3 lo, vec.vec3 hi) {
+        return vec.length(vec.max(lo, vec.min(hi, eye)) - eye);
+    }
+
+    // How far each level's patches are used: detail times their width; and
+    // so that one whose nearest point is just within its level's reach
+    // ends before the next level's points begin to slide (they'd part
+    // there): farther where the land has patches taller than wide.
+    void find_reaches(Terrain *t) {
+        float before = 0;
+        for (int l = 0; l < t.land.levels; l++) {
+            float wide = t.land.cell * (float)(land.CELLS << l);
+            t.reach[l] = math.max(math.max(t.set.detail, 2.5f) * wide, before);
+            before = (t.reach[l] + math.sqrt(2 * wide * wide + t.tallest[l] * t.tallest[l])) / MORPH_FROM;
+        }
+    }
+
+    void draw_quarter(Terrain *t, int level, int i, int j, int c, uint32_t slot, vec.vec3 lo, vec.vec3 hi) {
+        float wide = (hi.x - lo.x) / 2;
+        Piece p = {};
+        p.node = (Node){.x = (float)((i * land.CELLS) << level), .z = (float)((j * land.CELLS) << level),
+                        .cell = (float)(1 << level),
+                        .far = level + 1 < t.land.levels ? t.reach[level] : 0,
+                        .left = (float)(slot % t.columns * TILE_W), .top = (float)(slot / t.columns * TILE_H),
+                        .across = (float)((c & 1) * HALF), .down = (float)((c >> 1) * HALF)};
+        // (nothing of the land in it?)
+        int x0 = (i * land.CELLS + (c & 1) * HALF) << level, z0 = (j * land.CELLS + (c >> 1) * HALF) << level;
+        if (x0 >= t.land.w || z0 >= t.land.h) return;
+        p.lo = (vec.vec3){lo.x + (float)(c & 1) * wide, lo.y, lo.z + (float)(c >> 1) * wide};
+        p.hi = (vec.vec3){p.lo.x + wide, hi.y, p.lo.z + wide};
+        t.pieces.push(p);
+    }
+
+    // Patch (i, j) of level (it's in the map): drawn, or its quarters'
+    // finer ones where they're near and there.
+    void visit(Terrain *t, int level, int i, int j) {
+        uint32_t slot = t.place[number(t, level, i, j)];
+        t.slots[slot].used = t.clock;
+        vec.vec3 lo, hi;
+        box_of(t, level, i, j, &lo, &hi);
+        for (int c = 0; c < 4; c++) {
+            int ci = 2 * i + (c & 1), cj = 2 * j + (c >> 1);
+            if (level > 0 && ci < t.land.nx[level - 1] && cj < t.land.nz[level - 1]) {
+                vec.vec3 clo, chi;
+                box_of(t, level - 1, ci, cj, &clo, &chi);
+                float away = away_from(t.eye, clo, chi), near = t.reach[level - 1];
+                uint32_t there = t.place[number(t, level - 1, ci, cj)];
+                if (there < t.nslots && away <= near) {
+                    visit(t, level - 1, ci, cj);
+                    continue;
+                }
+                // (asked for a little ahead)
+                if (away <= near * 1.15f) {
+                    if (there < t.nslots) t.slots[there].used = t.clock;
+                    else if (there == NOT_THERE) t.wants.push((Job){level - 1, ci, cj, away, NULL});
+                    if (there >= t.nslots && away <= near) t.missing++;
+                }
+            }
+            draw_quarter(t, level, i, j, c, slot, lo, hi);
+        }
+    }
+
+    // The grid's triangles: a quarter's 32 x 32 cells, then its skirt (its
+    // edge's points again, let down where a finer part isn't there yet).
+    void make_grid(uint32_t out[..]) {
+        size_t n = 0;
+        for (uint32_t z = 0; z < HALF; z++) {
+            for (uint32_t x = 0; x < HALF; x++) {
+                uint32_t a = z * SIDE + x, b = a + 1, c = a + SIDE, d = c + 1;
+                uint32_t two[6] = {a, c, b, d, b, c};
+                for (int k = 0; k < 6; k++) out[n++] = two[k];
+            }
+        }
+        for (uint32_t s = 0; s < 4; s++) {
+            for (uint32_t k = 0; k < HALF; k++) {
+                // (going round so that out is out: north, east, south, west)
+                uint32_t p = edge_point(s, k), q = edge_point(s, k + 1), low = SIDE * SIDE + s * SIDE;
+                uint32_t two[6] = {p, q, low + k, q, low + k + 1, low + k};
+                for (int i = 0; i < 6; i++) out[n++] = two[i];
+            }
+        }
+    }
+
+    enum { CORNERS = HALF * HALF * 6 + 4 * HALF * 6 };
+
+    // Point k of the grid's edge s.
+    uint32_t edge_point(uint32_t s, uint32_t k) {
+        switch (s) {
+        case 0: return k;                                    // z 0, x up
+        case 1: return k * SIDE + HALF;                      // x 32, z up
+        case 2: return HALF * SIDE + (HALF - k);             // z 32, x down
+        default: return (HALF - k) * SIDE;                   // x 0, z down
+        }
+    }
+
+    // The map's pixel (x, y): its four bytes, 0 .. 255.
+    vec.vec4 bytes_at(gpu.Texture map, float x, float y) {
+        vec.vec4 v = gpu.sample_level(map, (vec.vec2){(x + 0.5f) / (float)map.w, (y + 0.5f) / (float)map.h}, 0);
+        return v * 255.0f;
+    }
+
+    // The cell a place in the map is in: its first point (a place on its
+    // patch's last edge: the last cell's).
+    vec.vec2 cell_of(vec.vec2 at) {
+        float left = 130 * math.floor(at.x / 130), top = 65 * math.floor(at.y / 65);
+        return (vec.vec2){math.min(math.floor(at.x), left + 128), math.min(math.floor(at.y), top + 63)};
+    }
+
+    // A ground point: its height (0 .. 1) in w, its normal in xyz.
+    vec.vec4 point_at(gpu.Texture map, float x, float y) {
+        vec.vec4 b = bytes_at(map, x, y);
+        float h = (math.floor(b.x + 0.5f) + 256 * math.floor(b.y + 0.5f)) / 65535;
+        float nx = (math.floor(b.z + 0.5f) - 128) / 127, nz = (math.floor(b.w + 0.5f) - 128) / 127;
+        return (vec.vec4){nx, math.sqrt(math.max(1 - nx * nx - nz * nz, 0.0f)), nz, h};
+    }
+
+}
+
+/// A land's drawing (terrain.open). map: its patches on the GPU, for the
+/// paint functions. The numbers are to be read.
+struct Terrain {
+    land.Map *land;
+    gpu.Texture map;
+    Settings set;                // (detail can be changed)
+    size_t parts;                // drawn at the last draw (2048 triangles each)
+    int loading;                 // patches being read
+    int missing;                 // parts drawn coarser than they should be: not read yet
+    uint64_t loads;              // patches read since it was opened
+    int failed;                  // ... that couldn't be
+    // its own
+    float[land.MAX_LEVELS] reach;      // how far each level is used
+    float[land.MAX_LEVELS] tallest;    // its tallest patch
+    vec.vec3 eye;
+    uint64_t clock;              // looks
+    size_t nslots, columns;
+    Slot *slots;
+    uint32_t *place;             // each of the land's patches: its slot (NOT_THERE; ASKED)
+    [Piece]list.List pieces;
+    [Job]list.List wants;
+    [Node]list.List sent;        // (a texture's draw: read at the call)
+    uint32_t *grid;
+    [Job]list.List asked, read;  // (lock)
+    bool stop;                   // (lock)
+    thread.Mutex lock;
+    thread.Cond more, ready;
+    thread.Thread threads[4];
+    int nthreads;
+};
+
+#define ASKED 0xfffffffeu
+
+/// Why the last call failed.
+const char *why(void) {
+    return why_text;
+}
+
+/// Land m drawn (m stays open, and the program's, until t.close()). Its
+/// coarsest patch is read now. NULL (terrain.why()): no memory, the GPU
+/// can't.
+Terrain *open(land.Map *m, Settings set = {}) {
+    why_text[0] = '\0';
+    if (set.limit_mb <= 0) set.limit_mb = 32;
+    if (set.detail <= 0) set.detail = 3;
+    set.detail = math.max(set.detail, 2.5f);
+    if (set.threads <= 0) set.threads = 2;
+    set.threads = math.min(set.threads, 4);
+    Terrain *t = mem.zero(1);
+    land.Patch *first = mem.alloc(1);
+    defer mem.free(first);
+    if (!t || !first) {
+        fail("no memory");
+        mem.free(t);
+        return NULL;
+    }
+    t.land = m;
+    t.set = set;
+    t.clock = 1;
+    // the map: as square as it can be, at most 16384 a side
+    size_t want = math.max(((size_t)set.limit_mb << 20) / sizeof(land.Patch), (size_t)16);
+    t.columns = 1;
+    while ((t.columns + 1) * TILE_W <= 16384 && (t.columns + 1) * TILE_W <= want / (t.columns + 1) * TILE_H) t.columns++;
+    size_t rows = math.min(want / t.columns, (size_t)16384 / TILE_H);
+    t.nslots = rows * t.columns;
+    uint32_t *blank = mem.zero(t.nslots * TILE_W * TILE_H);
+    t.slots = mem.zero(t.nslots);
+    t.place = mem.alloc(m.patches);
+    t.grid = mem.alloc(CORNERS);
+    bool ok = blank && t.slots && t.place && t.grid;
+    if (!ok) fail("no memory");
+    if (ok) {
+        t.map = gpu.texture(blank[0..t.nslots * TILE_W * TILE_H], t.columns * TILE_W, rows * TILE_H);
+        t.map.nearest = true;
+        ok = t.map.id != 0 || fail("its map", gpu.why());
+    }
+    mem.free(blank);
+    if (ok) {
+        for (uint64_t k = 0; k < m.patches; k++) t.place[k] = NOT_THERE;
+        for (int l = 0; l < m.levels; l++) {
+            for (int j = 0; j < m.nz[l]; j++) {
+                for (int i = 0; i < m.nx[l]; i++) {
+                    float lo, hi;
+                    m.range(l, i, j, &lo, &hi);
+                    t.tallest[l] = math.max(t.tallest[l], hi - lo);
+                }
+            }
+        }
+        make_grid(t.grid[0..CORNERS]);
+        ok = gpu.store(t.grid[0..CORNERS]) || fail("its grid", gpu.why());
+    }
+    if (ok) {
+        file.File f = m.reader();
+        ok = (f && m.read(f, m.levels - 1, 0, 0, first)) || fail("the land can't be read");
+        f.close();
+        ok = ok && put(t, number(t, m.levels - 1, 0, 0), first);
+    }
+    for (int k = 0; ok && k < set.threads; k++) {
+        thread.Thread th = thread.start(reader, t);
+        if (!th.ok) break;
+        t.threads[t.nthreads++] = th;
+    }
+    if (ok && !t.nthreads) ok = fail("no thread", thread.why());
+    if (!ok) {
+        t.close();
+        return NULL;
+    }
+    return t;
+}
+
+/// Its threads ended, its memory freed (before gpu.close, or after).
+void close(Terrain *t) {
+    if (!t) return;
+    t.lock.lock();
+    t.stop = true;
+    t.more.broadcast();
+    t.lock.unlock();
+    for (int k = 0; k < t.nthreads; k++) t.threads[k].join();
+    for (size_t k = 0; k < t.read.len; k++) mem.free(t.read[k].data);
+    t.read.free();
+    t.asked.free();
+    t.pieces.free();
+    t.wants.free();
+    t.sent.free();
+    if (t.grid) gpu.drop(t.grid[0..CORNERS]);
+    mem.free(t.grid);
+    if (t.map.id) gpu.drop_texture(t.map);
+    mem.free(t.slots);
+    mem.free(t.place);
+    mem.free(t);
+}
+
+/// Which parts of the land are drawn, how fine, for a camera there (every
+/// draw until the next look: the screen's, a shadow map's, a mirror's);
+/// what was read since goes to the GPU, what's needed next is asked for.
+/// Each frame, before its draws. Doesn't wait.
+void look(Terrain *t, const gfx.Camera *cam) {
+    take(t, TAKES);
+    t.clock++;
+    t.eye = cam.pos;
+    t.pieces.clear();
+    t.wants.clear();
+    t.missing = 0;
+    find_reaches(t);
+    visit(t, t.land.levels - 1, 0, 0);
+    if (!t.wants.len) return;
+    // (as many as there are places for: those not in this look)
+    size_t spare = 0;
+    for (size_t k = 0; k < t.nslots; k++) spare += t.slots[k].used < t.clock;
+    qsort(t.wants.ptr, t.wants.len, sizeof(Job), by_need);
+    t.lock.lock();
+    for (size_t k = 0; k < t.wants.len && t.loading < READS && (size_t)t.loading < spare; k++) {
+        t.place[number(t, t.wants[k].level, t.wants[k].i, t.wants[k].j)] = ASKED;
+        t.asked.push(t.wants[k]);
+        t.loading++;
+    }
+    t.more.broadcast();
+    t.lock.unlock();
+}
+
+/// As look, but waits until all of it is as fine as it should be (or there
+/// is no more room, or it can't be read): for a picture, a loading screen,
+/// a camera that jumped.
+void finish(Terrain *t, const gfx.Camera *cam) {
+    int failed = t.failed;
+    while (true) {
+        look(t, cam);
+        if (!t.loading || t.failed > failed) return;
+        t.lock.lock();
+        while (!t.read.len) t.ready.wait(&t.lock);
+        t.lock.unlock();
+    }
+}
+
+/// terrain's corner function (terrain.draw_with gives it its arguments).
+/// mats[0]: world to the target; from: the land's point (0, 0) at its
+/// lowest, a cell's width; form: its heights' range, how far the skirts
+/// hang (cells), 0, 0.
+gfx.Corner corner(size_t i, uint32_t copy, const vec.mat4 mats[..], const Node nodes[..], gpu.Texture map,
+                  vec.vec3 eye, vec.vec4 from, vec.vec4 form) {
+    Node n = nodes[copy];
+    uint32_t k = (uint32_t)i, side = 33, grid = side * side;
+    float drop = 0;
+    if (k >= grid) {                             // (the skirt: the edge's point, lower)
+        uint32_t s = (k - grid) / side, e = (k - grid) % side;
+        k = s == 0 ? e : s == 1 ? e * side + 32 : s == 2 ? 32 * side + (32 - e) : (32 - e) * side;
+        drop = form.y * n.cell * from.w;
+    }
+    // (a point's place from its number in the whole land: the same bits in
+    // each patch that has it, or cracks would show)
+    float gx = n.across + (float)(k % side), gz = n.down + (float)(k / side);
+    vec.vec4 p = point_at(map, n.left + gx, n.top + gz);
+    vec.vec3 at = {from.x + (n.x + gx * n.cell) * from.w, from.y + p.w * form.x, from.z + (n.z + gz * n.cell) * from.w};
+    float away = vec.length(at - eye);
+    float m = n.far > 0 ? math.min(math.max((away / n.far - 0.8f) / 0.2f, 0.0f), 1.0f) : 0;
+    uint32_t ox = k % side & 1, oz = k / side & 1;
+    if (m > 0 && ox + oz > 0) {
+        // the points the coarser level doesn't have slide onto one it has:
+        // at the end its very triangles are left, the others have no width
+        float dx = ox == 1 ? -1.0f : 0.0f, dz = oz == 0 ? 0.0f : ox == 1 ? 1.0f : -1.0f;
+        vec.vec4 q = point_at(map, n.left + gx + dx, n.top + gz + dz);
+        vec.vec3 to = {from.x + (n.x + (gx + dx) * n.cell) * from.w, from.y + q.w * form.x,
+                       from.z + (n.z + (gz + dz) * n.cell) * from.w};
+        at = at * (1 - m) + to * m;
+        p = p * (1 - m) + q * m;
+        gx = gx + dx * m;
+        gz = gz + dz * m;
+    }
+    at.y = at.y - drop;
+    gfx.Corner c = {};
+    c.world = at;
+    c.normal = vec.normalize((vec.vec3){p.x, p.y, p.z});
+    c.uv = (vec.vec2){at.x, at.z};
+    c.uv2 = (vec.vec2){n.left + gx + 65, n.top + gz};
+    c.color = (vec.vec4){1, 1, 1, 1};
+    c.at = mats[0] @ (vec.vec4){at.x, at.y, at.z, 1};
+    return c;
+}
+
+/// What terrain.draw_with gives its corner function (made by prepare).
+struct Prepared {
+    size_t corners;
+    vec.mat4 one;
+    const vec.mat4 mats[..];
+    const Node nodes[..];
+    gpu.Texture map;
+    vec.vec3 eye;
+    vec.vec4 from, form;
+    gpu.Draw how;
+};
+
+Prepared prepared;
+
+/// Gets prepared ready to draw t into into as cam sees it (corners 0:
+/// nothing of it in sight). false (terrain.why()) if it can't.
+bool prepare(gfx.Target into, Terrain *t, const gfx.Camera *cam) {
+    Prepared *p = &prepared;
+    *p = (Prepared){};
+    gfx.Frustum f = cam.frustum(gfx.aspect(into));
+    size_t n = 0;
+    Node *all;
+    if (into.win) {                              // (read when its frame is shown)
+        all = gfx.frame_bytes(into.win, math.max(t.pieces.len, (size_t)1) * sizeof(Node) + sizeof(vec.mat4));
+    } else {
+        t.sent.resize(math.max(t.pieces.len, (size_t)1));
+        all = t.sent.len ? t.sent.ptr : NULL;
+    }
+    if (!all) return fail("no memory");
+    vec.mat4 *mat = &p.one;
+    if (into.win) {                              // (the matrix first: aligned)
+        mat = (vec.mat4 *)all;
+        all = (Node *)(mat + 1);
+    }
+    *mat = cam.projection(gfx.aspect(into), into.reverse_z) @ cam.view();
+    for (size_t k = 0; k < t.pieces.len; k++) {
+        if (gfx.sees_box(f, t.pieces[k].lo, t.pieces[k].hi)) all[n++] = t.pieces[k].node;
+    }
+    t.parts = n;
+    if (!n) return true;
+    p.corners = CORNERS;
+    p.mats = mat[0..1];
+    p.nodes = all[0..n];
+    p.map = t.map;
+    p.eye = t.eye;
+    const land.Map *m = t.land;
+    p.from = (vec.vec4){m.at.x, m.at.y + m.lo, m.at.z, m.cell};
+    p.form = (vec.vec4){m.hi - m.lo, t.missing ? 4.0f : 0.0f, 0, 0};
+    p.how = (gpu.Draw){.keep = true, .depth = true};
+    p.how.depth_test = into.reverse_z ? gpu.GREATER : gpu.LESS;
+    p.how.area = into.area;
+    p.how.depth_bias = into.depth_bias;
+    p.how.slope_bias = into.slope_bias;
+    p.how.cull = into.cull;
+    p.how.index = t.grid[0..CORNERS];
+    p.how.instances = (uint32_t)n;
+    return true;
+}
+
+/// Terrain t (a pointer) drawn into into as cam sees it, shaded by paint:
+/// paint(gfx.Corner c, extras...), as gfx.draw_mesh_with. After t.look.
+/// false if it can't (terrain.why(), gpu.why()).
+#define draw_with(into, t, cam, paint, ...)                                                   \
+    (prepare((into), (t), (cam)) &&                                                           \
+     (!prepared.corners ||                                                                    \
+      gpu.draw(gfx.canvas(into), prepared.corners, corner,                                    \
+               {gpu.INDEX, gpu.INSTANCE, prepared.mats, prepared.nodes, prepared.map,         \
+                prepared.eye, prepared.from, prepared.form},                                                 \
+               paint, {gpu.CORNER, __VA_ARGS__}, prepared.how)))
+
+/// No pixel where the land has a hole (GPU code: a paint function's first
+/// thing, if it doesn't call terrain.blend). map: t.map.
+void cut(gfx.Corner c, gpu.Texture map) {
+    vec.vec2 at = cell_of(c.uv2);
+    vec.vec4 b = bytes_at(map, at.x, at.y);
+    if (b.x + b.y + b.z + b.w < 0.5f) gpu.discard();
+}
+
+static {
+
+    // A layer's color or normal where the ground faces n: from above, or
+    // (upright) from the sides it faces, blended.
+    vec.vec4 look_at(const gpu.Texture looks[..], size_t k, vec.vec3 at, vec.vec3 dx, vec.vec3 dy, vec.vec3 w) {
+        vec.vec4 sum = {0, 0, 0, 0};
+        if (w.y > 0) {
+            sum = sum + gpu.sample_grad(looks[k], (vec.vec2){at.x, at.z}, (vec.vec2){dx.x, dx.z}, (vec.vec2){dy.x, dy.z}) * w.y;
+        }
+        if (w.x > 0) {
+            sum = sum + gpu.sample_grad(looks[k], (vec.vec2){at.z, -at.y}, (vec.vec2){dx.z, -dx.y}, (vec.vec2){dy.z, -dy.y}) * w.x;
+        }
+        if (w.z > 0) {
+            sum = sum + gpu.sample_grad(looks[k], (vec.vec2){at.x, -at.y}, (vec.vec2){dx.x, -dx.y}, (vec.vec2){dy.x, -dy.y}) * w.z;
+        }
+        return sum;
+    }
+
+    // As look_at, of a normal texture (its green up the texture): how far
+    // it leans the ground's normal, in the world.
+    vec.vec3 bump_at(const gpu.Texture looks[..], size_t k, vec.vec3 at, vec.vec3 dx, vec.vec3 dy, vec.vec3 w) {
+        vec.vec3 sum = {0, 0, 0};
+        if (w.y > 0) {
+            vec.vec4 t = gpu.sample_grad(looks[k], (vec.vec2){at.x, at.z}, (vec.vec2){dx.x, dx.z}, (vec.vec2){dy.x, dy.z});
+            sum = sum + (vec.vec3){t.x * 2 - 1, 0, 1 - t.y * 2} * w.y;
+        }
+        if (w.x > 0) {
+            vec.vec4 t = gpu.sample_grad(looks[k], (vec.vec2){at.z, -at.y}, (vec.vec2){dx.z, -dx.y}, (vec.vec2){dy.z, -dy.y});
+            sum = sum + (vec.vec3){0, t.y * 2 - 1, t.x * 2 - 1} * w.x;
+        }
+        if (w.z > 0) {
+            vec.vec4 t = gpu.sample_grad(looks[k], (vec.vec2){at.x, -at.y}, (vec.vec2){dx.x, -dx.y}, (vec.vec2){dy.x, -dy.y});
+            sum = sum + (vec.vec3){t.x * 2 - 1, t.y * 2 - 1, 0} * w.z;
+        }
+        return sum;
+    }
+
+}
+
+/// The land's layers at a pixel, blended by its mix (GPU code, for a paint
+/// function; no pixel in a hole). looks: each layer's color texture (read
+/// linear: gpu.SRGB, BC7_SRGB for light added up right) and normal
+/// texture, one after the other; or colors alone (as many as layers).
+/// Textures with .repeat, mipmapped.
+Blend blend(gfx.Corner c, gpu.Texture map, const gpu.Texture looks[..], const Layer layers[..]) {
+    vec.vec3 dx = gpu.ddx(c.world), dy = gpu.ddy(c.world), n = vec.normalize(c.normal);
+    cut(c, map);
+    // the shares at the four points around, blended (a hole's: none)
+    vec.vec2 cell = cell_of(c.uv2);
+    float left = cell.x, top = cell.y, fx = c.uv2.x - left, fy = c.uv2.y - top;
+    float[8] share = {};
+    float all = 0;
+    for (int s = 0; s < 4; s++) {
+        float sx = (float)(s % 2), sy = (float)(s / 2);
+        float w = (s % 2 == 0 ? 1 - fx : fx) * (s / 2 == 0 ? 1 - fy : fy);
+        if (w <= 0) continue;
+        vec.vec4 b = bytes_at(map, left + sx, top + sy);
+        float[4] two = {b.x, b.y, b.z, b.w};
+        for (int k = 0; k < 4; k++) {
+            float hi = math.floor((math.floor(two[k] + 0.5f)) / 16), lo = math.floor(two[k] + 0.5f) - 16 * hi;
+            share[2 * k] = share[2 * k] + lo * w;
+            share[2 * k + 1] = share[2 * k + 1] + hi * w;
+            all = all + (lo + hi) * w;
+        }
+    }
+    vec.vec3 steep = {math.abs(n.x), math.abs(n.y), math.abs(n.z)};
+    steep = vec.max((steep * steep) * steep - (vec.vec3){0.05f, 0.05f, 0.05f}, (vec.vec3){0, 0, 0});
+    steep = steep * (1 / math.max(steep.x + steep.y + steep.z, 0.0001f));
+    bool bumpy = looks.len >= 2 * layers.len;
+    vec.vec3 color = {0, 0, 0}, bump = {0, 0, 0};
+    float rough = 0;
+    for (size_t k = 0; k < layers.len && k < 8; k++) {
+        float w = share[k] / math.max(all, 0.0001f);
+        if (w < 0.004f) continue;                // (only the ones that show are read)
+        Layer l = layers[k];
+        float times = 1 / (l.size > 0 ? l.size : 1.0f);
+        vec.vec3 sides = l.upright ? steep : (vec.vec3){0, 1, 0};
+        vec.vec4 v = look_at(looks, bumpy ? 2 * k : k, c.world * times, dx * times, dy * times, sides);
+        color = color + (vec.vec3){v.x, v.y, v.z} * w;
+        rough += (l.roughness > 0 ? l.roughness : 0.9f) * w;
+        if (bumpy) {
+            float strong = (l.bumps > 0 ? l.bumps : 1.0f) * w;
+            bump = bump + bump_at(looks, 2 * k + 1, c.world * times, dx * times, dy * times, sides) * strong;
+        }
+    }
+    Blend out = {};
+    out.color = color;
+    out.normal = vec.normalize(n + bump);
+    out.roughness = rough;
+    return out;
+}
+
+/// The layers lit by std/gfx/light's suns (light.shade): a paint function.
+vec.vec4 lit(gfx.Corner c, const light.Sun suns[..], vec.vec3 eye, light.Look look, gpu.Texture map,
+             const gpu.Texture looks[..], const Layer layers[..]) {
+    Blend b = blend(c, map, looks, layers);
+    c.normal = b.normal;
+    c.color = (vec.vec4){b.color.x, b.color.y, b.color.z, 1};
+    return light.shade(c, suns, eye, look);
+}
+
+/// As lit, with the first sun's light where cascades (cs.map, cs.to_map,
+/// cs.spheres) say nothing is in the way.
+vec.vec4 shadowed_cascades(gfx.Corner c, const light.Sun suns[..], vec.vec3 eye, light.Look look, gpu.Texture map,
+                           const gpu.Texture looks[..], const Layer layers[..], gpu.Shadow shadows,
+                           const vec.mat4 to_map[..], const vec.vec4 spheres[..]) {
+    Blend b = blend(c, map, looks, layers);
+    c.normal = b.normal;
+    c.color = (vec.vec4){b.color.x, b.color.y, b.color.z, 1};
+    return light.shadowed_cascades(c, suns, eye, look, shadows, to_map, spheres);
+}
+
+/// Its depth, with its holes (for t.cast).
+vec.vec4 depth(gfx.Corner c, gpu.Texture map) {
+    cut(c, map);
+    return (vec.vec4){c.at.z, 0, 0, 1};
+}
+
+/// Its depth into a shadow map, as from sees it (into: light.cascade_target(
+/// &cs, k), gfx.texture(sh.map), ...). false if it can't.
+bool cast(Terrain *t, gfx.Target into, const gfx.Camera *from) {
+    return draw_with(into, t, from, depth, t.map);
+}
+
+/// Its depth into every cascade of cs (after light.fit).
+bool cast_all(Terrain *t, light.Cascades *cs) {
+    for (int k = 0; k < cs.n; k++) {
+        if (!t.cast(light.cascade_target(cs, k), &cs.from[k])) return false;
+    }
+    return true;
+}

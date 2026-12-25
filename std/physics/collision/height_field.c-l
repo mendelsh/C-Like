@@ -954,7 +954,7 @@ CastOutput shape_cast_height_field(const HeightFieldData *height_field, const Sh
                 assert(cell_index < cell_count);
 
                 uint8_t material_i = get_height_field_material_indices(height_field)[cell_index];
-                if (material_i == HEIGHT_FIELD_HOLE) {
+                if (material_i >= HEIGHT_FIELD_BESIDE) {
                     continue;
                 }
 
@@ -1179,7 +1179,7 @@ bool overlap_height_field(const HeightFieldData *shape, vec.transform shape_tran
             int cell_index = row * (shape.column_count - 1) + column;
             assert(cell_index < (shape.row_count - 1) * (shape.column_count - 1));
             uint8_t material = get_height_field_material_indices(shape)[cell_index];
-            if (material == HEIGHT_FIELD_HOLE) {
+            if (material >= HEIGHT_FIELD_BESIDE) {
                 continue;
             }
 
@@ -1257,7 +1257,7 @@ void query_height_field(const HeightFieldData *height_field, space.Box bounds, M
             int cell_index = row * (height_field.column_count - 1) + column;
             assert(cell_index < (height_field.row_count - 1) * (height_field.column_count - 1));
             uint8_t material = get_height_field_material_indices(height_field)[cell_index];
-            if (material == HEIGHT_FIELD_HOLE) {
+            if (material >= HEIGHT_FIELD_BESIDE) {
                 continue;
             }
 
@@ -1338,7 +1338,7 @@ int collide_mover_and_height_field(PlaneResult *planes, int capacity, const Heig
             int cell_index = row * (shape.column_count - 1) + column;
             assert(cell_index < (shape.row_count - 1) * (shape.column_count - 1));
             uint8_t material = get_height_field_material_indices(shape)[cell_index];
-            if (material == HEIGHT_FIELD_HOLE) {
+            if (material >= HEIGHT_FIELD_BESIDE) {
                 continue;
             }
 

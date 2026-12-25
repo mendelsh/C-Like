@@ -1,0 +1,129 @@
+// std/land: a land of 200 x 130 cells (not whole patches: 4 x 3 of them, 3
+// levels) saved from arrays and made by a function: the same file; its
+// heights between points as its triangles have them, normals, mixes, a
+// hole; past its edge; every level's points the finest's (heights,
+// normals), a hole in a coarser one only where all of it is; each patch's
+// range; m.at; more patches than are kept. What isn't a land.
+#import std/land
+#import std/file
+#import std/math
+#import std/mem
+#import std/vec
+#include <stdio.h>
+#include <string.h>
+
+enum { W = 200, H = 130 };
+
+float hill(int x, int z) { return 20 * math.sin((float)x * 0.05f) + 0.1f * (float)z; }
+
+uint32_t what(int x, int z) {
+    if (x >= 64 && x < 72 && z >= 10 && z < 18) return land.HOLE;       // 8 x 8 cells
+    if (x == 101 && z == 51) return land.HOLE;                          // one
+    return land.mix({(float)x, (float)(W - x), 0, 10});
+}
+
+void fill(int *asked, int x, int z, int w, int h, land.Point out[..]) {
+    for (int j = 0; j < h; j++) {
+        for (int i = 0; i < w; i++) out[j * w + i] = (land.Point){hill(x + i, z + j), what(x + i, z + j)};
+    }
+    if (x < 0 || z < 0 || x + w - 1 > W || z + h - 1 > H) *asked += 1000000;
+    (*asked)++;
+}
+
+int main(void) {
+    uint32_t mx = land.mix({3, 1});
+    printf("mix: %.3f %.3f %.3f; a third each: %.3f %.3f %.3f\n", land.share(mx, 0), land.share(mx, 1), land.share(mx, 2),
+           land.share(land.mix({1, 1, 1}), 0), land.share(land.mix({1, 1, 1}), 1), land.share(land.mix({1, 1, 1}), 2));
+    float *hs = mem.alloc((W + 1) * (H + 1));
+    uint32_t *ms = mem.alloc((W + 1) * (H + 1));
+    defer mem.free(hs);
+    defer mem.free(ms);
+    for (int z = 0; z <= H; z++) {
+        for (int x = 0; x <= W; x++) {
+            hs[z * (W + 1) + x] = hill(x, z);
+            ms[z * (W + 1) + x] = what(x, z);
+        }
+    }
+    land.Shape shape = {.w = W, .h = H, .cell = 0.5f, .lo = -30, .hi = 40};
+    size_t n = (W + 1) * (H + 1);
+    if (!land.save("build/std_land.land", shape, hs[0..n], ms[0..n])) printf("%s\n", land.why());
+    int asked = 0;
+    if (!land.make("build/std_land_2.land", shape, fill, &asked)) printf("%s\n", land.why());
+    char one[..] = file.read_all("build/std_land.land"), two[..] = file.read_all("build/std_land_2.land");
+    printf("made by a function: the same %d (%zu bytes), asked %d times (12)\n",
+           one.len == two.len && !memcmp(one.ptr, two.ptr, one.len), one.len, asked);
+    mem.free(two.ptr);
+
+    land.Map *m = land.open("build/std_land.land");
+    if (!m) {
+        printf("%s\n", land.why());
+        return 1;
+    }
+    defer m.close();
+    printf("opened: %d x %d, %g wide, %d levels: %d x %d, %d x %d, %d x %d\n", m.w, m.h, (double)m.cell, m.levels,
+           m.nx[0], m.nz[0], m.nx[1], m.nz[1], m.nx[2], m.nz[2]);
+    float step = 70.0f / 65535, off = 0, off_between = 0;
+    int wrong = 0;
+    for (int z = 0; z < H; z++) {
+        for (int x = 0; x < W; x++) {
+            off = math.max(off, math.abs(m.height((float)x * 0.5f, (float)z * 0.5f) - hill(x, z)));
+            // a third into each of its triangles
+            float a = hill(x, z), b = hill(x + 1, z), c = hill(x, z + 1), d = hill(x + 1, z + 1);
+            float lo = m.height(((float)x + 0.25f) * 0.5f, ((float)z + 0.25f) * 0.5f);
+            float hi = m.height(((float)x + 0.75f) * 0.5f, ((float)z + 0.75f) * 0.5f);
+            off_between = math.max(off_between, math.abs(lo - (a * 0.5f + b * 0.25f + c * 0.25f)));
+            off_between = math.max(off_between, math.abs(hi - (d * 0.5f + b * 0.25f + c * 0.25f)));
+            float mx2 = ((float)x + 0.5f) * 0.5f, mz2 = ((float)z + 0.5f) * 0.5f;
+            wrong += m.hole(mx2, mz2) != (what(x, z) == land.HOLE) || m.mix_at(mx2, mz2) != what(x, z);
+        }
+    }
+    printf("heights: off by a 16-bit step at most %d, between points %d; holes and mixes %d wrong\n", off <= step,
+           off_between <= 1.01f * step, wrong);
+    vec.vec3 nm = m.normal(10.3f, 20.1f);
+    float slope = (hill(21, 40) - hill(20, 40)) / 0.5f;
+    vec.vec3 as = vec.normalize((vec.vec3){-slope, 1, -0.2f});
+    printf("normal: right %d; past the edge: %d %d %.2f (%.2f)\n", vec.length(nm - as) < 0.01f, m.hole(-1, 5), m.hole(50, 66),
+           (double)m.height(500, 0), (double)hill(W, 0));
+
+    // each level's points: the finest's, wherever they're both
+    int off_level = 0, ranges = 0, small = 0, large = 0;
+    for (int l = 0; l < m.levels; l++) {
+        for (int j = 0; j < m.nz[l]; j++) {
+            for (int i = 0; i < m.nx[l]; i++) {
+                float lo, hi;
+                m.range(l, i, j, &lo, &hi);
+                for (int z = 0; z < land.POINTS; z++) {
+                    for (int x = 0; x < land.POINTS; x++) {
+                        int gx = (i * land.CELLS + x) << l, gz = (j * land.CELLS + z) << l;
+                        const land.Patch *p = m.patch(l, i, j);
+                        uint32_t v = p.px[z][x];
+                        float y = m.height_in(p, x, z);
+                        ranges += y < lo - step || y > hi + step;
+                        if (gx > W || gz > H) continue;
+                        const land.Patch *fine = m.patch(0, math.min(gx / 64, m.nx[0] - 1), math.min(gz / 64, m.nz[0] - 1));
+                        int fx = gx - math.min(gx / 64, m.nx[0] - 1) * 64, fz = gz - math.min(gz / 64, m.nz[0] - 1) * 64;
+                        off_level += fine.px[fz][fx] != v;
+                        if (gx < W && gz < H && land.mix_in(m.patch(l, i, j), x, z) == land.HOLE) {
+                            small += l > 0 && gx >= 100 && gx <= 101;
+                            large += l == 2;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    printf("levels: %d points not the finest's, %d past their patch's range; at the third the large hole is %d cells (2), "
+           "the small one %d\n", off_level, ranges, large, small);
+    m.at = (vec.vec3){100, 5, -20};
+    printf("moved: %.3f (%.3f)\n", (double)m.height(110, -10), (double)hill(20, 20) + 5);
+
+    // not one
+    file.write_all("build/std_land_2.land", one[0..one.len - 10]);
+    printf("cut short: %d, %s\n", land.open("build/std_land_2.land") != NULL, land.why());
+    mem.free(one.ptr);
+    printf("wrong size: %d, %s\n", land.save("build/std_land_2.land", shape, hs[0..n - 1]), "refused");
+    printf("%s\n", land.why());
+    remove("build/std_land.land");
+    remove("build/std_land_2.land");
+    return 0;
+}

@@ -340,6 +340,7 @@ static {
         if (m.in_std && str.eq(m.module, "type")) return;   // type.kind: answered by clc
         if (m.in_std && str.eq(m.module, "gpu") && item.kind == ast.FUNC &&
             (str.eq(m.tokens[item.name].text, "sample") || str.eq(m.tokens[item.name].text, "sample_level") ||
+             str.eq(m.tokens[item.name].text, "sample_grad") ||
              str.eq(m.tokens[item.name].text, "sample_dir") || str.eq(m.tokens[item.name].text, "sample_dir_level") ||
              str.eq(m.tokens[item.name].text, "ddx") ||
              str.eq(m.tokens[item.name].text, "ddy") || str.eq(m.tokens[item.name].text, "discard"))) {

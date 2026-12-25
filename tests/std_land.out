@@ -1,0 +1,10 @@
+mix: 0.733 0.267 0.000; a third each: 0.333 0.333 0.333
+made by a function: the same 1 (574700 bytes), asked 12 times (12)
+opened: 200 x 130, 0.5 wide, 3 levels: 4 x 3, 2 x 2, 1 x 1
+heights: off by a 16-bit step at most 1, between points 1; holes and mixes 0 wrong
+normal: right 1; past the edge: 1 1 -10.88 (-10.88)
+levels: 0 points not the finest's, 0 past their patch's range; at the third the large hole is 2 cells (2), the small one 0
+moved: 23.830 (23.829)
+cut short: 0, std/land: not a land's file (land.make, land.save), or cut short: build/std_land_2.land
+wrong size: 0, refused
+std/land: land.save: a height (and a mix) for each of its (w + 1) x (h + 1) points

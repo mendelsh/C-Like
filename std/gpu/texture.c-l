@@ -2058,6 +2058,18 @@ vec.vec4 sample(Texture t, vec.vec2 uv) {
     return top + (bottom - top) * ay;
 }
 
+// t's color at (u, v), as sharp as for a pixel whose neighbor to the right
+// is at uv + dx, the one below at uv + dy (GLSL's textureGrad): gpu.ddx(uv)
+// and gpu.ddy(uv) worked out first, it can be read inside an if or a loop
+// whose way differs from pixel to pixel (a layer only where it shows),
+// where gpu.sample's own sharpness isn't defined. On the CPU: gpu.sample's
+// (level 0).
+vec.vec4 sample_grad(Texture t, vec.vec2 uv, vec.vec2 dx, vec.vec2 dy) {
+    (void)dx;
+    (void)dy;
+    return sample(t, uv);
+}
+
 // t's color at (u, v) from its level lod (0: the largest; between two:
 // both blended), as GPU code reads it (GLSL's textureLod). On the CPU:
 // gpu.sample's (level 0).

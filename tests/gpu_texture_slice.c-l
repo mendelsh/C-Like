@@ -3,7 +3,8 @@
 // reading texs[its copy] (an index that differs within the draw); one quad
 // whose pixels pick their texture by column (one that differs pixel to
 // pixel); texs.len and texs[i].w in GPU code; an index past the end read
-// as the last; a gpu.run reading them. What can't be: an empty slice, more
+// as the last; a gpu.run reading them; the slice given to helpers (step
+// 353: layers blended in a loop, only those that show, by gpu.sample_grad). What can't be: an empty slice, more
 // than 256, a draw reading a target it draws into through its slice.
 #import std/gpu
 #import std/vec
@@ -49,6 +50,31 @@ vec.vec4 by_column(Corner c, uint32_t x, const gpu.Texture texs[..], uint32_t ad
 // each texture's width / 8 and the count / 8 in red, green
 vec.vec4 sizes(Corner c, uint32_t x, const gpu.Texture texs[..]) {
     return (vec.vec4){(float)texs[x / 10].w / 8, (float)texs.len / 8, 0, 1};
+}
+
+// The layers of weights w, blended: half of the helper's own, beside a
+// buffer and a value, given on to another.
+vec.vec4 one(const gpu.Texture texs[..], size_t k, vec.vec2 uv, vec.vec2 dx, vec.vec2 dy) {
+    return gpu.sample_grad(texs[k], uv, dx, dy);
+}
+
+vec.vec4 blend(vec.vec2 uv, const gpu.Texture layers[..], const float w[..], float times) {
+    vec.vec2 dx = gpu.ddx(uv), dy = gpu.ddy(uv);
+    vec.vec4 sum = {};
+    for (size_t k = 0; k < layers.len; k++) {
+        if (w[k] > 0) sum = sum + one(layers, k, uv, dx, dy) * (w[k] * times);
+    }
+    return sum;
+}
+
+vec.vec4 blended(Corner c, const gpu.Texture texs[..], const float w[..], float times) {
+    return blend(c.uv, texs, w, times);
+}
+
+// a mipmapped one, a pixel across + 1 texels of level x / 10's
+vec.vec4 steps(Corner c, uint32_t x, gpu.Texture t) {
+    float far = (float)(1 << (x / 10)) / 8;
+    return gpu.sample_grad(t, c.uv, (vec.vec2){far, 0}, (vec.vec2){0, far});
 }
 
 void read_red(size_t i, const gpu.Texture texs[..], float out[..]) {
@@ -103,6 +129,22 @@ int main(void) {
     static float red[4];
     ok = gpu.run(4, read_red, {gpu.INDEX, texs, red});
     printf("a gpu.run reading them: red %.0f %.0f %.0f %.0f%s\n", red[0], red[1], red[2], red[3], ok ? "" : gpu.why());
+
+    const float weights[4] = {0.5f, 0, 0.25f, 0.25f};
+    float times = 1;
+    ok = gpu.draw({W, H}, px, 6, whole, {gpu.INDEX, quad}, blended, {gpu.CORNER, texs, weights, times});
+    row(got);
+    printf("given to a helper, blended: %06x (red 0.75, green 0.25, blue 0.5: 8040bf)%s\n", got[1], ok ? "" : gpu.why());
+    static uint8_t lv[4][8 * 8 * 4];
+    for (int k = 0; k < 4; k++) {
+        for (int i = 0; i < 8 * 8 * 4; i++) lv[k][i] = i % 4 == 0 ? (uint8_t)(50 * k + 50) : 255;
+    }
+    const uint8_t levels[4][..] = {lv[0][0..256], lv[1][0..64], lv[2][0..16], lv[3][0..4]};
+    gpu.Texture mip = gpu.texture_levels(gpu.RGBA, 8, 8, levels);
+    ok = gpu.draw({W, H}, px, 6, whole, {gpu.INDEX, quad}, steps, {gpu.CORNER, gpu.X, mip});
+    row(got);
+    printf("sample_grad, 1, 2, 4, 8 texels a pixel: levels %u %u %u %u%s\n", (got[0] & 255) / 50 - 1,
+           (got[1] & 255) / 50 - 1, (got[2] & 255) / 50 - 1, (got[3] & 255) / 50 - 1, ok ? "" : gpu.why());
 
     // what can't be
     ok = gpu.draw({W, H}, px, 6, whole, {gpu.INDEX, quad}, by_column, {gpu.CORNER, gpu.X, texs[0..0], zero});

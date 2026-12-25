@@ -1,0 +1,217 @@
+// examples/terrain: a land of 2 x 2 km (std/land, std/gfx/terrain,
+// std/physics/ground): walked on, flown over, balls thrown on it.
+//
+//     clc -run terrain.c-l              (clc -run terrain.c-l 5: ends after 5 s)
+//
+// The mouse looks around; W, A, S, D move (Shift: faster); F flies or
+// walks; Space throws a ball; Esc ends. The land is made the first time
+// (some seconds) and kept in terrain_example.land; near where it starts it
+// has a hole to throw balls through.
+#import std/gfx
+#import std/gfx/light
+#import std/gfx/terrain
+#import std/gpu
+#import std/land
+#import std/list
+#import std/math
+#import std/physics/ground
+#import std/physics/rigid
+#import std/time
+#import std/vec
+#import std/window
+#include <stdio.h>
+#include <stdlib.h>
+
+enum { SIDE = 2048, HOLE_X = 1010, HOLE_Z = 990, HOLE_WIDE = 10 };
+
+/// A number from 0 to 1 that looks like chance, the same each time.
+float chance(int x, int z) {
+    uint32_t h = (uint32_t)x * 374761393u + (uint32_t)z * 668265263u;
+    h = (h ^ h >> 13) * 1274126177u;
+    return (float)((h ^ h >> 16) & 0xffff) / 65535;
+}
+
+/// Smooth bumps, 1 wide, 0 to 1 high; repeats after each wrap of them.
+float bumps(float x, float z, int wrap) {
+    int i = (int)math.floor(x), j = (int)math.floor(z);
+    float u = x - (float)i, v = z - (float)j;
+    u = u * u * (3 - 2 * u);
+    v = v * v * (3 - 2 * v);
+    int i1 = (i + 1) % wrap, j1 = (j + 1) % wrap;
+    i %= wrap;
+    j %= wrap;
+    float a = chance(i, j), b = chance(i1, j), c = chance(i, j1), d = chance(i1, j1);
+    return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+
+float hill(float x, float z) {
+    float sum = 0, tall = 90, often = 1.0f / 500;
+    for (int k = 0; k < 8; k++) {
+        float b = bumps(x * often + 7, z * often + 3, 1 << 20);
+        sum += tall * (k < 3 ? 1 - math.abs(2 * b - 1) : b);      // (the large ones: ridges)
+        tall *= 0.45f;
+        often *= 2.1f;
+    }
+    return sum;
+}
+
+/// The land's points: grass, rock where it's steep, snow high up.
+void points(int *done, int x, int z, int w, int h, land.Point out[..]) {
+    for (int j = 0; j < h; j++) {
+        for (int i = 0; i < w; i++) {
+            float px = (float)(x + i), pz = (float)(z + j), y = hill(px, pz);
+            float slope = vec.length((vec.vec2){hill(px + 1, pz) - y, hill(px, pz + 1) - y});
+            float rock = math.min(math.max((slope - 0.55f) * 3, 0.0f), 1.0f);
+            float snow = math.min(math.max((y - 120) / 15, 0.0f), 1.0f) * (1 - rock);
+            uint32_t mix = land.mix({(1 - rock) * (1 - snow), rock, snow});
+            int hx = x + i - HOLE_X, hz = z + j - HOLE_Z;
+            if (hx >= 0 && hz >= 0 && hx < HOLE_WIDE && hz < HOLE_WIDE) mix = land.HOLE;
+            out[j * w + i] = (land.Point){y, mix};
+        }
+    }
+    (*done)++;
+}
+
+/// A texture of one color, spotted.
+gpu.Texture spotted(vec.vec3 color, float strong) {
+    enum { N = 256 };
+    static uint32_t px[N * N];
+    for (int y = 0; y < N; y++) {
+        for (int x = 0; x < N; x++) {
+            float n = 0;
+            for (int k = 0; k < 4; k++) {
+                int wrap = 8 << k;
+                n += (bumps((float)(x * wrap) / N, (float)(y * wrap) / N, wrap) - 0.5f) / (float)(1 << k);
+            }
+            vec.vec3 c = vec.min(vec.max(color * (1 + n * strong), (vec.vec3){0, 0, 0}), (vec.vec3){1, 1, 1}) * 255;
+            px[y * N + x] = 0xff000000u | (uint32_t)c.z << 16 | (uint32_t)c.y << 8 | (uint32_t)c.x;
+        }
+    }
+    gpu.Texture t = gpu.mipmap(gpu.texture(px, N, N));
+    t.repeat = true;
+    return t;
+}
+
+int main(int argc, char **argv) {
+    double end = argc > 1 ? atof(argv[1]) : 0;          // (seconds; 0: until closed)
+    const char file[..] = "terrain_example.land";
+    land.Map *m = land.open(file);
+    if (!m) {
+        printf("making the land ...\n");
+        int done = 0;
+        if (land.make(file, {.w = SIDE, .h = SIDE, .cell = 1, .lo = 0, .hi = 260}, points, &done)) m = land.open(file);
+    }
+    if (!m) {
+        printf("%s\n", land.why());
+        return 1;
+    }
+    defer m.close();
+    defer gpu.close();                                   // (at the end: after win.close())
+    window.Window *win = window.open("terrain", 1280, 720);
+    if (!win) {
+        printf("no window: %s\n", window.why());
+        return 1;
+    }
+    defer win.close();
+    gfx.Target screen = gfx.window(win);
+    terrain.Terrain *t = terrain.open(m);
+    if (!t) {
+        printf("%s\n", terrain.why());
+        return 1;
+    }
+    defer t.close();
+    rigid.World world = rigid.new_world({0, -9.81f, 0});
+    defer world.destroy();
+    ground.Ground *solid = ground.open(world, m);
+    defer solid.close();
+
+    gpu.Texture looks[3] = {spotted({0.25f, 0.42f, 0.16f}, 0.8f), spotted({0.46f, 0.43f, 0.4f}, 0.9f),
+                            spotted({0.9f, 0.92f, 0.95f}, 0.1f)};
+    terrain.Layer layers[3] = {{.size = 4}, {.size = 9, .upright = true}, {.size = 8}};
+    light.Sun sun = {.dir = {-0.6f, -0.7f, -0.35f}};
+    const light.Sun suns[1] = {sun};
+    light.Look ground_look = {.color = {1, 1, 1, 1}, .ambient = 0.3f};
+    light.Look ball_look = {.color = {0.9f, 0.3f, 0.1f, 1}, .ambient = 0.3f, .shine = 40};
+    light.Cascades cs = light.cascades(1024, 3);
+    defer cs.drop();
+    gfx.Mesh ball = gfx.sphere(24);
+    defer ball.free();
+    [rigid.Body]list.List balls = {};
+    defer balls.free();
+
+    vec.vec3 at = {1000, 0, 1015};
+    at.y = m.height(at.x, at.z) + 1.7f;
+    float turn = 0.4f, tilt = -0.2f, fall = 0;
+    bool fly = false;
+    win.lock_mouse(true);
+    uint64_t t0 = time.now_ns();
+    double before = 0, shown = 0;
+    int frames = 0;
+    while (win.next() && !win.key(window.KEY_ESCAPE)) {
+        double now = time.since(t0);
+        if (end > 0 && now > end) break;
+        float dt = math.min((float)(now - before), 0.05f);
+        before = now;
+        frames++;
+        if (now - shown > 0.5) {
+            char title[120];
+            snprintf(title, sizeof title, "terrain: %.0f frames a second, %zu parts, %zu balls (%s, F)",
+                     frames / (now - shown), t.parts, balls.len, fly ? "flying" : "walking");
+            win.title(title);
+            shown = now;
+            frames = 0;
+        }
+
+        turn += (float)win.mouse_dx * 0.003f;
+        tilt = math.min(math.max(tilt - (float)win.mouse_dy * 0.003f, -1.5f), 1.5f);
+        vec.vec3 ahead = {math.sin(turn) * math.cos(tilt), math.sin(tilt), -math.cos(turn) * math.cos(tilt)};
+        vec.vec3 side = {math.cos(turn), 0, math.sin(turn)};
+        vec.vec3 go = ahead * (float)(win.key('W') - win.key('S')) + side * (float)(win.key('D') - win.key('A'));
+        if (win.pressed('F')) fly = !fly;
+        if (!fly) go.y = 0;
+        float speed = (fly ? 40.0f : 5.0f) * (win.key(window.KEY_SHIFT) ? 5 : 1);
+        if (vec.length(go) > 0) at = at + vec.normalize(go) * (speed * dt);
+        at.x = math.min(math.max(at.x, 2.0f), SIDE - 2.0f);
+        at.z = math.min(math.max(at.z, 2.0f), SIDE - 2.0f);
+        float floor = m.height(at.x, at.z) + 1.7f;
+        if (fly) {
+            at.y = math.max(at.y, floor);
+            fall = 0;
+        } else {
+            fall += 9.81f * dt;
+            at.y -= fall * dt;
+            if (at.y < floor || at.y - floor < 0.3f) {
+                at.y = floor;
+                fall = 0;
+            }
+        }
+        if (win.pressed(window.KEY_SPACE)) {
+            rigid.Solid s = rigid.solid(rigid.ball(0.4f), at + ahead, 3);
+            s.vel = ahead * 18;
+            balls.push(world.add(s));
+        }
+
+        solid.near(at, 5);
+        solid.update();
+        world.step(dt > 0 ? dt : 1 / 60.0f);
+
+        gfx.Camera cam = {.pos = at, .target = at + ahead, .near = 0.2f, .far = 4000};
+        t.look(&cam);
+        cs.fit(&cam, gfx.aspect(screen), sun, 250);
+        t.cast_all(&cs);
+        for (size_t k = 0; k < balls.len; k++) {
+            gfx.Transform place = {.pos = balls[k].position(), .turn = balls[k].rotation(), .scale = {0.4f, 0.4f, 0.4f}};
+            cs.cast_all(&ball, place);
+        }
+        gfx.clear(screen, 0xffe8c8a0u);
+        terrain.draw_with(screen, t, &cam, terrain.shadowed_cascades, suns, cam.pos, ground_look, t.map, looks, layers,
+                          cs.map, cs.to_map, cs.spheres);
+        for (size_t k = 0; k < balls.len; k++) {
+            gfx.Transform place = {.pos = balls[k].position(), .turn = balls[k].rotation(), .scale = {0.4f, 0.4f, 0.4f}};
+            gfx.draw_mesh_with(screen, &ball, &cam, place, light.shadowed_cascades, suns, cam.pos, ball_look, cs.map,
+                               cs.to_map, cs.spheres);
+        }
+        win.show();
+    }
+    return 0;
+}
