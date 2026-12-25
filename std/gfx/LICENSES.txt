@@ -66,6 +66,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 std/gfx/pbr: tone_agx, after Benjamin Wrensch's minimal AgX (from Troy
 Sobotka's AgX).
 https://iolite-engine.com/blog_posts/minimal_agx_implementation
+(the site is gone; its page, with this license:
+https://web.archive.org/web/20260218051208/https://iolite-engine.com/blog_posts/minimal_agx_implementation)
 
 Copyright (c) 2024 Missing Deadlines (Benjamin Wrensch)
 
