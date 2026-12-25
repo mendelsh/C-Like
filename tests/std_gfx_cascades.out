@@ -4,3 +4,7 @@ the near box's shadow darker than the ground beside it: yes
 the far box's shadow (39 away: cascade 3) darker: yes
 outside every cascade's sphere (300 away; on the CPU, no map read): lit yes
 moved a little: each sphere by whole texels yes
+the first cascade's edge:          0 to 1, bit by bit
+... fade 0:                        0 to 1, at once
+the last one's:                    0 to 1, bit by bit
+... fade 0:                        0 to 1, at once

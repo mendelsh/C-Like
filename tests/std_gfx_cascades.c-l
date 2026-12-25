@@ -4,7 +4,8 @@
 // its sphere; a near box's shadow and a far one's (40 away: a later
 // cascade) where the sun puts them, darker than the ground beside them;
 // past the shadows' distance, lit; the spheres moved by whole texels of
-// their maps (the camera moved a little: none moves by less).
+// their maps (the camera moved a little: none moves by less); each fades
+// into the next, and the last into no shadow (step 348).
 #import std/gfx
 #import std/gfx/light
 #import std/gpu
@@ -35,6 +36,24 @@ float bright(int x, int y) {
 vec.vec3 shadow_of(vec.vec3 top, vec.vec3 sun) {
     float t = -top.y / sun.y;
     return top + sun * t;
+}
+
+enum { STEPS = 1000 };
+
+void along(size_t i, float far, float fade, gpu.Shadow map, const vec.mat4 to_map[..], const vec.vec4 spheres[..],
+           float g_seen[..]) {
+    vec.vec3 p = {0, 0, -0.5f - far * (float)i / STEPS};
+    g_seen[i] = fade < 0 ? light.cascade_seen(p, map, to_map, spheres) : light.cascade_seen(p, map, to_map, spheres, fade);
+}
+
+// The sun's share along the ground, away from the camera to far: where it
+// starts, where it ends, and the biggest change from one place to the next.
+void walk(const char *what, const light.Cascades *cs, float far, float fade) {
+    float seen[STEPS] = {};
+    if (!gpu.run(STEPS, along, {gpu.INDEX, far, fade, cs.map, cs.to_map, cs.spheres, seen})) printf("%s\n", gpu.why());
+    float most = 0;
+    for (int i = 1; i < STEPS; i++) most = math.max(most, math.abs(seen[i] - seen[i - 1]));
+    printf("%-34s %.0f to %.0f, %s\n", what, seen[0], seen[STEPS - 1], most > 0.9f ? "at once" : most < 0.05f ? "bit by bit" : "IN STEPS");
 }
 
 int main(void) {
@@ -116,5 +135,17 @@ int main(void) {
         whole = whole && math.abs(mx - math.round(mx)) < 0.01f && math.abs(my - math.round(my)) < 0.01f;
     }
     printf("moved a little: each sphere by whole texels %s\n", yes(whole));
+
+    // a roof over everything, cast into the first cascade only (its edge
+    // seen: shadow, then none), then into all of them (the last one's edge)
+    [gfx.Angles]gfx.Transform roof = {{0, 3, 0}, {0, 0, 0}, {400, 0.2f, 400}};
+    light.fit(&cs, &cam, aspect, suns[0], 60);
+    light.cast_cascade(&cs, 0, &box, roof);
+    walk("the first cascade's edge:", &cs, 12, -1);
+    walk("... fade 0:", &cs, 12, 0);
+    light.cast_cascade(&cs, 1, &box, roof);
+    light.cast_cascade(&cs, 2, &box, roof);
+    walk("the last one's:", &cs, 120, -1);
+    walk("... fade 0:", &cs, 120, 0);
     return 0;
 }

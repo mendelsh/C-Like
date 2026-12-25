@@ -48,7 +48,9 @@
 // up to twice a sphere's radius toward the sun are in its map. Read by
 // light.cascade_seen(world, map, to_map, spheres) in any paint function
 // (pbr's: its seen): the first sphere holding the place, its map compared
-// at 4 places (each 2 x 2 by the GPU: soft edges); outside all, lit.
+// at 4 places (each 2 x 2 by the GPU: soft edges), blended into the next
+// one's over the outer part of the sphere (its last argument, fade: 0.4;
+// 0: a hard edge), the last into no shadow; outside all, lit.
 //
 // An atlas: shadows of spot and point lights (pbr's), many in one
 // gpu.DEPTH texture of square tiles; a spot takes one tile, a point six
@@ -503,28 +505,58 @@ static {
     return ok;
 }
 
+static {
+
+    // cascade k's tile compared at 4 places around world: 0 .. 1 lit
+    float tile_seen(vec.vec3 world, gpu.Shadow map, const vec.mat4 to_map[..], int k) {
+        vec.vec4 p = to_map[k] @ (vec.vec4){world.x, world.y, world.z, 1};
+        float n = (float)to_map.len, side = (float)map.h;
+        float texel = 1 / side;
+        float u = p.x * 0.5f + 0.5f, v = 0.5f - p.y * 0.5f;
+        u = math.min(math.max(u, 1.5f * texel), 1 - 1.5f * texel);   // (inside its tile: not the next one's)
+        float sum = 0;
+        for (int j = 0; j < 4; j++) {
+            float du = (j & 1) ? 0.5f : -0.5f, dv = (j & 2) ? 0.5f : -0.5f;
+            sum += gpu.shadow(map, (vec.vec2){((float)k + u + du * texel) / n, v + dv * texel}, p.z);
+        }
+        return sum / 4;
+    }
+
+    // how far out in sphere s (a cascade's) world is: 0 its middle, 1 the
+    // edge of what its map is read for
+    float how_far_out(vec.vec3 world, vec.vec4 s) {
+        return vec.length(world - (vec.vec3){s.x, s.y, s.z}) / (s.w * 0.98f);
+    }
+
+}
+
 /// How much of the sun reaches world (0 .. 1) as cascades say (their map,
 /// to_map, spheres: a Cascades' map, to_map, spheres): the first sphere
-/// holding it, its tile compared at 4 places; outside them all, 1. Any
-/// paint function calls it (pbr.light_surface's seen).
-float cascade_seen(vec.vec3 world, gpu.Shadow map, const vec.mat4 to_map[..], const vec.vec4 spheres[..]) {
-    int k = -1;
-    for (int i = 0; i < (int)spheres.len && k < 0; i++) {
-        vec.vec3 c = {spheres[i].x, spheres[i].y, spheres[i].z};
-        if (vec.length(world - c) < spheres[i].w * 0.98f) k = i;
+/// holding it, its tile compared at 4 places; outside them all, 1. Over the
+/// outer part of its sphere (fade: 0.4 of the radius) it blends into the
+/// next cascade's (4 more compares there), the last one's into no shadow;
+/// fade 0: cut hard, cheaper, but the edges can be seen as arcs on the
+/// ground that move with the camera. Any paint function calls it
+/// (pbr.light_surface's seen).
+float cascade_seen(vec.vec3 world, gpu.Shadow map, const vec.mat4 to_map[..], const vec.vec4 spheres[..],
+                   float fade = 0.4f) {
+    int k = -1, n = (int)spheres.len;
+    float out = 0;
+    for (int i = 0; i < n && k < 0; i++) {
+        out = how_far_out(world, spheres[i]);
+        if (out < 1) k = i;
     }
     if (k < 0) return 1;
-    vec.vec4 p = to_map[k] @ (vec.vec4){world.x, world.y, world.z, 1};
-    float n = (float)spheres.len, side = (float)map.h;
-    float texel = 1 / side;
-    float u = p.x * 0.5f + 0.5f, v = 0.5f - p.y * 0.5f;
-    u = math.min(math.max(u, 1.5f * texel), 1 - 1.5f * texel);   // (inside its tile: not the next one's)
-    float sum = 0;
-    for (int j = 0; j < 4; j++) {
-        float du = (j & 1) ? 0.5f : -0.5f, dv = (j & 2) ? 0.5f : -0.5f;
-        sum += gpu.shadow(map, (vec.vec2){((float)k + u + du * texel) / n, v + dv * texel}, p.z);
-    }
-    return sum / 4;
+    float seen = tile_seen(world, map, to_map, k);
+    if (fade <= 0 || out <= 1 - fade) return seen;
+    float f = (out - (1 - fade)) / fade;
+    f = f * f * (3 - 2 * f);
+    if (k + 1 >= n) return seen + (1 - seen) * f;
+    // (only as far as the next one holds it too)
+    float in = 1 - how_far_out(world, spheres[k + 1]);
+    if (in <= 0) return seen;
+    f *= math.min(1.0f, in * 10);
+    return seen + (tile_seen(world, map, to_map, k + 1) - seen) * f;
 }
 
 /// As shade, with the first sun's light where cascades (cs.map,

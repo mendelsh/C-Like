@@ -1,0 +1,52 @@
+// needs: gpu
+// Default values of a function's parameters in GPU code (step 348): a call
+// leaving them out gets them, as on the CPU: numbers, a constant global, an
+// enum's, a struct's and a vector's { }, a helper's result, in a generic.
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+
+static const float HALF = 0.5f;
+enum { FEW = 3 };
+
+struct Style { float a; int n; };
+
+float twice(float x) { return x * 2; }
+
+float mix3(float x, float by = HALF, int n = FEW, Style s = {10, 4}, bool on = true) {
+    return on ? x * by + (float)n + s.a * (float)s.n : -1;
+}
+
+float far(float x, float y = twice(3) + 1) { return x + y; }
+
+vec.vec3 up(vec.vec3 p, vec.vec3 by = {0, 1, 0}) { return p + by; }
+
+[T] T plus(T a, T b = 7) { return a + b; }
+
+float scaled(Style s, float by = 3) { return s.a * by; }
+
+float each(size_t i) {
+    float x = (float)i;
+    switch (i) {
+    case 0: return mix3(x + 2);
+    case 1: return mix3(x, 4);
+    case 2: return mix3(x, 4, 1);
+    case 3: return mix3(x, 4, 1, {1, 1});
+    case 4: return mix3(x, 4, 1, {1, 1}, false);
+    case 5: return far(x);
+    case 6: return up((vec.vec3){x, 1, 0}).y;
+    case 7: return [float]plus(x);
+    case 8: return (float)[int]plus((int)i, 1);
+    default: return scaled((Style){x, 0});
+    }
+}
+
+void fill(size_t i, float out[..]) { out[i] = each(i); }
+
+int main(void) {
+    defer gpu.close();
+    float out[10] = {};
+    if (!gpu.run(10, fill, {gpu.INDEX, out})) printf("%s\n", gpu.why());
+    for (size_t i = 0; i < 10; i++) printf("%g %s\n", out[i], out[i] == each(i) ? "as the CPU" : "NOT AS THE CPU");
+    return 0;
+}

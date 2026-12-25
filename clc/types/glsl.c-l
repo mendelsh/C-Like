@@ -1683,6 +1683,31 @@ static {
             }
             g.dbl = false;
         }
+        // the parameters left out: their default values, as a C call gets
+        // them (read where they're written: the function's file, its types)
+        program.File *df = m;
+        ast.Node *d = item.defaults.len || gbp ? item : defaults_in(m, fname, &df);
+        for (size_t k = args.len; k < item.names.len; k++) {
+            ast.Node *dv = d && k < d.defaults.len ? d.defaults[k] : NULL;
+            if (!dv) {
+                gl_error(g, t.f, n.first, "a call with fewer arguments than the function has parameters");
+                return;
+            }
+            while (dv.kind == ast.PAREN && dv.kids.len == 1) dv = dv.kids[0];
+            if (!first) b.add(", ");
+            first = false;
+            Typer dt = {};
+            defer dt.vars.free();
+            dt.f = df;
+            dt.toks = df.tokens;
+            Type *pt = gl_callee_pt(gbp, m, item, item.names[k]);
+            g.dbl = gl_dbl_type(pt);
+            gl_bind = gb;                        // (its T's: the copy's)
+            if (dv.kind == ast.INIT_LIST) gl_list(g, &dt, dv, pt, b);
+            else gl_expr_to(g, &dt, dv, pt, b);
+            gl_bind = caller_bind;
+            g.dbl = false;
+        }
         b.push(')');
     }
 

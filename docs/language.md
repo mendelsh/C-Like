@@ -199,7 +199,7 @@ int main(void) {
 
 Trailing parameters can have defaults, written on the definition (or the
 first declaration). Evaluated at each call; calls through a C function
-pointer get none.
+pointer get none. In GPU code too.
 
 ```c
 #include <stdio.h>
