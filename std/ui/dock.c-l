@@ -480,13 +480,14 @@ bool tab(Ui *u, const char text[..]) {
         u.chosen.insert(&u.tabs_id, &chosen);
     }
     bool over, held;
-    if (interact(u, id, x, y, x + w, y + h, &over, &held) || (over && pressed(u))) {
+    bool clicked = interact(u, id, x, y, x + w, y + h, &over, &held), hot = lit(u, over);
+    if (clicked || (over && pressed(u))) {
         chosen = id;
         u.chosen.insert(&u.tabs_id, &chosen);
     }
     bool on = chosen == id;
     float r = u.style.radius;
-    box4(u, x, y, x + w, y + h, on ? u.style.button_down : over ? u.style.button_hot : u.style.button,
+    box4(u, x, y, x + w, y + h, on ? u.style.button_down : hot ? u.style.button_hot : u.style.button,
          (vec.vec4){r, r, 0, 0});
     text_cut(u, x + u.style.pad, roundf(y + (h - u.face.line_height) / 2), t, on ? u.style.text : u.style.dim, x, y,
              x + w, y + h);

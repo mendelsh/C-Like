@@ -1,0 +1,201 @@
+// std/ui for a game's menu (step 350), driven by keys alone (u.keyboard;
+// ui.Input made here: no window), drawn into a picture: Up and Down go
+// through a page's widgets and round its ends, Enter clicks, Left and
+// Right move a slider (or go along a row), a combo box and a menu with a
+// submenu open, are chosen from and closed; a text field typed into keeps
+// the keys to itself; the mouse takes the choice when it moves, not when it
+// rests; without u.keyboard nothing is chosen. An area has no frame, what's
+// drawn in no panel is on the target, under the panels; u.fade, u.gradient,
+// a bigger face (u.push_face) and taller rows with it.
+#import std/ui
+#import std/gfx
+#import std/gfx/font
+#import std/truetype
+#import std/str
+#import std/image
+#include <stdio.h>
+#include <string.h>
+
+enum { W = 640, H = 480 };
+
+uint32_t px[W * H];
+font.Face small, big;
+ui.Ui u;
+gfx.Target pic;
+
+int page, resumed, deleted, opened, mode;
+bool full, grid;
+float volume = 0.5f;
+int lives = 3;
+str.Buf name;
+float big_row, small_row, resume_y;
+const char *modes[] = {"low", "middle", "high"};
+
+void frame(ui.Input in) {
+    gfx.clear(pic, 0xff000000u);
+    u.begin(pic, in);
+    if (u.area("menu", 40, 60, 300)) {
+        if (page == 0) {
+            u.push_face(&big);
+            big_row = u.style.row;
+            resume_y = u.y;
+            if (u.button("Resume")) resumed++;
+            if (u.button("Settings")) page = 1;
+            u.pop_face();
+            small_row = u.style.row;
+        }
+        if (page == 1) {
+            u.check("full screen", &full);
+            u.slider("volume", &volume, 0, 1);
+            u.slider_int("lives", &lives, 1, 9);
+            u.combo("mode", &mode, modes);
+            u.field("name", &name);
+            if (u.menu("more")) {
+                if (u.item("Open")) opened++;
+                if (u.menu("recent")) {
+                    if (u.item("a")) opened += 10;
+                    if (u.item("b")) opened += 100;
+                    u.menu_end();
+                }
+                u.item("Grid", "", &grid);
+                u.menu_end();
+            }
+            u.row(2);
+            if (u.button("Back")) page = 0;
+            if (u.button("Delete")) deleted++;
+        }
+        u.panel_end();
+    }
+    u.end();
+}
+
+ui.Input none;                                   // (the mouse resting at 0, 0)
+
+// one key, then a frame with none; keys: d u l r (arrows), e Enter, x Esc
+void keys(const char *k) {
+    for (; *k; k++) {
+        ui.Input in = none;
+        in.down = *k == 'd';
+        in.up = *k == 'u';
+        in.left = *k == 'l';
+        in.right = *k == 'r';
+        in.enter = *k == 'e';
+        in.escape = *k == 'x';
+        frame(in);
+        frame(none);
+    }
+}
+
+void type(const char *s) {
+    ui.Input in = none;
+    snprintf(in.text, sizeof in.text, "%s", s);
+    frame(in);
+}
+
+uint32_t at(int x, int y) {
+    return px[y * W + x] & 0xffffff;
+}
+
+int main(void) {
+    defer gfx.close();
+    truetype.Font *tt = truetype.load("tests/fonts/LiberationSans-Regular.ttf");
+    if (!tt) return 1;
+    defer tt.free();
+    small = font.face(tt, 16);
+    defer small.free();
+    big = font.face(tt, 40);
+    defer big.free();
+    u = ui.make(&small);
+    defer u.free();
+    defer name.free();
+    pic = gfx.picture(W, H, px);
+
+    // without it: the keys choose nothing
+    frame(none);
+    keys("dde");
+    printf("keys off: page %d, resumed %d\n", page, resumed);
+
+    u.keyboard = true;
+    frame(none);
+    keys("de");
+    printf("the first: resumed %d\n", resumed);
+    keys("de");
+    printf("the second: page %d, its first not clicked too: full %d\n", page, full);
+    keys("de");
+    printf("the page's first: full %d\n", full);
+    keys("drrr");
+    printf("volume %.2f", (double)volume);
+    keys("l");
+    printf(", back %.2f\n", (double)volume);
+    keys("drrrrrrrrrr");
+    printf("lives %d\n", lives);
+    keys("dee");
+    printf("the combo box opened, its own chosen again: mode %d, pop-ups %zu\n", mode, u.popups.len);
+    keys("edde");
+    printf("two down: mode %d, pop-ups %zu\n", mode, u.popups.len);
+    keys("ex");
+    printf("Esc: mode %d, pop-ups %zu\n", mode, u.popups.len);
+    keys("de");
+    type("ab");
+    keys("ud");
+    type("c");
+    keys("e");
+    printf("the field: \"%.*s\", let go %d\n", (int)name.len, name.ptr, u.focus == 0);
+    keys("de");
+    printf("the menu: pop-ups %zu\n", u.popups.len);
+    keys("dr");
+    printf("its submenu: %zu", u.popups.len);
+    keys("l");
+    printf(", out of it %zu", u.popups.len);
+    keys("ede");
+    printf(", chosen from: opened %d, pop-ups %zu\n", opened, u.popups.len);
+    keys("eue");
+    printf("its last, Up from the first: grid %d\n", grid);
+    keys("dre");
+    printf("along a row: deleted %d\n", deleted);
+    keys("rdue");
+    printf("round the end and back, to Back: page %d\n", page);
+
+    // the mouse: moved onto one, it's chosen; resting there, the keys go on
+    none.mouse_x = 100;
+    none.mouse_y = resume_y + big_row / 2;
+    frame(none);
+    frame(none);
+    keys("e");
+    printf("under the mouse: resumed %d\n", resumed);
+    keys("de");
+    printf("from it by a key: page %d, resumed %d\n", page, resumed);
+    page = 0;
+    none = (ui.Input){.mouse_x = 600, .mouse_y = 10};
+    frame(none);
+
+    // a tap in one frame (as ui.input gives it: held for that frame)
+    ui.Input tap = {.mouse_x = 100, .mouse_y = resume_y + big_row / 2, .buttons = 1};
+    frame(tap);
+    tap.buttons = 0;
+    frame(tap);
+    printf("a tap: resumed %d\n", resumed);
+    printf("rows: the big face's %.1f times the small one's\n", (double)(big_row / small_row));
+
+    // drawn: no frame round the area; in no panel, under them; faded
+    printf("beside the area: %06x\n", at(45, 400));
+    gfx.clear(pic, 0xff000000u);
+    u.begin(pic, none);
+    u.gradient(0, 0, W, 100, 0xff0000ffu, 0xffff0000u);
+    u.gradient(0, 100, 100, 200, 0xffffffffu, 0x00ffffffu, true);
+    u.fill(200, 200, 400, 400, 0xff00ff00u);
+    if (u.panel("over", 300, 300, 200, 150)) u.panel_end();
+    u.fade = 0.5f;
+    u.fill(0, 300, 100, 400, 0xffffffffu);
+    u.fade = 0;
+    u.fill(0, 400, 100, 480, 0xffffffffu);
+    u.end();
+    uint32_t a = at(10, 50), b = at(320, 50), c = at(630, 50);
+    printf("across: red %d %d %d, blue %d %d %d\n", (a & 255) > 240, (b & 255) > 120 && (b & 255) < 135, (c & 255) < 10,
+           (a >> 16) < 10, (b >> 16) > 120 && (b >> 16) < 135, (c >> 16) > 240);
+    printf("down, into nothing: %d %d\n", (at(50, 102) & 255) > 240, (at(50, 197) & 255) < 12);
+    printf("on the target %06x, a panel over it %d\n", at(250, 250), at(350, 400) != 0x00ff00);
+    uint32_t half = at(50, 350) & 255;
+    printf("half faded %d, gone %06x\n", half > 125 && half < 130, at(50, 450));
+    return 0;
+}

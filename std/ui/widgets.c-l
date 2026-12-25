@@ -18,13 +18,23 @@ static {
     // Is the mouse on x0, y0 .. x1, y1, in the panel being filled (its
     // body, the front panel there)? Then it's hot (if nothing else is
     // held); pressed on: held (u.active). *held: held now. true: clicked
-    // (let go on it, having been pressed on it).
+    // (let go on it, having been pressed on it), or Enter on the one the
+    // keyboard chose (keys.c-l; u.by_key).
     bool interact(Ui *u, uint64_t id, float x0, float y0, float x1, float y1, bool *over, bool *held) {
         bool on = false;
         if (u.cur >= 0) {
             Panel *p = &u.panels[(size_t)u.cur];
             on = u.hover_panel == p.id && inside(u.in.mouse_x, u.in.mouse_y, x0, y0, x1, y1) &&
-                 u.in.mouse_y >= body_top(u, p) && u.in.mouse_y < p.y + p.h;
+                 u.in.mouse_y >= body_top(p) && u.in.mouse_y < p.y + p.h;
+            if (u.keyboard) {
+                u.stops.push((Stop){id, p.id, x0, y0, x1, y1, false});
+                // (the mouse, resting on one while the keys go on, isn't on it)
+                if ((on && (u.mouse_moved || u.in.buttons || u.let_go == id)) || (u.key_first && p.id == u.key_panel)) {
+                    take(u, p, id);
+                    u.key_first = false;
+                }
+                on = on && chosen_now(u, id);
+            }
         }
         if (on && (!u.active || u.active == id)) u.hot = id;
         if (on && pressed(u) && !u.active) u.active = id;
@@ -36,7 +46,9 @@ static {
         u.last_y0 = y0;
         u.last_x1 = x1;
         u.last_y1 = y1;
-        return u.let_go == id && on;
+        u.by_key = u.in.enter && !u.focus && chosen_now(u, id);
+        if (u.by_key) u.in.enter = false;        // (one click)
+        return u.by_key || (u.let_go == id && on);
     }
 
     // a line of text's top in a widget at y (h tall): its middle
@@ -101,7 +113,7 @@ bool button(Ui *u, const char text[..]) {
     str.Str s = text;
     bool over, held;
     bool clicked = interact(u, id_of(u, s), x, y, x + w, y + h, &over, &held);
-    box(u, x, y, x + w, y + h, held && over ? u.style.button_down : over ? u.style.button_hot : u.style.button,
+    box(u, x, y, x + w, y + h, held && over ? u.style.button_down : lit(u, over) ? u.style.button_hot : u.style.button,
         u.style.radius);
     str.Str t = shown(s);
     float tw = u.face.width(t);
@@ -121,14 +133,13 @@ bool check(Ui *u, const char text[..], bool *on) {
     if (clicked) *on = !*on;
     float b = h - u.style.pad * 2, bx = x, by = y + u.style.pad;
     if (*on) ticked(u, bx, by, bx + b, by + b, u.style.accent, u.style.radius * 0.6f, rgb(0xffffff));
-    else box(u, bx, by, bx + b, by + b, over ? u.style.button_hot : u.style.field, u.style.radius * 0.6f, u.style.border, 1);
+    else box(u, bx, by, bx + b, by + b, lit(u, over) ? u.style.button_hot : u.style.field, u.style.radius * 0.6f, u.style.border, 1);
     text_cut(u, x + b + u.style.pad, text_y(u, y, h), shown(s), u.style.text, x, y, x + w, y + h);
     return clicked;
 }
 
-// A slider for *v from lo to hi: dragged (or clicked) along it; its label
-// and value on it. true when *v changed.
-bool slider(Ui *u, const char text[..], float *v, float lo, float hi) {
+// a slider, step at a time by the keyboard
+static bool slide(Ui *u, const char text[..], float *v, float lo, float hi, float step) {
     float x, y, w, h = u.style.row;
     place(u, h, &x, &y, &w);
     if (!w) return false;
@@ -142,10 +153,15 @@ bool slider(Ui *u, const char text[..], float *v, float lo, float hi) {
         *v = lo + (hi - lo) * k;
         u.want_cursor = window.CURSOR_RESIZE_H;
     }
+    if (u.keyboard && u.stops.len) u.stops[u.stops.len - 1].slides = true;
+    if (chosen_now(u, u.last_id) && !u.focus && hi > lo && (u.in.left || u.in.right)) {
+        *v += u.in.right ? step : -step;
+        *v = *v < lo ? lo : *v > hi ? hi : *v;
+    }
     float k = hi > lo ? (*v - lo) / (hi - lo) : 0;
     k = k < 0 ? 0 : k > 1 ? 1 : k;
     float r = u.style.radius;
-    box(u, x, y, x + w, y + h, over || held ? u.style.button_hot : u.style.button, r);
+    box(u, x, y, x + w, y + h, lit(u, over) || held ? u.style.button_hot : u.style.button, r);
     if (k > 0) box4(u, x, y, x + fmaxf(w * k, r * 2), y + h, u.style.button_down, (vec.vec4){r, k > 0.99f ? r : 0, k > 0.99f ? r : 0, r});
     char line[160];
     str.Str t = shown(s);
@@ -155,10 +171,17 @@ bool slider(Ui *u, const char text[..], float *v, float lo, float hi) {
     return *v != was;
 }
 
+// A slider for *v from lo to hi: dragged (or clicked) along it; its label
+// and value on it. By the keyboard (u.keyboard): a 20th of it at a time.
+// true when *v changed.
+bool slider(Ui *u, const char text[..], float *v, float lo, float hi) {
+    return slide(u, text, v, lo, hi, (hi - lo) / 20);
+}
+
 // The same for a whole number.
 bool slider_int(Ui *u, const char text[..], int *v, int lo, int hi) {
     float f = (float)*v;
-    slider(u, text, &f, (float)lo, (float)hi);
+    slide(u, text, &f, (float)lo, (float)hi, fmaxf(roundf((float)(hi - lo) / 20), 1));
     int now = (int)lroundf(f);
     bool changed = now != *v;
     *v = now;
@@ -182,7 +205,7 @@ bool tree(Ui *u, const char text[..]) {
     }
     uint8_t open = 0;
     u.open.get(&id, &open);
-    if (over) box(u, x, y, x + w, y + h, u.style.button, u.style.radius);
+    if (lit(u, over)) box(u, x, y, x + w, y + h, u.style.button, u.style.radius);
     float m = h / 2, a = u.style.row * 0.25f, cx = x + u.style.pad + a;
     if (open) {                                  // (a mark: a wide bar open, a cross folded)
         fill(u, cx - a, y + m - 1, cx + a, y + m + 1, u.style.dim);

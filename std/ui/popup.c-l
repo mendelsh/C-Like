@@ -149,10 +149,12 @@ bool menu(Ui *u, const char text[..]) {
         float w = u.face.width(t) + u.style.pad * 2, x = u.x, y = c.y, h = c.h;
         u.x += w;
         interact(u, pid, x, y, x + w, y + h, &over, &held);
+        bool shown_lit = lit(u, over);
         open_now = u.popups.len && u.popups[0] == pid;
-        if (over && pressed(u) && u.closed != pid && !open_now) {
+        if (((over && pressed(u) && u.closed != pid) || u.by_key) && !open_now) {
             u.popups.clear();
             u.popups.push(pid);
+            if (u.by_key) key_into(u, pid);
             open_now = true;
         } else if (over && u.popups.len && !open_now && !pressed(u)) {   // (one open: by hovering)
             u.popups.clear();
@@ -160,7 +162,7 @@ bool menu(Ui *u, const char text[..]) {
             open_now = true;
         }
         float sp = small_pad(u);
-        if (open_now || over) {
+        if (open_now || shown_lit) {
             box(u, x, y + sp, x + w, y + h - sp, open_now ? u.style.button_down : u.style.button_hot, u.style.radius);
         }
         text_cut(u, x + u.style.pad, roundf(y + (h - u.face.line_height) / 2), t, u.style.text, x, y, x + w, y + h);
@@ -172,9 +174,15 @@ bool menu(Ui *u, const char text[..]) {
     place(u, h, &x, &y, &w);
     int level = level_of(u, c.id);
     interact(u, pid, x, y, x + w, y + h, &over, &held);
+    bool shown_lit = lit(u, over), by_key = u.by_key || (u.in.right && !u.focus && chosen_now(u, pid));
     need(u, u.face.width(t) + u.style.pad * 2 + h);
     open_now = level_of(u, pid) == level + 1 && level + 1 >= 0;
-    if (over && level >= 0 && !open_now) {       // (in a menu: hovered, its submenu)
+    if (by_key && !open_now) {
+        close_after(u, level);
+        u.popups.push(pid);
+        key_into(u, pid);
+        open_now = true;
+    } else if (over && level >= 0 && !open_now) {       // (in a menu: hovered, its submenu)
         close_after(u, level);
         u.popups.push(pid);
         open_now = true;
@@ -183,7 +191,7 @@ bool menu(Ui *u, const char text[..]) {
         u.popups.push(pid);
         open_now = true;
     }
-    if (open_now || over) box(u, x, y, x + w, y + h, u.style.button_hot, u.style.radius);
+    if (open_now || shown_lit) box(u, x, y, x + w, y + h, u.style.button_hot, u.style.radius);
     float ty = roundf(y + (h - u.face.line_height) / 2);
     text_cut(u, x + u.style.pad, ty, t, u.style.text, x, y, x + w, y + h);
     text_cut(u, x + w - u.style.pad - u.face.width(str.from_c(">")), ty, str.from_c(">"), u.style.dim, x, y, x + w, y + h);
@@ -220,7 +228,7 @@ bool item(Ui *u, const char text[..], const char key[..] = "", bool *on = NULL) 
     float lead = on ? h * 0.8f : 0, kw = k.len ? u.face.width(k) + h : 0;
     need(u, u.face.width(t) + kw + lead + u.style.pad * 2);
     if (over && u.cur >= 0) close_after(u, level_of(u, u.panels[(size_t)u.cur].id));   // (submenus off it)
-    if (over) box(u, x, y, x + w, y + h, u.style.button_hot, u.style.radius);
+    if (lit(u, over)) box(u, x, y, x + w, y + h, u.style.button_hot, u.style.radius);
     if (on) mark(u, x + u.style.pad, y, h, *on);
     float ty = roundf(y + (h - u.face.line_height) / 2);
     text_cut(u, x + u.style.pad + lead, ty, t, u.style.text, x, y, x + w, y + h);
@@ -241,7 +249,9 @@ bool selectable(Ui *u, const char text[..], bool chosen) {
     bool over, held;
     bool clicked = interact(u, id_of(u, s), x, y, x + w, y + h, &over, &held);
     need(u, u.face.width(t) + u.style.pad * 2);
-    if (chosen || over) box(u, x, y, x + w, y + h, chosen ? u.style.button_down : u.style.button_hot, u.style.radius);
+    bool hot = lit(u, over);
+    if (chosen || hot) box(u, x, y, x + w, y + h, chosen ? u.style.button_down : u.style.button_hot, u.style.radius);
+    if (chosen && hot && u.keyboard) box(u, x, y, x + w, y + h, 0, u.style.radius, u.style.accent, 1.5f);
     text_cut(u, x + u.style.pad, roundf(y + (h - u.face.line_height) / 2), t, u.style.text, x, y, x + w, y + h);
     return clicked;
 }
@@ -261,8 +271,13 @@ bool combo(Ui *u, const char text[..], int *index, const char *const items[..]) 
     bool over, held;
     interact(u, id_of(u, s), bx, y, x + w, y + h, &over, &held);
     int level = level_of(u, c.id);
-    bool open_now = level_of(u, pid) == level + 1;
-    if (over && pressed(u)) {
+    bool open_now = level_of(u, pid) == level + 1, by_key = u.by_key && !open_now, hot = lit(u, over);
+    if (by_key) {
+        close_after(u, level);
+        u.popups.push(pid);
+        key_into(u, pid);
+        open_now = true;
+    } else if (over && pressed(u)) {
         if (open_now) {
             close_after(u, level);
             open_now = false;
@@ -272,7 +287,7 @@ bool combo(Ui *u, const char text[..], int *index, const char *const items[..]) 
             open_now = true;
         }
     }
-    box(u, bx, y, x + w, y + h, over || open_now ? u.style.button_hot : u.style.button, u.style.radius);
+    box(u, bx, y, x + w, y + h, hot || open_now ? u.style.button_hot : u.style.button, u.style.radius);
     float ty = roundf(y + (h - u.face.line_height) / 2);
     int n = (int)items.len;
     if (*index >= 0 && *index < n) {
@@ -291,6 +306,10 @@ bool combo(Ui *u, const char text[..], int *index, const char *const items[..]) 
         defer label.free();
         label.add(str.from_c(items[i]));
         label.add(str.from_c(id));
+        if (by_key && i == *index) {             // (the keys start on the one chosen)
+            u.choose(label[0..label.len]);
+            u.key_first = false;
+        }
         if (selectable(u, label[0..label.len], i == *index)) {
             changed = *index != i;
             *index = i;

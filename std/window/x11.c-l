@@ -569,15 +569,33 @@ static {
         return shape >= 0 && shape < 8 ? ids[shape] : 68;
     }
 
+    // the cursor with nothing shown (a 1x1 one), made the first time
+    unsigned long x11_blank(Sys *s) {
+        if (!s.blank) {
+            char none = 0;
+            unsigned long pix = xl.CreateBitmapFromData(s.dpy, s.xwin, &none, 1, 1);
+            long color[2] = {};                  // (an XColor: black)
+            s.blank = xl.CreatePixmapCursor(s.dpy, pix, pix, color, color, 0, 0);
+            xl.FreePixmap(s.dpy, pix);
+        }
+        return s.blank;
+    }
+
+    // the window's cursor now, the mouse not locked: its shape's
+    void x11_shape(Sys *s) {
+        if (s.cursor == CURSOR_NONE) xl.DefineCursor(s.dpy, s.xwin, x11_blank(s));
+        else if (s.cursor_handle) xl.DefineCursor(s.dpy, s.xwin, (unsigned long)(uintptr_t)s.cursor_handle);
+        else xl.UndefineCursor(s.dpy, s.xwin);
+    }
+
     void x11_cursor(Window *win, Sys *s) {
         if (s.cursor_handle) xl.FreeCursor(s.dpy, (unsigned long)(uintptr_t)s.cursor_handle);
         s.cursor_handle = NULL;
-        if (s.cursor != CURSOR_ARROW) {
+        if (s.cursor != CURSOR_ARROW && s.cursor != CURSOR_NONE) {
             s.cursor_handle = (void *)(uintptr_t)xl.CreateFontCursor(s.dpy, x11_cursor_id(s.cursor));
         }
         if (win.mouse_locked) return;            // (not shown now; set again when let go)
-        if (s.cursor_handle) xl.DefineCursor(s.dpy, s.xwin, (unsigned long)(uintptr_t)s.cursor_handle);
-        else xl.UndefineCursor(s.dpy, s.xwin);
+        x11_shape(s);
         xl.Flush(s.dpy);
     }
 
@@ -834,8 +852,10 @@ static {
                 int b = ev_int(&e, X_CODE);       // 1 left, 2 middle, 3 right (4, 5: the wheel)
                 if (type == X_BUTTON_PRESS && (b == 4 || b == 5)) win.wheel += b == 4 ? 1 : -1;
                 int bit = b == 1 ? 1 : b == 3 ? 2 : b == 2 ? 4 : 0;
-                if (type == X_BUTTON_PRESS) win.buttons |= bit;
-                else win.buttons &= ~bit;
+                if (type == X_BUTTON_PRESS) {
+                    win.buttons |= bit;
+                    win.clicked |= bit;
+                } else win.buttons &= ~bit;
                 mouse_at(win, s, ev_int(&e, X_X), ev_int(&e, X_Y));
             } else if (type == X_MOTION) {
                 mouse_at(win, s, ev_int(&e, X_X), ev_int(&e, X_Y));
@@ -1039,20 +1059,12 @@ static {
     // The mouse locked (on: held in the window, its pointer not shown) or let go.
     void x11_lock(Window *win, Sys *s, bool on) {
         if (on) {
-            if (!s.blank) {                      // (a 1x1 cursor with nothing shown)
-                char none = 0;
-                unsigned long pix = xl.CreateBitmapFromData(s.dpy, s.xwin, &none, 1, 1);
-                long color[2] = {};              // (an XColor: black)
-                s.blank = xl.CreatePixmapCursor(s.dpy, pix, pix, color, color, 0, 0);
-                xl.FreePixmap(s.dpy, pix);
-            }
-            xl.DefineCursor(s.dpy, s.xwin, s.blank);
+            xl.DefineCursor(s.dpy, s.xwin, x11_blank(s));
             x11_center(win, s);
         } else {
             if (s.held_mouse) xl.UngrabPointer(s.dpy, 0);
             s.held_mouse = false;
-            if (s.cursor_handle) xl.DefineCursor(s.dpy, s.xwin, (unsigned long)(uintptr_t)s.cursor_handle);
-            else xl.UndefineCursor(s.dpy, s.xwin);
+            x11_shape(s);
         }
         xl.Flush(s.dpy);
     }

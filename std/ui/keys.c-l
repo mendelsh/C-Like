@@ -1,0 +1,154 @@
+// std/ui: widgets chosen by the keyboard, or a gamepad's Input (one module:
+// the folder std/ui, see ui.c-l). With u.keyboard on, one widget of a
+// container is the chosen one, drawn as if the mouse were on it:
+//
+//     Up, Down       the widget above, below (after the last: the first)
+//     Left, Right    a slider's value; else the widget beside it (u.row)
+//     Enter          clicks it: a button, a check box, a combo box or a menu
+//                    opened, a text field typed into (Enter or Esc: done)
+//     Left           in a submenu: back out of it
+//     Esc            closes the pop-ups
+//
+// The mouse, moved onto a widget, chooses it too. While a text field is
+// typed into, the keys are its. u.choose(label): the one to start on.
+#module ui
+
+#import std/list
+#include <math.h>
+
+static {
+
+    // container id's place among last frame's widgets: does it have any?
+    bool has_stops(const Ui *u, uint64_t id) {
+        for (size_t i = 0; i < u.stops.len; i++) {
+            if (u.stops[i].panel == id) return true;
+        }
+        return false;
+    }
+
+    // the container the keys move in now: the deepest pop-up open; the one
+    // last chosen in; else the front one
+    uint64_t key_container(const Ui *u) {
+        if (u.popups.len) {
+            for (size_t k = 0; k < u.popups.len; k++) {
+                if (u.popups[k] == u.key_panel) return u.key_panel;
+            }
+            return u.popups[u.popups.len - 1];
+        }
+        if (has_stops(u, u.key_panel)) return u.key_panel;
+        if (has_stops(u, u.key_base)) return u.key_base;
+        uint64_t best = 0;
+        uint32_t z = 0;
+        for (size_t i = 0; i < u.panels.len; i++) {
+            const Panel *p = &u.panels[i];
+            if (p.kind != PANEL && p.kind != AREA) continue;
+            if ((!best || p.z > z) && has_stops(u, p.id)) {
+                best = p.id;
+                z = p.z;
+            }
+        }
+        return best;
+    }
+
+    // widget id of p: the chosen one
+    void take(Ui *u, Panel *p, uint64_t id) {
+        p.at = id;
+        u.key_panel = p.id;
+        if (p.kind != POPUP) u.key_base = p.id;
+    }
+
+    // Is widget id, of the panel being filled, the chosen one?
+    bool chosen_now(const Ui *u, uint64_t id) {
+        if (!u.keyboard || u.cur < 0) return false;
+        const Panel *p = &u.panels[(size_t)u.cur];
+        return p.id == u.key_panel && p.at == id;
+    }
+
+    // Is the last widget lit: the mouse on it (over); with the keyboard:
+    // the chosen one?
+    bool lit(const Ui *u, bool over) {
+        return u.keyboard ? chosen_now(u, u.last_id) : over;
+    }
+
+    // a pop-up opened by a key: the keys go into it, its first widget chosen
+    void key_into(Ui *u, uint64_t popup) {
+        u.key_panel = popup;
+        u.key_first = true;
+    }
+
+    // The best of container id's widgets from cur (NULL: none chosen) the way
+    // dx, dy; NULL: none there.
+    Stop *stop_to(Ui *u, uint64_t id, const Stop *cur, int dx, int dy) {
+        Stop *best = NULL, *wrap = NULL;
+        float best_far = 0, best_side = 0, wrap_far = 0, wrap_side = 0;
+        for (size_t i = 0; i < u.stops.len; i++) {
+            Stop *s = &u.stops[i];
+            if (s.panel != id) continue;
+            if (!cur) {                          // (none yet: the first; Up: the last)
+                if (!best || dy < 0) best = s;
+                continue;
+            }
+            if (s.id == cur.id) continue;
+            float mx = (s.x0 + s.x1 - cur.x0 - cur.x1) / 2, my = (s.y0 + s.y1 - cur.y0 - cur.y1) / 2;
+            float far = dx ? mx * (float)dx : my * (float)dy, side = fabsf(dx ? my : mx);
+            if (dx) {                            // (beside it: on its row)
+                if (far <= 0 || side > (cur.y1 - cur.y0) / 2) continue;
+            } else {
+                // round to the other end: the farthest back
+                if (!wrap || far < wrap_far - 2 || (far < wrap_far + 2 && side < wrap_side)) {
+                    wrap = s;
+                    wrap_far = far;
+                    wrap_side = side;
+                }
+                if (far <= (cur.y1 - cur.y0) / 2) continue;   // (its own row, or behind)
+            }
+            if (!best || far < best_far - 2 || (far < best_far + 2 && side < best_side)) {
+                best = s;
+                best_far = far;
+                best_side = side;
+            }
+        }
+        if (!best && wrap && wrap_far < -(cur.y1 - cur.y0) / 2) best = wrap;
+        return best;
+    }
+
+    // The frame's keys: another widget chosen (among last frame's).
+    void keys_move(Ui *u) {
+        Input *in = &u.in;
+        int dx = in.right ? 1 : in.left ? -1 : 0, dy = in.down ? 1 : in.up ? -1 : 0;
+        u.key_first = false;
+        if (u.focus) return;                     // (a field's own)
+        u.key_panel = key_container(u);
+        if ((!dx && !dy) || !u.key_panel) return;
+        Panel *p = panel_by(u, u.key_panel);
+        if (!p) return;
+        Stop *cur = NULL;
+        for (size_t i = 0; i < u.stops.len && !cur; i++) {
+            if (u.stops[i].panel == p.id && u.stops[i].id == p.at) cur = &u.stops[i];
+        }
+        if (dy) dx = 0;
+        if (dx && cur && cur.slides) return;     // (its value: the slider's)
+        Stop *to = stop_to(u, p.id, cur, dx, dy);
+        if (!to) {                               // (Left in a submenu: out of it)
+            for (size_t k = 1; dx < 0 && k < u.popups.len; k++) {
+                if (u.popups[k] != p.id) continue;
+                u.popups.len = k;
+                u.key_panel = u.popups[k - 1];
+            }
+            return;
+        }
+        take(u, p, to.id);
+        in.left = in.right = false;              // (used: not a slider's too)
+        // scrolled into sight
+        float top = body_top(p) + p.lead - p.head, bottom = p.y + p.h - (p.lead - p.head);
+        if (to.y1 > bottom) p.scroll += to.y1 - bottom;
+        if (to.y0 < top) p.scroll -= top - to.y0;
+    }
+
+}
+
+// The widget labelled label, in the panel being filled, is the one the
+// keyboard is on (u.keyboard): a menu's first, when it opens.
+void choose(Ui *u, const char label[..]) {
+    if (u.cur >= 0) take(u, &u.panels[(size_t)u.cur], id_of(u, label));
+}

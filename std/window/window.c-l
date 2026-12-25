@@ -8,6 +8,7 @@
 //     while (win.next()) {                    // its events; false once it's closed
 //         if (win.key(window.KEY_LEFT)) x -= 1;            // held now
 //         if (win.pressed('R')) restart();                 // went down since the last next()
+//         if (win.clicked & 1) shoot();                    // the left button went down since then
 //         ... win.mouse_x, win.mouse_y, win.buttons, win.w, win.h ...
 //         gpu.draw(win, ...);                  // (std/gpu: into its frame)
 //         win.show();                          // the frame on the screen
@@ -20,6 +21,7 @@
 //     win.text                                // typed since the last next() (UTF-8)
 //     win.repeated(window.KEY_BACKSPACE)      // went down, or repeats (held), since next()
 //     win.cursor(window.CURSOR_TEXT)          // the pointer's shape over it
+//     win.cursor(window.CURSOR_NONE)          // not shown over it, free to leave (your own drawn)
 //     win.scale                               // the screen's: 1 at 96 dpi, 1.5, 2
 //     win.copy("text"); win.paste(&buf)       // the clipboard (UTF-8)
 //     win.dropped                             // files dropped on it since next() (str.Str paths)
@@ -29,7 +31,7 @@
 // keys with a character as that character (window.KEY_A, KEY_SEMICOLON,
 // ... name them too); the rest window.KEY_LEFT, KEY_ESCAPE, KEY_F1, KEY_KP_7
 // (the number pad's), KEY_LEFT_SHIFT, KEY_SHIFT (either side's), .... buttons: 1 left,
-// 2 right, 4 middle (held). wheel: the mouse wheel's steps since the last
+// 2 right, 4 middle (held; clicked: gone down since the last next()). wheel: the mouse wheel's steps since the last
 // next() (+ rolled away from you, - toward; a fine wheel's: fractions). w, h: its inside's size now (it changes when
 // it's resized). The close button: next() is false (and win.closing).
 // mouse_dx, mouse_dy: how far the mouse moved since the last next() (in
@@ -54,6 +56,8 @@ struct Window {
     int mouse_x, mouse_y;        // the mouse, in pixels from the inside's top left
     int mouse_dx, mouse_dy;      // how far it moved since the last next() (+: right, down)
     int buttons;                 // held: 1 left, 2 right, 4 middle
+    int clicked;                 // those that went down since the last next() (also one let
+                                 // go again before it: a quick tap)
     float wheel;                 // the mouse wheel's steps since the last next() (+: away, up)
     bool closing;                // its close button was pressed
     bool full;                   // it's full screen (win.fullscreen)
@@ -153,6 +157,7 @@ enum Cursor {
     CURSOR_MOVE,                 // four arrows: something to drag anywhere
     CURSOR_CROSS,                // a crosshair: picking a point
     CURSOR_WAIT,                 // busy
+    CURSOR_NONE,                 // not shown (a game's own pointer), the mouse not held
 };
 
 static {
@@ -357,6 +362,7 @@ bool next(Window *win) {
     s.drop_names.clear();
     s.drop_at.clear();
     win.wheel = 0;
+    win.clicked = 0;
     win.mouse_dx = 0;
     win.mouse_dy = 0;
     sys_events(win, s);
@@ -414,7 +420,7 @@ bool paste(Window *win, str.Buf *out) {
 // the mouse is locked it isn't shown, then this one again).
 void cursor(Window *win, int shape) {
     Sys *s = win.sys;
-    if (shape < CURSOR_ARROW || shape > CURSOR_WAIT || shape == s.cursor) return;
+    if (shape < CURSOR_ARROW || shape > CURSOR_NONE || shape == s.cursor) return;
     s.cursor = shape;
     sys_cursor(win, s);
 }

@@ -433,8 +433,8 @@ static {
             }
             return 0;
         case WM_SETCURSOR:                       // (locked: no pointer shown in it; else its shape)
-            if ((lp & 0xffff) == HTCLIENT && (win.mouse_locked || s.cursor_handle)) {
-                w32.SetCursor(win.mouse_locked ? NULL : s.cursor_handle);
+            if ((lp & 0xffff) == HTCLIENT && (win.mouse_locked || s.cursor_handle || s.cursor == CURSOR_NONE)) {
+                w32.SetCursor(win.mouse_locked ? NULL : s.cursor_handle);   // (NULL: none)
                 return 1;
             }
             break;
@@ -494,8 +494,10 @@ static {
         case WM_MBUTTONUP: {
             int bit = msg <= WM_LBUTTONUP ? 1 : msg <= WM_RBUTTONUP ? 2 : 4;
             bool down = msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN;
-            if (down) win.buttons |= bit;
-            else win.buttons &= ~bit;
+            if (down) {
+                win.buttons |= bit;
+                win.clicked |= bit;
+            } else win.buttons &= ~bit;
             mouse_at(win, s, x, y);
             return 0;
         }
@@ -633,7 +635,7 @@ static {
         } else {
             if (s.held_mouse) w32.ClipCursor(NULL);
             s.held_mouse = false;
-            w32.SetCursor(w32_arrow);
+            w32.SetCursor(s.cursor_handle || s.cursor == CURSOR_NONE ? s.cursor_handle : w32_arrow);
         }
     }
 
@@ -643,7 +645,7 @@ static {
         static const unsigned ids[8] = {32512, 32513, 32649, 32644, 32645, 32646, 32515, 32514};
         int k = s.cursor >= 0 && s.cursor < 8 ? s.cursor : 0;
         s.cursor_handle = k ? w32.LoadCursorW(NULL, (const uint16_t *)(uintptr_t)ids[k]) : NULL;
-        if (!win.mouse_locked) w32.SetCursor(s.cursor_handle ? s.cursor_handle : w32_arrow);
+        if (!win.mouse_locked) w32.SetCursor(s.cursor_handle || s.cursor == CURSOR_NONE ? s.cursor_handle : w32_arrow);
     }
 
     // the clipboard opened (another program may have it a moment: tried again)

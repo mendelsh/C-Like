@@ -6,11 +6,16 @@
 // NumLock off are KEY_KP_*; a side's Shift (Ctrl, Alt) also KEY_SHIFT
 // while either is held. The mouse wheel (buttons 4, 5: away, toward): its
 // steps since the last next() in win.wheel. (In Xvfb: the runner's.)
+// A button pressed and let go between two next()s (step 350): in
+// win.clicked once, not held; and ui.input has it held that frame.
+// win.cursor(CURSOR_NONE): the pointer over the window has nothing drawn
+// (XFixes says what's shown), the mouse not locked; then a shape again.
 // An input method sends key events back, sometimes much later: such a copy
 // changes nothing. A key held while another window has the keyboard for a
 // moment (real keys: XTest) is held again after.
 #define _DEFAULT_SOURCE
 #import std/window
+#import std/ui
 #include <stdio.h>
 #include <string.h>
 #include <dlfcn.h>
@@ -100,13 +105,13 @@ void focus_test(void *x11) {
 }
 
 // The mouse button b of win's display pressed (4, 5: the wheel's steps).
-void send_button(window.Window *win, unsigned int b) {
+void send_button(window.Window *win, unsigned int b, bool down = true) {
     void *dpy, *unused;
     unsigned long xwin;
     window.native(win, &dpy, &unused, &xwin);
     long ev[24];
     memset(ev, 0, sizeof ev);
-    int type = 4, one = 1;                       // ButtonPress (as a key's: button where keycode is)
+    int type = down ? 4 : 5, one = 1;            // ButtonPress (as a key's: button where keycode is)
     memcpy((char *)ev, &type, 4);
     memcpy((char *)ev + 24, &dpy, 8);
     memcpy((char *)ev + 32, &xwin, 8);
@@ -114,8 +119,39 @@ void send_button(window.Window *win, unsigned int b) {
     memcpy((char *)ev + 56, &when, 8);
     memcpy((char *)ev + 84, &b, 4);
     memcpy((char *)ev + 88, &one, 4);
-    send(dpy, xwin, 0, 4L, ev);                  // (ButtonPressMask)
+    send(dpy, xwin, 0, down ? 4L : 8L, ev);      // (ButtonPressMask, ButtonReleaseMask)
     x_sync(dpy, 0);
+}
+
+// Is anything drawn for the pointer now, over win? (XFixes' picture of it:
+// an XFixesCursorImage's width, height, pixels.) -1: no XFixes here.
+int pointer_drawn(window.Window *win) {
+    void *fixes = dlopen("libXfixes.so.3", RTLD_NOW), *x11 = dlopen("libX11.so.6", RTLD_NOW);
+    void *p = fixes ? dlsym(fixes, "XFixesGetCursorImage") : NULL, *q = dlsym(x11, "XWarpPointer");
+    if (!p || !q) return -1;
+    typedef void *(*Image_f)(void *);
+    typedef int (*Warp_f)(void *, unsigned long, unsigned long, int, int, unsigned, unsigned, int, int);
+    Image_f image;
+    Warp_f warp;
+    memcpy(&image, &p, sizeof p);
+    memcpy(&warp, &q, sizeof q);
+    void *dpy, *unused;
+    unsigned long xwin;
+    window.native(win, &dpy, &unused, &xwin);
+    warp(dpy, 0, xwin, 0, 0, 0, 0, 20, 20);
+    x_sync(dpy, 0);
+    usleep(50000);
+    char *im = image(dpy);
+    if (!im) return -1;
+    unsigned short w, h;
+    unsigned long *pixels;
+    memcpy(&w, im + 4, 2);
+    memcpy(&h, im + 6, 2);
+    memcpy(&pixels, im + 24, 8);
+    for (int i = 0; i < w * h; i++) {
+        if (pixels[i] >> 24 & 255) return 1;
+    }
+    return 0;
 }
 
 struct Case {
@@ -208,6 +244,26 @@ int main() {
     float rolled = win.wheel;
     win.next();
     printf("wheel: %g, then %g\n", rolled, win.wheel);
+
+    // a tap: down and up before one next()
+    send_button(win, 1);
+    send_button(win, 1, false);
+    win.next();
+    ui.Input in = ui.input(win);
+    printf("a tap: clicked %d, held %d, ui's %d; ", win.clicked, win.buttons, in.buttons);
+    win.next();
+    in = ui.input(win);
+    printf("then %d %d %d\n", win.clicked, win.buttons, in.buttons);
+
+    // the pointer not shown, shown again
+    int usual = pointer_drawn(win);
+    win.cursor(window.CURSOR_NONE);
+    int hidden = pointer_drawn(win);
+    win.lock_mouse(true);
+    win.lock_mouse(false);
+    int unlocked = pointer_drawn(win);
+    win.cursor(window.CURSOR_HAND);
+    printf("the pointer: drawn %d, none %d, after a lock %d, a hand %d\n", usual, hidden, unlocked, pointer_drawn(win));
 
     // W held (it repeats), copies of its first events sent back late
     send_key(win, 'w', false);

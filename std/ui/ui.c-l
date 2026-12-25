@@ -31,6 +31,24 @@
 // (two the same: "Save##2", the part after ## not shown). Panels are drawn
 // back to front, the one last clicked in front; their contents cut at
 // their edges. Sizes in pixels, from the face's line height (ui.make).
+//
+// A game's menu, over the scene:
+//
+//     u.keyboard = true;                         // (once) the arrows and Enter too: Up, Down
+//                                                //   choose a widget, Left, Right move a slider
+//     u.begin(screen, ui.input(win));            // (a gamepad: set in.up, in.down, in.enter)
+//     u.fade = menu_in;                          // 0 .. 1: all drawn from here on (each frame 1)
+//     u.gradient(0, 0, 500, h, dark, clear);     // in no panel: on the target, under them all
+//     u.push_face(&big);                         // another size of text, its widgets as tall
+//     u.text_at(60, 40, "PAUSED", ui.rgb(0xffffff));
+//     if (u.area("menu", 60, 200, 300)) {        // widgets with no title, frame or moving
+//         if (just_opened) u.choose("Resume");   // the one the keys start on
+//         if (u.button("Resume")) ...
+//         u.panel_end();
+//     }
+//     u.pop_face();
+//     u.end(win);                                // (your own pointer: u.want_cursor =
+//                                                //   window.CURSOR_NONE; just before)
 #module ui
 
 #import std/gfx
@@ -77,8 +95,9 @@ struct Style {
 
 // What a Panel is: a panel (a title, moved, sized), the menu bar (across
 // the top), a pop-up (a menu, a combo box's list: over all panels, gone
-// when closed), a tooltip (over all, not touched).
-enum Kind { PANEL = 0, BAR = 1, POPUP = 2, TIP = 3, DOCK = 4, OVER = 5 };
+// when closed), a tooltip (over all, not touched), an area (u.area: no
+// title or frame, under the panels).
+enum Kind { PANEL = 0, BAR = 1, POPUP = 2, TIP = 3, DOCK = 4, OVER = 5, AREA = 6 };
 
 // A panel's place and state (kept between frames, by its title).
 struct Panel {
@@ -94,6 +113,22 @@ struct Panel {
     float fw, fh;                // its floating size (back to it when undocked)
     uint32_t order;              // (its tab's place among its leaf's)
     char name[64];               // its title as shown (its tab's)
+    float head;                  // its title's height (0: none)
+    float lead;                  // its contents' top below its own
+    uint64_t at;                 // the widget the keyboard chose in it (0: none)
+};
+
+// A widget the keyboard can choose (u.keyboard): where it was last frame.
+struct Stop {
+    uint64_t id, panel;
+    float x0, y0, x1, y1;
+    bool slides;                 // (Left and Right are its own)
+};
+
+// What u.push_face changed, for u.pop_face.
+struct Sizes {
+    font.Face *face;
+    float pad, row, gap, radius, soft;
 };
 
 // A node of the dock space's tree: a leaf (its panels, tabs), or two split
@@ -176,6 +211,18 @@ struct Ui {
     int layer;                   // (what fill and text_at add to: 1, the body)
     bool across;                 // (the menu bar: widgets left to right)
     // what to draw, each with its panel's place in panels
+    float fade;                  // how much of it shows (0 .. 1): what's added from here on;
+                                 // 1 again each frame
+    [Sizes]list.List faces;      // (u.push_face's)
+    // the keyboard (u.keyboard)
+    bool keyboard;               // the arrows and Enter choose and click widgets (the program's
+                                 // to set; false: only text fields read keys)
+    uint64_t key_panel;          // the container the keys move in
+    uint64_t key_base;           // ... the last one that isn't a pop-up
+    bool key_first;              // (a pop-up opened by a key: its first widget chosen)
+    bool by_key;                 // (the last widget's click was Enter)
+    bool mouse_moved;            // since last frame (then what's under it is chosen)
+    [Stop]list.List stops;
     [Rect]list.List rects;
     [Text]list.List texts;
     str.Buf bytes;               // the texts' bytes
@@ -191,8 +238,10 @@ static {
         vec.vec4 color;
         vec.vec4 border;         // its border's color
         vec.vec4 radii;          // its corners' radii: top left, top right, bottom right, bottom left
-        vec.vec4 extra;          // border width, a shadow's softness (> 0: a shadow), a tick (1), 0
-        int panel, layer;
+        vec.vec4 extra;          // border width, a shadow's softness (> 0: a shadow), a tick (1),
+                                 // its color running into color2: 1 across, 2 down (0: not)
+        int panel, layer;        // (panel -1: the target itself)
+        vec.vec4 color2;
     };
 
     struct Text {
@@ -201,6 +250,7 @@ static {
         uint32_t color;
         int panel, layer;
         vec.vec4 cut;            // also cut to x0, y0, x1, y1 (all 0: no more)
+        font.Face *face;
     };
 
     struct Corner {
@@ -217,7 +267,8 @@ static {
         float x0 = r.at.x - out, y0 = r.at.y - out, x1 = r.at.z + out, y1 = r.at.w + out;
         float x = x0 + (x1 - x0) * cxs[i % 6], y = y0 + (y1 - y0) * cys[i % 6];
         Corner c = {};
-        c.color = r.color;
+        float run = r.extra.w > 1.5f ? cys[i % 6] : r.extra.w > 0.5f ? cxs[i % 6] : 0.0f;
+        c.color = r.color + (r.color2 - r.color) * run;
         c.border = r.border;
         c.radii = r.radii;
         c.extra = r.extra;
@@ -277,6 +328,18 @@ static {
                           (float)(c >> 24) / 255};
     }
 
+    // color c as it's drawn now: by u.fade
+    uint32_t faded(const Ui *u, uint32_t c) {
+        if (u.fade >= 1) return c;
+        float a = (float)(c >> 24) * (u.fade > 0 ? u.fade : 0) + 0.5f;
+        return (c & 0xffffff) | (uint32_t)a << 24;
+    }
+
+    // the layer what's drawn now is in (in no panel: the target's one)
+    int layer_now(const Ui *u) {
+        return u.cur < 0 ? 1 : u.layer;
+    }
+
     // the label shown: s up to its "##"
     str.Str shown(str.Str s) {
         for (size_t i = 0; i + 1 < s.len; i++) {
@@ -307,8 +370,14 @@ static {
     }
 
     // where a container's widgets start: under its title (a panel's)
-    float body_top(const Ui *u, const Panel *p) {
-        return p.kind == PANEL ? p.y + title_h(u) : p.y;
+    float body_top(const Panel *p) {
+        return p.y + p.head;
+    }
+
+    // Is x, y on p? (An area: only as far down as its widgets go.)
+    bool on_panel(const Panel *p, float x, float y) {
+        float h = p.kind == AREA ? fminf(p.h, p.content) : p.h;
+        return inside(x, y, p.x, p.y, p.x + p.w, p.y + h);
     }
 
     // the target's part from x0, y0 to x1, y1 (cut at 0; empty: w 0)
@@ -334,6 +403,30 @@ static {
         const Rect rs[..] = list[0..n];
         gpu.Draw how = {.keep = true, .blend = gpu.BLEND_ALPHA, .clip = clip};
         gpu.draw(gfx.canvas(t), n * 6, rect_corner, {gpu.INDEX, rs, to}, rect_paint, {gpu.CORNER}, how);
+    }
+
+    // panel pi's (-1: the target's own) boxes and texts, cut to whole, its
+    // body's to body
+    void draw_panel(Ui *u, gfx.Target t, vec.vec2 to, int pi, gpu.Area whole, gpu.Area body) {
+        draw_rects(u, t, to, pi, 3, area_of(0, 0, to.x, to.y));   // (its shadow, first, not cut)
+        for (int layer = 0; layer < 3; layer++) {
+            gpu.Area clip = layer == 1 ? body : whole;
+            if (!clip.w || !clip.h) continue;
+            draw_rects(u, t, to, pi, layer, clip);
+            if (layer == 0) continue;            // (its title over its body: the front's)
+            for (size_t i = 0; i < u.texts.len; i++) {
+                Text *x = &u.texts[i];
+                if (x.panel != pi || x.layer != layer) continue;
+                gpu.Area c = clip;
+                if (x.cut.z > x.cut.x) {         // (and its own: the two's overlap)
+                    float cx0 = fmaxf(x.cut.x, (float)clip.x), cy0 = fmaxf(x.cut.y, (float)clip.y);
+                    float cx1 = fminf(x.cut.z, (float)(clip.x + clip.w)), cy1 = fminf(x.cut.w, (float)(clip.y + clip.h));
+                    c = area_of(cx0, cy0, cx1, cy1);
+                    if (!c.w || !c.h) continue;
+                }
+                x.face.write(t, x.x, x.y, u.bytes[x.at..x.at + x.len], rgba(x.color), c);
+            }
+        }
     }
 
 }
@@ -386,7 +479,36 @@ Ui make(font.Face *face) {
     u.open = map.create_map();
     u.chosen = map.create_map();
     u.cur = -1;
+    u.fade = 1;
     return u;
+}
+
+// Text in face from here on, till u.pop_face(): labels, buttons, all
+// widgets; their sizes (rows, padding, corners) grow or shrink with its
+// line height. (The program's: it outlives the frame.)
+void push_face(Ui *u, font.Face *face) {
+    Style *s = &u.style;
+    u.faces.push((Sizes){u.face, s.pad, s.row, s.gap, s.radius, s.soft});
+    float k = u.face.line_height > 0 ? face.line_height / u.face.line_height : 1;
+    s.pad = roundf(s.pad * k);
+    s.row = roundf(s.row * k);
+    s.gap = roundf(s.gap * k);
+    s.radius = roundf(s.radius * k);
+    s.soft = roundf(s.soft * k);
+    u.face = face;
+}
+
+// The face and sizes before the last u.push_face.
+void pop_face(Ui *u) {
+    if (!u.faces.len) return;
+    Sizes was = u.faces[u.faces.len - 1];
+    u.faces.len--;
+    u.face = was.face;
+    u.style.pad = was.pad;
+    u.style.row = was.row;
+    u.style.gap = was.gap;
+    u.style.radius = was.radius;
+    u.style.soft = was.soft;
 }
 
 void free(Ui *u) {
@@ -396,6 +518,8 @@ void free(Ui *u) {
     u.chosen.free();
     u.popups.free();
     u.saved.free();
+    u.faces.free();
+    u.stops.free();
     u.rects.free();
     u.texts.free();
     u.bytes.free();
@@ -409,7 +533,7 @@ Input input(window.Window *win) {
     Input in = {};
     in.mouse_x = (float)win.mouse_x;
     in.mouse_y = (float)win.mouse_y;
-    in.buttons = win.buttons;
+    in.buttons = win.buttons | win.clicked;      // (a tap shorter than a frame: held for this one)
     in.wheel = win.wheel;
     memcpy(in.text, win.text, sizeof in.text);
     in.left = win.repeated(window.KEY_LEFT);
@@ -438,7 +562,10 @@ Input input(window.Window *win) {
 // The frame starts: drawn into t (u.end), with input in.
 void begin(Ui *u, gfx.Target t, Input in) {
     u.frame++;
+    while (u.faces.len) u.pop_face();            // (one left pushed)
+    u.fade = 1;
     u.last_buttons = u.in.buttons;
+    u.mouse_moved = u.frame > 1 && (in.mouse_x != u.in.mouse_x || in.mouse_y != u.in.mouse_y);
     u.in = in;
     u.target = t;
     u.hot = 0;
@@ -467,8 +594,8 @@ void begin(Ui *u, gfx.Target t, Input in) {
     bool on_bar = u.hover_panel != 0;
     for (size_t i = 0; i < u.panels.len && !on_bar; i++) {
         Panel *p = &u.panels[i];
-        if (p.kind != PANEL || p.frame + 1 < u.frame) continue;
-        if (inside(in.mouse_x, in.mouse_y, p.x, p.y, p.x + p.w, p.y + p.h) && (!u.hover_panel || p.z > best)) {
+        if ((p.kind != PANEL && p.kind != AREA) || p.frame + 1 < u.frame) continue;
+        if (on_panel(p, in.mouse_x, in.mouse_y) && (!u.hover_panel || p.z > best)) {
             u.hover_panel = p.id;
             best = p.z;
         }
@@ -482,6 +609,8 @@ void begin(Ui *u, gfx.Target t, Input in) {
         u.closed = u.popups[0];
         u.popups.clear();
     }
+    if (u.keyboard) keys_move(u);
+    u.stops.clear();
     u.top = 0;
     u.saved.clear();
     u.across = false;
@@ -528,9 +657,11 @@ uint64_t id_of(const Ui *u, str.Str label) {
     return hash_of(label, seed);
 }
 
-// A filled rectangle in the panel being filled (color 0xAABBGGRR).
+// A filled rectangle in the panel being filled (color 0xAABBGGRR). In no
+// panel (this, box, gradient, text_at, ...): on the target itself, under
+// all the panels.
 void fill(Ui *u, float x0, float y0, float x1, float y1, uint32_t color) {
-    u.rects.push((Rect){{x0, y0, x1, y1}, rgba(color), {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, u.cur, u.layer});
+    u.rects.push((Rect){{x0, y0, x1, y1}, rgba(faded(u, color)), {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, u.cur, layer_now(u)});
 }
 
 // A box: filled, its corners rounded by radius (radii: each its own, top
@@ -538,42 +669,50 @@ void fill(Ui *u, float x0, float y0, float x1, float y1, uint32_t color) {
 // border's color (0: none).
 void box(Ui *u, float x0, float y0, float x1, float y1, uint32_t color, float radius = 0, uint32_t border = 0,
          float bw = 0) {
-    u.rects.push((Rect){{x0, y0, x1, y1}, rgba(color), rgba(border), {radius, radius, radius, radius},
-                        {border ? bw : 0, 0, 0, 0}, u.cur, u.layer});
+    u.rects.push((Rect){{x0, y0, x1, y1}, rgba(faded(u, color)), rgba(faded(u, border)), {radius, radius, radius, radius},
+                        {border ? bw : 0, 0, 0, 0}, u.cur, layer_now(u)});
+}
+
+// A box whose color runs from from (its left) to to (its right; down: its
+// top to its bottom); no color: ui.rgb(hex, 0).
+void gradient(Ui *u, float x0, float y0, float x1, float y1, uint32_t from, uint32_t to, bool down = false,
+              float radius = 0) {
+    u.rects.push((Rect){{x0, y0, x1, y1}, rgba(faded(u, from)), {0, 0, 0, 0}, {radius, radius, radius, radius},
+                        {0, 0, 0, down ? 2 : 1}, u.cur, layer_now(u), rgba(faded(u, to))});
 }
 
 // The same with each corner's radius (top left, top right, bottom right,
 // bottom left).
 void box4(Ui *u, float x0, float y0, float x1, float y1, uint32_t color, vec.vec4 radii, uint32_t border = 0,
           float bw = 0) {
-    u.rects.push((Rect){{x0, y0, x1, y1}, rgba(color), rgba(border), radii, {border ? bw : 0, 0, 0, 0}, u.cur,
-                        u.layer});
+    u.rects.push((Rect){{x0, y0, x1, y1}, rgba(faded(u, color)), rgba(faded(u, border)), radii, {border ? bw : 0, 0, 0, 0}, u.cur,
+                        layer_now(u)});
 }
 
 // A check box's box: filled, rounded, a tick in tick's color.
 void ticked(Ui *u, float x0, float y0, float x1, float y1, uint32_t color, float radius, uint32_t tick) {
-    u.rects.push((Rect){{x0, y0, x1, y1}, rgba(color), rgba(tick), {radius, radius, radius, radius}, {0, 0, 1, 0},
-                        u.cur, u.layer});
+    u.rects.push((Rect){{x0, y0, x1, y1}, rgba(faded(u, color)), rgba(faded(u, tick)), {radius, radius, radius, radius}, {0, 0, 1, 0},
+                        u.cur, layer_now(u)});
 }
 
 // A soft shadow under a box (drawn under its panel: not cut by it).
 void shadow(Ui *u, float x0, float y0, float x1, float y1, float radius, float soft, uint32_t color) {
     if (soft <= 0 || !(color >> 24)) return;
-    u.rects.push((Rect){{x0, y0, x1, y1}, rgba(color), {0, 0, 0, 0}, {radius, radius, radius, radius},
+    u.rects.push((Rect){{x0, y0, x1, y1}, rgba(faded(u, color)), {0, 0, 0, 0}, {radius, radius, radius, radius},
                         {0, soft, 0, 0}, u.cur, 3});
 }
 
 // Text at x, y (its line's top left) in the panel being filled.
 void text_at(Ui *u, float x, float y, str.Str s, uint32_t color) {
     if (!s.len) return;
-    u.texts.push((Text){x, y, u.bytes.len, s.len, color, u.cur, u.layer, {0, 0, 0, 0}});
+    u.texts.push((Text){x, y, u.bytes.len, s.len, faded(u, color), u.cur, layer_now(u), {0, 0, 0, 0}, u.face});
     u.bytes.add(s);
 }
 
 // Text at x, y also cut to x0, y0 .. x1, y1 (a field's box).
 void text_cut(Ui *u, float x, float y, str.Str s, uint32_t color, float x0, float y0, float x1, float y1) {
     if (!s.len) return;
-    u.texts.push((Text){x, y, u.bytes.len, s.len, color, u.cur, u.layer, {x0, y0, x1, y1}});
+    u.texts.push((Text){x, y, u.bytes.len, s.len, faded(u, color), u.cur, layer_now(u), {x0, y0, x1, y1}, u.face});
     u.bytes.add(s);
 }
 
@@ -661,6 +800,8 @@ bool panel(Ui *u, const char title[..], float x = 40, float y = 40, float w = 32
         p.name[n] = '\0';
     }
     p.kind = PANEL;
+    p.head = title_h(u);
+    p.lead = p.head + u.style.pad;
     if (p.dock && !docked_place(u, p)) return false;   // (docked behind another's tab: not shown)
     p.frame = u.frame;
     if (!p.dock && p.y < u.top) p.y = u.top;     // (not under the menu bar)
@@ -736,8 +877,45 @@ bool panel(Ui *u, const char title[..], float x = 40, float y = 40, float w = 32
 void panel_end(Ui *u) {
     if (u.cur < 0) return;
     Panel *p = &u.panels[(size_t)u.cur];
-    p.content = u.y + p.scroll - (p.y + title_h(u) + u.style.pad);
+    p.content = u.y + p.scroll - (p.y + p.lead);
     u.cur = -1;
+}
+
+// Widgets with no panel around them (a game's menu): at x, y, w wide, from
+// frame to frame wherever these say; no title, frame or moving, under all
+// panels; name: its own. They're cut at h (0: the target's bottom) and
+// scrolled by the wheel if they're more. They follow, then u.panel_end().
+bool area(Ui *u, const char name[..], float x, float y, float w, float h = 0) {
+    uint64_t id = hash_of(name, 0x61726561ull);
+    Panel *p = panel_by(u, id);
+    if (!p) {
+        u.panels.push((Panel){.id = id});
+        p = &u.panels[u.panels.len - 1];
+    }
+    if (h <= 0) h = (float)(u.target.win ? (int)u.target.win.h : u.target.h) - y;
+    p.kind = AREA;
+    p.x = x;
+    p.y = y;
+    p.w = w;
+    p.h = h > 0 ? h : 0;
+    p.frame = u.frame;
+    u.cur = (int)(p - &u.panels[0]);
+    bool over = u.hover_panel == id;
+    if (over && pressed(u)) {
+        u.focus_panel = id;
+        if (u.focus && !u.active) u.focus = 0;   // (as a panel's)
+    }
+    float more = p.content - u.style.gap - p.h;  // (after its last widget: a gap)
+    if (over && u.in.wheel != 0) p.scroll -= u.in.wheel * u.style.row * 3;
+    p.scroll = p.scroll < 0 || more <= 0 ? 0 : p.scroll > more ? more : p.scroll;
+    u.layer = 1;
+    u.across = false;
+    u.x = x;
+    u.y = y - p.scroll;
+    u.width = w;
+    u.indent = 0;
+    u.row_left = 0;
+    return true;
 }
 
 // The frame's widgets drawn into its target, panels back to front, each
@@ -752,6 +930,9 @@ void end(Ui *u, window.Window *win = NULL) {
     int n = 0;
     for (size_t i = 0; i < u.panels.len && n < 256; i++) {   // (the dock space's bars: first)
         if (u.panels[i].frame == u.frame && u.panels[i].kind == DOCK) order[n++] = (int)i;
+    }
+    for (size_t i = 0; i < u.panels.len && n < 256; i++) {   // (then the areas)
+        if (u.panels[i].frame == u.frame && u.panels[i].kind == AREA) order[n++] = (int)i;
     }
     int first_panel = n;
     for (size_t i = 0; i < u.panels.len && n < 256; i++) {
@@ -774,32 +955,12 @@ void end(Ui *u, window.Window *win = NULL) {
     for (size_t i = 0; i < u.panels.len && n < 256; i++) {
         if (u.panels[i].frame == u.frame && (u.panels[i].kind == TIP || u.panels[i].kind == OVER)) order[n++] = (int)i;
     }
+    gpu.Area all = area_of(0, 0, to.x, to.y);
+    draw_panel(u, t, to, -1, all, all);          // (what's in no panel)
     for (int k = 0; k < n; k++) {
-        int pi = order[k];
-        Panel *p = &u.panels[(size_t)pi];
-        float top = body_top(u, p);
-        gpu.Area whole = area_of(p.x, p.y, p.x + p.w, p.y + p.h);
-        gpu.Area body = area_of(p.x, top, p.x + p.w, p.y + p.h);
-        gpu.Area all = area_of(0, 0, to.x, to.y);
-        draw_rects(u, t, to, pi, 3, all);        // (its shadow, first, not cut)
-        for (int layer = 0; layer < 3; layer++) {
-            gpu.Area clip = layer == 1 ? body : whole;
-            if (!clip.w || !clip.h) continue;
-            draw_rects(u, t, to, pi, layer, clip);
-            if (layer == 0) continue;            // (its title over its body: the front's)
-            for (size_t i = 0; i < u.texts.len; i++) {
-                Text *x = &u.texts[i];
-                if (x.panel != pi || x.layer != layer) continue;
-                gpu.Area c = clip;
-                if (x.cut.z > x.cut.x) {             // (and its own: the two's overlap)
-                    float cx0 = fmaxf(x.cut.x, (float)clip.x), cy0 = fmaxf(x.cut.y, (float)clip.y);
-                    float cx1 = fminf(x.cut.z, (float)(clip.x + clip.w)), cy1 = fminf(x.cut.w, (float)(clip.y + clip.h));
-                    c = area_of(cx0, cy0, cx1, cy1);
-                    if (!c.w || !c.h) continue;
-                }
-                u.face.write(t, x.x, x.y, u.bytes[x.at..x.at + x.len], rgba(x.color), c);
-            }
-        }
+        Panel *p = &u.panels[(size_t)order[k]];
+        draw_panel(u, t, to, order[k], area_of(p.x, p.y, p.x + p.w, p.y + p.h),
+                   area_of(p.x, body_top(p), p.x + p.w, p.y + p.h));
     }
     if (win) {
         if (u.copied.len) win.copy(u.copied[0..u.copied.len]);

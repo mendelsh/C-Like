@@ -93,7 +93,12 @@ static {
         bool over, held;
         interact(u, id, x0, y0, x1, y1, &over, &held);
         if (over) u.want_cursor = window.CURSOR_TEXT;
-        bool focused = u.focus == id;
+        if (u.by_key) {                          // (Enter on it: typed into, its caret at its end)
+            u.focus = id;
+            u.cursor = u.sel = s.len;
+            u.text_scroll = 0;
+        }
+        bool focused = u.focus == id, hot = u.keyboard && lit(u, over);
         str.Str all = s.ptr[0..s.len];
         float shift = 0;                         // (a field's text moved left to keep the caret in)
         float top = y0 + (multi ? pad / 2 : roundf((y1 - y0 - lh) / 2));
@@ -207,7 +212,7 @@ static {
         // drawn: its box, the selection, the text, the caret
         all = s.ptr[0..s.len];
         box(u, x0, y0, x1, y1, focused ? u.style.field_focus : u.style.field, u.style.radius,
-            focused ? u.style.accent : u.style.border, focused ? 1.5f : 1);
+            focused ? u.style.accent : hot ? u.style.text : u.style.border, focused ? 1.5f : 1);
         float tx = x0 + pad - shift;
         size_t from = 0, to = 0;
         if (focused) selection(u, &from, &to);
