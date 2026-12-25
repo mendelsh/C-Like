@@ -307,18 +307,14 @@ void close(void) {
     tex_ring_close();                            // (batch.c-l: the draws into targets)
     if (ready) {
         vk.QueueWaitIdle(queue);
-        for (size_t i = 0; i < kept.len; i++) mem_destroy(&kept[i]);
+        copies_close();                          // (the copies, what was dropped)
         for (size_t i = 0; i < stored.len; i++) mem_destroy(&stored[i].on);
     }
     for (size_t i = 0; i < stored.len; i++) mem.free(stored[i].leaves);
     textures_close(ready);                       // (texture.c-l)
     screens_close(ready);                        // (screen.c-l: the windows' pictures)
     if (ready) {
-        if (copy_cmd && copy_gen == gen) {
-            vk.DestroyFence(dev, copy_fence, NULL);
-            vk.FreeCommandBuffers(dev, pool, 1, &copy_cmd);
-        }
-        copy_cmd = NULL;
+        for (size_t i = 0; i < kept.len; i++) mem_destroy(&kept[i]);   // (what those gave back too)
         for (size_t i = 0; i < pipes.len; i++) {
             vk.DestroyPipeline(dev, pipes[i].pipeline, NULL);
             vk.DestroyPipelineLayout(dev, pipes[i].layout, NULL);

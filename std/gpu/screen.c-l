@@ -559,6 +559,15 @@ static {
         ((Screen *)screen).drawn = true;
     }
 
+    // Is a window's frame being drawn (its draws recorded, not sent yet)?
+    bool frames_open(void) {
+        for (size_t i = 0; i < screens.len; i++) {
+            Screen *sc = screens[i];
+            if (sc.gen == gen && sc.acquired) return true;
+        }
+        return false;
+    }
+
     // Has a draw this frame left its depth (a .keep draw with one loads it)?
     bool screen_depth_drawn(void *screen) {
         return ((Screen *)screen).depth_drawn;

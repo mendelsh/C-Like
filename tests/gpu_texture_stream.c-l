@@ -1,0 +1,144 @@
+// needs: gpu
+// Textures made, changed and dropped while the GPU draws with them (step
+// 351): nothing waits, and every draw sees the pixels it was given: 200
+// rounds, each a texture made (plain, mipmapped, with levels, updated,
+// compressed), drawn with, dropped right after the draw is recorded, its
+// place taken by the next. Their pixels aren't kept here: gpu.sample on
+// the CPU reads them back (after an update: the new ones). A stored slice
+// (gpu.store) stored again and dropped between draws: each draw its own
+// items. Several targets at once dropped and made again.
+#import std/gpu
+#import std/vec
+#import std/mem
+#include <stdio.h>
+
+struct P { gpu.Place at; vec.vec2 uv; };
+
+P corner(size_t i) {
+    float x = i == 1 ? 3.0f : -1.0f, y = i == 2 ? 3.0f : -1.0f;
+    return (P){{x, y, 0, 1}, {x * 0.5f + 0.5f, y * 0.5f + 0.5f}};
+}
+
+vec.vec4 show(P p, gpu.Texture t) { return gpu.sample(t, p.uv); }
+
+vec.vec4 from_slice(P p, const vec.vec4 c[..]) { return c[p.uv.x < 0.5f ? 0 : 1]; }
+
+struct Two { vec.vec4 a, b; };
+Two both(P p, float v) { return (Two){{v, 0, 0, 1}, {0, v, 0, 1}}; }
+
+uint32_t color(int i) { return 0xff000000u | (uint32_t)(i * 37 % 256) << 16 | (uint32_t)(i * 91 % 256) << 8 | (uint32_t)(i * 7 % 256); }
+
+int far(uint32_t a, uint32_t b) {                // the most a channel is off
+    int most = 0;
+    for (int k = 0; k < 24; k += 8) {
+        int d = (int)(a >> k & 255) - (int)(b >> k & 255);
+        d = d < 0 ? -d : d;
+        most = d > most ? d : most;
+    }
+    return most;
+}
+
+enum { N = 64, ROUNDS = 200 };
+
+int main(void) {
+    defer gpu.close();
+    static uint32_t px[N * N];
+    int wrong[5] = {}, late = 0;
+    uint32_t tickets[4], wants[4];
+    int going = 0;
+    gpu.Texture to = gpu.target(8, 8);
+    for (int i = 0; i < ROUNDS; i++) {
+        uint32_t c = color(i);
+        for (size_t k = 0; k < px.len; k++) px[k] = c;
+        gpu.Texture t = {};
+        switch (i % 5) {
+        case 0: t = gpu.texture(px, N, N); break;
+        case 1: t = gpu.mipmap(gpu.texture(px, N, N)); break;
+        case 2: {
+            const uint8_t *b = (uint8_t *)&px[0];
+            const uint8_t lv[2][..] = {b[0..N * N * 4], b[0..N * N]};
+            t = gpu.texture_levels(gpu.RGBA, N, N, lv);
+            break;
+        }
+        case 3:
+            for (size_t k = 0; k < px.len; k++) px[k] = ~c;
+            t = gpu.texture(px, N, N);
+            for (size_t k = 0; k < px.len; k++) px[k] = c;
+            gpu.update(t, px, 0, 0, N, N);
+            break;
+        case 4: t = gpu.mipmap(gpu.texture(px, N, N, gpu.BC7)); break;
+        }
+        for (size_t k = 0; k < px.len; k++) px[k] = 0;   // (taken already)
+        gpu.draw(to, 3, corner, {gpu.INDEX}, show, {gpu.CORNER, t});
+        uint32_t ticket = gpu.read(to, 4, 4, 1, 1);
+        gpu.drop_texture(t);
+        if (gpu.sample(t, (vec.vec2){0.5f, 0.5f}).w != 0) late++;   // (dropped: not there now)
+        tickets[going] = ticket;
+        wants[going++] = c;
+        if (going == 4) {
+            for (int k = 0; k < 4; k++) {
+                uint32_t got[1] = {};
+                int kind = (i - 3 + k) % 5;
+                if (!gpu.read_done(tickets[k], got, true) || far(got[0], wants[k]) > (kind == 4 ? 3 : 0)) wrong[kind]++;
+            }
+            going = 0;
+        }
+    }
+    printf("made, drawn with, dropped: wrong %d %d %d %d %d, still there %d\n", wrong[0], wrong[1], wrong[2], wrong[3],
+           wrong[4], late);
+
+    // on the CPU: read back; an update after that, and before
+    for (size_t k = 0; k < px.len; k++) px[k] = color((int)k);
+    gpu.Texture t = gpu.texture(px, N, N);
+    t.nearest = true;
+    int off = 0;
+    for (size_t k = 0; k < px.len; k++) {
+        vec.vec4 c = gpu.sample(t, (vec.vec2){((float)(k % N) + 0.5f) / N, ((float)(k / N) + 0.5f) / N});
+        off += (int)(c.x * 255 + 0.5f) != (int)(px[k] & 255) || (int)(c.z * 255 + 0.5f) != (int)(px[k] >> 16 & 255);
+    }
+    uint32_t one[4] = {0xff112233u, 0xff112233u, 0xff112233u, 0xff112233u};
+    gpu.update(t, one, 2, 2, 2, 2);
+    vec.vec4 u = gpu.sample(t, (vec.vec2){3.5f / N, 3.5f / N}), v = gpu.sample(t, (vec.vec2){4.5f / N, 3.5f / N});
+    printf("read back here: %d of %d off; updated: %02x, beside it %d\n", off, N * N, (int)(u.x * 255 + 0.5f),
+           (int)(v.x * 255 + 0.5f) == (int)(px[3 * N + 4] & 255));
+
+    // a stored slice, stored again between draws, dropped
+    int bad = 0;
+    for (int i = 0; i < 40; i++) {
+        vec.vec4 *items = mem.alloc(20000);
+        const vec.vec4 cs[..] = items[0..20000];
+        float a = (float)(i % 16) / 15;
+        items[0] = items[1] = (vec.vec4){a, 0, 0, 1};
+        gpu.store(cs);
+        gpu.draw(to, 3, corner, {gpu.INDEX}, from_slice, {gpu.CORNER, cs});
+        uint32_t first = gpu.read(to, 1, 1, 1, 1);
+        items[0] = items[1] = (vec.vec4){0, a, 0, 1};
+        gpu.store(cs);
+        gpu.draw(to, 3, corner, {gpu.INDEX}, from_slice, {gpu.CORNER, cs});
+        uint32_t second = gpu.read(to, 1, 1, 1, 1);
+        gpu.drop(cs);
+        mem.free(items);
+        uint32_t g1[1], g2[1], want = (uint32_t)(i % 16) * 17;
+        if (!gpu.read_done(first, g1, true) || g1[0] != (0xff000000u | want)) bad++;
+        if (!gpu.read_done(second, g2, true) || g2[0] != (0xff000000u | want << 8)) bad++;
+    }
+    printf("stored slices: %d wrong\n", bad);
+
+    // two targets drawn at once, dropped, others in their places
+    bad = 0;
+    for (int i = 0; i < 40; i++) {
+        gpu.Texture a = gpu.target(8 + i % 3, 8), b = gpu.target(8 + i % 3, 8), more = gpu.target(4, 4);
+        float f = (float)(i % 16) / 15;
+        gpu.draw(gpu.targets(a, b), 3, corner, {gpu.INDEX}, both, {gpu.CORNER, f});
+        uint32_t ra = gpu.read(a, 2, 2, 1, 1), rb = gpu.read(b, 2, 2, 1, 1);
+        gpu.drop_texture(i % 2 ? a : b);
+        gpu.drop_texture(more);
+        gpu.drop_texture(i % 2 ? b : a);
+        uint32_t ga[1], gb[1], want = (uint32_t)(i % 16) * 17;
+        if (!gpu.read_done(ra, ga, true) || ga[0] != (0xff000000u | want)) bad++;
+        if (!gpu.read_done(rb, gb, true) || gb[0] != (0xff000000u | want << 8)) bad++;
+    }
+    printf("two targets: %d wrong\n", bad);
+    if (gpu.why()[0]) printf("%s\n", gpu.why());
+    return 0;
+}

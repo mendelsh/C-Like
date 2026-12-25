@@ -23,8 +23,10 @@
 // Between store and load, pos here is old: the runs change the GPU's copy
 // only. A stored slice is found by its place and length: give the runs
 // the same slice (a part of it, or another slice sharing its items, is an
-// error), and drop it before its memory is freed. Each waits for the GPU
-// to finish what it runs first. false (gpu.why() says why) if it can't.
+// error), and drop it before its memory is freed. gpu.store and gpu.drop
+// don't wait for the GPU (store copies the items out of the slice at once:
+// it can change right after; what was sent before still sees the old
+// ones); gpu.load does. false (gpu.why() says why) if it can't.
 
 // What clc writes gpu.store(a) as: a's slice, its item's size and
 // conversion (Param.conv; clc knows the item's type).
@@ -32,7 +34,6 @@ bool store_now(void *slice, size_t size, int conv, const Leaf *leaves, int nleav
     why_text[0] = '\0';
     AnySlice *sv = slice;
     if (!start()) return false;
-    vk.QueueWaitIdle(queue);
     bool overlap;
     int at = stored_at(sv.ptr, sv.len, size, &overlap);
     if (at < 0 && overlap) {
@@ -78,7 +79,6 @@ bool load_now(void *slice, size_t size, int conv, const Leaf *leaves, int nleave
         stored[(size_t)at].gpu_size != gpu_size) {
         return fail("gpu.load: this slice is stored as another type");
     }
-    vk.QueueWaitIdle(queue);
     return stored_copy(&stored[(size_t)at], false);
 }
 
@@ -94,8 +94,7 @@ bool drop_now(void *slice, size_t size, int conv, const Leaf *leaves, int nleave
     int at = ready ? stored_at(sv.ptr, sv.len, size, &overlap) : -1;
     if (at < 0) return true;
     flush_textures();                            // (draws into targets reading it, sent first)
-    vk.QueueWaitIdle(queue);
-    mem_put(&stored[(size_t)at].on);
+    later((Gone){.on = stored[(size_t)at].on}, false);   // (given back once the GPU is done with it)
     mem.free(stored[(size_t)at].leaves);
     stored[(size_t)at] = stored[stored.len - 1];
     stored.len--;

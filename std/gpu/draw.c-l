@@ -480,6 +480,10 @@ static {
         mai.allocationSize = req.size;
         mai.memoryTypeIndex = (uint32_t)mt;
         r = vk.AllocateMemory(dev, &mai, NULL, mem);
+        if (r) {                                 // (what's kept or waits to be freed first)
+            make_room();
+            r = vk.AllocateMemory(dev, &mai, NULL, mem);
+        }
         if (r) {
             *mem = 0;
             return fail_vk("the GPU: out of memory for a picture", r);

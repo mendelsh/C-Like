@@ -1,0 +1,50 @@
+// needs: window
+// A texture dropped while a window's frame that draws with it is still
+// being drawn (step 351): that frame shows it, and it's freed after; a new
+// one takes its place in the next. gpu.mipmap between a draw and its show:
+// the frame has the picture. (In Xvfb: the runner's.)
+#import std/window
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+
+struct P { gpu.Place at; vec.vec2 uv; };
+
+P corner(size_t i) {
+    float x = i == 1 ? 3.0f : -1.0f, y = i == 2 ? 3.0f : -1.0f;
+    return (P){{x, y, 0, 1}, {x * 0.5f + 0.5f, y * 0.5f + 0.5f}};
+}
+
+vec.vec4 show(P p, gpu.Texture t) { return gpu.sample(t, p.uv); }
+
+int main(void) {
+    window.Window *win = window.open("window_drop", 64, 48);
+    if (!win) {
+        printf("%s\n", window.why());
+        return 1;
+    }
+    defer win.close();
+    defer gpu.close();
+    static uint32_t px[32 * 32], seen[64 * 48];
+    int wrong = 0, given = 0;
+    for (int f = 1; f <= 60; f++) {
+        win.next();
+        uint32_t c = 0xff000000u | (uint32_t)(f * 4) << 8 | (uint32_t)(255 - f * 3);
+        for (size_t k = 0; k < px.len; k++) px[k] = c;
+        gpu.Texture t = gpu.texture(px, 32, 32);
+        gpu.draw(win, 3, corner, {gpu.INDEX}, show, {gpu.CORNER, t});
+        if (f % 2) t = gpu.mipmap(t);
+        gpu.drop_texture(t);
+        for (size_t k = 0; k < px.len; k++) px[k] = 0xffffffffu;
+        gpu.Texture other = gpu.texture(px, 32, 32);   // (not in t's place yet)
+        gpu.drop_texture(other);
+        gpu.grab(win);
+        if (!win.show()) printf("%s\n", window.why());
+        if (gpu.grabbed(win, seen, true)) {
+            given++;
+            wrong += seen[20 * 64 + 20] != c;
+        }
+    }
+    printf("%d frames, %d wrong\n", given, wrong);
+    return 0;
+}

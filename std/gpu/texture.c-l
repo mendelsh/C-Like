@@ -1,14 +1,14 @@
 // std/gpu: textures, pictures GPU code reads (one module: the folder
 // std/gpu, see gpu.c-l).
 //
-//     gpu.Texture wood = gpu.texture(px, w, h);      // copied to the GPU now (id 0: gpu.why())
+//     gpu.Texture wood = gpu.texture(px, w, h);      // copied to the GPU, not waited for (id 0: gpu.why())
 //
 //     vec.vec4 paint(Point p, gpu.Texture t) {
 //         return gpu.sample(t, p.uv);                // the color at (u, v), 0 .. 1
 //     }
 //     gpu.draw(..., paint, {gpu.CORNER, wood});
 //
-//     gpu.drop_texture(wood);                        // frees it (gpu.close does too)
+//     gpu.drop_texture(wood);                        // freed once no frame uses it (gpu.close does too)
 //
 //     gpu.Texture map = gpu.target(1024, 1024, gpu.FLOAT);   // one to draw into (cleared)
 //     gpu.draw(map, n, corner, { ... }, depth_of, {gpu.CORNER}, how);   // into it, on the GPU
@@ -39,13 +39,24 @@
 // sharp it stays seen from the side (gpu.mipmap: 4; 0 plain trilinear,
 // the fastest; 16 the sharpest). In GPU code t.w, t.h are its size.
 // gpu.sample works on the CPU too (the same blending, in C): a pixel
-// function stays a function you can call.
+// function stays a function you can call. Its pixels are then read back
+// from the GPU, the first time (that one waits, and they stay here: 4
+// bytes a pixel; call it on the thread that uses the GPU); a texture only
+// drawn with keeps none here.
+//
+// Textures made while the program draws (loaded as they're needed) don't
+// make it wait for the GPU: gpu.texture, texture_levels, texture_floats,
+// update and mipmap copy the pixels and send them (px can change right
+// after), and what's drawn next sees them; gpu.drop_texture's is freed
+// when the frames that use it are done (also the one being drawn).
 #module gpu
 
 #import std/list
 #import std/vec
 #import std/mem
 #import std/bc
+#import std/atomic
+#import std/thread
 #import c
 #include <stdio.h>
 #include <string.h>
@@ -59,14 +70,12 @@ static {
         VkDeviceMemory mem;
         VkImageView view;
         uint32_t w, h;
-        uint32_t *px;
-        // texture_levels' compressed level 0 (blocks_format: a Format), made
-        // px at the first gpu.sample on the CPU (a quarter of px's memory
-        // till then; decoding a big one takes a while)
-        uint8_t *blocks;
-        size_t blocks_len;
-        int blocks_format;
+        bool pixels;                 // made from pixels (or blocks): gpu.sample on the CPU can
+        uint32_t *px;                // ... its level 0 here (px_of: read back from the GPU the
+                                     // first time; NULL till then). A compressed one from
+                                     // gpu.texture: as given, till gpu.mipmap
         bool used;
+        bool dropped;                // (gpu.drop_texture: freed when no frame has it: Gone)
         // a target (gpu.target): its format, framebuffers (without and with
         // a depth), its depth (made at the first draw with one)
         bool target;
@@ -105,7 +114,7 @@ static {
     // the first one's depth, and without), made at their first draw, freed
     // with any of them.
     struct MrtFb {
-        void *texs[4];
+        uint32_t at[4];              // (their places in texs)
         uint32_t n;
         int depth;
         VkFramebuffer fb;
@@ -119,7 +128,7 @@ static {
     void tex_free(Tex *x) {
         for (size_t i = 0; i < mrt_fbs.len;) {   // (its draws with others: their framebuffers)
             bool has = false;
-            for (uint32_t k = 0; k < mrt_fbs[i].n; k++) has = has || mrt_fbs[i].texs[k] == x;
+            for (uint32_t k = 0; k < mrt_fbs[i].n; k++) has = has || &texs[mrt_fbs[i].at[k]] == x;
             if (!has) {
                 i++;
                 continue;
@@ -325,7 +334,7 @@ static {
             for (size_t i = 0; i < mrt_fbs.len; i++) {
                 MrtFb *m = &mrt_fbs[i];
                 bool same = m.n == run.mrt_n && m.depth == d;
-                for (uint32_t k = 0; same && k < m.n; k++) same = m.texs[k] == run.mrt[k];
+                for (uint32_t k = 0; same && k < m.n; k++) same = &texs[m.at[k]] == (Tex *)run.mrt[k];
                 if (same) {
                     run.fb = m.fb;
                     return true;
@@ -358,7 +367,7 @@ static {
             fci.height = x.h;
             fci.layers = 1;
             MrtFb m = {};
-            for (uint32_t k = 0; k < run.mrt_n; k++) m.texs[k] = run.mrt[k];
+            for (uint32_t k = 0; k < run.mrt_n; k++) m.at[k] = (uint32_t)((Tex *)run.mrt[k] - &texs[0]);
             m.n = run.mrt_n;
             m.depth = d;
             VkResult r = vkd.CreateFramebuffer(dev, &fci, NULL, &m.fb);
@@ -501,7 +510,7 @@ static {
 
     // t's texture, or NULL (none, dropped, from before gpu.close).
     Tex *tex_of(const Texture *t) {
-        if (!t.id || t.id > texs.len || !texs[t.id - 1].used) return NULL;
+        if (!t.id || t.id > texs.len || !texs[t.id - 1].used || texs[t.id - 1].dropped) return NULL;
         return &texs[t.id - 1];
     }
 
@@ -511,7 +520,6 @@ static {
             Tex *x = &texs[i];
             if (alive && x.used) tex_free(x);
             mem.free(x.px);
-            mem.free(x.blocks);
         }
         texs = list.free(texs);
         mrt_fbs = list.free(mrt_fbs);            // (alive: freed with their textures above)
@@ -562,6 +570,41 @@ static {
         }
     }
 
+    // A Vulkan format as a Format.
+    int format_name(int format) {
+        switch (format) {
+        case FORMAT_SRGB8: return SRGB;
+        case FORMAT_R32F: return FLOAT;
+        case FORMAT_RGBA16F: return HALF;
+        case FORMAT_R8: return R8;
+        case FORMAT_RG8: return RG8;
+        case FORMAT_BC1: return BC1;
+        case FORMAT_BC1_SRGB: return BC1_SRGB;
+        case FORMAT_BC4: return BC4;
+        case FORMAT_BC5: return BC5;
+        case FORMAT_BC7: return BC7;
+        case FORMAT_BC7_SRGB: return BC7_SRGB;
+        default: return RGBA;
+        }
+    }
+
+    // x's old picture (another one takes its place): freed when nothing
+    // sent draws with it.
+    void picture_later(const Tex *x) {
+        Tex *old = mem.zero(1);
+        if (!old) {                              // (no memory for that: now)
+            vk.QueueWaitIdle(queue);
+            vkd.DestroyImageView(dev, x.view, NULL);
+            vkd.DestroyImage(dev, x.image, NULL);
+            vk.FreeMemory(dev, x.mem, NULL);
+            return;
+        }
+        old.image = x.image;
+        old.mem = x.mem;
+        old.view = x.view;
+        later((Gone){.old = old}, false);        // (a frame not sent yet takes the new one)
+    }
+
     // Bytes a pixel of a texture made from pixels (format: its Vulkan one).
     size_t pixel_bytes(int format) {
         return format == FORMAT_R8 ? 1 : format == FORMAT_RG8 ? 2 : 4;
@@ -582,24 +625,67 @@ static {
         }
     }
 
-    // x's pixels here (x.px; from its blocks the first time: decoded);
-    // NULL if it has none (a target), or no memory.
+    // x's pixels here (x.px; the first time: read back from the GPU, waited
+    // for, a compressed one's decoded); NULL if it has none (a target), or
+    // it can't be. (Several threads may gpu.sample: one of them reads it.)
     uint32_t *px_of(Tex *x) {
-        if (x.px || !x.blocks) return x.px;
-        uint32_t *px = mem.alloc((size_t)x.w * x.h);
-        if (!px || !unpack(x.blocks_format, x.blocks[0..x.blocks_len], x.w, x.h, px)) {
-            mem.free(px);
-            return NULL;
+        static int busy;
+        uint32_t *px = atomic.load(&x.px);
+        if (px || !x.pixels) return px;
+        while (atomic.swap(&busy, 1)) thread.yield();
+        px = atomic.load(&x.px);
+        if (!px) {
+            px = read_back(x);
+            atomic.store(&x.px, px);
         }
-        x.px = px;
-        mem.free(x.blocks);
-        x.blocks = NULL;
+        atomic.store(&busy, 0);
         return px;
     }
 
-    // x's pixels (x.px) as its format has them on the GPU, into out.
-    void pack(const Tex *x, void *out) {
-        pack_px(x.format, x.px, (size_t)x.w * x.h, out);
+    // Level 0 of x (made from pixels), copied back from the GPU: its pixels.
+    uint32_t *read_back(Tex *x) {
+        if (!ready) return NULL;
+        int f = bc_of(x.format);
+        size_t n = (size_t)x.w * x.h, bytes = f ? bc.bytes(f, x.w, x.h) : n * pixel_bytes(x.format);
+        Mem stage = {};
+        uint32_t *px = mem.alloc(n);
+        if (!px || !mem_get(MEM_BACK, bytes, &stage) || !once_begin()) {
+            mem_put(&stage);
+            mem.free(px);
+            return NULL;
+        }
+        defer mem_put(&stage);
+        VkImageMemoryBarrier ib = {};
+        ib.sType = ST_IMAGE_MEMORY_BARRIER;
+        ib.srcAccessMask = ACCESS_SHADER_READ | ACCESS_TRANSFER_WRITE;
+        ib.dstAccessMask = ACCESS_TRANSFER_READ;
+        ib.oldLayout = LAYOUT_SHADER_READ;
+        ib.newLayout = LAYOUT_TRANSFER_SRC;
+        ib.srcQueueFamilyIndex = QUEUE_IGNORED;
+        ib.dstQueueFamilyIndex = QUEUE_IGNORED;
+        ib.image = x.image;
+        ib.subresourceRange = (VkImageSubresourceRange){ASPECT_COLOR, 0, 1, 0, 1};
+        vk.CmdPipelineBarrier(copy_cmd, PIPE_STAGE_ALL, PIPE_STAGE_TRANSFER, 0, 0, NULL, 0, NULL, 1, &ib);
+        VkBufferImageCopy region = {};
+        region.imageSubresource = (VkImageSubresourceLayers){ASPECT_COLOR, 0, 0, 1};
+        region.imageExtent = (VkExtent3D){x.w, x.h, 1};
+        vkd.CmdCopyImageToBuffer(copy_cmd, x.image, LAYOUT_TRANSFER_SRC, stage.buf, 1, &region);
+        ib.srcAccessMask = ACCESS_TRANSFER_READ;
+        ib.dstAccessMask = ACCESS_SHADER_READ;
+        ib.oldLayout = LAYOUT_TRANSFER_SRC;
+        ib.newLayout = LAYOUT_SHADER_READ;
+        vk.CmdPipelineBarrier(copy_cmd, PIPE_STAGE_TRANSFER, PIPE_STAGE_ALL, 0, 0, NULL, 0, NULL, 1, &ib);
+        VkMemoryBarrier mb = {};
+        mb.sType = ST_MEMORY_BARRIER;
+        mb.srcAccessMask = ACCESS_TRANSFER_WRITE;
+        mb.dstAccessMask = ACCESS_HOST_READ;
+        vk.CmdPipelineBarrier(copy_cmd, PIPE_STAGE_TRANSFER, PIPE_STAGE_HOST, 0, 1, &mb, 0, NULL, 0, NULL);
+        const uint8_t *there = stage.map;
+        if (!once_end() || !unpack(format_name(x.format), there[0..bytes], x.w, x.h, px)) {
+            mem.free(px);
+            return NULL;
+        }
+        return px;
     }
 
     // Level bytes as given (format: a Format, w x h) as pixels into px:
@@ -657,7 +743,7 @@ static {
     // light), encoded (std/bc), copied there; level 0 from its picture
     // there (not encoded again). t back; as it was if it can't be.
     Texture mipmap_blocks(Texture t, Tex *x, uint32_t levels) {
-        if (levels < 2) return t;                // (1 x 1: nothing smaller)
+        if (levels < 2 || !px_of(x)) return t;   // (1 x 1: nothing smaller)
         int f = bc_of(x.format);
         bool srgb = srgb_format(x.format);
         size_t total = 0;
@@ -744,7 +830,7 @@ static {
             ib.newLayout = LAYOUT_SHADER_READ;
             vk.CmdPipelineBarrier(copy_cmd, PIPE_STAGE_TRANSFER, PIPE_STAGE_VERTEX | PIPE_STAGE_FRAGMENT |
                                   PIPE_STAGE_COMPUTE, 0, 0, NULL, 0, NULL, 1, &ib);
-            ok = once_end();
+            ok = once_send(&stage);
         }
         mem_put(&stage);
         if (!ok) {
@@ -754,10 +840,9 @@ static {
             if (!why_text[0]) fail("gpu.mipmap: no memory for a compressed texture's levels");
             return t;
         }
-        vk.QueueWaitIdle(queue);                 // (the old picture: no draw uses it now)
-        vkd.DestroyImageView(dev, x.view, NULL);
-        vkd.DestroyImage(dev, x.image, NULL);
-        vk.FreeMemory(dev, x.mem, NULL);
+        picture_later(x);
+        mem.free(x.px);                          // (as given: not needed now)
+        x.px = NULL;
         x.image = image;
         x.mem = imem;
         x.view = view;
@@ -768,8 +853,8 @@ static {
 
 }
 
-// px (w x h, from the top) as a texture: copied to the GPU now (and kept
-// here, for gpu.sample on the CPU). format gpu.RGBA (its values as they
+// px (w x h, from the top) as a texture: copied to the GPU (not waited
+// for, nothing kept here; a compressed one's px till gpu.mipmap). format gpu.RGBA (its values as they
 // are), gpu.SRGB (its colors sRGB: read made linear; a photo's, a glTF
 // base color's), gpu.R8 (its red alone: a quarter of the memory; read
 // (r, 0, 0, 1)) or gpu.RG8 (red and green: a half; read (r, g, 0, 1)); or
@@ -778,8 +863,7 @@ static {
 // (as R8, an eighth), BC5 (as RG8, a quarter), BC7 (color and alpha, a
 // quarter, the best looking; slower to make: about half a second for
 // 2048 x 2048 on 4 cores), BC7_SRGB. A GPU without BCn takes those as
-// RGBA, SRGB, R8, RG8 (looks the same, more memory). On the CPU
-// gpu.sample reads px as given (not as compressed). Its id is 0 if it
+// RGBA, SRGB, R8, RG8 (looks the same, more memory). Its id is 0 if it
 // can't be (gpu.why() says why).
 Texture texture(const uint32_t px[..], size_t w, size_t h, int format = RGBA) {
     Texture t = {};
@@ -799,14 +883,17 @@ Texture texture(const uint32_t px[..], size_t w, size_t h, int format = RGBA) {
     Tex x = {};
     x.w = (uint32_t)w;
     x.h = (uint32_t)h;
-    x.px = mem.alloc_bytes(w * h * 4);
-    if (!x.px) {
-        fail("no memory");
-        return t;
-    }
-    mem.copy_bytes(x.px, px.ptr, w * h * 4);
     x.format = texture_format(format);
+    x.pixels = true;
     int bcf = bc_of(x.format);
+    if (bcf) {                                   // (its levels are made from these: gpu.mipmap)
+        x.px = mem.alloc_bytes(w * h * 4);
+        if (!x.px) {
+            fail("no memory");
+            return t;
+        }
+        mem.copy_bytes(x.px, px.ptr, w * h * 4);
+    }
     size_t bytes = bcf ? bc.bytes(bcf, w, h) : w * h * pixel_bytes(x.format);
     VkImageCreateInfo ici = {};
     ici.sType = ST_IMAGE_CREATE_INFO;
@@ -824,7 +911,7 @@ Texture texture(const uint32_t px[..], size_t w, size_t h, int format = RGBA) {
               mem_get(MEM_UP, bytes, &stage) && once_begin();
     if (ok && bcf) ok = bc.encode(px, w, h, bcf, ((uint8_t *)stage.map)[0..bytes]);
     if (ok) {                                    // the pixels there, then readable
-        if (!bcf) pack(&x, stage.map);
+        if (!bcf) pack_px(x.format, px.ptr, w * h, stage.map);
         VkImageMemoryBarrier ib = {};
         ib.sType = ST_IMAGE_MEMORY_BARRIER;
         ib.dstAccessMask = ACCESS_TRANSFER_WRITE;
@@ -846,7 +933,7 @@ Texture texture(const uint32_t px[..], size_t w, size_t h, int format = RGBA) {
         ib.newLayout = LAYOUT_SHADER_READ;
         vk.CmdPipelineBarrier(copy_cmd, PIPE_STAGE_TRANSFER, PIPE_STAGE_COMPUTE | PIPE_STAGE_VERTEX |
                               PIPE_STAGE_FRAGMENT, 0, 0, NULL, 0, NULL, 1, &ib);
-        ok = once_end();
+        ok = once_send(&stage);
     }
     mem_put(&stage);
     if (!ok) {
@@ -868,14 +955,14 @@ Texture texture(const uint32_t px[..], size_t w, size_t h, int format = RGBA) {
 // w x h of them (0xAABBGGRR; R8 its red, RG8 red and green), at x, y (row
 // 0 the top). In order with the draws: those sent before read the old
 // pixels, those sent after (a window's: sent when its frame is shown, so
-// this frame's too) the new ones; gpu.sample on the CPU too. It waits for
-// the GPU (for a part that changes now and then: a font's new letters).
+// this frame's too) the new ones; gpu.sample on the CPU too. It doesn't
+// wait for the GPU.
 // false (gpu.why()) if it can't.
 bool update(Texture t, const uint32_t px[..], size_t x, size_t y, size_t w, size_t h) {
     why_text[0] = '\0';
     Tex *tx = tex_of(&t);
     if (!tx) return fail("gpu.update: a gpu.Texture that isn't there");
-    if (tx.target || tx.levels > 1 || bc_of(tx.format) || !tx.px) {
+    if (tx.target || tx.levels > 1 || bc_of(tx.format) || !tx.pixels) {
         return fail("gpu.update: a texture made from pixels (not a target, not compressed, not mipmapped)");
     }
     if (!w || !h || x > tx.w || y > tx.h || w > tx.w - x || h > tx.h - y || px.len != w * h) {
@@ -883,7 +970,7 @@ bool update(Texture t, const uint32_t px[..], size_t x, size_t y, size_t w, size
                  px.len, w, h, x, y, tx.w, tx.h);
         return false;
     }
-    for (size_t r = 0; r < h; r++) {             // (the CPU's copy: gpu.sample)
+    for (size_t r = 0; tx.px && r < h; r++) {    // (the CPU's copy, if there: gpu.sample)
         mem.copy_bytes(tx.px + (y + r) * tx.w + x, px.ptr + r * w, w * 4);
     }
     size_t bytes = w * h * pixel_bytes(tx.format);
@@ -914,7 +1001,7 @@ bool update(Texture t, const uint32_t px[..], size_t x, size_t y, size_t w, size
     ib.newLayout = LAYOUT_SHADER_READ;
     vk.CmdPipelineBarrier(copy_cmd, PIPE_STAGE_TRANSFER, PIPE_STAGE_COMPUTE | PIPE_STAGE_VERTEX | PIPE_STAGE_FRAGMENT,
                           0, 0, NULL, 0, NULL, 1, &ib);
-    return once_end();
+    return once_send(&stage);
 }
 
 static {
@@ -1148,7 +1235,7 @@ Texture face(Texture cube, int f) {
 Texture mipmap(Texture t) {
     why_text[0] = '\0';
     Tex *x = tex_of(&t);
-    if (!x || x.target || x.levels > 1 || !px_of(x)) return t;
+    if (!x || x.target || x.levels > 1 || !x.pixels) return t;
     uint32_t levels = 1, side = x.w > x.h ? x.w : x.h;
     while (side > 1) {
         side /= 2;
@@ -1169,13 +1256,9 @@ Texture mipmap(Texture t) {
     VkImage image = 0;
     VkDeviceMemory imem = 0;
     VkImageView view = 0;
-    size_t bytes = (size_t)x.w * x.h * pixel_bytes(x.format);
-    Mem stage = {};
-    bool ok = image_make(&ici, ASPECT_COLOR, &image, &imem, &view) && mem_get(MEM_UP, bytes, &stage) &&
-              once_begin();
+    bool ok = image_make(&ici, ASPECT_COLOR, &image, &imem, &view) && once_begin();
     if (ok) {
-        pack(x, stage.map);
-        VkImageMemoryBarrier ib = {};            // all levels: to be written
+        VkImageMemoryBarrier ib = {};            // all levels: to be written; the old one: copied from
         ib.sType = ST_IMAGE_MEMORY_BARRIER;
         ib.dstAccessMask = ACCESS_TRANSFER_WRITE;
         ib.oldLayout = LAYOUT_UNDEFINED;
@@ -1184,11 +1267,20 @@ Texture mipmap(Texture t) {
         ib.dstQueueFamilyIndex = QUEUE_IGNORED;
         ib.image = image;
         ib.subresourceRange = (VkImageSubresourceRange){ASPECT_COLOR, 0, levels, 0, 1};
-        vk.CmdPipelineBarrier(copy_cmd, PIPE_STAGE_HOST, PIPE_STAGE_TRANSFER, 0, 0, NULL, 0, NULL, 1, &ib);
-        VkBufferImageCopy region = {};
-        region.imageSubresource = (VkImageSubresourceLayers){ASPECT_COLOR, 0, 0, 1};
-        region.imageExtent = ici.extent;
-        vkd.CmdCopyBufferToImage(copy_cmd, stage.buf, image, LAYOUT_TRANSFER_DST, 1, &region);
+        VkImageMemoryBarrier old = ib;
+        old.srcAccessMask = ACCESS_SHADER_READ;
+        old.dstAccessMask = ACCESS_TRANSFER_READ;
+        old.oldLayout = LAYOUT_SHADER_READ;
+        old.newLayout = LAYOUT_TRANSFER_SRC;
+        old.image = x.image;
+        old.subresourceRange = (VkImageSubresourceRange){ASPECT_COLOR, 0, 1, 0, 1};
+        VkImageMemoryBarrier both[2] = {ib, old};
+        vk.CmdPipelineBarrier(copy_cmd, PIPE_STAGE_ALL, PIPE_STAGE_TRANSFER, 0, 0, NULL, 0, NULL, 2, both);
+        VkImageCopy level0 = {};
+        level0.srcSubresource = (VkImageSubresourceLayers){ASPECT_COLOR, 0, 0, 1};
+        level0.dstSubresource = level0.srcSubresource;
+        level0.extent = ici.extent;
+        vkd.CmdCopyImage(copy_cmd, x.image, LAYOUT_TRANSFER_SRC, image, LAYOUT_TRANSFER_DST, 1, &level0);
         int32_t w = (int32_t)x.w, h = (int32_t)x.h;
         for (uint32_t k = 1; k < levels; k++) {  // each level from the one before (halved, blended)
             ib.subresourceRange = (VkImageSubresourceRange){ASPECT_COLOR, k - 1, 1, 0, 1};
@@ -1222,19 +1314,15 @@ Texture mipmap(Texture t) {
         ib.subresourceRange = (VkImageSubresourceRange){ASPECT_COLOR, levels - 1, 1, 0, 1};
         vk.CmdPipelineBarrier(copy_cmd, PIPE_STAGE_TRANSFER, PIPE_STAGE_VERTEX | PIPE_STAGE_FRAGMENT |
                               PIPE_STAGE_COMPUTE, 0, 0, NULL, 0, NULL, 1, &ib);
-        ok = once_end();
+        ok = once_send();
     }
-    mem_put(&stage);
     if (!ok) {
         if (view) vkd.DestroyImageView(dev, view, NULL);
         if (image) vkd.DestroyImage(dev, image, NULL);
         if (imem) vk.FreeMemory(dev, imem, NULL);
         return t;
     }
-    vk.QueueWaitIdle(queue);                     // (the old picture: no draw uses it now)
-    vkd.DestroyImageView(dev, x.view, NULL);
-    vkd.DestroyImage(dev, x.image, NULL);
-    vk.FreeMemory(dev, x.mem, NULL);
+    picture_later(x);
     x.image = image;
     x.mem = imem;
     x.view = view;
@@ -1552,8 +1640,6 @@ bool run_into(Texture t, const Kernel *k, void **args) {
     return st.runs.len < TEX_MAX || flush_textures();
 }
 
-// Frees t's texture (waiting for the GPU first). Its copies (and t) are
-// no good after.
 // A texture from its levels as they are kept on the GPU (a .ktx2 file's:
 // std/ktx's t.level), not encoded or made here: format gpu.RGBA, SRGB,
 // R8, RG8 (pixels: 4, 4, 1, 2 bytes) or BC1 ... BC7_SRGB (std/bc's
@@ -1589,19 +1675,7 @@ Texture texture_levels(int format, size_t w, size_t h, const uint8_t levels[..][
     x.w = (uint32_t)w;
     x.h = (uint32_t)h;
     x.format = texture_format(format);
-    if (given) {                                 // (decoded when the CPU first reads it)
-        x.blocks = mem.alloc_bytes(levels[0].len);
-        x.blocks_len = levels[0].len;
-        x.blocks_format = format;
-        if (x.blocks) mem.copy_bytes(x.blocks, levels[0].ptr, levels[0].len);
-    } else {
-        x.px = mem.alloc(w * h);
-        if (x.px) unpack(format, levels[0], w, h, x.px);
-    }
-    if (!x.px && !x.blocks) {
-        fail("gpu.texture_levels: no memory");
-        return t;
-    }
+    x.pixels = true;
     // (a GPU without BCn: each level decoded, then as its uncompressed format)
     bool decode = given && !bc_of(x.format);
     uint32_t n = (uint32_t)levels.len;
@@ -1664,15 +1738,13 @@ Texture texture_levels(int format, size_t w, size_t h, const uint8_t levels[..][
         ib.newLayout = LAYOUT_SHADER_READ;
         vk.CmdPipelineBarrier(copy_cmd, PIPE_STAGE_TRANSFER, PIPE_STAGE_VERTEX | PIPE_STAGE_FRAGMENT |
                               PIPE_STAGE_COMPUTE, 0, 0, NULL, 0, NULL, 1, &ib);
-        ok = once_end();
+        ok = once_send(&stage);
     }
     mem_put(&stage);
     if (!ok) {
         if (x.view) vkd.DestroyImageView(dev, x.view, NULL);
         if (x.image) vkd.DestroyImage(dev, x.image, NULL);
         if (x.mem) vk.FreeMemory(dev, x.mem, NULL);
-        mem.free(x.px);
-        mem.free(x.blocks);
         if (!why_text[0]) fail("gpu.texture_levels: no memory for it");
         return t;
     }
@@ -1780,7 +1852,7 @@ Texture texture_floats(const float px[..], size_t w, size_t h, int channels = 4)
         ib.newLayout = LAYOUT_SHADER_READ;
         vk.CmdPipelineBarrier(copy_cmd, PIPE_STAGE_TRANSFER, PIPE_STAGE_VERTEX | PIPE_STAGE_FRAGMENT |
                               PIPE_STAGE_COMPUTE, 0, 0, NULL, 0, NULL, 1, &ib);
-        ok = once_end();
+        ok = once_send(&stage);
     }
     if (stage.buf) mem_put(&stage);
     if (!ok) {
@@ -1803,34 +1875,25 @@ Texture texture_floats(const float px[..], size_t w, size_t h, int channels = 4)
 // -1 if t isn't there.
 int format_of(Texture t) {
     Tex *x = tex_of(&t);
-    if (!x) return -1;
-    switch (x.format) {
-    case FORMAT_SRGB8: return SRGB;
-    case FORMAT_R32F: return FLOAT;
-    case FORMAT_RGBA16F: return HALF;
-    case FORMAT_R8: return R8;
-    case FORMAT_RG8: return RG8;
-    case FORMAT_BC1: return BC1;
-    case FORMAT_BC1_SRGB: return BC1_SRGB;
-    case FORMAT_BC4: return BC4;
-    case FORMAT_BC5: return BC5;
-    case FORMAT_BC7: return BC7;
-    case FORMAT_BC7_SRGB: return BC7_SRGB;
-    default: return RGBA;
-    }
+    return x ? format_name(x.format) : -1;
 }
 
+// Drops t's texture: t and its copies are no good after. Not waited for:
+// its memory is freed once the GPU is done with the frames that draw with
+// it, the one being drawn too (a gpu.Batch's draws with it: submit them
+// first).
 void drop_texture(Texture t) {
     Tex *x = tex_of(&t);
     if (!x) return;
-    if (ready) {
-        flush_textures();                        // (draws into it, waiting to be sent)
-        vk.QueueWaitIdle(queue);
-        tex_free(x);
-    }
     mem.free(x.px);
-    mem.free(x.blocks);
-    *x = (Tex){};
+    x.px = NULL;
+    if (!ready) {
+        *x = (Tex){};
+        return;
+    }
+    flush_textures();                            // (draws into it, waiting to be sent)
+    x.dropped = true;                            // (its place: free when its picture is)
+    later((Gone){.id = t.id}, true);
 }
 
 // How lit (u, v) of a gpu.DEPTH target is at depth z: 1 if z is at most

@@ -26,7 +26,19 @@ static {
         void *map;                   // (MEM_GPU: NULL)
         VkDeviceSize cap;            // its size (bytes)
         int kind;
+        uint64_t put;                // (kept: sent then)
     };
+
+    // How many times something was sent to the GPU (vk.QueueSubmit), and up
+    // to which of them it's known to be done (they finish in the order
+    // sent: one waited for, those before it are too). What a sent one may
+    // still use is freed once finished has reached what was sent then
+    // (reap), without waiting for the GPU.
+    uint64_t sent, finished;
+
+    // A buffer kept unused this many submissions (some seconds of frames)
+    // is freed.
+    #define KEEP_SENT 1000
 
     #define MEM_GPU 0
     #define MEM_UP 1
@@ -97,10 +109,8 @@ static {
         mai.allocationSize = req.size;
         mai.memoryTypeIndex = (uint32_t)mt;
         r = vk.AllocateMemory(dev, &mai, NULL, &m.mem);
-        if (r && kept.len) {                     // out of memory: the kept ones go first
-            for (size_t i = 0; i < kept.len; i++) mem_destroy(&kept[i]);
-            kept.len = 0;
-            kept_bytes = 0;
+        if (r) {                                 // out of memory: what's kept or waits to be freed first
+            make_room();
             r = vk.AllocateMemory(dev, &mai, NULL, &m.mem);
         }
         if (r) {
@@ -130,6 +140,7 @@ static {
             for (size_t i = 1; i < kept.len; i++) kept[i - 1] = kept[i];
             kept.len--;
         }
+        m.put = sent;
         kept.push(*m);
         kept_bytes += m.cap;
         *m = (Mem){};
@@ -291,6 +302,7 @@ static {
         Slots slots;
         bool going;                  // submitted, not waited for yet
         uint64_t seq;                // how many times submitted (gpu.read: which time its copy went)
+        uint64_t at;                 // (going: sent, with it)
         bool failed;                 // a gpu.add or submit failed: why says it
         char why[600];
         unsigned gen;                // the device's gen when cmd, fence were made
@@ -1142,6 +1154,7 @@ static {
         }
         r = vk.QueueSubmit(queue, 1, &sub, st.fence);
         if (r) return fail_vk("the GPU didn't take the run", r);
+        st.at = ++sent;
         return true;
     }
 
@@ -1150,6 +1163,7 @@ static {
         VkResult r = vk.WaitForFences(dev, 1, &st.fence, 1, ~(uint64_t)0);
         vk.ResetFences(dev, 1, &st.fence);
         if (r) return fail_vk("the GPU didn't finish (lost?)", r);
+        if (st.at > finished) finished = st.at;
         for (size_t i = 0; i < st.slots.len; i++) {
             Slot *sl = &st.slots[i];
             if (sl.stored) continue;             // (it stays there: gpu.load brings it)
@@ -1162,33 +1176,153 @@ static {
         return true;
     }
 
-    // gpu.store / load: one copy between buffers, waited for
-    VkCommandBuffer copy_cmd;
-    VkFence copy_fence;
-    unsigned copy_gen;
+    // Copies to the GPU (a texture's pixels, a stored slice's items): each a
+    // command buffer of its own, begun by once_begin (copy_cmd: the one
+    // now), then sent and not waited for (once_send: its staging buffer is
+    // its own till the GPU has done it), or waited for (once_end: gpu.load).
+    #define COPIES 16
+    #define COPY_BYTES ((VkDeviceSize)128 << 20)   // (at most this much staging on its way)
+    struct Copy {
+        VkCommandBuffer cmd;
+        VkFence fence;
+        uint64_t at;                 // sent, with it (0: free)
+        Mem stage;
+    };
+    Copy copies[COPIES];
+    unsigned copy_gen;               // the device's gen when they were made
+    Copy *copy_one;                  // the one begun
+    VkCommandBuffer copy_cmd;        // ... its commands
 
-    // A one-time command buffer (copy_cmd), begun; once_end submits it and
-    // waits. (gpu.store / load's copies, gpu.texture's upload.)
+    // c is done (its fence signaled, reset): its staging given back.
+    void copy_done(Copy *c) {
+        vk.ResetFences(dev, 1, &c.fence);
+        if (c.at > finished) finished = c.at;
+        c.at = 0;
+        mem_put(&c.stage);
+    }
+
+    // Pictures and buffers dropped while a frame sent, or being drawn, may
+    // use them: freed once sent's at is done (0: a window's frame that isn't
+    // sent yet may have them: known once it is).
+    struct Gone {
+        uint64_t at;
+        uint32_t id;                 // a texture: its place in texs + 1 (then free)
+        Tex *old;                    // a texture's old picture (gpu.mipmap made it another)
+        Mem on;                      // a stored slice's buffer
+    };
+    [Gone]list.List gone;
+
+    // What's done given back: the copies' staging, what was dropped, the
+    // buffers long unused. Doesn't wait (all: the GPU is idle, all of it).
+    void reap(bool all = false) {
+        if (!ready) return;
+        if (all) finished = sent;
+        bool open = !all && frames_open();
+        for (int i = 0; copy_gen == gen && i < COPIES; i++) {
+            if (copies[i].at && (all || !vk.WaitForFences(dev, 1, &copies[i].fence, 1, 0))) copy_done(&copies[i]);
+        }
+        size_t n = 0;
+        for (size_t i = 0; i < gone.len; i++) {
+            Gone g = gone[i];
+            if (!g.at && !open) g.at = sent;     // (the frame that may have it was sent)
+            if (!g.at || g.at > finished) {
+                gone[n++] = g;
+                continue;
+            }
+            if (g.old) {
+                tex_free(g.old);
+                mem.free(g.old);
+            }
+            if (g.id) {
+                tex_free(&texs[g.id - 1]);
+                texs[g.id - 1] = (Tex){};
+            }
+            mem_put(&g.on);
+        }
+        gone.len = n;
+        for (size_t i = 0; i < kept.len; i++) {  // (one at a time: freeing takes a moment)
+            if (sent - kept[i].put < KEEP_SENT) continue;
+            kept_bytes -= kept[i].cap;
+            mem_destroy(&kept[i]);
+            kept[i] = kept[kept.len - 1];
+            kept.len--;
+            break;
+        }
+    }
+
+    // g is freed when nothing sent uses it; frames: a window's frame being
+    // drawn may have it (a texture's: looked up when it's sent).
+    void later(Gone g, bool frames) {
+        g.at = frames && frames_open() ? 0 : sent;
+        gone.push(g);
+        reap();
+    }
+
+    // The GPU is out of memory: all it can give back, waited for.
+    void make_room(void) {
+        vk.QueueWaitIdle(queue);
+        finished = sent;
+        reap();                                  // (what a frame being drawn has stays)
+        for (size_t i = 0; i < kept.len; i++) mem_destroy(&kept[i]);
+        kept.len = 0;
+        kept_bytes = 0;
+    }
+
+    // gpu.close (the GPU idle): the copies, and all dropped.
+    void copies_close(void) {
+        reap(true);
+        for (int i = 0; copy_gen == gen && i < COPIES; i++) {
+            if (!copies[i].cmd) continue;
+            vk.DestroyFence(dev, copies[i].fence, NULL);
+            vk.FreeCommandBuffers(dev, pool, 1, &copies[i].cmd);
+            copies[i] = (Copy){};
+        }
+        gone = list.free(gone);
+    }
+
+    // A one-time command buffer (copy_cmd), begun; once_send submits it,
+    // once_end waits for it too.
     bool once_begin(void) {
         if (!flush_textures()) return false;     // (draws into targets before this copy)
+        if (copy_gen != gen) mem.set_zero(copies, COPIES);
+        copy_gen = gen;
+        reap();
+        Copy *c = NULL, *oldest = NULL;
+        VkDeviceSize bytes = 0;
+        for (int i = 0; i < COPIES; i++) {
+            Copy *k = &copies[i];
+            bytes += k.stage.cap;
+            if (!k.at) c = k;
+            else if (!oldest || k.at < oldest.at) oldest = k;
+        }
         VkResult r;
-        if (!copy_cmd || copy_gen != gen) {
+        if (oldest && (!c || bytes > COPY_BYTES)) {   // (too many on their way: the first one's turn)
+            r = vk.WaitForFences(dev, 1, &oldest.fence, 1, ~(uint64_t)0);
+            if (r) return fail_vk("the GPU didn't finish a copy (lost?)", r);
+            copy_done(oldest);
+            c = oldest;
+        }
+        if (!c.cmd) {
             VkCommandBufferAllocateInfo cai = {};
             cai.sType = ST_COMMAND_BUFFER_ALLOCATE_INFO;
             cai.commandPool = pool;
             cai.commandBufferCount = 1;
-            r = vk.AllocateCommandBuffers(dev, &cai, &copy_cmd);
-            if (r) return fail_vk("the GPU: no command buffer", r);
+            r = vk.AllocateCommandBuffers(dev, &cai, &c.cmd);
+            if (r) {
+                c.cmd = NULL;
+                return fail_vk("the GPU: no command buffer", r);
+            }
             VkFenceCreateInfo fci = {};
             fci.sType = ST_FENCE_CREATE_INFO;
-            r = vk.CreateFence(dev, &fci, NULL, &copy_fence);
+            r = vk.CreateFence(dev, &fci, NULL, &c.fence);
             if (r) {
-                vk.FreeCommandBuffers(dev, pool, 1, &copy_cmd);
-                copy_cmd = NULL;
+                vk.FreeCommandBuffers(dev, pool, 1, &c.cmd);
+                c.cmd = NULL;
                 return fail_vk("the GPU: no fence", r);
             }
-            copy_gen = gen;
         }
+        copy_one = c;
+        copy_cmd = c.cmd;
         vk.ResetCommandBuffer(copy_cmd, 0);
         VkCommandBufferBeginInfo cbi = {};
         cbi.sType = ST_COMMAND_BUFFER_BEGIN_INFO;
@@ -1197,50 +1331,60 @@ static {
         return !r || fail_vk("the GPU: no commands", r);
     }
 
-    bool once_end(void) {
+    // The copy sent, not waited for: what's sent after it sees it done.
+    // *stage (NULL: none), what it copies from, is its own now.
+    bool once_send(Mem *stage = NULL) {
         VkResult r = vk.EndCommandBuffer(copy_cmd);
         if (r) return fail_vk("the GPU: the commands didn't end", r);
         VkSubmitInfo sub = {};
         sub.sType = ST_SUBMIT_INFO;
         sub.commandBufferCount = 1;
         sub.pCommandBuffers = &copy_cmd;
-        r = vk.QueueSubmit(queue, 1, &sub, copy_fence);
+        r = vk.QueueSubmit(queue, 1, &sub, copy_one.fence);
         if (r) return fail_vk("the GPU didn't take the copy", r);
-        r = vk.WaitForFences(dev, 1, &copy_fence, 1, ~(uint64_t)0);
-        vk.ResetFences(dev, 1, &copy_fence);
-        return !r || fail_vk("the GPU didn't finish the copy (lost?)", r);
+        copy_one.at = ++sent;
+        if (stage) {
+            copy_one.stage = *stage;
+            *stage = (Mem){};
+        }
+        return true;
     }
 
-    bool copy_now(VkBuffer from, VkBuffer to, size_t bytes) {
-        if (!once_begin()) return false;
-        VkBufferCopy bc = {0, 0, bytes};
-        vk.CmdCopyBuffer(copy_cmd, from, to, 1, &bc);
-        VkMemoryBarrier mb = {};
-        mb.sType = ST_MEMORY_BARRIER;
-        mb.srcAccessMask = ACCESS_TRANSFER_WRITE;
-        mb.dstAccessMask = ACCESS_HOST_READ | ACCESS_SHADER_READ | ACCESS_SHADER_WRITE;
-        vk.CmdPipelineBarrier(copy_cmd, PIPE_STAGE_TRANSFER, PIPE_STAGE_HOST | PIPE_STAGE_COMPUTE, 0, 1,
-                              &mb, 0, NULL, 0, NULL);
-        return once_end();
+    bool once_end(void) {
+        if (!once_send()) return false;
+        VkResult r = vk.WaitForFences(dev, 1, &copy_one.fence, 1, ~(uint64_t)0);
+        if (r) return fail_vk("the GPU didn't finish the copy (lost?)", r);
+        copy_done(copy_one);
+        return true;
     }
 
     // The stored slice's items between here and there (there: here to the
-    // GPU).
+    // GPU, not waited for; what was sent before still sees the old ones).
     bool stored_copy(Stored *sd, bool there) {
         if (!sd.bytes) return true;
         Mem stage = {};
         if (!mem_get(there ? MEM_UP : MEM_BACK, sd.bytes, &stage)) return false;
+        defer mem_put(&stage);
         if (there) {
             copy_items(stage.map, sd.ptr, sd.len, sd.size, sd.conv, sd.leaves, sd.nleaves, sd.gpu_size,
                        true);
         }
-        bool ok = there ? copy_now(stage.buf, sd.on.buf, sd.bytes) : copy_now(sd.on.buf, stage.buf, sd.bytes);
-        if (ok && !there) {
-            copy_items(stage.map, sd.ptr, sd.len, sd.size, sd.conv, sd.leaves, sd.nleaves, sd.gpu_size,
-                       false);
-        }
-        mem_put(&stage);
-        return ok;
+        if (!once_begin()) return false;
+        VkMemoryBarrier mb = {};                 // (the runs and draws sent before it done first)
+        mb.sType = ST_MEMORY_BARRIER;
+        mb.srcAccessMask = ACCESS_SHADER_READ | ACCESS_SHADER_WRITE | ACCESS_TRANSFER_WRITE;
+        mb.dstAccessMask = ACCESS_TRANSFER_READ | ACCESS_TRANSFER_WRITE;
+        vk.CmdPipelineBarrier(copy_cmd, PIPE_STAGE_ALL, PIPE_STAGE_TRANSFER, 0, 1, &mb, 0, NULL, 0, NULL);
+        VkBufferCopy bc = {0, 0, sd.bytes};
+        vk.CmdCopyBuffer(copy_cmd, there ? stage.buf : sd.on.buf, there ? sd.on.buf : stage.buf, 1, &bc);
+        mb.srcAccessMask = ACCESS_TRANSFER_WRITE;
+        mb.dstAccessMask = ACCESS_MEMORY_READ | ACCESS_MEMORY_WRITE;
+        vk.CmdPipelineBarrier(copy_cmd, PIPE_STAGE_TRANSFER, PIPE_STAGE_ALL | PIPE_STAGE_HOST, 0, 1, &mb, 0, NULL,
+                              0, NULL);
+        if (there) return once_send(&stage);
+        if (!once_end()) return false;
+        copy_items(stage.map, sd.ptr, sd.len, sd.size, sd.conv, sd.leaves, sd.nleaves, sd.gpu_size, false);
+        return true;
     }
 
     // gpu.run's own batch (kept: its command buffer, fence)

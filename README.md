@@ -312,7 +312,7 @@ b.submit();                                        // again: the same adds (thei
 b.reset();                                         // emptied for new adds (its GPU things kept)
 b.free();
 
-gpu.store(pos);                                    // copies pos there now; it stays
+gpu.store(pos);                                    // copies pos there (not waited for); it stays
 gpu.run(n, step, {gpu.INDEX, pos, vel});           // pos isn't copied in or out
 gpu.load(pos);                                     // copies it back now
 gpu.drop(pos);                                     // frees the GPU's copy
@@ -347,7 +347,8 @@ gpu.draw(t, 6, corner, {gpu.INDEX, gpu.INSTANCE, pos, places}, paint, {gpu.CORNE
 gpu.Texture t = gpu.texture(px, w, h);             // a picture on the GPU (id 0: gpu.why())
 vec.vec4 paint(Point p, gpu.Texture t) { return gpu.sample(t, p.uv); }   // (u, v): 0 .. 1
 gpu.draw(..., paint, {gpu.CORNER, t});             // t.nearest, t.repeat: set on a copy
-gpu.drop_texture(t);                               // gpu.sample works on the CPU too
+gpu.drop_texture(t);                               // gpu.sample works on the CPU too (read back the first time)
+                                                   // (textures made, changed, dropped while drawing: no waiting)
 gpu.Texture m = gpu.mipmap(gpu.texture(px, w, h));  // its half sizes too: no shimmer drawn small
 m.aniso = 16;                                      // anisotropic (mipmap's: 4; 0: trilinear, fastest)
 gpu.ddx(c.uv); gpu.ddy(c.uv);                      // in a pixel function: the change to the next pixel
