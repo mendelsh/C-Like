@@ -377,11 +377,17 @@ static {
     }
 
     // The top-level items of f in an #if branch the C compiler skips: DEAD;
-    // in one clc can't decide: MAYBE (see macro/cond.c-l).
+    // in one clc can't decide: MAYBE (see macro/cond.c-l). f.dead: its
+    // tokens in a skipped one (inside a function too).
     void mark_dead(program.Program *prog, program.File *f) {
         [uint8_t]list.List marks = {};
         defer marks.free();
         macro.branches(prog, f, &marks);
+        for (size_t i = 0; i < marks.len; i++) {
+            if (marks[i] != macro.DEAD) continue;
+            if (!f.dead.len) f.dead.resize(f.tokens.len);    // (all false)
+            f.dead[i] = true;
+        }
         for (size_t k = 0; k < f.tree.kids.len; k++) {
             ast.Node *n = f.tree.kids[k];
             if (n.first >= marks.len || marks[n.first] == macro.LIVE) continue;

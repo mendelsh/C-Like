@@ -1,0 +1,55 @@
+// needs: gpu
+// A gpu.run and a gpu.draw in an #if branch the C compiler skips (step
+// 349): what their functions can't do on the GPU is no error there. The
+// same function's use in the branch taken is still made.
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+
+void twice(size_t i, float out[..]) { out[i] = (float)i * 2; }
+
+// (no GPU has a pointer in a function, or printf)
+void on_cpu_only(size_t i, float out[..]) {
+    float *p = &out[i];
+    *p = 1;
+    printf("%zu\n", i);
+}
+
+vec.vec4 corner(size_t i) { return (vec.vec4){0, 0, 0, 1}; }
+vec.vec4 paint(void) { printf("no\n"); return (vec.vec4){1, 1, 1, 1}; }
+
+[T] void run_all(T out[..]) {
+#ifdef NOT_DEFINED
+    gpu.run(out.len, on_cpu_only, {gpu.INDEX, out});
+#else
+    if (!gpu.run(out.len, twice, {gpu.INDEX, out})) printf("%s\n", gpu.why());
+#endif
+}
+
+#if 0
+void never(float out[..]) {
+    gpu.run(out.len, on_cpu_only, {gpu.INDEX, out});
+}
+#endif
+
+int main(void) {
+    defer gpu.close();
+    float out[4] = {};
+#ifdef NOT_DEFINED
+    uint32_t px[16];
+    gpu.run(4, on_cpu_only, {gpu.INDEX, out});
+    gpu.draw({4, 4}, px, 3, corner, {gpu.INDEX}, paint, {});
+    gpu.run(4, 5);
+#endif
+#ifndef NOT_DEFINED
+    if (!gpu.run(4, twice, {gpu.INDEX, out})) printf("%s\n", gpu.why());
+#else
+    gpu.run(4, on_cpu_only, {gpu.INDEX, out});
+#endif
+    for (int i = 0; i < 4; i++) printf("%g ", out[i]);
+    for (int i = 0; i < 4; i++) out[i] = 0;
+    run_all(out);
+    for (int i = 0; i < 4; i++) printf("%g ", out[i]);
+    printf("\n");
+    return 0;
+}

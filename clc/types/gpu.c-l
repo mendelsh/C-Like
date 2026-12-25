@@ -126,8 +126,10 @@ static {
         for (size_t k = 0; k < said.len; k++) {
             if (said[k].g == g && said[k].i == i) return;   // (said already: failed all the same)
         }
-        Said here = {g, i};
-        said.push(here);
+        if (!the_prog.d.quiet) {                     // (quiet: not said, gpu_run_or_dead)
+            Said here = {g, i};
+            said.push(here);
+        }
         char msg[600];
         snprintf(msg, sizeof msg, "can't run on the GPU: %s", what);
         program.error_at(g, i, the_prog.d, str.from_c(msg));
@@ -2169,6 +2171,20 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
     return true;
 }
 
+// gpu_run_call, for a call in an #if branch the C compiler skips (File's
+// dead) too: written the same (the C may be compiled where the branch is
+// taken: clc -emit-c), but what the GPU can't do there is no error: the
+// call is left as it is, for nobody.
+bool gpu_run_or_dead(Typer *w, ast.Node *n) {
+    if (n.first >= w.f.dead.len || !w.f.dead[n.first]) return gpu_run_call(w, n);
+    bool failed = w.failed;
+    the_prog.d.quiet++;
+    bool one = gpu_run_call(w, n);
+    the_prog.d.quiet--;
+    if (one) w.failed = failed;
+    return one;
+}
+
 // Once every file is typed: waits for glslc (platform.spirv_finish). false
 // if it didn't take a shader: the error is at its call.
 bool shaders_ready(void) {
@@ -2177,7 +2193,7 @@ bool shaders_ready(void) {
     for (size_t i = 0; i < shader_uses.len; i++) {
         ShaderUse u = shader_uses[i];
         str.Str why = platform.spirv_error(u.id);
-        if (!why.len) continue;
+        if (!why.len || (u.tok < u.f.dead.len && u.f.dead[u.tok])) continue;   // (dead: gpu_run_or_dead)
         if (ok) program.error_at(u.f, u.tok, the_prog.d, why);
         ok = false;
     }

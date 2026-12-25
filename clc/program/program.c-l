@@ -96,6 +96,9 @@ struct File {
                                // its own text ("static " in static { })
     [bool]list.List hidden;    // per token: not written (a parameter's
                                // default value); empty: none
+    [bool]list.List dead;      // per token: in an #if branch the C compiler
+                               // skips, for certain (load's mark_dead);
+                               // empty: none is
     [Import]list.List imports;
 
     // C headers: #include "x.h" (and <x.h>) lines are read too, only to
@@ -202,6 +205,7 @@ void free_file(File *f) {
     f.names_c.free();
     f.lead.free();
     f.hidden.free();
+    f.dead.free();
     for (size_t i = 0; i < f.imports.len; i++) f.imports[i].prefix.free();
     f.imports.free();
     f.headers.free();

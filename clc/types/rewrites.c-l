@@ -1306,7 +1306,7 @@ static {
         case ast.CALL: {
             if (type_kind_call(w, n)) return;        // type.kind(x, char *): kind.c-l
             if (field_iter_call(w, n) || field_name_call(w, n)) return;   // iter.c-l
-            if (gpu_run_call(w, n)) return;          // gpu.run(n, f, { ... }): gpu.c-l
+            if (gpu_run_or_dead(w, n)) return;       // gpu.run(n, f, { ... }): gpu.c-l
             gpu_alone_call(w, n);                    // f(..., gpu.ALONE): gpu.c-l
             // inner parts first: in b.with(1).count() the outer rewrite
             // goes around what the inner one wrote
