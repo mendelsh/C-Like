@@ -1,0 +1,235 @@
+// needs: gpu
+// std/gfx/stream: textures with their sharp levels there only when needed.
+// Each file's levels have a color each (level k: red 20 + 20 k), so a draw
+// says which is there. Small levels at once; sharp when seen near (waited
+// for: s.finish; and not: s.next till it's there); a limit: all a little
+// less sharp, then one near sharp and the others back; nothing read or
+// dropped while the camera stands still, or trembles; the same file twice;
+// a file gone, cut short; dropped and closed while threads read; a glTF
+// model's (model.see). And what it's built on: gpu.add_levels, drop_levels
+// (on the GPU, and gpu.sample here), gpu.bytes_for, ktx.head, load_levels.
+#import std/gfx
+#import std/gfx/model
+#import std/gfx/stream
+#import std/gltf
+#import std/gpu
+#import std/ktx
+#import std/file
+#import std/sha256
+#import std/str
+#import std/thread
+#import std/vec
+#import std/mem
+#include <stdio.h>
+#include <string.h>
+
+enum { SIDE = 512, LEVELS = 10, COUNT = 8 };
+
+struct P { gpu.Place at; vec.vec2 uv; };
+
+P corner(size_t i) {
+    float x = i == 1 ? 3.0f : -1.0f, y = i == 2 ? 3.0f : -1.0f;
+    return (P){{x, y, 0, 1}, {x * 0.5f + 0.5f, y * 0.5f + 0.5f}};
+}
+
+vec.vec4 top(P p, gpu.Texture t) { return gpu.sample_level(t, p.uv, 0); }
+
+gpu.Texture to;
+
+// The largest level t has on the GPU now (by its color).
+int level_there(gpu.Texture t) {
+    gpu.draw(to, 3, corner, {gpu.INDEX}, top, {gpu.CORNER, t});
+    uint32_t px[1] = {};
+    gpu.read_done(gpu.read(to, 4, 4, 1, 1), px, true);
+    return ((int)(px[0] & 255) - 20) / 20;
+}
+
+bool make(const char *path, int format, int side, int levels) {
+    uint8_t *data = mem.alloc((size_t)side * side * 4);
+    defer mem.free(data);
+    const uint8_t[16][..] lv;
+    uint8_t *block[16] = {};
+    for (int k = 0; k < levels; k++) {
+        size_t n = ktx.level_bytes(format, (size_t)(side >> k), (size_t)(side >> k));
+        block[k] = mem.zero(n);
+        for (size_t i = 0; i < n; i++) {
+            if (format == ktx.BC4) block[k][i] = i % 8 < 2 ? (uint8_t)(20 + 20 * k) : 0;   // (both ends: that red)
+            else block[k][i] = i % 4 == 0 ? (uint8_t)(20 + 20 * k) : i % 4 == 3 ? 255 : 0;
+        }
+        lv[k] = block[k][0..n];
+    }
+    bool ok = ktx.save(str.from_c(path), format, (size_t)side, (size_t)side, lv[0..(size_t)levels]);
+    for (int k = 0; k < levels; k++) mem.free(block[k]);
+    return ok;
+}
+
+int main(void) {
+    defer gpu.close();
+    to = gpu.target(8, 8);
+    char names[COUNT][64];
+    for (int i = 0; i < COUNT; i++) {
+        snprintf(names[i], 64, "build/std_gfx_stream_%d.ktx2", i);
+        if (!make(names[i], ktx.RGBA8, SIDE, LEVELS)) printf("%s\n", ktx.why());
+    }
+
+    // the parts: a file's head, some of its levels; a texture given and losing levels
+    ktx.Head hd = ktx.head(str.from_c(names[0]));
+    ktx.Texture part = ktx.load_levels(str.from_c(names[0]), &hd, 3, LEVELS);
+    printf("head: %u x %u, %d levels; read from level 3: %u, level 2 %zu bytes\n", hd.w, hd.h, hd.levels,
+           part.level[3][0], part.level[2].len);
+    gpu.Texture t = gpu.texture_levels(gpu.RGBA, 64, 64, part.level[3..LEVELS]);
+    part.free();
+    int a = level_there(t);
+    part = ktx.load_levels(str.from_c(names[0]), &hd, 1, 3);
+    bool ok = gpu.add_levels(t, gpu.RGBA, 256, 256, part.level[1..3]);
+    int b = level_there(t), here = (int)(gpu.sample(t, (vec.vec2){0.5f, 0.5f}).x * 255 + 0.5f);
+    bool as_said = gpu.bytes_of(t) == gpu.bytes_for(gpu.RGBA, 256, 256, 9);
+    printf("levels added: %d -> %d (%d), here %d (40), its memory as said %d\n", a, b, ok, here, as_said);
+    ok = gpu.drop_levels(t, 4);
+    printf("levels dropped: %d (%d), here %.0f (120)\n", level_there(t), ok, gpu.sample(t, (vec.vec2){0.5f, 0.5f}).x * 255);
+    ok = gpu.add_levels(t, gpu.RGBA, 256, 256, part.level[1..3]);
+    printf("refused: %d (%s)", ok, gpu.why());
+    ok = gpu.drop_levels(t, 5);
+    printf(", %d (%s)\n", ok, gpu.why());
+    part.free();
+    gpu.drop_texture(t);
+
+    // small levels at once, sharp when seen
+    stream.Textures *s = stream.open({.limit_mb = 64, .small = 32});
+    gpu.Texture ts[COUNT];
+    for (int i = 0; i < COUNT; i++) ts[i] = s.add(str.from_c(names[i]));
+    printf("added: level %d (4), %u x %u\n", level_there(ts[0]), ts[0].w, ts[0].h);
+    s.use(ts[0], 512);
+    s.use(ts[1], 100);                           // (512 / 100: 2.36 levels down)
+    s.use(ts[1], 60);
+    s.finish();
+    printf("seen: %d (0) %d (2), not seen %d (4)\n", level_there(ts[0]), level_there(ts[1]), level_there(ts[2]));
+    s.next();
+    int frames = 0;
+    for (; frames < 5000 && level_there(ts[2]) != 1; frames++) {
+        s.use(ts[2], 200);
+        s.next();
+        thread.sleep(0.001);
+    }
+    printf("without waiting: %d (1)\n", level_there(ts[2]));
+
+    // room for all without their largest level (2.7 MB, and what a GPU
+    // pads), not with it (11 MB): all near, all a little less sharp; then
+    // one near, the others far
+    s.set.limit_mb = 5;
+    size_t limit = (size_t)s.set.limit_mb << 20;
+    for (int i = 0; i < COUNT; i++) s.use(ts[i], 600);
+    s.finish();
+    int most = 0;                                // (one sharp before can stay so: there's room)
+    for (int i = 0; i < COUNT; i++) {
+        int l = level_there(ts[i]);
+        most = l > most ? l : most;
+    }
+    printf("all near: the least sharp level %d (1), less sharp %d, in the limit %d\n", most, s.blur > 0, s.used <= limit);
+    s.next();
+    uint64_t loads = s.loads, drops = s.drops;
+    bool in = true;
+    for (int f = 0; f < 200; f++) {              // standing still, then trembling
+        for (int i = 0; i < COUNT; i++) s.use(ts[i], f < 100 ? 600 : f % 2 ? 612 : 588);
+        s.finish();
+        s.next();
+        in = in && s.used <= limit;
+    }
+    printf("standing still: %llu read, %llu dropped\n", (unsigned long long)(s.loads - loads),
+           (unsigned long long)(s.drops - drops));
+    for (int f = 0; f < 200; f++) {
+        s.use(ts[5], 600);
+        for (int i = 0; i < COUNT; i++) {
+            if (i != 5) s.use(ts[i], 20);
+        }
+        s.finish();
+        s.next();
+        in = in && s.used <= limit;
+    }
+    printf("one near: %d (0), blur %.0f; always in the limit %d\n", level_there(ts[5]), (double)s.blur, in);
+
+    // the same file again; a file gone, cut short; not one
+    gpu.Texture again = s.add(str.from_c(names[5]));
+    printf("again: the same %d", again.id == ts[5].id);
+    s.drop(again);
+    printf(", one dropped: %d (0)\n", level_there(ts[5]));
+    make("build/std_gfx_stream_gone.ktx2", ktx.RGBA8, SIDE, LEVELS);
+    gpu.Texture gone = s.add("build/std_gfx_stream_gone.ktx2");
+    remove("build/std_gfx_stream_gone.ktx2");
+    s.use(gone, 600);
+    s.finish();
+    printf("gone: %d (4), %s\n", level_there(gone), stream.why());
+    char raw[..] = file.read_all(str.from_c(names[7]));
+    file.write_all("build/std_gfx_stream_cut.ktx2", raw[0..raw.len / 2]);
+    mem.free(raw.ptr);
+    gpu.Texture cut = s.add("build/std_gfx_stream_cut.ktx2");
+    printf("cut short: %u, %s\n", cut.id, stream.why());
+    printf("not s's: %d\n", s.drop(to));
+    remove("build/std_gfx_stream_cut.ktx2");
+
+    // dropped, closed, while they're read
+    for (int f = 0; f < 60; f++) {
+        gpu.Texture x = s.add(str.from_c(names[f % 4]));
+        s.drop(x);
+        s.drop(ts[f % 4]);
+        ts[f % 4] = s.add(str.from_c(names[f % 4]));
+        for (int i = 0; i < 4; i++) s.use(ts[i], 600);
+        s.next();
+        gpu.draw(to, 3, corner, {gpu.INDEX}, top, {gpu.CORNER, ts[f % 4]});
+    }
+    s.finish();
+    size_t sum = 0;
+    for (int i = 0; i < COUNT; i++) sum += gpu.bytes_of(ts[i]);
+    sum += gpu.bytes_of(gone);
+    printf("dropped while read: its count right %d\n", sum == s.used);
+    s.set.limit_mb = 64;
+    for (int i = 0; i < COUNT; i++) s.use(ts[i], 600);
+    s.next();
+    s.close();
+    for (int i = 0; i < COUNT; i++) remove(names[i]);
+
+    // a model: a 1 x 1 square, its uv 0 .. 2, an occlusion texture 512 x 512
+    const char *json =
+        "{\"asset\": {\"version\": \"2.0\"},"
+        " \"buffers\": [{\"byteLength\": 120, \"uri\": \"data:;base64,"
+        "AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAgD8AAAAAAAAA"
+        "AAAAAAAAAABAAAAAAAAAAEAAAABAAAAAAAAAAAAAAABAAAAAQAAAAAAAAABA\"}],"
+        " \"bufferViews\": [{\"buffer\": 0, \"byteLength\": 72}, {\"buffer\": 0, \"byteOffset\": 72, \"byteLength\": 48}],"
+        " \"accessors\": [{\"bufferView\": 0, \"componentType\": 5126, \"count\": 6, \"type\": \"VEC3\"},"
+        "   {\"bufferView\": 1, \"componentType\": 5126, \"count\": 6, \"type\": \"VEC2\"}],"
+        " \"images\": [{\"uri\": \"data:image/png;base64,AAAA\"}], \"textures\": [{\"source\": 0}],"
+        " \"materials\": [{\"occlusionTexture\": {\"index\": 0}}],"
+        " \"meshes\": [{\"primitives\": [{\"attributes\": {\"POSITION\": 0, \"TEXCOORD_0\": 1}, \"material\": 0}]}],"
+        " \"nodes\": [{\"mesh\": 0}], \"scenes\": [{\"nodes\": [0]}], \"scene\": 0}";
+    gltf.Model g = gltf.read(((const uint8_t *)json)[0..strlen(json)], NULL);
+    defer g.free();
+    if (!g.images.len) {
+        printf("the model: %.*s\n", (int)g.report.len, g.report.ptr);
+        return 1;
+    }
+    uint8_t digest[32], tag[4] = {gpu.BC4, 0, 1, 0};   // (its file in the cache, as model.of names it)
+    sha256.multi(digest, {g.images[0].bytes, tag[0..4]});
+    char path[80];
+    int n = snprintf(path, sizeof path, "build/");
+    for (int i = 0; i < 16; i++) n += snprintf(path + n, 3, "%02x", digest[i]);
+    snprintf(path + n, sizeof path - (size_t)n, ".ktx2");
+    make(path, ktx.BC4, SIDE, LEVELS);
+    s = stream.open({.small = 32});
+    model.Model m = model.of(&g, model.FULL, {.cache = "build", .stream = s});
+    gpu.Texture occl = m.parts[0].look.occlusion_texture;
+    printf("model: %.*s0..1 of its uv %.2f wide (0.50), level %d (4)\n", (int)m.report.len, m.report.ptr,
+           (double)m.parts[0].uv_size, level_there(occl));
+    gfx.Transform place = {.scale = {2, 2, 2}};
+    float at[3] = {8, 4, 1};
+    for (int i = 0; i < 3; i++) {                // (500 high, 90 degrees: 250 / d pixels a metre)
+        gfx.Camera cam = {.pos = {0.5f, 0.5f, at[i]}, .fov = 1.5707963f};
+        model.see(&m, s, place, &cam, 500);
+        s.finish();
+        printf("  from %.0f m: level %d\n", (double)at[i], level_there(occl));
+        s.next();
+    }
+    m.free();
+    s.close();
+    remove(path);
+    return 0;
+}

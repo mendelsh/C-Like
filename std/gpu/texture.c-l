@@ -1640,6 +1640,160 @@ bool run_into(Texture t, const Kernel *k, void **args) {
     return st.runs.len < TEX_MAX || flush_textures();
 }
 
+static {
+
+    // The levels of a texture w x h, its largest first, as given (format: a
+    // Format): are they what gpu.texture_levels takes? (who: says why not)
+    bool levels_right(const char *who, int format, size_t w, size_t h, const uint8_t levels[..][..]) {
+        char line[160];
+        if (format != RGBA && format != SRGB && format != R8 && format != RG8 && format != BC1 &&
+            format != BC1_SRGB && format != BC4 && format != BC5 && format != BC7 && format != BC7_SRGB) {
+            snprintf(line, sizeof line, "%s: its format gpu.RGBA, SRGB, R8, RG8, BC1, BC1_SRGB, BC4, BC5, BC7 or BC7_SRGB",
+                     who);
+            return fail(line);
+        }
+        if (!w || !h || w > 16384 || h > 16384 || !levels.len || levels.len > 15) {
+            snprintf(line, sizeof line, "%s: its size (1 to 16384 each side) or levels (1 to 15)", who);
+            return fail(line);
+        }
+        for (size_t k = 0; k < levels.len; k++) {
+            if (levels[k].len != level_bytes(format, w >> k ? w >> k : 1, h >> k ? h >> k : 1)) {
+                snprintf(line, sizeof line, "%s: a level's bytes aren't its size", who);
+                return fail(line);
+            }
+        }
+        return true;
+    }
+
+    // A level's bytes as given (format: a Format).
+    size_t level_bytes(int format, size_t w, size_t h) {
+        int f = format == BC1 || format == BC1_SRGB ? bc.BC1 : format == BC4 ? bc.BC4 : format == BC5 ? bc.BC5 :
+                format == BC7 || format == BC7_SRGB ? bc.BC7 : 0;
+        return f ? bc.bytes(f, w, h) : w * h * (format == R8 ? 1 : format == RG8 ? 2 : 4);
+    }
+
+    // x's picture made (x.format set), w x h: levels (format: a Format; the
+    // largest first), then old's from its level from on (NULL: none),
+    // copied on the GPU. Sent, not waited for.
+    bool levels_picture(Tex *x, int format, size_t w, size_t h, const uint8_t levels[..][..], const Tex *old,
+                        uint32_t from) {
+        // (a GPU without BCn: each level decoded, then as its uncompressed format)
+        bool decode = format >= BC1 && format <= BC7_SRGB && !bc_of(x.format);
+        uint32_t n = (uint32_t)levels.len, kept = old ? (old.levels ? old.levels : 1) - from : 0;
+        size_t total = 0;
+        x.w = (uint32_t)w;
+        x.h = (uint32_t)h;
+        x.levels = n + kept;
+        for (uint32_t k = 0; k < n; k++) {
+            size_t lw = w >> k ? w >> k : 1, lh = h >> k ? h >> k : 1;
+            total += decode ? lw * lh * pixel_bytes(x.format) : levels[k].len;
+        }
+        VkBufferImageCopy regions[16];
+        mem.set_zero(regions, 16);
+        VkImageCreateInfo ici = {};
+        ici.sType = ST_IMAGE_CREATE_INFO;
+        ici.imageType = IMAGE_2D;
+        ici.format = x.format;
+        ici.extent = (VkExtent3D){x.w, x.h, 1};
+        ici.mipLevels = x.levels;
+        ici.arrayLayers = 1;
+        ici.samples = SAMPLES_1;
+        ici.tiling = TILING_OPTIMAL;
+        ici.usage = IMAGE_USAGE_SAMPLED | IMAGE_USAGE_TRANSFER_DST | IMAGE_USAGE_TRANSFER_SRC;   // (SRC: gpu.mipmap, add_levels copy it)
+        ici.initialLayout = LAYOUT_UNDEFINED;
+        x.image = 0;
+        x.mem = 0;
+        x.view = 0;
+        Mem stage = {};
+        uint32_t *tmp = decode && n ? [uint32_t]mem.alloc(w * h) : NULL;
+        defer mem.free(tmp);
+        bool ok = (!decode || !n || tmp) && image_make(&ici, ASPECT_COLOR, &x.image, &x.mem, &x.view) &&
+                  (!n || mem_get(MEM_UP, total, &stage));
+        size_t at = 0;
+        for (uint32_t k = 0; ok && k < n; k++) {
+            uint32_t lw = x.w >> k ? x.w >> k : 1, lh = x.h >> k ? x.h >> k : 1;
+            uint8_t *to = (uint8_t *)stage.map + at;
+            size_t nb = levels[k].len;
+            if (decode) {
+                ok = unpack(format, levels[k], lw, lh, tmp);
+                pack_px(x.format, tmp, (size_t)lw * lh, to);
+                nb = (size_t)lw * lh * pixel_bytes(x.format);
+            } else {
+                mem.copy_bytes(to, levels[k].ptr, nb);
+            }
+            regions[k].bufferOffset = at;
+            regions[k].imageSubresource = (VkImageSubresourceLayers){ASPECT_COLOR, k, 0, 1};
+            regions[k].imageExtent = (VkExtent3D){lw, lh, 1};
+            at += nb;
+        }
+        ok = ok && once_begin();
+        if (ok) {
+            VkImageMemoryBarrier ib = {};
+            ib.sType = ST_IMAGE_MEMORY_BARRIER;
+            ib.dstAccessMask = ACCESS_TRANSFER_WRITE;
+            ib.oldLayout = LAYOUT_UNDEFINED;
+            ib.newLayout = LAYOUT_TRANSFER_DST;
+            ib.srcQueueFamilyIndex = QUEUE_IGNORED;
+            ib.dstQueueFamilyIndex = QUEUE_IGNORED;
+            ib.image = x.image;
+            ib.subresourceRange = (VkImageSubresourceRange){ASPECT_COLOR, 0, x.levels, 0, 1};
+            VkImageMemoryBarrier both[2] = {ib, ib};
+            if (kept) {                          // (the old one's: what was sent has read it)
+                both[1].srcAccessMask = ACCESS_SHADER_READ | ACCESS_TRANSFER_WRITE;
+                both[1].dstAccessMask = ACCESS_TRANSFER_READ;
+                both[1].oldLayout = LAYOUT_SHADER_READ;
+                both[1].newLayout = LAYOUT_TRANSFER_SRC;
+                both[1].image = old.image;
+                both[1].subresourceRange = (VkImageSubresourceRange){ASPECT_COLOR, from, kept, 0, 1};
+            }
+            vk.CmdPipelineBarrier(copy_cmd, kept ? PIPE_STAGE_ALL : PIPE_STAGE_HOST, PIPE_STAGE_TRANSFER, 0, 0, NULL, 0,
+                                  NULL, kept ? 2 : 1, both);
+            if (n) vkd.CmdCopyBufferToImage(copy_cmd, stage.buf, x.image, LAYOUT_TRANSFER_DST, n, regions);
+            VkImageCopy same[16];
+            mem.set_zero(same, 16);
+            for (uint32_t k = 0; k < kept; k++) {
+                uint32_t l = n + k;
+                same[k].srcSubresource = (VkImageSubresourceLayers){ASPECT_COLOR, from + k, 0, 1};
+                same[k].dstSubresource = (VkImageSubresourceLayers){ASPECT_COLOR, l, 0, 1};
+                same[k].extent = (VkExtent3D){x.w >> l ? x.w >> l : 1, x.h >> l ? x.h >> l : 1, 1};
+            }
+            if (kept) {
+                vkd.CmdCopyImage(copy_cmd, old.image, LAYOUT_TRANSFER_SRC, x.image, LAYOUT_TRANSFER_DST, kept, same);
+            }
+            ib.srcAccessMask = ACCESS_TRANSFER_WRITE;
+            ib.dstAccessMask = ACCESS_SHADER_READ;
+            ib.oldLayout = LAYOUT_TRANSFER_DST;
+            ib.newLayout = LAYOUT_SHADER_READ;
+            vk.CmdPipelineBarrier(copy_cmd, PIPE_STAGE_TRANSFER, PIPE_STAGE_VERTEX | PIPE_STAGE_FRAGMENT |
+                                  PIPE_STAGE_COMPUTE, 0, 0, NULL, 0, NULL, 1, &ib);
+            ok = once_send(&stage);
+        }
+        mem_put(&stage);
+        if (!ok) {
+            if (x.view) vkd.DestroyImageView(dev, x.view, NULL);
+            if (x.image) vkd.DestroyImage(dev, x.image, NULL);
+            if (x.mem) vk.FreeMemory(dev, x.mem, NULL);
+            if (!why_text[0]) fail("a texture's levels: no memory for them");
+        }
+        return ok;
+    }
+
+    // x's picture is made's now (its levels, its size); the old one freed
+    // once nothing sent draws with it.
+    void picture_take(Tex *x, const Tex *made) {
+        picture_later(x);
+        mem.free(x.px);                          // (gpu.sample on the CPU: read back again)
+        x.px = NULL;
+        x.image = made.image;
+        x.mem = made.mem;
+        x.view = made.view;
+        x.w = made.w;
+        x.h = made.h;
+        x.levels = made.levels;
+    }
+
+}
+
 // A texture from its levels as they are kept on the GPU (a .ktx2 file's:
 // std/ktx's t.level), not encoded or made here: format gpu.RGBA, SRGB,
 // R8, RG8 (pixels: 4, 4, 1, 2 bytes) or BC1 ... BC7_SRGB (std/bc's
@@ -1651,110 +1805,90 @@ bool run_into(Texture t, const Kernel *k, void **args) {
 Texture texture_levels(int format, size_t w, size_t h, const uint8_t levels[..][..]) {
     Texture t = {};
     why_text[0] = '\0';
-    if (format != RGBA && format != SRGB && format != R8 && format != RG8 && format != BC1 &&
-        format != BC1_SRGB && format != BC4 && format != BC5 && format != BC7 && format != BC7_SRGB) {
-        fail("gpu.texture_levels: its format gpu.RGBA, SRGB, R8, RG8, BC1, BC1_SRGB, BC4, BC5, BC7 or BC7_SRGB");
-        return t;
-    }
-    if (!w || !h || w > 16384 || h > 16384 || !levels.len || levels.len > 15) {
-        fail("gpu.texture_levels: its size (1 to 16384 each side) or levels (1 to 15)");
-        return t;
-    }
-    int given = format == BC1 || format == BC1_SRGB ? bc.BC1 : format == BC4 ? bc.BC4 : format == BC5 ? bc.BC5 :
-                format == BC7 || format == BC7_SRGB ? bc.BC7 : 0;
-    size_t px_bytes = format == R8 ? 1 : format == RG8 ? 2 : 4;
-    for (size_t k = 0; k < levels.len; k++) {
-        size_t lw = w >> k ? w >> k : 1, lh = h >> k ? h >> k : 1;
-        if (levels[k].len != (given ? bc.bytes(given, lw, lh) : lw * lh * px_bytes)) {
-            fail("gpu.texture_levels: a level's bytes aren't its size");
-            return t;
-        }
-    }
-    if (!start()) return t;
+    if (!levels_right("gpu.texture_levels", format, w, h, levels) || !start()) return t;
     Tex x = {};
-    x.w = (uint32_t)w;
-    x.h = (uint32_t)h;
     x.format = texture_format(format);
     x.pixels = true;
-    // (a GPU without BCn: each level decoded, then as its uncompressed format)
-    bool decode = given && !bc_of(x.format);
-    uint32_t n = (uint32_t)levels.len;
-    size_t total = 0;
-    for (uint32_t k = 0; k < n; k++) {
-        size_t lw = w >> k ? w >> k : 1, lh = h >> k ? h >> k : 1;
-        total += decode ? lw * lh * pixel_bytes(x.format) : levels[k].len;
-    }
-    VkBufferImageCopy regions[16];
-    mem.set_zero(regions, 16);
-    VkImageCreateInfo ici = {};
-    ici.sType = ST_IMAGE_CREATE_INFO;
-    ici.imageType = IMAGE_2D;
-    ici.format = x.format;
-    ici.extent = (VkExtent3D){x.w, x.h, 1};
-    ici.mipLevels = n;
-    ici.arrayLayers = 1;
-    ici.samples = SAMPLES_1;
-    ici.tiling = TILING_OPTIMAL;
-    ici.usage = IMAGE_USAGE_SAMPLED | IMAGE_USAGE_TRANSFER_DST | IMAGE_USAGE_TRANSFER_SRC;   // (SRC: gpu.mipmap copies it)
-    ici.initialLayout = LAYOUT_UNDEFINED;
-    Mem stage = {};
-    uint32_t *tmp = decode ? [uint32_t]mem.alloc(w * h) : NULL;
-    defer mem.free(tmp);
-    bool ok = (!decode || tmp) && image_make(&ici, ASPECT_COLOR, &x.image, &x.mem, &x.view) &&
-              mem_get(MEM_UP, total, &stage);
-    size_t at = 0;
-    for (uint32_t k = 0; ok && k < n; k++) {
-        uint32_t lw = x.w >> k ? x.w >> k : 1, lh = x.h >> k ? x.h >> k : 1;
-        uint8_t *to = (uint8_t *)stage.map + at;
-        size_t nb = levels[k].len;
-        if (decode) {
-            ok = unpack(format, levels[k], lw, lh, tmp);
-            pack_px(x.format, tmp, (size_t)lw * lh, to);
-            nb = (size_t)lw * lh * pixel_bytes(x.format);
-        } else {
-            mem.copy_bytes(to, levels[k].ptr, nb);
-        }
-        regions[k].bufferOffset = at;
-        regions[k].imageSubresource = (VkImageSubresourceLayers){ASPECT_COLOR, k, 0, 1};
-        regions[k].imageExtent = (VkExtent3D){lw, lh, 1};
-        at += nb;
-    }
-    ok = ok && once_begin();
-    if (ok) {
-        VkImageMemoryBarrier ib = {};
-        ib.sType = ST_IMAGE_MEMORY_BARRIER;
-        ib.dstAccessMask = ACCESS_TRANSFER_WRITE;
-        ib.oldLayout = LAYOUT_UNDEFINED;
-        ib.newLayout = LAYOUT_TRANSFER_DST;
-        ib.srcQueueFamilyIndex = QUEUE_IGNORED;
-        ib.dstQueueFamilyIndex = QUEUE_IGNORED;
-        ib.image = x.image;
-        ib.subresourceRange = (VkImageSubresourceRange){ASPECT_COLOR, 0, n, 0, 1};
-        vk.CmdPipelineBarrier(copy_cmd, PIPE_STAGE_HOST, PIPE_STAGE_TRANSFER, 0, 0, NULL, 0, NULL, 1, &ib);
-        vkd.CmdCopyBufferToImage(copy_cmd, stage.buf, x.image, LAYOUT_TRANSFER_DST, n, regions);
-        ib.srcAccessMask = ACCESS_TRANSFER_WRITE;
-        ib.dstAccessMask = ACCESS_SHADER_READ;
-        ib.oldLayout = LAYOUT_TRANSFER_DST;
-        ib.newLayout = LAYOUT_SHADER_READ;
-        vk.CmdPipelineBarrier(copy_cmd, PIPE_STAGE_TRANSFER, PIPE_STAGE_VERTEX | PIPE_STAGE_FRAGMENT |
-                              PIPE_STAGE_COMPUTE, 0, 0, NULL, 0, NULL, 1, &ib);
-        ok = once_send(&stage);
-    }
-    mem_put(&stage);
-    if (!ok) {
-        if (x.view) vkd.DestroyImageView(dev, x.view, NULL);
-        if (x.image) vkd.DestroyImage(dev, x.image, NULL);
-        if (x.mem) vk.FreeMemory(dev, x.mem, NULL);
-        if (!why_text[0]) fail("gpu.texture_levels: no memory for it");
-        return t;
-    }
-    x.levels = n;
+    if (!levels_picture(&x, format, w, h, levels, NULL, 0)) return t;
     x.used = true;
     t.id = tex_add(&x);
     t.w = x.w;
     t.h = x.h;
-    t.aniso = n > 1 ? 4 : 0;
+    t.aniso = x.levels > 1 ? 4 : 0;
     return t;
+}
+
+// Larger levels on top of t's (a texture from gpu.texture_levels, or
+// mipmapped): level 0 is w x h now, levels (as gpu.texture_levels takes
+// them, in t's format) down to the one t's largest is half of. t stays the
+// same (its id: every copy of it, in a material, an array, is the sharper
+// one from the next draw on; their t.w, t.h as they were), so a program
+// can start with small levels and add the others as they're needed
+// (std/gfx/stream does). Not waited for. false (gpu.why()) if they don't
+// fit it: t as it was.
+bool add_levels(Texture t, int format, size_t w, size_t h, const uint8_t levels[..][..]) {
+    why_text[0] = '\0';
+    Tex *x = tex_of(&t);
+    if (!x || x.target || !x.pixels) return fail("gpu.add_levels: not a texture made from pixels or levels");
+    if (!levels_right("gpu.add_levels", format, w, h, levels)) return false;
+    size_t n = levels.len, had = x.levels ? x.levels : 1;
+    if (n + had > 15 || texture_format(format) != x.format || (w >> n ? w >> n : 1) != x.w ||
+        (h >> n ? h >> n : 1) != x.h) {
+        return fail("gpu.add_levels: not the levels above the texture's (its format, each twice the next's size)");
+    }
+    Tex made = {.format = x.format};
+    if (!levels_picture(&made, format, w, h, levels, x, 0)) return false;
+    picture_take(x, &made);
+    return true;
+}
+
+// t without its n largest levels (at least one stays): their memory given
+// back once the frames that use them are done; t's the same texture, less
+// sharp near (its id, as gpu.add_levels). false (gpu.why()) if it can't be.
+bool drop_levels(Texture t, int n) {
+    why_text[0] = '\0';
+    Tex *x = tex_of(&t);
+    if (!x || x.target || !x.pixels) return fail("gpu.drop_levels: not a texture made from pixels or levels");
+    if (n < 0 || n >= (int)(x.levels ? x.levels : 1)) return fail("gpu.drop_levels: more levels than it can lose");
+    if (!n) return true;
+    Tex made = {.format = x.format};
+    size_t w = x.w >> n ? x.w >> n : 1, h = x.h >> n ? x.h >> n : 1;
+    if (!levels_picture(&made, RGBA, w, h, (const uint8_t[..][..]){}, x, (uint32_t)n)) return false;
+    picture_take(x, &made);
+    return true;
+}
+
+// The memory t's picture takes on the GPU, in bytes (its levels, its
+// padding; a target's without its depth). 0: none.
+size_t bytes_of(Texture t) {
+    Tex *x = tex_of(&t);
+    if (!x || !ready) return 0;
+    VkMemoryRequirements mr = {};
+    vkd.GetImageMemoryRequirements(dev, x.image, &mr);
+    return (size_t)mr.size;
+}
+
+// ... that a texture from gpu.texture_levels(format, w, h, ...) with this
+// many levels would take (none is made): to plan with. 0: it can't be.
+size_t bytes_for(int format, size_t w, size_t h, int levels) {
+    if (!w || !h || w > 16384 || h > 16384 || levels < 1 || levels > 15 || !start()) return 0;
+    VkImageCreateInfo ici = {};
+    ici.sType = ST_IMAGE_CREATE_INFO;
+    ici.imageType = IMAGE_2D;
+    ici.format = texture_format(format);
+    ici.extent = (VkExtent3D){(uint32_t)w, (uint32_t)h, 1};
+    ici.mipLevels = (uint32_t)levels;
+    ici.arrayLayers = 1;
+    ici.samples = SAMPLES_1;
+    ici.tiling = TILING_OPTIMAL;
+    ici.usage = IMAGE_USAGE_SAMPLED | IMAGE_USAGE_TRANSFER_DST | IMAGE_USAGE_TRANSFER_SRC;
+    ici.initialLayout = LAYOUT_UNDEFINED;
+    VkImage image = 0;
+    if (vkd.CreateImage(dev, &ici, NULL, &image)) return 0;
+    VkMemoryRequirements mr = {};
+    vkd.GetImageMemoryRequirements(dev, image, &mr);
+    vkd.DestroyImage(dev, image, NULL);
+    return (size_t)mr.size;
 }
 
 static {

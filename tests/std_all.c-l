@@ -23,6 +23,7 @@
 #import std/gfx/model
 #import std/gfx/pbr
 #import std/gfx/post
+#import std/gfx/stream
 #import std/gltf
 #import std/gpu
 #import std/hash

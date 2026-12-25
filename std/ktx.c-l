@@ -11,6 +11,9 @@
 //
 //     ktx.save("rock.ktx2", ktx.BC7_SRGB, w, h, levels);   // levels[k]: level k's bytes
 //
+//     ktx.Head hd = ktx.head("rock.ktx2");       // its size, format, levels: no pixels read
+//     ktx.Texture small = ktx.load_levels("rock.ktx2", &hd, 4, hd.levels);   // level 4 and smaller only
+//
 // Formats: Vulkan's numbers (a KTX2 file's vkFormat): ktx.RGBA8, SRGB8,
 // R8, RG8 (pixels: 4, 4, 1, 2 bytes, rows from the top, no padding),
 // BC1, BC1_SRGB, BC4, BC5, BC7, BC7_SRGB (4 x 4 blocks of 8 or 16 bytes:
@@ -137,48 +140,122 @@ size_t level_bytes(int format, size_t w, size_t h) {
     return blocks(format) ? (w + 3) / 4 * ((h + 3) / 4) * b : w * h * b;
 }
 
+// What a KTX2 file has, without its pixels (ktx.head): where each level's
+// bytes are in it, level 0 (the largest) first.
+struct Head {
+    int format;                  // as a Texture's
+    uint32_t w, h;
+    int levels;                  // 1 .. 16 (0: not read, ktx.why() says why)
+    uint64_t at[16];             // each level's place in the file
+    size_t len[16];              // ... its bytes
+};
+
+static {
+
+    // A file's first bytes (its header and level index; size: all of its
+    // bytes) as a Head.
+    Head head_of(const uint8_t bytes[..], uint64_t size) {
+        Head t = {};
+        why_text[0] = '\0';
+        const uint8_t *p = bytes.ptr;
+        if (bytes.len < 80 || memcmp(p, magic, 12) != 0) {
+            fail("ktx: not a KTX2 file");
+            return t;
+        }
+        uint32_t format = get32(p + 12), w = get32(p + 20), h = get32(p + 24), depth = get32(p + 28);
+        uint32_t layers = get32(p + 32), faces = get32(p + 36), levels = get32(p + 40), super = get32(p + 44);
+        if (!block_bytes((int)format)) {
+            snprintf(why_text, sizeof why_text, "ktx: its format (vkFormat %u) isn't one std/ktx reads", format);
+            return t;
+        }
+        if (super) {
+            fail("ktx: supercompressed (Basis Universal, Zstandard, ...): std/ktx doesn't read it");
+            return t;
+        }
+        if (!w || !h || depth || layers || faces != 1) {
+            fail("ktx: not a 2D texture (an array, a cube map, 3D)");
+            return t;
+        }
+        if (!levels) levels = 1;
+        if (levels > 16 || bytes.len < 80 + 24 * (size_t)levels) {
+            fail("ktx: more than 16 levels, or cut short");
+            return t;
+        }
+        for (uint32_t k = 0; k < levels; k++) {
+            uint64_t at = get64(p + 80 + 24 * k), len = get64(p + 88 + 24 * k);
+            size_t lw = w >> k ? w >> k : 1, lh = h >> k ? h >> k : 1;
+            if (len != level_bytes((int)format, lw, lh) || at > size || len > size - at) {
+                fail("ktx: a level's bytes aren't its size, or past the file's end");
+                return t;
+            }
+            t.at[k] = at;
+            t.len[k] = (size_t)len;
+        }
+        t.format = (int)format;
+        t.w = w;
+        t.h = h;
+        t.levels = (int)levels;
+        return t;
+    }
+
+}
+
 // A KTX2 file's bytes as a texture (its levels in bytes: keep them while
 // t is used). t.levels 0 if it isn't one std/ktx reads (ktx.why()).
 Texture read(const uint8_t bytes[..]) {
     Texture t = {};
-    why_text[0] = '\0';
-    const uint8_t *p = bytes.ptr;
-    if (bytes.len < 80 || memcmp(p, magic, 12) != 0) {
-        fail("ktx: not a KTX2 file");
+    Head hd = head_of(bytes, bytes.len);
+    for (int k = 0; k < hd.levels; k++) t.level[k] = bytes[(size_t)hd.at[k]..(size_t)hd.at[k] + hd.len[k]];
+    t.format = hd.format;
+    t.w = hd.w;
+    t.h = hd.h;
+    t.levels = hd.levels;
+    return t;
+}
+
+// What the KTX2 file at path has: its size, format and levels, not their
+// bytes (464 bytes read). levels 0 if it isn't one std/ktx reads (ktx.why()).
+Head head(const char path[..]) {
+    file.File f = file.open(path, "rb");
+    if (!f) {
+        snprintf(why_text, sizeof why_text, "ktx: can't read %.*s", (int)(path.len < 150 ? path.len : 150), path.ptr);
+        return (Head){};
+    }
+    defer f.close();
+    char first[80 + 24 * 16];
+    const char got[..] = f.read(first);
+    int64_t size = f.size();
+    return head_of(((const uint8_t *)got.ptr)[0..got.len], size > 0 ? (uint64_t)size : 0);
+}
+
+// Levels from (the larger) up to, not with, to of the file at path (h: its
+// ktx.head), as t.level[from] .. t.level[to - 1]; t.free() frees them.
+// Only their part of the file is read: a texture's small levels first, the
+// large ones when they're needed. t.levels 0 if it can't be. Any thread
+// (it leaves ktx.why() as it is).
+Texture load_levels(const char path[..], const Head *h, int from, int to) {
+    Texture t = {};
+    if (from < 0 || to > h.levels || from >= to) return t;
+    uint64_t start = h.at[from], end = 0;        // (save writes them side by side, the smallest first)
+    for (int k = from; k < to; k++) {
+        if (h.at[k] < start) start = h.at[k];
+        if (h.at[k] + h.len[k] > end) end = h.at[k] + h.len[k];
+    }
+    file.File f = file.open(path, "rb");
+    if (!f) return t;
+    defer f.close();
+    size_t n = (size_t)(end - start);
+    uint8_t *own = mem.alloc(n);
+    if (!own || !f.seek((int64_t)start) || f.read(((char *)own)[0..n]).len != n) {
+        mem.free(own);
         return t;
     }
-    uint32_t format = get32(p + 12), w = get32(p + 20), h = get32(p + 24), depth = get32(p + 28);
-    uint32_t layers = get32(p + 32), faces = get32(p + 36), levels = get32(p + 40), super = get32(p + 44);
-    if (!block_bytes((int)format)) {
-        snprintf(why_text, sizeof why_text, "ktx: its format (vkFormat %u) isn't one std/ktx reads", format);
-        return t;
-    }
-    if (super) {
-        fail("ktx: supercompressed (Basis Universal, Zstandard, ...): std/ktx doesn't read it");
-        return t;
-    }
-    if (!w || !h || depth || layers || faces != 1) {
-        fail("ktx: not a 2D texture (an array, a cube map, 3D)");
-        return t;
-    }
-    if (!levels) levels = 1;
-    if (levels > 16 || bytes.len < 80 + 24 * (size_t)levels) {
-        fail("ktx: more than 16 levels, or cut short");
-        return t;
-    }
-    for (uint32_t k = 0; k < levels; k++) {
-        uint64_t at = get64(p + 80 + 24 * k), len = get64(p + 88 + 24 * k);
-        size_t lw = w >> k ? w >> k : 1, lh = h >> k ? h >> k : 1;
-        if (len != level_bytes((int)format, lw, lh) || at > bytes.len || len > bytes.len - at) {
-            fail("ktx: a level's bytes aren't its size, or past the file's end");
-            return t;
-        }
-        t.level[k] = bytes[(size_t)at..(size_t)(at + len)];
-    }
-    t.format = (int)format;
-    t.w = w;
-    t.h = h;
-    t.levels = (int)levels;
+    for (int k = from; k < to; k++) t.level[k] = own[(size_t)(h.at[k] - start)..(size_t)(h.at[k] - start) + h.len[k]];
+    t.own = own;
+    t.format = h.format;
+    t.w = h.w;
+    t.h = h.h;
+    t.levels = h.levels;
     return t;
 }
 

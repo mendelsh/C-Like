@@ -1007,7 +1007,7 @@ static {
                 vk.CmdPipelineBarrier(cmd, PIPE_STAGE_TRANSFER, PIPE_STAGE_ALL, 0, 0, NULL, 0, NULL, 1, &ib);
                 continue;
             }
-            Pipe *p = &pipes[run.pipe];
+            Pipe *p = run.pipe < pipes.len ? &pipes[run.pipe] : NULL;   // (none: a copy, a clear)
             stamps_at(&stamps, cmd, run);
             if (open && run.draw && continues(open, run)) {   // in its pass: no barrier
                 picture_body(cmd, st, run);

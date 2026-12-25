@@ -1,0 +1,485 @@
+// std/gfx/stream: more textures than fit in memory. Each is a .ktx2 file
+// (std/ktx: its levels, each half the one before); its small levels are
+// always on the GPU, the sharp ones only while they're needed: read by
+// threads as the camera comes near, dropped when there's no room and
+// others need it. The program sets the memory (Settings.limit_mb).
+//
+//     #import std/gfx/stream
+//
+//     stream.Textures *s = stream.open({.limit_mb = 512});
+//     defer s.close();
+//     gpu.Texture rock = s.add("rock.ktx2");       // its small levels, now (id 0: stream.why())
+//
+//     while (...) {                                 // each frame:
+//         s.see(rock, bounds, &cam, h, 2);          // drawn there, 0..1 of its uv 2 m wide
+//         ... draws with rock, as with any texture
+//         s.next();                                 // the sharper levels that were read, the next asked for
+//     }
+//
+// rock stays the same gpu.Texture (its id): materials, arrays and copies
+// of it are the sharper one from the next draw on. A texture not said to
+// be seen (s.see, or s.use with a size in pixels) keeps what it has while
+// there is room, and is the first to give it back.
+//
+// A glTF model's textures: model.of(&g, model.FULL, {.cache = "cache",
+// .stream = s}), then model.see(&m, s, place, &cam, h) each frame.
+//
+// How sharp: the level with about a texel a pixel at the nearest point
+// seen. When all that's wanted is more than the limit, all of it is taken
+// a little less sharp (s.blur levels), until it fits; the small levels
+// (Settings.small) stay whatever the limit. For a moment, while a texture
+// changes, its old levels are there too, and what is on its way to the GPU
+// is in the program's memory (upload_mb a frame, or one level if larger).
+//
+// Nothing waits: s.next() takes what the threads have read. s.finish()
+// does wait, until all that's seen is there (behind a loading screen, for
+// a picture). One thread uses s (the one that draws).
+#module stream
+
+#import std/gfx
+#import std/gpu
+#import std/ktx
+#import std/thread
+#import std/list
+#import std/vec
+#import std/math
+#import std/mem
+#import std/str
+#include <stdio.h>
+
+/// How s keeps its textures; every field's zero is the default.
+struct Settings {
+    int limit_mb;                // the levels' memory on the GPU, all textures' (0: 512)
+    int small;                   // levels this wide and high or smaller are always there (0: 128)
+    int upload_mb;               // copied to the GPU a frame, at most (0: 4; a level larger than that: alone)
+    int threads;                 // that read files (0: 2)
+};
+
+static {
+
+    #define SEEN_FRAMES 60               // (not seen this long: first to give its levels back)
+    #define JOBS 8                       // (read or waiting for it, at most)
+    #define JOB_BYTES ((size_t)64 << 20)
+    #define RETRY_FRAMES 600             // (a file that couldn't be read: again after)
+    #define BLUR_STEP 0.25f
+
+    struct Item {
+        char *path;                  // (NULL: a free place)
+        ktx.Head head;
+        size_t bytes[16];            // level k and all smaller ones: their memory on the GPU (up to base)
+        gpu.Texture tex;
+        int uses;                    // how many times added (0: dropped, a thread still reads for it)
+        int base;                    // the largest level always there
+        int have;                    // the largest there now
+        int target;                  // the largest that should be
+        float px;                    // the most pixels its 0..1 spans, in frame seen
+        float lod;                   // the level with a texel a pixel (its fraction too)
+        uint64_t seen;               // the frame it was last (0: never)
+        bool loading;
+        uint64_t retry;              // (not before this frame)
+    };
+
+    struct Job {
+        uint32_t item;
+        const char *path;            // (the item's: it stays till the job is back)
+        ktx.Head head;
+        int from, to;
+        size_t bytes;                // on the GPU
+        ktx.Texture data;            // (levels 0: it couldn't be read)
+    };
+
+    char why_text[300];
+
+    bool fail(const char *what, const char *path, const char *more) {
+        snprintf(why_text, sizeof why_text, "%s%s%s%s", what, path, more[0] ? ": " : "", more);
+        return false;
+    }
+
+    // A thread: reads what's asked for, till close.
+    void reader(Textures *s) {
+        s.lock.lock();
+        defer s.lock.unlock();
+        while (true) {
+            while (!s.stop && !s.asked.len) s.more.wait(&s.lock);
+            if (s.stop) return;
+            Job j = s.asked[0];
+            for (size_t i = 1; i < s.asked.len; i++) s.asked[i - 1] = s.asked[i];
+            s.asked.len--;
+            s.lock.unlock();
+            j.data = ktx.load_levels(str.from_c(j.path), &j.head, j.from, j.to);
+            s.lock.lock();
+            s.read.push(j);
+            s.ready.signal();
+        }
+    }
+
+    int gpu_format(int format) {
+        switch (format) {
+        case ktx.R8: return gpu.R8;
+        case ktx.RG8: return gpu.RG8;
+        case ktx.SRGB8: return gpu.SRGB;
+        case ktx.BC1: return gpu.BC1;
+        case ktx.BC1_SRGB: return gpu.BC1_SRGB;
+        case ktx.BC4: return gpu.BC4;
+        case ktx.BC5: return gpu.BC5;
+        case ktx.BC7: return gpu.BC7;
+        case ktx.BC7_SRGB: return gpu.BC7_SRGB;
+        default: return gpu.RGBA;
+        }
+    }
+
+    Item *item_of(Textures *s, gpu.Texture t) {
+        if (!t.id || t.id >= s.places.len || !s.places[t.id]) return NULL;
+        return &s.items[s.places[t.id] - 1];
+    }
+
+    void item_free(Item *it) {
+        mem.free(it.path);
+        *it = (Item){};
+    }
+
+    // The largest level it should have, all blur levels less sharp.
+    int target_of(const Textures *s, const Item *it, float blur) {
+        if (!it.seen || s.frame - it.seen > SEEN_FRAMES || it.px <= 0) return it.base;
+        float l = it.lod + blur;
+        return l <= 0 ? 0 : l >= (float)it.base ? it.base : (int)l;
+    }
+
+    size_t wanted_at(const Textures *s, float blur) {
+        size_t sum = 0;
+        for (size_t i = 0; i < s.items.len; i++) {
+            const Item *it = &s.items[i];
+            if (it.uses) sum += it.bytes[target_of(s, it, blur)];
+        }
+        return sum;
+    }
+
+    // The levels the threads have read, to the GPU (at most most bytes;
+    // the first in any case).
+    void take(Textures *s, size_t most) {
+        size_t sent = 0;
+        while (true) {
+            s.lock.lock();
+            if (!s.read.len || (sent && sent + s.read[0].bytes > most)) {
+                s.lock.unlock();
+                return;
+            }
+            Job j = s.read[0];
+            for (size_t i = 1; i < s.read.len; i++) s.read[i - 1] = s.read[i];
+            s.read.len--;
+            s.lock.unlock();
+            Item *it = &s.items[j.item];
+            it.loading = false;
+            s.loading--;
+            s.coming -= j.bytes;
+            if (!it.uses) {                      // (dropped meanwhile)
+                item_free(it);
+            } else if (!j.data.levels) {
+                fail("std/gfx/stream: can't read ", it.path, "");
+                it.retry = s.frame + RETRY_FRAMES;
+            } else if (!gpu.add_levels(it.tex, gpu_format(j.head.format), level_side(j.head.w, j.from),
+                                       level_side(j.head.h, j.from), j.data.level[j.from..j.to])) {
+                fail("std/gfx/stream: ", it.path, gpu.why());
+                it.retry = s.frame + RETRY_FRAMES;
+            } else {
+                it.have = j.from;
+                s.used += j.bytes;
+                s.loads++;
+                sent += j.bytes;
+            }
+            j.data.free();
+        }
+    }
+
+    size_t level_side(uint32_t side, int k) {
+        return side >> k ? side >> k : 1;
+    }
+
+    // Levels some texture has past its target, dropped: the longest not
+    // seen first. false: none has any.
+    bool give_back(Textures *s) {
+        Item *best = NULL;
+        for (size_t i = 0; i < s.items.len; i++) {
+            Item *it = &s.items[i];
+            if (!it.uses || it.loading || it.have >= it.target) continue;
+            if (!best || it.seen < best.seen ||
+                (it.seen == best.seen && it.bytes[it.have] - it.bytes[it.target] > best.bytes[best.have] - best.bytes[best.target])) {
+                best = it;
+            }
+        }
+        if (!best) return false;
+        if (!gpu.drop_levels(best.tex, best.target - best.have)) return fail("std/gfx/stream: ", best.path, gpu.why());
+        size_t less = best.bytes[best.have] - best.bytes[best.target];
+        s.used -= less;
+        s.leaving[s.frame % 4] += less;
+        best.have = best.target;
+        s.drops++;
+        return true;
+    }
+
+    // What each should have; what's needed for it asked for, as far as
+    // there's room (made by dropping). at_once: s.finish's (the frames that
+    // drew with what's dropped are not waited for).
+    void plan(Textures *s, bool at_once) {
+        size_t limit = (size_t)s.set.limit_mb << 20;
+        for (size_t i = 0; i < s.items.len; i++) {
+            Item *it = &s.items[i];
+            if (it.uses && it.px > 0) {
+                it.lod = math.log2((float)(it.head.w > it.head.h ? it.head.w : it.head.h) / it.px);
+            }
+        }
+        // less sharp until it fits; sharper again only with some room to
+        // spare (so it doesn't go back and forth)
+        size_t sum = wanted_at(s, s.blur);
+        while (sum > limit && s.blur < 40) {
+            s.blur += BLUR_STEP;
+            sum = wanted_at(s, s.blur);
+        }
+        while (s.blur > 0) {
+            size_t more = wanted_at(s, s.blur - BLUR_STEP);
+            if (more > limit / 10 * 9) break;
+            s.blur -= BLUR_STEP;
+            sum = more;
+        }
+        s.wanted = sum;
+        for (size_t i = 0; i < s.items.len; i++) {
+            Item *it = &s.items[i];
+            if (it.uses) it.target = target_of(s, it, s.blur);
+        }
+        while (s.used + s.coming > limit && give_back(s)) {}
+        while (s.loading < JOBS && (!s.loading || s.coming < JOB_BYTES)) {
+            Item *best = NULL;
+            for (size_t i = 0; i < s.items.len; i++) {   // (the one the most levels short, then the largest seen)
+                Item *it = &s.items[i];
+                if (!it.uses || it.loading || it.target >= it.have || it.retry > s.frame) continue;
+                int lack = it.have - it.target, most = best ? best.have - best.target : 0;
+                if (!best || lack > most || (lack == most && it.px > best.px)) best = it;
+            }
+            if (!best) break;
+            size_t need = best.bytes[best.target] - best.bytes[best.have];
+            size_t going = at_once ? 0 : s.leaving[0] + s.leaving[1] + s.leaving[2] + s.leaving[3];
+            while (s.used + s.coming + need > limit && give_back(s)) {}
+            if (s.used + s.coming + need + going > limit) break;   // (when the frames that have it are done)
+            Job j = {.item = (uint32_t)(best - &s.items[0]), .path = best.path, .head = best.head,
+                     .from = best.target, .to = best.have, .bytes = need};
+            best.loading = true;
+            s.loading++;
+            s.coming += need;
+            s.lock.lock();
+            s.asked.push(j);
+            s.more.signal();
+            s.lock.unlock();
+        }
+    }
+
+}
+
+/// The textures of a world (stream.open). Its numbers are to be read
+/// (a debug view); set.limit_mb can be changed at any time.
+struct Textures {
+    Settings set;
+    size_t used;                 // bytes on the GPU now
+    size_t wanted;               // ... of what should be there
+    size_t coming;               // ... asked for, not there yet
+    int loading;                 // textures being read
+    float blur;                  // how many levels less sharp all are, to fit the limit
+    uint64_t loads, drops;       // how many times one got sharper, less sharp
+    uint64_t frame;              // s.next()'s count
+    // its own
+    [Item]list.List items;
+    [uint32_t]list.List places;  // a texture's id: its item + 1
+    size_t leaving[4];           // dropped in the last frames: the GPU may still have it
+    [Job]list.List asked, read;  // (lock)
+    bool stop;                   // (lock)
+    thread.Mutex lock;
+    thread.Cond more, ready;
+    thread.Thread threads[8];
+    int nthreads;
+};
+
+/// Why the last add failed, or the last file couldn't be read.
+const char *why(void) {
+    return why_text;
+}
+
+/// Room for a world's textures (set: its memory, ...). NULL: no memory, or
+/// no thread (stream.why()).
+Textures *open(Settings set = {}) {
+    Textures *s = mem.zero(1);
+    if (!s) {
+        fail("std/gfx/stream: no memory", "", "");
+        return NULL;
+    }
+    if (set.limit_mb <= 0) set.limit_mb = 512;
+    if (set.small <= 0) set.small = 128;
+    if (set.upload_mb <= 0) set.upload_mb = 4;
+    if (set.threads <= 0) set.threads = 2;
+    if (set.threads > 8) set.threads = 8;
+    s.set = set;
+    s.frame = 1;
+    for (int i = 0; i < set.threads; i++) {
+        thread.Thread t = thread.start(reader, s);
+        if (!t.ok) break;
+        s.threads[s.nthreads++] = t;
+    }
+    if (!s.nthreads) {
+        fail("std/gfx/stream: ", "", thread.why());
+        mem.free(s);
+        return NULL;
+    }
+    return s;
+}
+
+/// Its threads ended, its textures dropped (before gpu.close, or after).
+void close(Textures *s) {
+    if (!s) return;
+    s.lock.lock();
+    s.stop = true;
+    s.more.broadcast();
+    s.lock.unlock();
+    for (int i = 0; i < s.nthreads; i++) s.threads[i].join();
+    for (size_t i = 0; i < s.read.len; i++) s.read[i].data.free();
+    s.read.free();
+    s.asked.free();
+    for (size_t i = 0; i < s.items.len; i++) {
+        if (s.items[i].uses) gpu.drop_texture(s.items[i].tex);
+        item_free(&s.items[i]);
+    }
+    s.items.free();
+    s.places.free();
+    mem.free(s);
+}
+
+/// The .ktx2 file at path as a texture (std/ktx's formats; made by
+/// ktx.save, model.of's cache, or another tool): its small levels read and
+/// on the GPU now, the others when it's seen near. t.w, t.h: the file's
+/// size. A path added before: the same texture (each add its own s.drop).
+/// Its id is 0 if it can't be (stream.why()).
+gpu.Texture add(Textures *s, const char path[..]) {
+    why_text[0] = '\0';
+    gpu.Texture none = {};
+    size_t at = s.items.len;
+    for (size_t i = 0; i < s.items.len; i++) {
+        Item *it = &s.items[i];
+        if (!it.path) at = i;
+        else if (it.uses && str.eq(path, str.from_c(it.path))) {
+            it.uses++;
+            return it.tex;
+        }
+    }
+    Item it = {.uses = 1};
+    it.path = mem.zero(path.len + 1);
+    if (!it.path) {
+        fail("std/gfx/stream: no memory", "", "");
+        return none;
+    }
+    mem.copy(it.path, path.ptr, path.len);
+    it.head = ktx.head(path);
+    int n = it.head.levels;
+    while (it.base < n - 1 && (level_side(it.head.w, it.base) > (size_t)s.set.small ||
+                               level_side(it.head.h, it.base) > (size_t)s.set.small)) {
+        it.base++;
+    }
+    ktx.Texture small = n ? ktx.load_levels(path, &it.head, it.base, n) : (ktx.Texture){};
+    defer small.free();
+    if (!small.levels) {
+        fail("std/gfx/stream: ", n ? "can't read " : ktx.why(), n ? it.path : "");
+        mem.free(it.path);
+        return none;
+    }
+    int format = gpu_format(it.head.format);
+    it.tex = gpu.texture_levels(format, level_side(it.head.w, it.base), level_side(it.head.h, it.base),
+                                small.level[it.base..n]);
+    if (!it.tex.id) {
+        fail("std/gfx/stream: ", it.path, gpu.why());
+        mem.free(it.path);
+        return none;
+    }
+    it.tex.w = it.head.w;
+    it.tex.h = it.head.h;
+    if (n > 1) it.tex.aniso = 4;
+    const Item *like = NULL;                     // (one of the same shape: its numbers)
+    for (size_t i = 0; i < s.items.len && !like; i++) {
+        const Item *o = &s.items[i];
+        if (o.path && o.head.format == it.head.format && o.head.w == it.head.w && o.head.h == it.head.h &&
+            o.head.levels == n) {
+            like = o;
+        }
+    }
+    for (int k = 0; k < n; k++) {
+        it.bytes[k] = like ? like.bytes[k] :
+                      k > it.base ? 0 : gpu.bytes_for(format, level_side(it.head.w, k), level_side(it.head.h, k), n - k);
+    }
+    it.have = it.target = it.base;
+    s.used += it.bytes[it.base];
+    if (at == s.items.len) s.items.push(it);
+    else s.items[at] = it;
+    while (s.places.len <= it.tex.id) s.places.push(0);
+    s.places[it.tex.id] = (uint32_t)at + 1;
+    return it.tex;
+}
+
+/// One add of t taken back; the last one: t is dropped (gpu.drop_texture).
+/// false: t isn't s's.
+bool drop(Textures *s, gpu.Texture t) {
+    Item *it = item_of(s, t);
+    if (!it) return false;
+    if (--it.uses > 0) return true;
+    gpu.drop_texture(it.tex);
+    s.places[t.id] = 0;
+    s.used -= it.bytes[it.have];
+    s.leaving[s.frame % 4] += it.bytes[it.have];
+    if (!it.loading) item_free(it);              // (else when its thread is done)
+    return true;
+}
+
+/// t is drawn this frame, its 0..1 (its whole picture once) spanning about
+/// pixels pixels where it's nearest. Several times a frame: the most counts.
+/// A texture that isn't s's: nothing.
+void use(Textures *s, gpu.Texture t, float pixels) {
+    Item *it = item_of(s, t);
+    if (!it) return;
+    if (it.seen != s.frame || pixels > it.px) it.px = pixels;
+    it.seen = s.frame;
+}
+
+/// How many pixels a thing size wide spans, where b (in the world:
+/// b.moved(...)) is nearest to cam, in a picture height pixels high.
+float pixels(gfx.Bounds b, const gfx.Camera *cam, int height, float size) {
+    if (cam.ortho > 0) return size * (float)height / (2 * cam.ortho);
+    vec.vec3 near = vec.max(b.lo, vec.min(b.hi, cam.pos));
+    float d = vec.length(near - cam.pos), least = cam.near > 0 ? cam.near : 0.1f;
+    float fov = cam.fov > 0 ? cam.fov : math.PI_F / 3;
+    return size * (float)height / (2 * math.tan(fov / 2) * (d > least ? d : least));
+}
+
+/// t is drawn this frame on something with bounds b (in the world), as cam
+/// sees it in a picture height pixels high; size: how wide 0..1 of its uv
+/// is there (a 10 m wall with uv 0..5: 2).
+void see(Textures *s, gpu.Texture t, gfx.Bounds b, const gfx.Camera *cam, int height, float size) {
+    s.use(t, pixels(b, cam, height, size));
+}
+
+/// Once a frame, after what's seen was said: the levels read since go to
+/// the GPU (upload_mb at most), others are asked for or dropped. Doesn't
+/// wait.
+void next(Textures *s) {
+    take(s, (size_t)s.set.upload_mb << 20);
+    plan(s, false);
+    s.frame++;
+    s.leaving[s.frame % 4] = 0;
+}
+
+/// Waits until all that's seen is as sharp as it should be (what can be
+/// read): before a picture, behind a loading screen. After the frame's
+/// s.see and s.use, before its s.next.
+void finish(Textures *s) {
+    while (true) {
+        take(s, SIZE_MAX);
+        plan(s, true);
+        if (!s.loading) return;
+        s.lock.lock();
+        while (!s.read.len) s.ready.wait(&s.lock);
+        s.lock.unlock();
+    }
+}

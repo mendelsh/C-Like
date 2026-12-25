@@ -1,0 +1,19 @@
+head: 512 x 512, 10 levels; read from level 3: 80, level 2 0 bytes
+levels added: 3 -> 1 (1), here 40 (40), its memory as said 1
+levels dropped: 5 (1), here 120 (120)
+refused: 0 (gpu.add_levels: not the levels above the texture's (its format, each twice the next's size)), 0 (gpu.drop_levels: more levels than it can lose)
+added: level 4 (4), 512 x 512
+seen: 0 (0) 2 (2), not seen 4 (4)
+without waiting: 1 (1)
+all near: the least sharp level 1 (1), less sharp 1, in the limit 1
+standing still: 0 read, 0 dropped
+one near: 0 (0), blur 0; always in the limit 1
+again: the same 1, one dropped: 0 (0)
+gone: 4 (4), std/gfx/stream: can't read build/std_gfx_stream_gone.ktx2
+cut short: 0, std/gfx/stream: ktx: a level's bytes aren't its size, or past the file's end
+not s's: 0
+dropped while read: its count right 1
+model: 0..1 of its uv 0.50 wide (0.50), level 4 (4)
+  from 8 m: level 4
+  from 4 m: level 3
+  from 1 m: level 1

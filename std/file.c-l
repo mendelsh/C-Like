@@ -12,6 +12,8 @@
 //     char buf[65536];
 //     char got[..];
 //     while ((got = f.read(buf)).len > 0) ...        // the part of buf filled
+//     f.seek(4096);                                 // the next read (or write) from there
+//     f.size()                                      // its bytes now
 //     f.close();
 //
 //     str.Buf line = {};
@@ -53,6 +55,23 @@ static {
         return len;
     }
 
+    // C's fseek and ftell, past 2 GB on Windows too (its long is 32 bits).
+    bool seek_to(File f, int64_t at, int from) {
+#if defined(_WIN32)
+        return _fseeki64(f, at, from) == 0;
+#else
+        return (long)at == at && c.fseek(f, (long)at, from) == 0;
+#endif
+    }
+
+    int64_t place(File f) {
+#if defined(_WIN32)
+        return _ftelli64(f);
+#else
+        return c.ftell(f);
+#endif
+    }
+
 }
 
 // mode: like C's fopen ("r", "w", "a", "r+", ...). NULL if it can't. A
@@ -81,6 +100,20 @@ bool close(File f) {
 char[..] read(File f, char buf[..]) {
     size_t n = buf.len ? c.fread(buf.ptr, 1, buf.len, f) : 0;
     return buf[0..n];
+}
+
+// The next read (or write) at byte at of the file. false if it can't.
+bool seek(File f, int64_t at) {
+    return seek_to(f, at, SEEK_SET);
+}
+
+// How many bytes the file has (-1: it can't say: a pipe). The next read is
+// where it was.
+int64_t size(File f) {
+    int64_t was = place(f);
+    if (was < 0 || !seek_to(f, 0, SEEK_END)) return -1;
+    int64_t n = place(f);
+    return seek_to(f, was, SEEK_SET) ? n : -1;
 }
 
 // false if it couldn't all be written.

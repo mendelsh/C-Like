@@ -44,10 +44,16 @@
 // (all of them built where it's used: a program whose models are never
 // skinned or morphed can call gfx.draw_mesh_with on &p.mesh itself, as
 // before).
+//
+// Textures that don't all fit in the GPU's memory (std/gfx/stream):
+// model.of(&g, model.FULL, {.cache = "cache", .stream = s}): only their
+// small levels stay there, the sharp ones as they're seen near;
+// model.see(&m, s, place, &cam, height) each frame m is drawn, then s.next().
 #module model
 
 #import std/gltf
 #import std/gfx
+#import std/gfx/stream
 #import std/gpu
 #import std/image
 #import std/vec
@@ -90,6 +96,12 @@ struct Settings {
     // decoding or encoding then); a file each image and format, named by
     // their SHA-256 (a changed image: a new one; old ones stay). NULL: none.
     const char *cache;
+    // its compressed textures in a stream (std/gfx/stream), from their
+    // files in cache (needed: without it, or for one that isn't compressed,
+    // the texture is all on the GPU): only what model.see sees near is
+    // there sharp. The stream closed after the model is freed. NULL: all of
+    // each, at once.
+    stream.Textures *stream;
 };
 
 /// A part's material (FULL: all of it; SIMPLE: its factors, and textures
@@ -123,6 +135,8 @@ struct Part {
     bool visible;                // its node shown (model.update keeps it)
     int draw;                    // its draw in g (g.draws)
     int material;
+    gfx.Bounds box;              // around its mesh, before world (with Settings.stream: model.see's)
+    float uv_size;               // ... how wide 0..1 of its uv is on it
     vec.vec4 base_color;
     gpu.Texture base_texture;    // (the model's white one if it has none)
     Material look;
@@ -160,6 +174,37 @@ static {
             }
         }
         return r;
+    }
+
+    // How wide 0..1 of a mesh's uv is on it: from its triangles' areas, on
+    // it and in the uv (at most some 2000 of them, evenly). 0: no uv.
+    float uv_size_of(const gfx.Mesh *m) {
+        size_t n = (m.index.len ? m.index.len : m.pos.len) / 3, step = n / 2000 + 1;
+        if (m.uv.len != m.pos.len) return 0;
+        double on = 0, in_uv = 0;
+        for (size_t i = 0; i < n; i += step) {
+            size_t a = 3 * i, b = a + 1, c = a + 2;
+            if (m.index.len) {
+                a = m.index[a];
+                b = m.index[b];
+                c = m.index[c];
+            }
+            if (a >= m.pos.len || b >= m.pos.len || c >= m.pos.len) continue;
+            vec.vec2 u = m.uv[b] - m.uv[a], v = m.uv[c] - m.uv[a];
+            on += vec.length(vec.cross(m.pos[b] - m.pos[a], m.pos[c] - m.pos[a]));
+            in_uv += math.abs(u.x * v.y - u.y * v.x);
+        }
+        return in_uv > 0 ? (float)math.sqrt(on / in_uv) : 0;
+    }
+
+    // The most a matrix makes a thing longer.
+    float scale_of(vec.mat4 m) {
+        float most = 0;
+        for (int j = 0; j < 3; j++) {
+            float l = vec.length((vec.vec3){m.col[j].x, m.col[j].y, m.col[j].z});
+            if (l > most) most = l;
+        }
+        return most;
     }
 
     // Part p's factors from its material gm (made, or changed by an
@@ -240,7 +285,14 @@ static {
         int n = snprintf(path, sizeof path, "%s/", m.set.cache);
         for (int i = 0; i < 16 && n > 0 && (size_t)n + 3 < sizeof path; i++) n += snprintf(path + n, 3, "%02x", digest[i]);
         snprintf(path + n, sizeof path - (size_t)n, ".ktx2");
-        ktx.Texture kt = ktx.load(str.from_c(path));
+        if (m.set.stream) {
+            ktx.Head hd = ktx.head(str.from_c(path));
+            if (hd.levels && hd.format == ktx_for(format)) {
+                t = m.set.stream.add(str.from_c(path));
+                if (t.id) return t;
+            }
+        }
+        ktx.Texture kt = m.set.stream ? (ktx.Texture){} : ktx.load(str.from_c(path));
         defer kt.free();
         if (kt.levels && kt.format == ktx_for(format)) {
             t = gpu.texture_levels(format, kt.w, kt.h, kt.level[0..(size_t)kt.levels]);
@@ -262,6 +314,9 @@ static {
             m.report.add("the texture cache: ");
             m.report.add(str.from_c(ktx.why()));
             m.report.push('\n');
+        } else if (m.set.stream) {
+            t = m.set.stream.add(str.from_c(path));
+            if (t.id) return t;
         }
         return gpu.texture_levels(format, w, h, parts[0..(size_t)levels]);
     }
@@ -408,6 +463,10 @@ Model of(const gltf.Model *g, Kind kind = SIMPLE, Settings set = {}) {
                     m.report.add("copies (instancing) of a skinned or morphed mesh: one drawn\n");
                 }
             }
+            if (m.set.stream) {
+                part.box = part.mesh.bounds();
+                part.uv_size = uv_size_of(&part.mesh);
+            }
             part.visible = g.draws[d].visible;
             part.draw = (int)d;
             part.material = p.material;
@@ -487,6 +546,7 @@ void free(Model *m) {
     for (size_t i = 0; i < m.poses.len; i++) mem.free(m.poses[i].matrices.ptr);
     m.poses.free();
     for (size_t i = 0; i < m.textures.len; i++) {
+        if (m.set.stream && m.set.stream.drop(m.textures[i])) continue;
         if (m.textures[i].id) gpu.drop_texture(m.textures[i]);
     }
     m.textures.free();
@@ -531,6 +591,34 @@ bool store(Model *m) {
     [vec.mat4]gfx.Transform t = {};
     t.turn = place.matrix() @ p.world;
     return t;
+}
+
+/// m is drawn this frame, placed by place, as cam sees it in a picture
+/// height pixels high: its textures in s (Settings.stream's) as sharp as
+/// its visible parts need, each where it's nearest (a skinned part: about
+/// where its pose has it). Nothing for the parts that aren't shown. Then
+/// s.next() once a frame.
+[R] void see(const Model *m, stream.Textures *s, [R]gfx.Transform place, const gfx.Camera *cam, int height) {
+    vec.mat4 at = place.matrix();
+    for (size_t i = 0; i < m.parts.len; i++) {
+        const Part *p = &m.parts[i];
+        if (!p.visible || p.uv_size <= 0) continue;
+        float most = 0;                          // (pixels 1 wide on the mesh spans)
+        size_t copies = p.instances.len ? p.instances.len : 1;
+        for (size_t c = 0; c < copies; c++) {
+            vec.mat4 to = at @ (p.instances.len ? p.instances[c] : p.skin && p.skin.matrices.len ? p.skin.matrices[0] : p.world);
+            float px = stream.pixels(p.box.moved(to), cam, height, scale_of(to));
+            if (px > most) most = px;
+        }
+        const Material *look = &p.look;
+        gpu.Texture ts[5] = {p.base_texture, look.normal_texture, look.metal_texture, look.occlusion_texture,
+                             look.emissive_texture};
+        for (int j = 0; j < 5; j++) {
+            gfx.UV uv = look.uvs[j];             // (scaled: more of it on the same width)
+            float k = math.max(vec.length((vec.vec2){uv.u.x, uv.v.x}), vec.length((vec.vec2){uv.u.y, uv.v.y}));
+            s.use(ts[j], most * p.uv_size / (k > 0 ? k : 1));
+        }
+    }
 }
 
 /// glTF file g's cameras (its default scene's nodes that have one, in the
