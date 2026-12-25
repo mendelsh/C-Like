@@ -1,0 +1,65 @@
+// needs: gpu
+// A function as a generic's argument in GPU code: a kernel calling
+// [int, twice]apply(x); a kernel that is a function's own version
+// ([twice]times_f); the same from inside a generic that passes its own
+// argument on; a gpu.draw inside a generic, its corner function's version
+// chosen by the generic's argument.
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+
+int twice(int x) { return 2 * x; }
+int plus_ten(int x) { return x + 10; }
+
+[T, f] T apply(T x) { return f(x) + 1; }
+
+void by_apply(size_t i, int g_a[..]) { g_a[i] = [int, twice]apply(g_a[i]) + [int, plus_ten]apply(g_a[i]); }
+
+[f] void times_f(size_t i, int g_a[..]) { g_a[i] = f(g_a[i]); }
+
+[f] bool on_all(int a[..]) { return gpu.run(a.len, [f]times_f, {gpu.INDEX, a}); }
+
+struct Corner {
+    gpu.Place at;
+    vec.vec3 color;
+};
+
+vec.vec2 stay(vec.vec2 p, uint32_t copy, float a) { return p; }
+vec.vec2 slide(vec.vec2 p, uint32_t copy, float a) { return (vec.vec2){p.x + a * (float)copy, p.y}; }
+
+[A, move] Corner moved(size_t i, uint32_t copy, const vec.vec2 pos[..], A a) {
+    vec.vec2 p = move(pos[i], copy, a);
+    return (Corner){{p.x, p.y, 0, 1}, {1, 1, 1}};
+}
+
+vec.vec4 paint(Corner c) { return (vec.vec4){c.color.x, c.color.y, c.color.z, 1}; }
+
+[A, move] bool drawn(uint32_t px[..], const vec.vec2 pos[..], A a) {
+    return gpu.draw({64, 8}, px, pos.len, [A, move]moved, {gpu.INDEX, gpu.INSTANCE, pos, a}, paint, {gpu.CORNER},
+                    {.instances = 3});
+}
+
+void show(const char *name, bool ok, const uint32_t px[..]) {
+    printf("%-6s ", name);
+    if (!ok) printf("%s", gpu.why());
+    for (int x = 2; x < 64; x += 4) printf("%c", px[4 * 64 + x] == 0xffffffffu ? '#' : '.');
+    printf("\n");
+}
+
+int main(void) {
+    defer gpu.close();
+    int a[3] = {1, 2, 3};
+    bool ok = gpu.run(3, by_apply, {gpu.INDEX, a});
+    printf("called in a kernel:    %d %d %d%s\n", a[0], a[1], a[2], ok ? "" : gpu.why());
+    ok = gpu.run(3, [twice]times_f, {gpu.INDEX, a});
+    printf("the kernel's own:      %d %d %d%s\n", a[0], a[1], a[2], ok ? "" : gpu.why());
+    ok = [plus_ten]on_all(a) && [twice]on_all(a);
+    printf("passed on by a generic: %d %d %d%s\n", a[0], a[1], a[2], ok ? "" : gpu.why());
+    static uint32_t px[64 * 8];
+    vec.vec2 pos[6] = {{-1, -1}, {-0.75f, -1}, {-0.75f, 1}, {-1, -1}, {-0.75f, 1}, {-1, 1}};
+    ok = [float, stay]drawn(px, pos, 0.5f);
+    show("stay", ok, px);
+    ok = [float, slide]drawn(px, pos, 0.5f);
+    show("slide", ok, px);
+    return 0;
+}

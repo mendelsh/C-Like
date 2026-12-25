@@ -8,6 +8,18 @@
 // the GPU its start): the copies' corners in one go. A plain gfx.Mesh and
 // its draw are unchanged by it: a program that never draws copies never
 // builds this one's code (its own corner function).
+//
+// Moving corners (wind in the leaves): a function of the program's gives
+// each corner its place, from a value of any type:
+//
+//     struct Wind { vec.vec3 dir; float time; };
+//     vec.vec3 sway(gfx.Corner c, vec.vec3 local, uint32_t copy, Wind w) {   // GPU code
+//         return c.world + w.dir * (local.y * math.sin(w.time + (float)copy));
+//     }
+//     gfx.draw_instanced_moved(screen, &tree, &cam, forest, places, Wind, sway, wind,
+//                              light.shade, suns, cam.pos, look);
+//
+// (light.cast_all_moved: the shadows moving with them.)
 #module gfx
 
 #import std/vec
@@ -100,3 +112,35 @@ static {
 #define draw_instanced_with(t, m, cam, tr, places, paint, ...)                                \
     (prepare_instanced((t), (m), (cam), (tr), (places), (vec.vec4){1, 1, 1, 1}) &&            \
      (!prepared.corners || DRAW_INSTANCED((t), paint, gpu.CORNER, __VA_ARGS__)))
+
+/// gfx's corner function for copies whose corners move gives new places
+/// (draw_instanced_moved): c.world as the copy's matrix puts it, local the
+/// mesh's own pos, copy which one, with the draw's value.
+[A, move] Corner moved_corner(size_t i, uint32_t copy, const vec.mat4 mats[..], const vec.vec3 pos[..],
+                              const vec.vec3 normal[..], const vec.vec2 uv[..], const vec.vec2 uv2[..],
+                              const vec.vec4 color[..], const uint32_t index[..], vec.vec4 one_color,
+                              uint32_t parts, A with) {
+    Corner co = instanced_corner(i, copy, mats, pos, normal, uv, uv2, color, index, one_color, parts);
+    vec.vec3 local = pos[parts & HAS_INDEX ? index[i] : i];
+    vec.vec3 w = move(co, local, copy, with);
+    co.world = w;
+    co.at = mats[0] @ (vec.vec4){w.x, w.y, w.z, 1};
+    return co;
+}
+
+// As DRAW_INSTANCED, each corner moved by move(gfx.Corner, local, copy, with), with an A.
+#define DRAW_MOVED(t, A, move, with, paint, ...)                                              \
+    gpu.draw(canvas(t), prepared.corners, [A, move]moved_corner,                              \
+             {gpu.INDEX, gpu.INSTANCE, prepared_copies.mat_list, prepared.pos,                \
+              prepared.normal, prepared.uv, prepared.uv2, prepared.color, prepared.index,     \
+              prepared.one_color, prepared.parts, with},                                      \
+             paint, {__VA_ARGS__}, prepared.how)
+
+/// As gfx.draw_instanced_with, each corner put where move says: GPU code,
+/// vec.vec3 move(gfx.Corner c, vec.vec3 local, uint32_t copy, A with): its
+/// place in the world, from c.world (where the copy's matrix puts it),
+/// local (its place in the mesh: how high up the tree), which copy, and
+/// with, the program's value of type A. The normals stay the copy's.
+#define draw_instanced_moved(t, m, cam, tr, places, A, move, with, paint, ...)                \
+    (prepare_instanced((t), (m), (cam), (tr), (places), (vec.vec4){1, 1, 1, 1}) &&            \
+     (!prepared.corners || DRAW_MOVED((t), A, move, with, paint, gpu.CORNER, __VA_ARGS__)))

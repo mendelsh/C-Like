@@ -235,14 +235,25 @@ static {
         return false;
     }
 
-    // Is token k (a name) declared there: a type's name or * before it, and
-    // =, ;, ,, [ or ) after it (int list = 0;  Box *list,  f(Box list) ...)?
+    // Is token k (a name) declared there: a type's name, * or a type's [ ]
+    // before it, and =, ;, ,, [ or ) after it (int list = 0;  Box *list,
+    // f(Box list), Box[] list = ..., Box[..] list)?
     bool declares(const program.File *f, size_t k) {
         if (k == 0 || k + 1 >= f.tokens.len) return false;
         const text.Token *prev = &f.tokens[k - 1], *next = &f.tokens[k + 1];
         if (next.kind != text.PUNCT || next.text.len != 1) return false;   // (most names: here)
         char c = next.text[0];
         if (c != '=' && c != ';' && c != ',' && c != '[' && c != ')') return false;
+        // (the [ ] after a type; [int]list is a generic's version)
+        while (k > 1 && text.is_punct(prev, "]")) {
+            int depth = 0;
+            for (k--; k > 0; k--) {
+                if (text.is_punct(&f.tokens[k], "]")) depth++;
+                else if (text.is_punct(&f.tokens[k], "[") && --depth == 0) break;
+            }
+            if (k == 0) return false;
+            prev = &f.tokens[k - 1];
+        }
         return (prev.kind == text.NAME && !decl_keyword(prev.text)) || text.is_punct(prev, "*");
     }
 

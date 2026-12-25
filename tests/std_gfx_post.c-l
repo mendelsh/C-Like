@@ -121,5 +121,17 @@ int main(void) {
     float fire_src = average(f.hdr, 64, 0.0001f), fire_bloom = average(b.out, 64, 0.0001f);
     printf("one pixel 10000 bright: its bloom held down (Karis), under a tenth of its light %s\n",
            yes(fire_bloom < fire_src * 0.1f));
+    // from a quarter of the size (the same Bloom: made again)
+    int half_w = b.w;
+    b.quarter = true;
+    pbr.begin(&f, pic);
+    gpu.draw(f.hdr, 6, square, {gpu.INDEX, quad, big}, light_of, {gpu.CORNER, two}, (gpu.Draw){.keep = true});
+    ok = post.bloom(&b, f.hdr);
+    src_avg = average(f.hdr, 64, 0.4f), bloom_avg = average(b.out, 64, 0.4f);
+    bool halved = b.w == half_w / 2;
+    b.drop();
+    printf("a quarter: %s its half's size, as bright on average %s, kept so by drop %s%s\n",
+           halved ? "half" : "not half", yes(math.abs(bloom_avg - src_avg) < 0.1f * src_avg),
+           yes(b.quarter && !b.out.id), ok ? "" : gpu.why());
     return 0;
 }

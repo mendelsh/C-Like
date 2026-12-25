@@ -62,7 +62,7 @@ in the struct, also a C header's.
 | c-like | C | |
 |---|---|---|
 | `int[4] a, b;` | `int a[4], b[4];` | both arrays |
-| `int[] c = {5, 6, 7};` | `int c[] = {...};` | length from the items |
+| `int[] c = {5, 6, 7};` | `int c[] = {...};` | length from the items (any type: `Spot[] s = {{1, 2}, {3, 4}};`) |
 | `int[2][3] g;` | `int g[2][3];` | 2 arrays of 3 |
 | `int[4] *p;` | `int (*p)[4];` | pointer to an array |
 | `int *[4] q;` | `int *q[4];` | 4 pointers |

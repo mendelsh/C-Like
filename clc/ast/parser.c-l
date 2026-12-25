@@ -364,6 +364,7 @@ static {
     //     name name ...      size_t n = 0;
     //     name * name ...    FILE *f;    (as a statement, a * b; does nothing)
     //     name [..]          point[..] ps;  char *[..] names;  (a slice type)
+    //     name [] name       point[] ps = {...};  point[2][3] m;  (arrays)
     bool looks_like_decl(Parser *p, size_t i) {
         if (is_typedef_name(p, &p.toks[i]) && call_not_decl(p, i)) return false;
         // Shrink(l); with Shrink a generic's type name: a call (T given a
@@ -378,6 +379,14 @@ static {
         if (kind_at(p, j) == text.NAME) return true;
         while (punct(p, j, "*")) j++;
         if (punct(p, j, "[") && punct(p, j + 1, "..") && punct(p, j + 2, "]")) return true;
+        if (punct(p, j, "[")) {
+            size_t k = j;
+            while (punct(p, k, "[") && simple_match(p.toks, k) != NO_TOKEN) k = simple_match(p.toks, k) + 1;
+            if (k > j && kind_at(p, k) == text.NAME &&
+                (punct(p, k + 1, "=") || punct(p, k + 1, ";") || punct(p, k + 1, ",") || punct(p, k + 1, "["))) {
+                return true;
+            }
+        }
         if (j == i + 1) return false;
         return kind_at(p, j) == text.NAME;
     }

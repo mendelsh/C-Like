@@ -26,8 +26,8 @@
 // gives it, without waiting for the GPU (win.grab waits: the screen's
 // pixels now).
 // Its work timed (a profiler): gpu.mark(win, "shadows") starts a section of
-// the frame, each draw after it (into the window or a texture) counted in
-// it until the next mark (or show); gpu.times(win, out) a frame or two
+// the frame, each draw after it (into the window or a texture) and each
+// run into a texture counted in it until the next mark (or show); gpu.times(win, out) a frame or two
 // later gives each section's GPU time, without waiting (as grabbed).
 // show with no draws: a black frame. A resized window's pictures are made
 // again at the next frame (win.w, win.h); a minimized one has none (draws
@@ -773,8 +773,9 @@ struct Time {
 // win.show(), is timed in it (gpu.times gives it); NULL or "": none open
 // (the draws after it aren't timed). A section's time is its draws' on the
 // GPU, not the gaps between them; a section can have several stretches
-// (marked again by name: the same section). Runs (gpu.add, gpu.run)
-// aren't counted. MARKS (32) sections a frame. false (gpu.why()) if it
+// (marked again by name: the same section). Runs into textures (gpu.run(t,
+// f, { }): a bloom's) are timed as draws are; other runs (gpu.run(n, ...),
+// a batch's) aren't. MARKS (32) sections a frame. false (gpu.why()) if it
 // can't: a GPU that can't time its work (a minimized window: true, nothing
 // timed).
 bool mark(window.Window *win, const char name[..]) {

@@ -36,6 +36,9 @@
 //     light.Cascades cs = light.cascades(2048, 3);       // (once; defer cs.drop())
 //     light.fit(&cs, &cam, gfx.aspect(screen), suns[0], 60);   // shadows to 60 away
 //     light.cast_all(&cs, &floor, under);                // each mesh that casts one
+//     light.cast_all_skinned(&cs, &body, &skin, at, middle, 1);    // (within 1 of middle)
+//     light.cast_all_instanced(&cs, &tree, grove, places);         // copies in one draw
+//     light.cast_all(&cs, &leaves, at, base_texture, 0.5f);        // a cut-out
 //     gfx.draw_mesh_with(screen, &m, &cam, at, light.shadowed_cascades, suns, cam.pos, look,
 //                        cs.map, cs.to_map, cs.spheres);
 //
@@ -67,6 +70,7 @@
 #import std/gpu
 #import std/vec
 #import std/mem
+#import std/list
 #import std/math
 
 /// A light from far away (the sun): dir is where its light goes (any
@@ -133,6 +137,13 @@ vec.vec4 depth(gfx.Corner c) {
     return (vec.vec4){c.at.z, 0, 0, 1};
 }
 
+/// The same for a cut-out (leaves): no pixel where texture cut's alpha (times
+/// the mesh's own) is under cutoff, so the light comes through.
+vec.vec4 cut_depth(gfx.Corner c, gpu.Texture cut, float cutoff) {
+    if (gpu.sample(cut, c.uv).w * c.color.w < cutoff) gpu.discard();
+    return (vec.vec4){c.at.z, 0, 0, 1};
+}
+
 /// A shadow map for the first sun: map (size x size depths), the sun's
 /// camera over the area (from), and to_map (world to the map; for
 /// light.shadowed).
@@ -178,32 +189,72 @@ bool aim(Shadow *sh, Sun sun, vec.vec3 center, float radius) {
     return gfx.clear(t, 0xffffffffu);            // (a FLOAT map: depth 1, far)
 }
 
+// Every caster below takes a cut-out at the end: cast(&sh, &leaves, at,
+// base_texture, 0.5f) casts the shadow of the leaves on the texture, not of
+// their squares (cut_depth). None: the whole mesh.
+
 /// Draws mesh m's depth (placed by tr) into sh's map: it casts a shadow.
-[R] bool cast(Shadow *sh, const gfx.Mesh *m, [R]gfx.Transform tr) {
-    gfx.Target t = gfx.texture(sh.map);
-    return gfx.draw_mesh_with(t, m, &sh.from, tr, depth);
+[R] bool cast(Shadow *sh, const gfx.Mesh *m, [R]gfx.Transform tr, gpu.Texture cut = {}, float cutoff = 0.5f) {
+    return cast_mesh(gfx.texture(sh.map), &sh.from, m, tr, cut, cutoff);
 }
 
 /// As cast, mesh m bent by skin s (gfx.draw_skinned_with): its shadow as
 /// posed. (Generic: built only where it's used.)
-[R] bool cast_skinned(Shadow *sh, const gfx.Mesh *m, const gfx.Skin *s, [R]gfx.Transform tr) {
-    gfx.Target t = gfx.texture(sh.map);
-    return gfx.draw_skinned_with(t, m, s, &sh.from, tr, depth);
+[R] bool cast_skinned(Shadow *sh, const gfx.Mesh *m, const gfx.Skin *s, [R]gfx.Transform tr, gpu.Texture cut = {},
+                      float cutoff = 0.5f) {
+    return cast_bent(gfx.texture(sh.map), &sh.from, m, s, tr, cut, cutoff);
 }
 
 /// As cast, mesh m at each of places (within tr: gfx.draw_instanced_with).
 /// (Generic: built only where it's used.)
-[R] bool cast_instanced(Shadow *sh, const gfx.Mesh *m, [R]gfx.Transform tr, const vec.mat4 places[..]) {
-    gfx.Target t = gfx.texture(sh.map);
-    return gfx.draw_instanced_with(t, m, &sh.from, tr, places, depth);
+[R] bool cast_instanced(Shadow *sh, const gfx.Mesh *m, [R]gfx.Transform tr, const vec.mat4 places[..],
+                        gpu.Texture cut = {}, float cutoff = 0.5f) {
+    return cast_copies(gfx.texture(sh.map), &sh.from, m, tr, places, cut, cutoff);
 }
 
 /// As cast, mesh m moved by morph mo (and bent by skin s: NULL none;
 /// gfx.draw_morphed_with). (Generic: built only where it's used.)
 [R] bool cast_morphed(Shadow *sh, const gfx.Mesh *m, const gfx.Morph *mo, const gfx.Skin *s,
-                      [R]gfx.Transform tr) {
-    gfx.Target t = gfx.texture(sh.map);
-    return gfx.draw_morphed_with(t, m, mo, s, &sh.from, tr, depth);
+                      [R]gfx.Transform tr, gpu.Texture cut = {}, float cutoff = 0.5f) {
+    return cast_morph(gfx.texture(sh.map), &sh.from, m, mo, s, tr, cut, cutoff);
+}
+
+static {
+
+    // The five kinds of caster, into t as from sees it: the whole mesh, or
+    // (cut a texture) its cut-out.
+
+    [R] bool cast_mesh(gfx.Target t, const gfx.Camera *from, const gfx.Mesh *m, [R]gfx.Transform tr,
+                       gpu.Texture cut, float cutoff) {
+        if (cut.id) return gfx.draw_mesh_with(t, m, from, tr, cut_depth, cut, cutoff);
+        return gfx.draw_mesh_with(t, m, from, tr, depth);
+    }
+
+    [R] bool cast_bent(gfx.Target t, const gfx.Camera *from, const gfx.Mesh *m, const gfx.Skin *s,
+                       [R]gfx.Transform tr, gpu.Texture cut, float cutoff) {
+        if (cut.id) return gfx.draw_skinned_with(t, m, s, from, tr, cut_depth, cut, cutoff);
+        return gfx.draw_skinned_with(t, m, s, from, tr, depth);
+    }
+
+    [R] bool cast_copies(gfx.Target t, const gfx.Camera *from, const gfx.Mesh *m, [R]gfx.Transform tr,
+                         const vec.mat4 places[..], gpu.Texture cut, float cutoff) {
+        if (cut.id) return gfx.draw_instanced_with(t, m, from, tr, places, cut_depth, cut, cutoff);
+        return gfx.draw_instanced_with(t, m, from, tr, places, depth);
+    }
+
+    [R] bool cast_morph(gfx.Target t, const gfx.Camera *from, const gfx.Mesh *m, const gfx.Morph *mo,
+                        const gfx.Skin *s, [R]gfx.Transform tr, gpu.Texture cut, float cutoff) {
+        if (cut.id) return gfx.draw_morphed_with(t, m, mo, s, from, tr, cut_depth, cut, cutoff);
+        return gfx.draw_morphed_with(t, m, mo, s, from, tr, depth);
+    }
+
+    [A, move] bool cast_moving(gfx.Target t, const gfx.Camera *from, const gfx.Mesh *m, const vec.mat4 places[..],
+                               A with, gpu.Texture cut, float cutoff) {
+        gfx.Transform here = {};
+        if (cut.id) return gfx.draw_instanced_moved(t, m, from, here, places, A, move, with, cut_depth, cut, cutoff);
+        return gfx.draw_instanced_moved(t, m, from, here, places, A, move, with, depth);
+    }
+
 }
 
 // Corner c lit by suns, the first one's light times seen (0 .. 1: its
@@ -331,31 +382,123 @@ bool fit(Cascades *cs, const gfx.Camera *cam, float aspect, Sun sun, float dista
     return gfx.clear(t, 0xffffffffu);            // (its depths 1: nothing in the way)
 }
 
-/// Mesh m (placed by tr) cast into cascade k's map.
-[R] bool cast_cascade(Cascades *cs, int k, const gfx.Mesh *m, [R]gfx.Transform tr) {
-    if (k < 0 || k >= cs.n) return false;
+/// Cascade k's part of the map, to draw casters into as cs.from[k] sees them
+/// (a program's own: gfx.draw_..._with(light.cascade_target(&cs, k), &m,
+/// &cs.from[k], ..., light.depth)).
+gfx.Target cascade_target(const Cascades *cs, int k) {
     gfx.Target t = gfx.texture(cs.map);
     t.area = (gpu.Area){(uint32_t)(k * cs.size), 0, (uint32_t)cs.size, (uint32_t)cs.size};
     t.depth_bias = 1.5f;                         // (no acne: a little toward the far side)
     t.slope_bias = 2;
-    return gfx.draw_mesh_with(t, m, &cs.from[k], tr, depth);
+    return t;
+}
+
+/// Can something within radius of center (in the world) cast into cascade
+/// k's map? (Its map's box: the sphere across, from the sun's side to past
+/// it.)
+bool cascade_reaches(const Cascades *cs, int k, vec.vec3 center, float radius) {
+    vec.vec3 dir = vec.normalize(cs.from[k].target - cs.from[k].pos);
+    vec.vec3 c = {cs.spheres[k].x, cs.spheres[k].y, cs.spheres[k].z};
+    float r = cs.spheres[k].w;
+    vec.vec3 to = center - c;
+    float along = vec.dot(to, dir);
+    vec.vec3 side = to - dir * along;
+    return !(vec.length(side) > r + radius || along > r + radius || along < -3 * r - radius);
+}
+
+/// Mesh m (placed by tr) cast into cascade k's map.
+[R] bool cast_cascade(Cascades *cs, int k, const gfx.Mesh *m, [R]gfx.Transform tr, gpu.Texture cut = {},
+                      float cutoff = 0.5f) {
+    if (k < 0 || k >= cs.n) return false;
+    return cast_mesh(cascade_target(cs, k), &cs.from[k], m, tr, cut, cutoff);
 }
 
 /// Mesh m cast into every cascade it reaches (its bounds against each
 /// one's map: m.bounds(), worked out each call).
-[R] bool cast_all(Cascades *cs, const gfx.Mesh *m, [R]gfx.Transform tr) {
+[R] bool cast_all(Cascades *cs, const gfx.Mesh *m, [R]gfx.Transform tr, gpu.Texture cut = {}, float cutoff = 0.5f) {
     gfx.Bounds b = m.bounds().moved(tr.matrix());
-    vec.vec3 dir = cs.n ? vec.normalize(cs.from[0].target - cs.from[0].pos) : (vec.vec3){0, -1, 0};
     bool ok = true;
     for (int k = 0; k < cs.n && ok; k++) {
-        // (its map's box: the sphere across, from the sun's side to past it)
-        vec.vec3 c = {cs.spheres[k].x, cs.spheres[k].y, cs.spheres[k].z};
-        float r = cs.spheres[k].w;
-        vec.vec3 to = b.center - c;
-        float along = vec.dot(to, dir);
-        vec.vec3 side = to - dir * along;
-        if (vec.length(side) > r + b.radius || along > r + b.radius || along < -3 * r - b.radius) continue;
-        ok = cast_cascade(cs, k, m, tr);
+        if (cascade_reaches(cs, k, b.center, b.radius)) ok = cast_cascade(cs, k, m, tr, cut, cutoff);
+    }
+    return ok;
+}
+
+/// As cast_all, mesh m bent by skin s, as posed. The pose can take it
+/// anywhere, so the program says where it is: within radius of center, in
+/// the world.
+[R] bool cast_all_skinned(Cascades *cs, const gfx.Mesh *m, const gfx.Skin *s, [R]gfx.Transform tr, vec.vec3 center,
+                          float radius, gpu.Texture cut = {}, float cutoff = 0.5f) {
+    bool ok = true;
+    for (int k = 0; k < cs.n && ok; k++) {
+        if (!cascade_reaches(cs, k, center, radius)) continue;
+        ok = cast_bent(cascade_target(cs, k), &cs.from[k], m, s, tr, cut, cutoff);
+    }
+    return ok;
+}
+
+/// As cast_all_skinned, mesh m moved by morph mo, then bent by skin s (NULL:
+/// none).
+[R] bool cast_all_morphed(Cascades *cs, const gfx.Mesh *m, const gfx.Morph *mo, const gfx.Skin *s,
+                          [R]gfx.Transform tr, vec.vec3 center, float radius, gpu.Texture cut = {},
+                          float cutoff = 0.5f) {
+    bool ok = true;
+    for (int k = 0; k < cs.n && ok; k++) {
+        if (!cascade_reaches(cs, k, center, radius)) continue;
+        ok = cast_morph(cascade_target(cs, k), &cs.from[k], m, mo, s, tr, cut, cutoff);
+    }
+    return ok;
+}
+
+static {
+
+    [vec.mat4]list.List reaching;        // (the copies one cascade gets)
+
+    // The copies of places (each within place) that reach cascade k, b the
+    // mesh's bounds, grown by more.
+    void find_reaching(const Cascades *cs, int k, gfx.Bounds b, vec.mat4 place, const vec.mat4 places[..], float more) {
+        reaching.clear();
+        for (size_t i = 0; i < places.len; i++) {
+            vec.mat4 m = place @ places[i];
+            vec.vec4 c = m @ (vec.vec4){b.center.x, b.center.y, b.center.z, 1};
+            float s = 0;                         // (its largest scale)
+            for (int k2 = 0; k2 < 3; k2++) {
+                vec.vec4 axis = m @ (vec.vec4){k2 == 0 ? 1.0f : 0.0f, k2 == 1 ? 1.0f : 0.0f, k2 == 2 ? 1.0f : 0.0f, 0};
+                s = math.max(s, vec.length((vec.vec3){axis.x, axis.y, axis.z}));
+            }
+            if (cascade_reaches(cs, k, (vec.vec3){c.x, c.y, c.z}, b.radius * s + more)) reaching.push(places[i]);
+        }
+    }
+
+}
+
+/// As cast_all, mesh m at each of places (within tr:
+/// gfx.draw_instanced_with): each cascade gets the copies that reach it, in
+/// one draw.
+[R] bool cast_all_instanced(Cascades *cs, const gfx.Mesh *m, [R]gfx.Transform tr, const vec.mat4 places[..],
+                            gpu.Texture cut = {}, float cutoff = 0.5f) {
+    gfx.Bounds b = m.bounds();
+    bool ok = true;
+    for (int k = 0; k < cs.n && ok; k++) {
+        find_reaching(cs, k, b, tr.matrix(), places, 0);
+        if (reaching.len) ok = cast_copies(cascade_target(cs, k), &cs.from[k], m, tr, reaching, cut, cutoff);
+    }
+    return ok;
+}
+
+/// As cast_all_instanced, each corner put where move says, from with (as
+/// gfx.draw_instanced_moved drew it), never more than reach from where the
+/// copy's matrix puts it: [Wind, sway]light.cast_all_moved(&cs, &tree,
+/// places, wind, 0.3f). (No place around them: they are in the world. All
+/// go into each cascade one of them reaches: copy is the same number as in
+/// the picture's draw.)
+[A, move] bool cast_all_moved(Cascades *cs, const gfx.Mesh *m, const vec.mat4 places[..], A with, float reach,
+                              gpu.Texture cut = {}, float cutoff = 0.5f) {
+    gfx.Bounds b = m.bounds();
+    bool ok = true;
+    for (int k = 0; k < cs.n && ok; k++) {
+        find_reaching(cs, k, b, vec.identity(), places, reach);
+        if (reaching.len) ok = [A, move]cast_moving(cascade_target(cs, k), &cs.from[k], m, places, with, cut, cutoff);
     }
     return ok;
 }
@@ -498,18 +641,53 @@ Tiles point_tiles(Atlas *a, vec.vec3 pos, float range) {
     return t;
 }
 
+/// Tile k's part of the atlas, to draw casters into as a.from[k] sees them.
+gfx.Target tile_target(const Atlas *a, int k) {
+    gfx.Target g = gfx.texture(a.map);
+    vec.vec4 r = a.rects[k];
+    g.area = (gpu.Area){(uint32_t)(r.x * (float)a.side + 0.5f), (uint32_t)(r.y * (float)a.side + 0.5f),
+                        (uint32_t)a.tile, (uint32_t)a.tile};
+    g.depth_bias = 2;
+    g.slope_bias = 2.5f;
+    return g;
+}
+
 /// Mesh m (placed by tr) cast into a light's tiles t.
-[R] bool cast_tiles(Atlas *a, Tiles t, const gfx.Mesh *m, [R]gfx.Transform tr) {
+[R] bool cast_tiles(Atlas *a, Tiles t, const gfx.Mesh *m, [R]gfx.Transform tr, gpu.Texture cut = {},
+                    float cutoff = 0.5f) {
     bool ok = true;
-    for (int i = 0; i < t.count && ok; i++) {
-        int k = t.first + i;
-        gfx.Target g = gfx.texture(a.map);
-        vec.vec4 r = a.rects[k];
-        g.area = (gpu.Area){(uint32_t)(r.x * (float)a.side + 0.5f), (uint32_t)(r.y * (float)a.side + 0.5f),
-                            (uint32_t)a.tile, (uint32_t)a.tile};
-        g.depth_bias = 2;
-        g.slope_bias = 2.5f;
-        ok = gfx.draw_mesh_with(g, m, &a.from[k], tr, depth);
+    for (int k = t.first; k < t.first + t.count && ok; k++) {
+        ok = cast_mesh(tile_target(a, k), &a.from[k], m, tr, cut, cutoff);
+    }
+    return ok;
+}
+
+/// As cast_tiles, mesh m bent by skin s, as posed.
+[R] bool cast_tiles_skinned(Atlas *a, Tiles t, const gfx.Mesh *m, const gfx.Skin *s, [R]gfx.Transform tr,
+                            gpu.Texture cut = {}, float cutoff = 0.5f) {
+    bool ok = true;
+    for (int k = t.first; k < t.first + t.count && ok; k++) {
+        ok = cast_bent(tile_target(a, k), &a.from[k], m, s, tr, cut, cutoff);
+    }
+    return ok;
+}
+
+/// As cast_tiles, mesh m moved by morph mo, then bent by skin s (NULL: none).
+[R] bool cast_tiles_morphed(Atlas *a, Tiles t, const gfx.Mesh *m, const gfx.Morph *mo, const gfx.Skin *s,
+                            [R]gfx.Transform tr, gpu.Texture cut = {}, float cutoff = 0.5f) {
+    bool ok = true;
+    for (int k = t.first; k < t.first + t.count && ok; k++) {
+        ok = cast_morph(tile_target(a, k), &a.from[k], m, mo, s, tr, cut, cutoff);
+    }
+    return ok;
+}
+
+/// As cast_tiles, mesh m at each of places (within tr).
+[R] bool cast_tiles_instanced(Atlas *a, Tiles t, const gfx.Mesh *m, [R]gfx.Transform tr, const vec.mat4 places[..],
+                              gpu.Texture cut = {}, float cutoff = 0.5f) {
+    bool ok = true;
+    for (int k = t.first; k < t.first + t.count && ok; k++) {
+        ok = cast_copies(tile_target(a, k), &a.from[k], m, tr, places, cut, cutoff);
     }
     return ok;
 }

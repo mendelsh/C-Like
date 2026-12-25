@@ -18,6 +18,10 @@
 // spread wide and narrow at once, as bright on average as the picture
 // itself. Mixed in by the finish (pbr.Finish.bloom_mix: 0.04 by default).
 // No threshold: everything blooms a little, the brightest the most.
+// post.Bloom b = {.quarter = true}: it starts at a quarter of the picture's
+// size instead of half: less than half the GPU's time (1.7 ms, not 4.6, for a million
+// pixels on a Vega 8), the narrowest part of the glow a little wider
+// (its colors in 4 bytes, gpu.R11G11B10F, where the GPU's runs can write them).
 //
 // Auto exposure (post.Exposure, post.exposure(&e, f.hdr, dt) each frame:
 // pbr.Finish.auto_exposure = e.now): the picture's average log brightness
@@ -36,11 +40,14 @@
 #import std/math
 
 /// A frame's bloom (post.bloom makes it, again if the picture's size
-/// changes): out its result (half the picture's size; id 0: none yet).
+/// changes): out its result (half the picture's size, or a quarter; id 0:
+/// none yet).
 struct Bloom {
+    bool quarter;                // set by the program (any time): a quarter of the size, cheaper
     gpu.Texture out;
     gpu.Texture down;            // (its chain: down's levels, up's levels; out is up)
     int w, h, levels;
+    bool halves;                 // (quarter, on a GPU whose runs can't write R11G11B10F)
 };
 
 static {
@@ -53,7 +60,8 @@ static {
         return gpu.sample_level(t, (vec.vec2){uv.x + dx * texel.x, uv.y + dy * texel.y}, 0);
     }
 
-    // pixel x, y of a level w x h from src (twice its size: 13 taps)
+    // pixel x, y of a level w x h from src (twice its size, or 4 times: the
+    // 13 taps, each 2 x 2 blended, cover 6 x 6 of its pixels with no gap)
     vec.vec4 down13(int x, int y, gpu.Texture src, int w, int h, int karis) {
         vec.vec2 uv = {((float)x + 0.5f) / (float)w, ((float)y + 0.5f) / (float)h};
         vec.vec2 tx = {1 / (float)src.w, 1 / (float)src.h};
@@ -97,22 +105,35 @@ static {
 
 }
 
+static {
+
+    // b again, its chain in half floats
+    bool in_halves(Bloom *b, gpu.Texture src) {
+        b.drop();
+        b.halves = true;
+        return bloom(b, src);
+    }
+
+}
+
 /// Bloom of picture src (a scene's HDR picture: pbr.Frame's f.hdr) into
 /// b.out: its chain made (again) for src's size, then its runs (on the
 /// GPU, with the draws: not waited for). false (gpu.why()) if it can't.
 bool bloom(Bloom *b, gpu.Texture src) {
-    int w = (int)src.w / 2, h = (int)src.h / 2;
+    int part = b.quarter ? 4 : 2;
+    int w = (int)src.w / part, h = (int)src.h / part;
     if (w < 1) w = 1;
     if (h < 1) h = 1;
     if (!b.out.id || b.w != w || b.h != h) {
         b.drop();
         int levels = 1;
         for (int s = w < h ? w : h; s > 8 && levels < 7; s /= 2) levels++;
-        b.down = gpu.target_levels((size_t)w, (size_t)h, gpu.HALF, levels);
-        b.out = gpu.target_levels((size_t)w, (size_t)h, gpu.HALF, levels);
+        int format = b.quarter && !b.halves ? gpu.R11G11B10F : gpu.HALF;
+        b.down = gpu.target_levels((size_t)w, (size_t)h, format, levels);
+        b.out = gpu.target_levels((size_t)w, (size_t)h, format, levels);
         if (!b.down.id || !b.out.id) {
             b.drop();
-            return false;
+            return format != gpu.HALF && in_halves(b, src);
         }
         b.w = w;
         b.h = h;
@@ -121,6 +142,7 @@ bool bloom(Bloom *b, gpu.Texture src) {
     bool ok = true;
     int karis = 1;
     ok = gpu.run(b.down, down13, {gpu.X, gpu.Y, src, w, h, karis});
+    if (!ok && b.quarter && !b.halves) return in_halves(b, src);
     karis = 0;
     for (int k = 1; k < b.levels && ok; k++) {
         int lw = w >> k ? w >> k : 1, lh = h >> k ? h >> k : 1;
@@ -136,11 +158,11 @@ bool bloom(Bloom *b, gpu.Texture src) {
     return ok;
 }
 
-/// b's textures freed.
+/// b's textures freed (its settings kept).
 void drop(Bloom *b) {
     if (b.out.id) gpu.drop_texture(b.out);
     if (b.down.id) gpu.drop_texture(b.down);
-    *b = (Bloom){};
+    *b = (Bloom){.quarter = b.quarter, .halves = b.halves};
 }
 
 // --- auto exposure: the picture's average brightness, followed over time ---

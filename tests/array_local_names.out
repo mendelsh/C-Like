@@ -1,0 +1,7 @@
+3 2: 6 3
+const 1, static 2: 5 13
+pointers 2: 1 7
+lengths 2, 2 x 3: 8 9
+a module's 2: 5, a header's 3: 30
+in a loop: 1 3, 4
+still expressions: 1 2

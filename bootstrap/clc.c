@@ -3404,63 +3404,63 @@ static CL_UNUSED_ _Bool cl_module_std_stable_list_init__cl_module_std_map_Slot__
     static bool cl_module_ast_generic_header(cl_module_ast_Parser *p, size_t open);
 #line 337 "clc/ast/parser.c-l"
     static bool cl_module_ast_call_not_decl(cl_module_ast_Parser *p, size_t i);
-#line 367 "clc/ast/parser.c-l"
+#line 368 "clc/ast/parser.c-l"
     static bool cl_module_ast_looks_like_decl(cl_module_ast_Parser *p, size_t i);
-#line 386 "clc/ast/parser.c-l"
+#line 395 "clc/ast/parser.c-l"
     static inline bool cl_module_ast_is_asm_word(const cl_module_text_Token *t);
-#line 393 "clc/ast/parser.c-l"
+#line 402 "clc/ast/parser.c-l"
     static bool cl_module_ast_is_not_func_name(const cl_module_text_Token *t);
-#line 404 "clc/ast/parser.c-l"
+#line 413 "clc/ast/parser.c-l"
     static bool cl_module_ast_no_return_type(cl_module_ast_Parser *p, size_t start, size_t name);
-#line 427 "clc/ast/parser.c-l"
+#line 436 "clc/ast/parser.c-l"
     static void cl_module_ast_add_param_names(cl_module_ast_Parser *p, cl_module_ast_Node *func, size_t func_name);
-#line 446 "clc/ast/parser.c-l"
+#line 455 "clc/ast/parser.c-l"
     static bool cl_module_ast_param_named(cl_module_ast_Parser *p, size_t open, size_t close, const cl_module_text_Token *t);
-#line 464 "clc/ast/parser.c-l"
+#line 473 "clc/ast/parser.c-l"
     static bool cl_module_ast_parse_params(cl_module_ast_Parser *p, cl_module_ast_Node *n, size_t open);
-#line 553 "clc/ast/parser.c-l"
+#line 562 "clc/ast/parser.c-l"
     static bool cl_module_ast_add_inner_expr(cl_module_ast_Parser *p, cl_module_ast_Node *decl, size_t first, size_t last);
-#line 568 "clc/ast/parser.c-l"
+#line 577 "clc/ast/parser.c-l"
     static bool cl_module_ast_after_type(cl_module_ast_Parser *p, size_t open);
-#line 595 "clc/ast/parser.c-l"
+#line 604 "clc/ast/parser.c-l"
     static bool cl_module_ast_add_array_size(cl_module_ast_Parser *p, cl_module_ast_Node *decl, size_t open, size_t close);
-#line 607 "clc/ast/parser.c-l"
+#line 616 "clc/ast/parser.c-l"
     static bool cl_module_ast_add_body_exprs(cl_module_ast_Parser *p, cl_module_ast_Node *decl, size_t open, size_t close, bool is_enum);
-#line 656 "clc/ast/parser.c-l"
+#line 665 "clc/ast/parser.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_decl(cl_module_ast_Parser *p, size_t *pos, bool allow_func);
-#line 820 "clc/ast/parser.c-l"
+#line 829 "clc/ast/parser.c-l"
     static cl_module_ast_Node *cl_module_ast_expr_or_empty(cl_module_ast_Parser *p, size_t first, size_t last, size_t at);
-#line 826 "clc/ast/parser.c-l"
+#line 835 "clc/ast/parser.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_paren_expr(cl_module_ast_Parser *p, size_t *pos, const char *what);
-#line 847 "clc/ast/parser.c-l"
-    static bool cl_module_ast_add_statement(cl_module_ast_Parser *p, size_t *pos, cl_module_ast_Node *parent);
 #line 856 "clc/ast/parser.c-l"
+    static bool cl_module_ast_add_statement(cl_module_ast_Parser *p, size_t *pos, cl_module_ast_Node *parent);
+#line 865 "clc/ast/parser.c-l"
     static bool cl_module_ast_add_paren_expr(cl_module_ast_Parser *p, size_t *pos, cl_module_ast_Node *parent, const char *what);
-#line 864 "clc/ast/parser.c-l"
+#line 873 "clc/ast/parser.c-l"
     static bool cl_module_ast_add_expr(cl_module_ast_Parser *p, size_t first, size_t last, cl_module_ast_Node *parent);
-#line 874 "clc/ast/parser.c-l"
+#line 883 "clc/ast/parser.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_asm(cl_module_ast_Parser *p, size_t *pos);
-#line 903 "clc/ast/parser.c-l"
+#line 912 "clc/ast/parser.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_for(cl_module_ast_Parser *p, size_t *pos);
-#line 956 "clc/ast/parser.c-l"
+#line 965 "clc/ast/parser.c-l"
     static bool cl_module_ast_is_define(const cl_module_text_Token *t);
-#line 967 "clc/ast/parser.c-l"
+#line 976 "clc/ast/parser.c-l"
     static size_t cl_module_ast_block_macro_call(cl_module_ast_Parser *p, size_t i);
-#line 982 "clc/ast/parser.c-l"
+#line 991 "clc/ast/parser.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_statement(cl_module_ast_Parser *p, size_t *pos);
-#line 1121 "clc/ast/parser.c-l"
+#line 1130 "clc/ast/parser.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_block(cl_module_ast_Parser *p, size_t *pos);
-#line 1145 "clc/ast/parser.c-l"
+#line 1154 "clc/ast/parser.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_generic(cl_module_ast_Parser *p, size_t *pos);
-#line 1243 "clc/ast/parser.c-l"
+#line 1252 "clc/ast/parser.c-l"
     static size_t cl_module_ast_parse_path(cl_module_ast_Parser *p, size_t j);
-#line 1257 "clc/ast/parser.c-l"
+#line 1266 "clc/ast/parser.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_import(cl_module_ast_Parser *p, size_t *pos, cl_module_ast_Kind kind);
-#line 1292 "clc/ast/parser.c-l"
+#line 1301 "clc/ast/parser.c-l"
     static _Bool cl_module_ast_uses_name(cl_module_ast_Parser *p, cl_module_ast_Node *n, slice__cl_module_std_str_Str names);
-#line 1306 "clc/ast/parser.c-l"
+#line 1315 "clc/ast/parser.c-l"
     static size_t cl_module_ast_struct_defined(cl_module_ast_Parser *p, cl_module_ast_Node *d);
-#line 1317 "clc/ast/parser.c-l"
+#line 1326 "clc/ast/parser.c-l"
     static bool cl_module_ast_is_typedef_decl(cl_module_ast_Parser *p, cl_module_ast_Node *n);
 #line 3 "<clc slices>"
     slice__cl_module_std_str_Str slice_of__cl_module_std_str_Str(cl_module_std_str_Str *p, size_t n, size_t lo, size_t hi);
@@ -3470,19 +3470,19 @@ static CL_UNUSED_ cl_module_std_list_List__size_t__0__cl_module_std_arena_Arena 
     slice__const_size_t slice_const__size_t(slice__size_t s);
 #line 115 "std/mem.c-l"
     static CL_UNUSED_ inline void cl_module_std_mem_copy__size_t(size_t *to, const size_t *from, size_t n);
-#line 1326 "clc/ast/parser.c-l"
+#line 1335 "clc/ast/parser.c-l"
     static bool cl_module_ast_wrap_generic_items(cl_module_ast_Parser *p, cl_module_ast_Node *file, cl_module_ast_Node *line);
-#line 1387 "clc/ast/parser.c-l"
+#line 1396 "clc/ast/parser.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_generic_line(cl_module_ast_Parser *p, size_t *pos, cl_module_ast_Node *file);
-#line 1462 "clc/ast/parser.c-l"
+#line 1471 "clc/ast/parser.c-l"
     static bool cl_module_ast_parse_import_group(cl_module_ast_Parser *p, cl_module_ast_Node *file, size_t *pos);
-#line 1524 "clc/ast/parser.c-l"
-    static bool cl_module_ast_is_hash(const cl_module_text_Token *t, cl_module_std_str_Str w);
 #line 1533 "clc/ast/parser.c-l"
+    static bool cl_module_ast_is_hash(const cl_module_text_Token *t, cl_module_std_str_Str w);
+#line 1542 "clc/ast/parser.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_file(cl_module_ast_Parser *p);
-#line 1637 "clc/ast/parser.c-l"
+#line 1646 "clc/ast/parser.c-l"
 static CL_UNUSED_ bool cl_module_ast_is_type_word(const cl_module_text_Token *t);
-#line 1689 "clc/ast/parser.c-l"
+#line 1698 "clc/ast/parser.c-l"
 static CL_UNUSED_ size_t cl_module_ast_declarator_name(cl_module_ast_Tokens toks, size_t first, size_t end);
 #line 119 "std/map.c-l"
 static CL_UNUSED_ cl_module_std_map_Map__cl_module_std_str_Str__cl_module_ast_Count__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *cl_module_std_map_create_map__cl_module_std_str_Str__cl_module_ast_Count__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(size_t cap, cl_module_std_heap_Heap *a);
@@ -3504,7 +3504,7 @@ static CL_UNUSED_ void cl_module_std_stable_list_free__cl_module_std_map_Slot__c
 static CL_UNUSED_ void cl_module_std_stable_list_free__cl_module_std_map_Slot__cl_module_std_str_Str___Bool__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap__cl_module_std_heap_Heap__40(cl_module_std_stable_list_List__cl_module_std_map_Slot__cl_module_std_str_Str___Bool__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap__cl_module_std_heap_Heap__40 *l);
 #line 123 "std/mem.c-l"
     static CL_UNUSED_ inline void cl_module_std_mem_set_zero__cl_module_std_map_Chunk(cl_module_std_map_Chunk *p, size_t n);
-#line 1727 "clc/ast/parser.c-l"
+#line 1736 "clc/ast/parser.c-l"
 static CL_UNUSED_ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_ast_Tokens toks, slice__const_cl_module_std_str_Str types, cl_module_diag_Diags *d, cl_module_std_arena_Arena *mem);
 #line 48 "clc/ast/expr.c-l"
     // The precedence of token t as an operator between two values, or
@@ -5665,6 +5665,7 @@ static CL_UNUSED_ _Bool cl_module_std_stable_list_init__cl_module_std_map_Slot__
     //     name name ...      size_t n = 0;
     //     name * name ...    FILE *f;    (as a statement, a * b; does nothing)
     //     name [..]          point[..] ps;  char *[..] names;  (a slice type)
+    //     name [] name       point[] ps = {...};  point[2][3] m;  (arrays)
     static bool cl_module_ast_looks_like_decl(cl_module_ast_Parser *p, size_t i) {
         if (cl_module_ast_is_typedef_name(p, &p->toks.ptr[i]) && cl_module_ast_call_not_decl(p, i)) return false;
         // Shrink(l); with Shrink a generic's type name: a call (T given a
@@ -5679,16 +5680,24 @@ static CL_UNUSED_ _Bool cl_module_std_stable_list_init__cl_module_std_map_Slot__
         if (cl_module_ast_kind_at(p, j) == cl_module_text_NAME) return true;
         while (cl_module_ast_punct(p, j, slice_of__const_char("*", sizeof("*") - 1, 0, SIZE_MAX))) j++;
         if (cl_module_ast_punct(p, j, slice_of__const_char("[", sizeof("[") - 1, 0, SIZE_MAX)) && cl_module_ast_punct(p, j + 1, slice_of__const_char("..", sizeof("..") - 1, 0, SIZE_MAX)) && cl_module_ast_punct(p, j + 2, slice_of__const_char("]", sizeof("]") - 1, 0, SIZE_MAX))) return true;
+        if (cl_module_ast_punct(p, j, slice_of__const_char("[", sizeof("[") - 1, 0, SIZE_MAX))) {
+            size_t k = j;
+            while (cl_module_ast_punct(p, k, slice_of__const_char("[", sizeof("[") - 1, 0, SIZE_MAX)) && cl_module_ast_simple_match(p->toks, k) != SIZE_MAX) k = cl_module_ast_simple_match(p->toks, k) + 1;
+            if (k > j && cl_module_ast_kind_at(p, k) == cl_module_text_NAME &&
+                (cl_module_ast_punct(p, k + 1, slice_of__const_char("=", sizeof("=") - 1, 0, SIZE_MAX)) || cl_module_ast_punct(p, k + 1, slice_of__const_char(";", sizeof(";") - 1, 0, SIZE_MAX)) || cl_module_ast_punct(p, k + 1, slice_of__const_char(",", sizeof(",") - 1, 0, SIZE_MAX)) || cl_module_ast_punct(p, k + 1, slice_of__const_char("[", sizeof("[") - 1, 0, SIZE_MAX)))) {
+                return true;
+            }
+        }
         if (j == i + 1) return false;
         return cl_module_ast_kind_at(p, j) == cl_module_text_NAME;
     }
-#line 385 "clc/ast/parser.c-l"
+#line 394 "clc/ast/parser.c-l"
     // __asm__ / __asm / asm (gcc's, clang's inline asm).
     static inline bool cl_module_ast_is_asm_word(const cl_module_text_Token *t) {
         if (t->text.len < 3 || (t->text.ptr[0] != '_' && t->text.ptr[0] != 'a')) return false;
         return cl_module_std_str_eq(t->text, slice_of__const_char("__asm__", sizeof("__asm__") - 1, 0, SIZE_MAX)) || cl_module_std_str_eq(t->text, slice_of__const_char("__asm", sizeof("__asm") - 1, 0, SIZE_MAX)) || cl_module_std_str_eq(t->text, slice_of__const_char("asm", sizeof("asm") - 1, 0, SIZE_MAX));
     }
-#line 391 "clc/ast/parser.c-l"
+#line 400 "clc/ast/parser.c-l"
     // Names followed by ( that are not a function's name, like
     // int f(void) __attribute__((noreturn)) { ... }
     static bool cl_module_ast_is_not_func_name(const cl_module_text_Token *t) {
@@ -5698,7 +5707,7 @@ static CL_UNUSED_ _Bool cl_module_std_stable_list_init__cl_module_std_map_Slot__
         };
         return cl_module_ast_in_words(t->text, names);
     }
-#line 401 "clc/ast/parser.c-l"
+#line 410 "clc/ast/parser.c-l"
     // Before a function's name, only words that aren't a type (inline,
     // static, __attribute__((...))): inline update(int x) { } has no
     // return type (C's old "implicit int"; gcc only warns).
@@ -5723,7 +5732,7 @@ static CL_UNUSED_ _Bool cl_module_std_stable_list_init__cl_module_std_map_Slot__
         }
         return true;
     }
-#line 426 "clc/ast/parser.c-l"
+#line 435 "clc/ast/parser.c-l"
     // The parameter names of a function: func_name ( params )
     static void cl_module_ast_add_param_names(cl_module_ast_Parser *p, cl_module_ast_Node *func, size_t func_name) {
         size_t open = func_name + 1;
@@ -5742,7 +5751,7 @@ static CL_UNUSED_ _Bool cl_module_std_stable_list_init__cl_module_std_map_Slot__
             }
         }
     }
-#line 445 "clc/ast/parser.c-l"
+#line 454 "clc/ast/parser.c-l"
     // Is there a parameter named like t in the list open .. close?
     static bool cl_module_ast_param_named(cl_module_ast_Parser *p, size_t open, size_t close, const cl_module_text_Token *t) {
         size_t part = open + 1;
@@ -5758,7 +5767,7 @@ static CL_UNUSED_ _Bool cl_module_std_stable_list_init__cl_module_std_map_Slot__
         }
         return false;
     }
-#line 461 "clc/ast/parser.c-l"
+#line 470 "clc/ast/parser.c-l"
     // The parameters of the function whose ( is at open: their default
     // values (int b = 2) go into n.defaults. Only the last ones can have
     // one. false on an error.
@@ -5846,7 +5855,7 @@ static CL_UNUSED_ _Bool cl_module_std_stable_list_init__cl_module_std_map_Slot__
         if (any) n->defaults = defaults;
         return true;
     }
-#line 549 "clc/ast/parser.c-l"
+#line 558 "clc/ast/parser.c-l"
     // The expression first .. last (inside [ ], an enum's = value, a bit
     // field's width) as a kid of decl, so c-like's rewrites reach it too.
     // In a C header (quiet) one that can't be read is left as it is.
@@ -5862,7 +5871,7 @@ static CL_UNUSED_ _Bool cl_module_std_stable_list_init__cl_module_std_map_Slot__
         cl_module_ast_add_kid(p, decl, e);
         return true;
     }
-#line 565 "clc/ast/parser.c-l"
+#line 574 "clc/ast/parser.c-l"
     // Is the [ at open after a type's words (int[4] a, char *[2] p,
     // int[2][3] g: a size), not where a type starts ([int]pair p, static
     // [int]pair p: a generic's types)?
@@ -5890,7 +5899,7 @@ static CL_UNUSED_ _Bool cl_module_std_stable_list_init__cl_module_std_map_Slot__
         }
         return true;
     }
-#line 593 "clc/ast/parser.c-l"
+#line 602 "clc/ast/parser.c-l"
     // [ size ] at open (closed at close): its expression, unless it is [],
     // [[attribute]], [T]name (a generic type) or [..] (a slice type).
     static bool cl_module_ast_add_array_size(cl_module_ast_Parser *p, cl_module_ast_Node *decl, size_t open, size_t close) {
@@ -5901,7 +5910,7 @@ static CL_UNUSED_ _Bool cl_module_std_stable_list_init__cl_module_std_map_Slot__
         }
         return cl_module_ast_add_inner_expr(p, decl, open + 1, close - 1);
     }
-#line 604 "clc/ast/parser.c-l"
+#line 613 "clc/ast/parser.c-l"
     // The expressions in a struct / union / enum body { ... } (open ..
     // close) of decl: enum values (A = 1 <<< 3), array sizes, bit field
     // widths, and the same in bodies inside it.
@@ -5944,7 +5953,7 @@ static CL_UNUSED_ _Bool cl_module_std_stable_list_init__cl_module_std_map_Slot__
         }
         return true;
     }
-#line 647 "clc/ast/parser.c-l"
+#line 656 "clc/ast/parser.c-l"
     // A declaration ending with ";", or (if allow_func) a function
     // definition: ... name(params) { body }.
     //
@@ -6079,9 +6088,9 @@ static CL_UNUSED_ _Bool cl_module_std_stable_list_init__cl_module_std_map_Slot__
                         m = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(m, '\0');
                         cl_module_ast_error_at(p, func_name, m.ptr);
                         { cl_module_ast_Node * cl_24926735146765970685_ret = (NULL);
-#line 775 "clc/ast/parser.c-l"
+#line 784 "clc/ast/parser.c-l"
                               m = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(m);
-#line 780 "clc/ast/parser.c-l"
+#line 789 "clc/ast/parser.c-l"
 return cl_24926735146765970685_ret; }
                     }
                     cl_module_ast_Node *func = cl_module_ast_new_node(p, cl_module_ast_FUNC, start, close);
@@ -6117,7 +6126,7 @@ return cl_24926735146765970685_ret; }
         *pos = i;
         return decl;
     }
-#line 816 "clc/ast/parser.c-l"
+#line 825 "clc/ast/parser.c-l"
     // --- statements ---
 
     // The expression first..last, or an EMPTY node at `at` if there are
@@ -6126,7 +6135,7 @@ return cl_24926735146765970685_ret; }
         if (first > last) return cl_module_ast_new_node(p, cl_module_ast_EMPTY, at, at);
         return cl_module_ast_parse_expr_range(p, first, last);
     }
-#line 825 "clc/ast/parser.c-l"
+#line 834 "clc/ast/parser.c-l"
     // "( expression )" at *pos: the condition of if / while.
     static cl_module_ast_Node *cl_module_ast_parse_paren_expr(cl_module_ast_Parser *p, size_t *pos, const char *what) {
         size_t open = *pos;
@@ -6147,7 +6156,7 @@ return cl_24926735146765970685_ret; }
         *pos = close + 1;
         return cl_module_ast_parse_expr_range(p, open + 1, close - 1);
     }
-#line 846 "clc/ast/parser.c-l"
+#line 855 "clc/ast/parser.c-l"
     // The statement at *pos, added to parent. false on an error.
     static bool cl_module_ast_add_statement(cl_module_ast_Parser *p, size_t *pos, cl_module_ast_Node *parent) {
         cl_module_ast_Node *s = cl_module_ast_parse_statement(p, pos);
@@ -6156,7 +6165,7 @@ return cl_24926735146765970685_ret; }
         if (s->last > parent->last) parent->last = s->last;
         return true;
     }
-#line 855 "clc/ast/parser.c-l"
+#line 864 "clc/ast/parser.c-l"
     // ( expression ) at *pos, added to parent. false on an error.
     static bool cl_module_ast_add_paren_expr(cl_module_ast_Parser *p, size_t *pos, cl_module_ast_Node *parent, const char *what) {
         cl_module_ast_Node *e = cl_module_ast_parse_paren_expr(p, pos, what);
@@ -6164,7 +6173,7 @@ return cl_24926735146765970685_ret; }
         cl_module_ast_add_kid(p, parent, e);
         return true;
     }
-#line 863 "clc/ast/parser.c-l"
+#line 872 "clc/ast/parser.c-l"
     // first..last as an expression, added to parent. false on an error.
     static bool cl_module_ast_add_expr(cl_module_ast_Parser *p, size_t first, size_t last, cl_module_ast_Node *parent) {
         cl_module_ast_Node *e = cl_module_ast_parse_expr_range(p, first, last);
@@ -6172,7 +6181,7 @@ return cl_24926735146765970685_ret; }
         cl_module_ast_add_kid(p, parent, e);
         return true;
     }
-#line 871 "clc/ast/parser.c-l"
+#line 880 "clc/ast/parser.c-l"
     // __asm__ volatile ("template" : "=r"(out) : "r"(in) : "cc");  (gcc's,
     // clang's inline asm) kids: the operands' expressions (out, in),
     // typed and renamed as any; the rest is written as it is.
@@ -6203,7 +6212,7 @@ return cl_24926735146765970685_ret; }
         *pos = close + 2;
         return n;
     }
-#line 902 "clc/ast/parser.c-l"
+#line 911 "clc/ast/parser.c-l"
     // for ( init ; condition ; step ) body
     static cl_module_ast_Node *cl_module_ast_parse_for(cl_module_ast_Parser *p, size_t *pos) {
         size_t i = *pos + 1;
@@ -6256,7 +6265,7 @@ return cl_24926735146765970685_ret; }
         *pos = i;
         return n;
     }
-#line 955 "clc/ast/parser.c-l"
+#line 964 "clc/ast/parser.c-l"
     // Is t a #define line?
     static bool cl_module_ast_is_define(const cl_module_text_Token *t) {
         if (t->kind != cl_module_text_DIRECTIVE) return false;
@@ -6266,7 +6275,7 @@ return cl_24926735146765970685_ret; }
         return s.len - i > 6 && memcmp(s.ptr + i, "define", 6) == 0 &&
                (s.ptr[i + 6] == ' ' || s.ptr[i + 6] == '\t');
     }
-#line 965 "clc/ast/parser.c-l"
+#line 974 "clc/ast/parser.c-l"
     // NAME( ... ) at i with a block among its arguments and no ; after
     // it: the ) (else NO_TOKEN).
     static size_t cl_module_ast_block_macro_call(cl_module_ast_Parser *p, size_t i) {
@@ -6282,7 +6291,7 @@ return cl_24926735146765970685_ret; }
         }
         return SIZE_MAX;
     }
-#line 981 "clc/ast/parser.c-l"
+#line 990 "clc/ast/parser.c-l"
     // One statement.
     static cl_module_ast_Node *cl_module_ast_parse_statement(cl_module_ast_Parser *p, size_t *pos) {
         size_t i = *pos;
@@ -6422,7 +6431,7 @@ return cl_24926735146765970685_ret; }
         *pos = i;
         return n;
     }
-#line 1121 "clc/ast/parser.c-l"
+#line 1130 "clc/ast/parser.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_block(cl_module_ast_Parser *p, size_t *pos) {
         size_t open = *pos;
         size_t close = cl_module_ast_match_group(p, open);
@@ -6442,7 +6451,7 @@ return cl_24926735146765970685_ret; }
         *pos = close + 1;
         return block;
     }
-#line 1141 "clc/ast/parser.c-l"
+#line 1150 "clc/ast/parser.c-l"
     // --- the file ---
 
     // [T] T max(T a, T b) { ... }   (only at the top level of a file)
@@ -6542,7 +6551,7 @@ return cl_24926735146765970685_ret; }
         *pos = i;
         return g;
     }
-#line 1241 "clc/ast/parser.c-l"
+#line 1250 "clc/ast/parser.c-l"
     // A module path at token j: name, or name/name/... (on one line). Its
     // last name's token, or NO_TOKEN after an error.
     static size_t cl_module_ast_parse_path(cl_module_ast_Parser *p, size_t j) {
@@ -6556,7 +6565,7 @@ return cl_24926735146765970685_ret; }
         }
         return j;
     }
-#line 1255 "clc/ast/parser.c-l"
+#line 1264 "clc/ast/parser.c-l"
     // #import name  #import name as alias  #module name   (only at the
     // top level; the line ends it, no ;)
     static cl_module_ast_Node *cl_module_ast_parse_import(cl_module_ast_Parser *p, size_t *pos, cl_module_ast_Kind kind) {
@@ -6591,7 +6600,7 @@ return cl_24926735146765970685_ret; }
         *pos = end + 1;
         return n;
     }
-#line 1290 "clc/ast/parser.c-l"
+#line 1299 "clc/ast/parser.c-l"
     // Does item n have a name token with one of these texts (a field,
     // x.Type, doesn't count)?
     static _Bool cl_module_ast_uses_name(cl_module_ast_Parser *p, cl_module_ast_Node *n, slice__cl_module_std_str_Str names) {
@@ -6605,7 +6614,7 @@ return cl_24926735146765970685_ret; }
         }
         return false;
     }
-#line 1304 "clc/ast/parser.c-l"
+#line 1313 "clc/ast/parser.c-l"
     // The struct / union defined by declaration d (struct List { ... }):
     // its name's token, or NO_TOKEN.
     static size_t cl_module_ast_struct_defined(cl_module_ast_Parser *p, cl_module_ast_Node *d) {
@@ -6617,7 +6626,7 @@ return cl_24926735146765970685_ret; }
         }
         return SIZE_MAX;
     }
-#line 1316 "clc/ast/parser.c-l"
+#line 1325 "clc/ast/parser.c-l"
     // Is declaration n a typedef of one name (typedef T *ptr_to;)?
     static bool cl_module_ast_is_typedef_decl(cl_module_ast_Parser *p, cl_module_ast_Node *n) {
         return n->names.len == 1 && cl_module_ast_word(p, n->first, slice_of__const_char("typedef", sizeof("typedef") - 1, 0, SIZE_MAX));
@@ -6644,7 +6653,7 @@ static CL_UNUSED_ cl_module_std_list_List__size_t__0__cl_module_std_arena_Arena 
     static CL_UNUSED_ inline void cl_module_std_mem_copy__size_t(size_t *to, const size_t *from, size_t n) {
     if (n) memcpy(to, from, n * sizeof(size_t));
 }
-#line 1321 "clc/ast/parser.c-l"
+#line 1330 "clc/ast/parser.c-l"
     // #generic Type: every function and struct of the module that uses
     // Type (or a struct that does, like List) becomes generic, as if
     // written with [Type] in front: wrapped in a GENERIC_DEF
@@ -6709,7 +6718,7 @@ static CL_UNUSED_ cl_module_std_list_List__size_t__0__cl_module_std_arena_Arena 
         }
         return ok;
     }
-#line 1386 "clc/ast/parser.c-l"
+#line 1395 "clc/ast/parser.c-l"
     // #generic Type, Other   (right after #module; the line ends it)
     static cl_module_ast_Node *cl_module_ast_parse_generic_line(cl_module_ast_Parser *p, size_t *pos, cl_module_ast_Node *file) {
         size_t i = *pos;
@@ -6779,7 +6788,7 @@ static CL_UNUSED_ cl_module_std_list_List__size_t__0__cl_module_std_arena_Arena 
         *pos = n->last + 1;
         return n;
     }
-#line 1456 "clc/ast/parser.c-l"
+#line 1465 "clc/ast/parser.c-l"
     // #import (
     //     vec
     //     bitset as bs
@@ -6845,7 +6854,7 @@ static CL_UNUSED_ cl_module_std_list_List__size_t__0__cl_module_std_arena_Arena 
         *pos = i + 1;
         return true;
     }
-#line 1522 "clc/ast/parser.c-l"
+#line 1531 "clc/ast/parser.c-l"
     // Is t c-like's #word (#module, #import; "# import" too)? The lexer
     // makes these one name token when a name follows.
     static bool cl_module_ast_is_hash(const cl_module_text_Token *t, cl_module_std_str_Str w) {
@@ -6855,7 +6864,7 @@ static CL_UNUSED_ cl_module_std_list_List__size_t__0__cl_module_std_arena_Arena 
         while (i < s.len && (s.ptr[i] == ' ' || s.ptr[i] == '\t')) i++;
         return cl_module_std_str_eq(slice_part__const_char(s, i, SIZE_MAX), w);
     }
-#line 1532 "clc/ast/parser.c-l"
+#line 1541 "clc/ast/parser.c-l"
     // The whole file (tokens from 0 to the END).
     static cl_module_ast_Node *cl_module_ast_parse_file(cl_module_ast_Parser *p) {
         size_t last = p->toks.len - 1;          // the END token
@@ -6957,7 +6966,7 @@ static CL_UNUSED_ cl_module_std_list_List__size_t__0__cl_module_std_arena_Arena 
         if (p->nested) file->flags |= 131072u;    // (on the file too: it has some)
         return file;
     }
-#line 1636 "clc/ast/parser.c-l"
+#line 1645 "clc/ast/parser.c-l"
 static CL_UNUSED_ // Is t a word like int, const, struct, static, typedef, __attribute__?
 bool cl_module_ast_is_type_word(const cl_module_text_Token *t) {
     if (t->kind != cl_module_text_NAME || t->text.len < 3) return false;
@@ -7005,7 +7014,7 @@ bool cl_module_ast_is_type_word(const cl_module_text_Token *t) {
     }
     return cl_module_ast_in_words(t->text, words);
 }
-#line 1684 "clc/ast/parser.c-l"
+#line 1693 "clc/ast/parser.c-l"
 static CL_UNUSED_ // The name declared in toks[first .. end-1], one part of a declaration
 // (between commas), or NO_TOKEN:
 //     int x[10]  -> x        struct node *next -> next
@@ -7144,7 +7153,7 @@ static CL_UNUSED_ void cl_module_std_stable_list_free__cl_module_std_map_Slot__c
     static CL_UNUSED_ inline void cl_module_std_mem_set_zero__cl_module_std_map_Chunk(cl_module_std_map_Chunk *p, size_t n) {
     if (n) memset(p, 0, n * sizeof(cl_module_std_map_Chunk));
 }
-#line 1724 "clc/ast/parser.c-l"
+#line 1733 "clc/ast/parser.c-l"
 static CL_UNUSED_ // The tree of a file's tokens (the last one is END), its nodes in *mem;
 // NULL on an error (in d). types: more type names the parser should
 // know, like bitset.t from an imported module.
@@ -7172,7 +7181,7 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
         cl_module_std_map_insert__cl_module_std_str_Str___Bool__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(p.extra_types, &key, &yes);
     }
     { cl_module_ast_Node *cl_24926735146765970685_ret = (cl_module_ast_parse_file(&p));
-#line 1738 "clc/ast/parser.c-l"
+#line 1747 "clc/ast/parser.c-l"
           {
         p.typedefs = cl_module_std_list_free__size_t__0__cl_module_std_heap_Heap(p.typedefs);
         p.param_typedef = cl_module_std_list_free___Bool__0__cl_module_std_heap_Heap(p.param_typedef);
@@ -7181,7 +7190,7 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
         cl_module_std_map_free__cl_module_std_str_Str___Bool__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(p.generic_structs);
         cl_module_std_map_free__cl_module_std_str_Str___Bool__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(p.tags);
     }
-#line 1751 "clc/ast/parser.c-l"
+#line 1760 "clc/ast/parser.c-l"
 return cl_24926735146765970685_ret; }
 }
 
@@ -13081,15 +13090,15 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_program_Import__0__cl_modul
 static CL_UNUSED_ bool cl_module_names_add_import(cl_module_program_File *f, cl_module_program_File *m, cl_module_names_ImportLine line, cl_module_diag_Diags *d);
 #line 229 "clc/names/imports.c-l"
     static bool cl_module_names_decl_keyword(cl_module_std_str_Str s);
-#line 240 "clc/names/imports.c-l"
+#line 241 "clc/names/imports.c-l"
     static bool cl_module_names_declares(const cl_module_program_File *f, size_t k);
-#line 252 "clc/names/imports.c-l"
+#line 263 "clc/names/imports.c-l"
     static bool cl_module_names_plain_number(const cl_module_program_File *f, size_t k);
-#line 277 "clc/names/imports.c-l"
+#line 288 "clc/names/imports.c-l"
     static bool cl_module_names_declares_more(const cl_module_program_File *f, size_t k);
-#line 318 "clc/names/imports.c-l"
+#line 329 "clc/names/imports.c-l"
     static bool cl_module_names_is_prefix(const cl_module_program_File *f, cl_module_std_str_Str t);
-#line 327 "clc/names/imports.c-l"
+#line 338 "clc/names/imports.c-l"
     static bool cl_module_names_hides(const cl_module_program_File *f, size_t k);
 #line 165 "std/list.c-l"
 static CL_UNUSED_ inline cl_module_std_list_List__cl_module_names_Shadow__0__cl_module_std_heap_Heap cl_module_std_list_push__cl_module_names_Shadow__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_names_Shadow__0__cl_module_std_heap_Heap l, cl_module_names_Shadow x);
@@ -13105,17 +13114,17 @@ static CL_UNUSED_ inline size_t cl_module_std_list_cap__cl_module_names_Shadow__
 static CL_UNUSED_ cl_module_std_list_List__cl_module_names_Shadow__0__cl_module_std_heap_Heap cl_module_std_list_reserve__cl_module_names_Shadow__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_names_Shadow__0__cl_module_std_heap_Heap l, size_t n);
 #line 82 "std/list.c-l"
     static CL_UNUSED_ cl_module_std_list_List__cl_module_names_Shadow__0__cl_module_std_heap_Heap cl_module_std_list_set_cap__cl_module_names_Shadow__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_names_Shadow__0__cl_module_std_heap_Heap l, size_t n);
-#line 333 "clc/names/imports.c-l"
+#line 344 "clc/names/imports.c-l"
     static cl_module_std_list_List__cl_module_names_Shadow__0__cl_module_std_heap_Heap cl_module_names_shadows_of(const cl_module_program_File *f);
-#line 394 "clc/names/imports.c-l"
+#line 405 "clc/names/imports.c-l"
     static _Bool cl_module_names_shadowed(cl_module_std_list_List__cl_module_names_Shadow__0__cl_module_std_heap_Heap shs, size_t i, cl_module_std_str_Str name);
 #line 161 "std/map.c-l"
 static CL_UNUSED_ _Bool cl_module_std_map_get__cl_module_std_str_Str___Bool__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(const cl_module_std_map_Map__cl_module_std_str_Str___Bool__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *map, const cl_module_std_str_Str *key, _Bool *out_value);
-#line 415 "clc/names/imports.c-l"
+#line 426 "clc/names/imports.c-l"
     static bool cl_module_names_std_module(cl_module_std_str_Str x);
-#line 440 "clc/names/imports.c-l"
+#line 451 "clc/names/imports.c-l"
     static bool cl_module_names_declared_in(const cl_module_program_File *f, cl_module_std_str_Str x);
-#line 450 "clc/names/imports.c-l"
+#line 461 "clc/names/imports.c-l"
 static CL_UNUSED_ cl_module_program_File *cl_module_names_module_for_prefix(cl_module_program_File *f, cl_module_std_str_Str p);
 #line 248 "std/list.c-l"
 static CL_UNUSED_ inline cl_module_std_list_List___Bool__0__cl_module_std_heap_Heap cl_module_std_list_clear___Bool__0__cl_module_std_heap_Heap(cl_module_std_list_List___Bool__0__cl_module_std_heap_Heap l);
@@ -13125,9 +13134,9 @@ static CL_UNUSED_ cl_module_std_list_List___Bool__0__cl_module_std_heap_Heap cl_
 static CL_UNUSED_ cl_module_std_list_List__cl_module_names_Shadow__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_names_Shadow__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_names_Shadow__0__cl_module_std_heap_Heap l);
 #line 123 "std/mem.c-l"
     static CL_UNUSED_ inline void cl_module_std_mem_set_zero___Bool(_Bool *p, size_t n);
-#line 459 "clc/names/imports.c-l"
+#line 470 "clc/names/imports.c-l"
 static CL_UNUSED_ bool cl_module_names_merge_module_names(cl_module_program_File *f, cl_module_diag_Diags *d);
-#line 590 "clc/names/imports.c-l"
+#line 601 "clc/names/imports.c-l"
 static CL_UNUSED_ void cl_module_names_import_type_names(cl_module_program_Program *prog, cl_module_program_File *f, cl_module_std_list_List__cl_module_std_str_Str__0__cl_module_std_heap_Heap *out);
 #line 16 "clc/names/module.c-l"
     static inline bool cl_module_names_is_word_char(char c);
@@ -13431,15 +13440,15 @@ static CL_UNUSED_ bool cl_module_names_module_renames(cl_module_program_Program 
 static CL_UNUSED_ void cl_module_names_tag_typedefs(cl_module_program_Program *prog, cl_module_program_File *f);
 #line 200 "clc/names/tags.c-l"
 static CL_UNUSED_ void cl_module_names_static_blocks(cl_module_program_Program *prog, cl_module_program_File *f);
-#line 403 "clc/names/imports.c-l"
+#line 414 "clc/names/imports.c-l"
 // clc's folder with std/ in it (load.c-l sets it): gpu.why() with no
 // #import std/gpu is said by clc (not C's "gpu undeclared").
 cl_module_std_str_Str cl_module_names_std_home;
-#line 409 "clc/names/imports.c-l"
+#line 420 "clc/names/imports.c-l"
     // Names asked about, std's modules (true) or not: a hash map (its keys
     // copies in kept: a macro's expanded text is freed).
     static cl_module_std_map_Map__cl_module_std_str_Str___Bool__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *cl_module_names_std_asked;
-#line 412 "clc/names/imports.c-l"
+#line 423 "clc/names/imports.c-l"
     static cl_module_std_list_List__cl_module_std_str_Buf__0__cl_module_std_heap_Heap cl_module_names_kept;
 #line 54 "clc/names/nested.c-l"
     // Each nested function's C name gets its own number (program-wide).
@@ -13955,17 +13964,28 @@ bool cl_module_names_add_import(cl_module_program_File *f, cl_module_program_Fil
         return false;
     }
 #line 238 "clc/names/imports.c-l"
-    // Is token k (a name) declared there: a type's name or * before it, and
-    // =, ;, ,, [ or ) after it (int list = 0;  Box *list,  f(Box list) ...)?
+    // Is token k (a name) declared there: a type's name, * or a type's [ ]
+    // before it, and =, ;, ,, [ or ) after it (int list = 0;  Box *list,
+    // f(Box list), Box[] list = ..., Box[..] list)?
     static bool cl_module_names_declares(const cl_module_program_File *f, size_t k) {
         if (k == 0 || k + 1 >= f->tokens.len) return false;
         const cl_module_text_Token *prev = &f->tokens.ptr[k - 1], *next = &f->tokens.ptr[k + 1];
         if (next->kind != cl_module_text_PUNCT || next->text.len != 1) return false;   // (most names: here)
         char c = next->text.ptr[0];
         if (c != '=' && c != ';' && c != ',' && c != '[' && c != ')') return false;
+        // (the [ ] after a type; [int]list is a generic's version)
+        while (k > 1 && cl_module_text_is_punct(prev, slice_of__const_char("]", sizeof("]") - 1, 0, SIZE_MAX))) {
+            int depth = 0;
+            for (k--; k > 0; k--) {
+                if (cl_module_text_is_punct(&f->tokens.ptr[k], slice_of__const_char("]", sizeof("]") - 1, 0, SIZE_MAX))) depth++;
+                else if (cl_module_text_is_punct(&f->tokens.ptr[k], slice_of__const_char("[", sizeof("[") - 1, 0, SIZE_MAX)) && --depth == 0) break;
+            }
+            if (k == 0) return false;
+            prev = &f->tokens.ptr[k - 1];
+        }
         return (prev->kind == cl_module_text_NAME && !cl_module_names_decl_keyword(prev->text)) || cl_module_text_is_punct(prev, slice_of__const_char("*", sizeof("*") - 1, 0, SIZE_MAX));
     }
-#line 249 "clc/names/imports.c-l"
+#line 260 "clc/names/imports.c-l"
     // Can a variable declared at token k (declares) have no members: a
     // number of C's (char c;  const int c = 0;  size_t n, c;)? #import c's
     // c.free is still C's there.
@@ -13991,7 +14011,7 @@ bool cl_module_names_add_import(cl_module_program_File *f, cl_module_program_Fil
         }
         return cl_module_std_str_ends_with(t, slice_of__const_char("_t", sizeof("_t") - 1, 0, SIZE_MAX)) && (cl_module_std_str_starts_with(t, slice_of__const_char("int", sizeof("int") - 1, 0, SIZE_MAX)) || cl_module_std_str_starts_with(t, slice_of__const_char("uint", sizeof("uint") - 1, 0, SIZE_MAX)));
     }
-#line 275 "clc/names/imports.c-l"
+#line 286 "clc/names/imports.c-l"
     // Is token k, after a ',' (vec4 a, c;), a later name of a declaration?
     // Its statement starts with a type and a name.
     static bool cl_module_names_declares_more(const cl_module_program_File *f, size_t k) {
@@ -14033,7 +14053,7 @@ bool cl_module_names_add_import(cl_module_program_File *f, cl_module_program_Fil
         while (at < k && cl_module_text_is_punct(&f->tokens.ptr[at], slice_of__const_char("*", sizeof("*") - 1, 0, SIZE_MAX))) at++;
         return at < k && f->tokens.ptr[at].kind == cl_module_text_NAME;
     }
-#line 317 "clc/names/imports.c-l"
+#line 328 "clc/names/imports.c-l"
     // Is t a name an import is used by (not as _), or #import c's?
     static bool cl_module_names_is_prefix(const cl_module_program_File *f, cl_module_std_str_Str t) {
         for (size_t m = 0; m < f->imports.len; m++) {
@@ -14042,7 +14062,7 @@ bool cl_module_names_add_import(cl_module_program_File *f, cl_module_program_Fil
         }
         return f->c_prefix.len == t.len && t.len && cl_module_std_str_eq(slice_const__char(f->c_prefix), t);
     }
-#line 326 "clc/names/imports.c-l"
+#line 337 "clc/names/imports.c-l"
     // Does token k, an import's prefix, declare a variable that hides it?
     static bool cl_module_names_hides(const cl_module_program_File *f, size_t k) {
         if (!cl_module_names_declares(f, k) && !cl_module_names_declares_more(f, k)) return false;
@@ -14099,7 +14119,7 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_names_Shadow__0__cl_module_
         l.ptr = (cl_module_names_Shadow *)(bigger + ((sizeof(cl_module_std_list_Head__cl_module_names_Shadow__0__cl_module_std_heap_Heap) + (alignof(cl_module_names_Shadow) > 2 * sizeof(size_t) ? alignof(cl_module_names_Shadow) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_names_Shadow) > 2 * sizeof(size_t) ? alignof(cl_module_names_Shadow) : 2 * sizeof(size_t)) * (alignof(cl_module_names_Shadow) > 2 * sizeof(size_t) ? alignof(cl_module_names_Shadow) : 2 * sizeof(size_t))));
         return l;
     }
-#line 332 "clc/names/imports.c-l"
+#line 343 "clc/names/imports.c-l"
     // Where locals and parameters hide an import's prefix.
     static cl_module_std_list_List__cl_module_names_Shadow__0__cl_module_std_heap_Heap cl_module_names_shadows_of(const cl_module_program_File *f) {
         cl_module_std_list_List__cl_module_names_Shadow__0__cl_module_std_heap_Heap out = { 0, 0 };
@@ -14161,7 +14181,7 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_names_Shadow__0__cl_module_
         }
         return out;
     }
-#line 394 "clc/names/imports.c-l"
+#line 405 "clc/names/imports.c-l"
     static _Bool cl_module_names_shadowed(cl_module_std_list_List__cl_module_names_Shadow__0__cl_module_std_heap_Heap shs, size_t i, cl_module_std_str_Str name) {
         for (size_t k = 0; k < shs.len; k++) {
             if (i >= shs.ptr[k].from && i <= shs.ptr[k].to && cl_module_std_str_eq(shs.ptr[k].name, name)) return true;
@@ -14174,7 +14194,7 @@ static CL_UNUSED_ _Bool cl_module_std_map_get__cl_module_std_str_Str___Bool__has
     if (value && out_value) *out_value = *value;
     return value != NULL;
 }
-#line 414 "clc/names/imports.c-l"
+#line 425 "clc/names/imports.c-l"
     // Is x one of std's modules (std/x.c-l, or a folder std/x)?
     static bool cl_module_names_std_module(cl_module_std_str_Str x) {
         if (!cl_module_names_std_asked) cl_module_names_std_asked = cl_module_std_map_create_map__cl_module_std_str_Str___Bool__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(32, NULL);
@@ -14198,12 +14218,12 @@ static CL_UNUSED_ _Bool cl_module_std_map_get__cl_module_std_str_Str___Bool__has
         cl_module_std_str_Str key = slice_const__char(copy);
         if (cl_module_names_std_asked) cl_module_std_map_insert__cl_module_std_str_Str___Bool__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(cl_module_names_std_asked, &key, &yes);
         { bool cl_24926735146765970685_ret = (yes);
-#line 420 "clc/names/imports.c-l"
+#line 431 "clc/names/imports.c-l"
               p = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(p);
-#line 436 "clc/names/imports.c-l"
+#line 447 "clc/names/imports.c-l"
 return cl_24926735146765970685_ret; }
     }
-#line 439 "clc/names/imports.c-l"
+#line 450 "clc/names/imports.c-l"
     // Does f declare a variable or parameter x anywhere?
     static bool cl_module_names_declared_in(const cl_module_program_File *f, cl_module_std_str_Str x) {
         for (size_t k = 1; k + 1 < f->tokens.len; k++) {
@@ -14211,7 +14231,7 @@ return cl_24926735146765970685_ret; }
         }
         return false;
     }
-#line 449 "clc/names/imports.c-l"
+#line 460 "clc/names/imports.c-l"
 static CL_UNUSED_ // The module imported with prefix p (bs in bs.set), or NULL.
 cl_module_program_File *cl_module_names_module_for_prefix(cl_module_program_File *f, cl_module_std_str_Str p) {
     for (size_t i = 0; i < f->imports.len; i++) {
@@ -14247,7 +14267,7 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_names_Shadow__0__cl_module_
     static CL_UNUSED_ inline void cl_module_std_mem_set_zero___Bool(_Bool *p, size_t n) {
     if (n) memset(p, 0, n * sizeof(_Bool));
 }
-#line 457 "clc/names/imports.c-l"
+#line 468 "clc/names/imports.c-l"
 static CL_UNUSED_ // Turns  bs . set  (no spaces, bs the prefix of an imported module) into
 // one name token "bs.set". false on an error (an unknown name, in d).
 bool cl_module_names_merge_module_names(cl_module_program_File *f, cl_module_diag_Diags *d) {
@@ -14295,9 +14315,9 @@ bool cl_module_names_merge_module_names(cl_module_program_File *f, cl_module_dia
                      f->tokens.ptr[i + 2].text.ptr);
             cl_module_program_error_at(f, i + 1, d, cl_module_std_str_from_c(msg));
             { bool cl_24926735146765970685_ret = (false);
-#line 466 "clc/names/imports.c-l"
+#line 477 "clc/names/imports.c-l"
           shadows = cl_module_std_list_free__cl_module_names_Shadow__0__cl_module_std_heap_Heap(shadows);
-#line 503 "clc/names/imports.c-l"
+#line 514 "clc/names/imports.c-l"
 return cl_24926735146765970685_ret; }
         }
 
@@ -14329,9 +14349,9 @@ return cl_24926735146765970685_ret; }
                              m->module.ptr, (int)name->text.len, name->text.ptr);
                     cl_module_program_error_at(f, i + 2, d, cl_module_std_str_from_c(msg));
                     { bool cl_24926735146765970685_ret = (false);
-#line 466 "clc/names/imports.c-l"
+#line 477 "clc/names/imports.c-l"
           shadows = cl_module_std_list_free__cl_module_names_Shadow__0__cl_module_std_heap_Heap(shadows);
-#line 533 "clc/names/imports.c-l"
+#line 544 "clc/names/imports.c-l"
 return cl_24926735146765970685_ret; }
                 }
                 if (!versions && !cl_module_names_module_has_public(m, name->text)) {
@@ -14339,9 +14359,9 @@ return cl_24926735146765970685_ret; }
                              (int)name->text.len, name->text.ptr, (int)m->module.len, m->module.ptr);
                     cl_module_program_error_at(f, i + 2, d, cl_module_std_str_from_c(msg));
                     { bool cl_24926735146765970685_ret = (false);
-#line 466 "clc/names/imports.c-l"
+#line 477 "clc/names/imports.c-l"
           shadows = cl_module_std_list_free__cl_module_names_Shadow__0__cl_module_std_heap_Heap(shadows);
-#line 539 "clc/names/imports.c-l"
+#line 550 "clc/names/imports.c-l"
 return cl_24926735146765970685_ret; }
                 }
                 t.text = slice_of__const_char(t.text.ptr, SIZE_MAX, 0, (size_t)(name->text.ptr + name->text.len - t.text.ptr));
@@ -14372,9 +14392,9 @@ return cl_24926735146765970685_ret; }
                 }
                 cl_module_program_error_at(f, i, d, cl_module_std_str_from_c(msg));
                 { bool cl_24926735146765970685_ret = (false);
-#line 466 "clc/names/imports.c-l"
+#line 477 "clc/names/imports.c-l"
           shadows = cl_module_std_list_free__cl_module_names_Shadow__0__cl_module_std_heap_Heap(shadows);
-#line 568 "clc/names/imports.c-l"
+#line 579 "clc/names/imports.c-l"
 return cl_24926735146765970685_ret; }
             }
             // gpu.why() with no #import std/gpu: say so (not C's "gpu
@@ -14387,9 +14407,9 @@ return cl_24926735146765970685_ret; }
                          (int)t.text.len, t.text.ptr);
                 cl_module_program_error_at(f, i, d, cl_module_std_str_from_c(msg));
                 { bool cl_24926735146765970685_ret = (false);
-#line 466 "clc/names/imports.c-l"
+#line 477 "clc/names/imports.c-l"
           shadows = cl_module_std_list_free__cl_module_names_Shadow__0__cl_module_std_heap_Heap(shadows);
-#line 579 "clc/names/imports.c-l"
+#line 590 "clc/names/imports.c-l"
 return cl_24926735146765970685_ret; }
             }
         }
@@ -14397,12 +14417,12 @@ return cl_24926735146765970685_ret; }
     }
     f->tokens.len = out;
     { bool cl_24926735146765970685_ret = (true);
-#line 466 "clc/names/imports.c-l"
+#line 477 "clc/names/imports.c-l"
           shadows = cl_module_std_list_free__cl_module_names_Shadow__0__cl_module_std_heap_Heap(shadows);
-#line 585 "clc/names/imports.c-l"
+#line 596 "clc/names/imports.c-l"
 return cl_24926735146765970685_ret; }
 }
-#line 588 "clc/names/imports.c-l"
+#line 599 "clc/names/imports.c-l"
 static CL_UNUSED_ // The type names f knows from its imports: "bitset.t" (or just "t" for
 // import ... as _), added to *out (texts in prog's memory).
 void cl_module_names_import_type_names(cl_module_program_Program *prog, cl_module_program_File *f, cl_module_std_list_List__cl_module_std_str_Str__0__cl_module_std_heap_Heap *out) {
@@ -14424,9 +14444,9 @@ void cl_module_names_import_type_names(cl_module_program_Program *prog, cl_modul
                 b = cl_module_std_str_add(b, name);
                 char *kept = cl_module_program_keep(prog, slice_const__char(b));
                 *(out) = cl_module_std_list_push__cl_module_std_str_Str__0__cl_module_std_heap_Heap(*out, slice_const__char(slice_of__char(kept, SIZE_MAX, 0, b.len)));
-#line 603 "clc/names/imports.c-l"
+#line 614 "clc/names/imports.c-l"
                       b = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(b);
-#line 608 "clc/names/imports.c-l"
+#line 619 "clc/names/imports.c-l"
 
             }
         }
@@ -18066,7 +18086,7 @@ typedef slice__cl_module_types_Said cl_module_std_list_List__cl_module_types_Sai
         size_t cap;
         
     };
-#line 499 "clc/types/gpu.c-l"
+#line 513 "clc/types/gpu.c-l"
     // A GPU function's code, made once: gfx's draw is a macro with a
     // gpu.draw for each kind of target, and a program draws many times
     // with the same functions.
@@ -18112,7 +18132,7 @@ struct cl_module_std_map_Map__cl_module_std_str_Str__cl_module_types_GlslMade_p_
     };
 #line 1 "<clc slices>"
     struct slice__const_cl_module_types_GpuLeaf { const cl_module_types_GpuLeaf *ptr; size_t len; };
-#line 700 "clc/types/gpu.c-l"
+#line 714 "clc/types/gpu.c-l"
     // A shader being made (platform.spirv_start), and where it's used: for
     // glslc's message, if it doesn't take it.
     struct cl_module_types_ShaderUse {
@@ -18131,7 +18151,7 @@ typedef slice__cl_module_types_ShaderUse cl_module_std_list_List__cl_module_type
     };
 #line 1 "<clc slices>"
     struct slice__const_cl_module_types_GpuArg { const cl_module_types_GpuArg *ptr; size_t len; };
-#line 1032 "clc/types/gpu.c-l"
+#line 1046 "clc/types/gpu.c-l"
 // Plain calls of a function that waits with no gpu.ALONE, judged when the
 // whole program is loaded (gpu_alone_report): an error unless their caller
 // is group code (a kernel's helper may be seen before its gpu.run).
@@ -19658,13 +19678,13 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_types_Said__0__cl_module_st
     static void cl_module_types_gpu_call(cl_module_types_GpuCheck *c, cl_module_types_Typer *t, cl_module_ast_Node *n);
 #line 279 "clc/types/gpu.c-l"
     static void cl_module_types_gpu_callee(cl_module_types_GpuCheck *c, cl_module_types_Typer *t, cl_module_ast_Node *callee);
-#line 367 "clc/types/gpu.c-l"
+#line 381 "clc/types/gpu.c-l"
     static void cl_module_types_gpu_walk(cl_module_types_GpuCheck *c, cl_module_types_Typer *t, cl_module_ast_Node *n);
-#line 468 "clc/types/gpu.c-l"
+#line 482 "clc/types/gpu.c-l"
     static void cl_module_types_gpu_check_func(cl_module_types_GpuCheck *c, cl_module_program_File *g, cl_module_ast_Node *func, cl_module_std_str_Str name);
-#line 513 "clc/types/gpu.c-l"
+#line 527 "clc/types/gpu.c-l"
     static void cl_module_types_gpu_func_key(const cl_module_types_GpuCheck *c, cl_module_program_File *m, cl_module_ast_Node *func, cl_module_std_str_Buf *key);
-#line 526 "clc/types/gpu.c-l"
+#line 540 "clc/types/gpu.c-l"
     static void cl_module_types_gpu_check_once(cl_module_types_GpuCheck *c, cl_module_program_File *m, cl_module_ast_Node *func, cl_module_std_str_Str name);
 #line 119 "std/map.c-l"
 static CL_UNUSED_ cl_module_std_map_Map__cl_module_std_str_Str__cl_module_types_GlslMade_p__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *cl_module_std_map_create_map__cl_module_std_str_Str__cl_module_types_GlslMade_p__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(size_t cap, cl_module_std_heap_Heap *a);
@@ -19712,9 +19732,9 @@ static CL_UNUSED_ _Bool cl_module_std_stable_list_init__cl_module_std_map_Slot__
     static CL_UNUSED_ cl_module_std_map_Slot__cl_module_std_str_Str__cl_module_types_GlslMade_p__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *cl_module_std_stable_list_new_block__cl_module_std_map_Slot__cl_module_std_str_Str__cl_module_types_GlslMade_p__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap__cl_module_std_heap_Heap__40(cl_module_std_stable_list_List__cl_module_std_map_Slot__cl_module_std_str_Str__cl_module_types_GlslMade_p__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap__cl_module_std_heap_Heap__40 *l, size_t items);
 #line 284 "std/stable_list.c-l"
     static CL_UNUSED_ void cl_module_std_stable_list_go_to_end__cl_module_std_map_Slot__cl_module_std_str_Str__cl_module_types_GlslMade_p__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap__cl_module_std_heap_Heap__40(cl_module_std_stable_list_List__cl_module_std_map_Slot__cl_module_std_str_Str__cl_module_types_GlslMade_p__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap__cl_module_std_heap_Heap__40 *l);
-#line 542 "clc/types/gpu.c-l"
+#line 556 "clc/types/gpu.c-l"
     static _Bool cl_module_types_gpu_glsl_once(cl_module_types_GpuCheck *c, cl_module_program_File *m, cl_module_ast_Node *func, slice__const_int axis, int dims, const size_t local[3], cl_module_std_str_Buf *out, cl_module_std_list_List__cl_module_types_GpuArg__0__cl_module_std_heap_Heap *args, cl_module_std_list_List__cl_module_types_GpuLeaf__0__cl_module_std_heap_Heap *leaves, size_t *push_size, int *needs, cl_module_types_GlDraw *draw);
-#line 593 "clc/types/gpu.c-l"
+#line 607 "clc/types/gpu.c-l"
     static bool cl_module_types_in_if_branch(cl_module_types_Typer *w, size_t open, size_t at);
 #line 248 "std/list.c-l"
 static CL_UNUSED_ inline cl_module_std_list_List__uint64_t__0__cl_module_std_heap_Heap cl_module_std_list_clear__uint64_t__0__cl_module_std_heap_Heap(cl_module_std_list_List__uint64_t__0__cl_module_std_heap_Heap l);
@@ -19732,13 +19752,13 @@ static CL_UNUSED_ cl_module_std_list_List__uint64_t__0__cl_module_std_heap_Heap 
     static CL_UNUSED_ cl_module_std_list_List__uint64_t__0__cl_module_std_heap_Heap cl_module_std_list_set_cap__uint64_t__0__cl_module_std_heap_Heap(cl_module_std_list_List__uint64_t__0__cl_module_std_heap_Heap l, size_t n);
 #line 75 "std/list.c-l"
     static CL_UNUSED_ inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__uint64_t__0__cl_module_std_heap_Heap(cl_module_std_list_List__uint64_t__0__cl_module_std_heap_Heap l);
-#line 615 "clc/types/gpu.c-l"
+#line 629 "clc/types/gpu.c-l"
     static void cl_module_types_gpu_table(cl_module_types_Typer *w, size_t at, const char *type, cl_module_types_TText *items, cl_module_types_TText *out);
-#line 657 "clc/types/gpu.c-l"
+#line 671 "clc/types/gpu.c-l"
     static void cl_module_types_put_tables(cl_module_types_Typer *w);
-#line 664 "clc/types/gpu.c-l"
+#line 678 "clc/types/gpu.c-l"
     static void cl_module_types_gpu_write_leaves(cl_module_types_Typer *w, size_t at, cl_module_types_TText *out, cl_module_types_Type *st, slice__const_cl_module_types_GpuLeaf leaves);
-#line 693 "clc/types/gpu.c-l"
+#line 707 "clc/types/gpu.c-l"
     static bool cl_module_types_gpu_window_type(const cl_module_types_Type *t);
 #line 165 "std/list.c-l"
 static CL_UNUSED_ inline cl_module_std_list_List__cl_module_types_ShaderUse__0__cl_module_std_heap_Heap cl_module_std_list_push__cl_module_types_ShaderUse__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_ShaderUse__0__cl_module_std_heap_Heap l, cl_module_types_ShaderUse x);
@@ -19754,43 +19774,43 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_types_ShaderUse__0__cl_modu
     static CL_UNUSED_ cl_module_std_list_List__cl_module_types_ShaderUse__0__cl_module_std_heap_Heap cl_module_std_list_set_cap__cl_module_types_ShaderUse__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_ShaderUse__0__cl_module_std_heap_Heap l, size_t n);
 #line 75 "std/list.c-l"
     static CL_UNUSED_ inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_types_ShaderUse__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_ShaderUse__0__cl_module_std_heap_Heap l);
-#line 711 "clc/types/gpu.c-l"
+#line 725 "clc/types/gpu.c-l"
     static bool cl_module_types_gpu_shader(cl_module_types_Typer *w, size_t tok, cl_module_std_str_Str glsl, const char *stage, unsigned long long *id);
-#line 728 "clc/types/gpu.c-l"
+#line 742 "clc/types/gpu.c-l"
     static void cl_module_types_gpu_write_spirv(cl_module_types_Typer *w, size_t at, cl_module_types_TText *out, unsigned long long id);
 #line 8 "<clc slices>"
     slice__const_cl_module_types_GpuLeaf slice_part__const_cl_module_types_GpuLeaf(slice__const_cl_module_types_GpuLeaf s, size_t lo, size_t hi);
-#line 743 "clc/types/gpu.c-l"
+#line 757 "clc/types/gpu.c-l"
     static void cl_module_types_gpu_write_kernel(cl_module_types_Typer *w, size_t at, cl_module_types_TText *out, cl_module_program_File *m, cl_module_ast_Node *func, unsigned long long spv, slice__const_cl_module_types_GpuArg args, slice__const_cl_module_types_GpuLeaf leaves, size_t push_size, int dims, int needs, const size_t local[3], size_t arg_base);
-#line 836 "clc/types/gpu.c-l"
+#line 850 "clc/types/gpu.c-l"
     static void cl_module_types_gpu_write_items(cl_module_types_Typer *w, cl_module_ast_Node *items, cl_module_program_File *m, cl_module_ast_Node *func, bool first);
-#line 864 "clc/types/gpu.c-l"
+#line 878 "clc/types/gpu.c-l"
     static void cl_module_types_gpu_write_launch(cl_module_types_Typer *w, cl_module_ast_Node *n, int form, cl_module_program_File *m, cl_module_ast_Node *func, unsigned long long spv, slice__const_cl_module_types_GpuArg args, slice__const_cl_module_types_GpuLeaf leaves, size_t push_size, int dims, int needs, const size_t local[3]);
-#line 925 "clc/types/gpu.c-l"
+#line 939 "clc/types/gpu.c-l"
 static CL_UNUSED_ void cl_module_types_gpu_uses_body(cl_module_program_File *g, cl_module_ast_Node *func);
-#line 932 "clc/types/gpu.c-l"
+#line 946 "clc/types/gpu.c-l"
 static CL_UNUSED_ bool cl_module_types_gpu_waits_for(cl_module_program_File *f, cl_module_ast_Node *func);
-#line 936 "clc/types/gpu.c-l"
+#line 950 "clc/types/gpu.c-l"
 // Does function func (of file f) wait for its group: gpu.wait_group() in
 // it, or in a function it calls (seen: the ones on the way, for loops)?
 static _Bool cl_module_types_gpu_waits_in(cl_module_program_File *f, cl_module_ast_Node *n, cl_module_std_list_List__cl_module_ast_Node_p__0__cl_module_std_heap_Heap *seen);
-#line 940 "clc/types/gpu.c-l"
+#line 954 "clc/types/gpu.c-l"
 static _Bool cl_module_types_gpu_func_waits(cl_module_program_File *f, cl_module_ast_Node *func, cl_module_std_list_List__cl_module_ast_Node_p__0__cl_module_std_heap_Heap *seen);
-#line 956 "clc/types/gpu.c-l"
+#line 970 "clc/types/gpu.c-l"
 static bool cl_module_types_gpu_alone_marked(cl_module_program_File *f, cl_module_ast_Node *n);
-#line 964 "clc/types/gpu.c-l"
+#line 978 "clc/types/gpu.c-l"
 static _Bool cl_module_types_gpu_waits_in(cl_module_program_File *f, cl_module_ast_Node *n, cl_module_std_list_List__cl_module_ast_Node_p__0__cl_module_std_heap_Heap *seen);
-#line 987 "clc/types/gpu.c-l"
+#line 1001 "clc/types/gpu.c-l"
 static CL_UNUSED_ bool cl_module_types_gpu_waits(cl_module_program_File *f, cl_module_ast_Node *func);
-#line 1004 "clc/types/gpu.c-l"
+#line 1018 "clc/types/gpu.c-l"
 static bool cl_module_types_gpu_is_group_func(cl_module_ast_Node *func);
-#line 1011 "clc/types/gpu.c-l"
+#line 1025 "clc/types/gpu.c-l"
 static void cl_module_types_gpu_mark_calls(cl_module_program_File *f, cl_module_ast_Node *n);
-#line 1013 "clc/types/gpu.c-l"
+#line 1027 "clc/types/gpu.c-l"
 static CL_UNUSED_ void cl_module_types_gpu_mark_group(cl_module_program_File *f, cl_module_ast_Node *func);
-#line 1021 "clc/types/gpu.c-l"
+#line 1035 "clc/types/gpu.c-l"
 static void cl_module_types_gpu_mark_calls(cl_module_program_File *f, cl_module_ast_Node *n);
-#line 1044 "clc/types/gpu.c-l"
+#line 1058 "clc/types/gpu.c-l"
 static CL_UNUSED_ bool cl_module_types_gpu_alone_report(cl_module_program_Program *prog);
 #line 165 "std/list.c-l"
 static CL_UNUSED_ inline cl_module_std_list_List__cl_module_types_AloneCall__0__cl_module_std_heap_Heap cl_module_std_list_push__cl_module_types_AloneCall__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_AloneCall__0__cl_module_std_heap_Heap l, cl_module_types_AloneCall x);
@@ -19806,34 +19826,34 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_types_AloneCall__0__cl_modu
     static CL_UNUSED_ cl_module_std_list_List__cl_module_types_AloneCall__0__cl_module_std_heap_Heap cl_module_std_list_set_cap__cl_module_types_AloneCall__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_AloneCall__0__cl_module_std_heap_Heap l, size_t n);
 #line 75 "std/list.c-l"
     static CL_UNUSED_ inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_types_AloneCall__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_AloneCall__0__cl_module_std_heap_Heap l);
-#line 1067 "clc/types/gpu.c-l"
+#line 1081 "clc/types/gpu.c-l"
 static CL_UNUSED_ bool cl_module_types_gpu_alone_call(cl_module_types_Typer *w, cl_module_ast_Node *n);
 #line 261 "std/list.c-l"
 static CL_UNUSED_ cl_module_std_list_List__cl_module_types_GpuLeaf__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_types_GpuLeaf__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_GpuLeaf__0__cl_module_std_heap_Heap l);
 #line 13 "<clc slices>"
     slice__const_cl_module_types_GpuLeaf slice_const__cl_module_types_GpuLeaf(slice__cl_module_types_GpuLeaf s);
-#line 1113 "clc/types/gpu.c-l"
+#line 1127 "clc/types/gpu.c-l"
 static CL_UNUSED_ bool cl_module_types_gpu_store_call(cl_module_types_Typer *w, cl_module_ast_Node *n);
-#line 1215 "clc/types/gpu.c-l"
+#line 1229 "clc/types/gpu.c-l"
 static bool cl_module_types_gpu_pixel_types(cl_module_types_Typer *w, cl_module_program_File *m, cl_module_ast_Node *def, cl_module_ast_Node *items, cl_module_types_Type *corner,
                             size_t err_tok, cl_module_types_Type **types);
-#line 1267 "clc/types/gpu.c-l"
+#line 1281 "clc/types/gpu.c-l"
 static bool cl_module_types_gpu_kernel_func(cl_module_types_Typer *w, cl_module_ast_Node *fn, cl_module_ast_Node *items, const char *what,
                             cl_module_program_File **m, cl_module_ast_Node **item, cl_module_std_str_Str *fname, cl_module_types_Type *corner);
-#line 1326 "clc/types/gpu.c-l"
+#line 1340 "clc/types/gpu.c-l"
 static CL_UNUSED_ bool cl_module_types_gpu_reduce_call(cl_module_types_Typer *w, cl_module_ast_Node *n);
-#line 1519 "clc/types/gpu.c-l"
+#line 1533 "clc/types/gpu.c-l"
 static bool cl_module_types_gpu_draw_items(cl_module_types_Typer *w, cl_module_ast_Node *items, cl_module_program_File *m, cl_module_ast_Node *func, cl_module_std_str_Str fname,
                            bool corner, cl_module_types_Type *ct);
 #line 261 "std/list.c-l"
 static CL_UNUSED_ cl_module_std_list_List__cl_module_types_GpuArg__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_types_GpuArg__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_GpuArg__0__cl_module_std_heap_Heap l);
 #line 13 "<clc slices>"
     slice__const_cl_module_types_GpuArg slice_const__cl_module_types_GpuArg(slice__cl_module_types_GpuArg s);
-#line 1599 "clc/types/gpu.c-l"
+#line 1613 "clc/types/gpu.c-l"
 static CL_UNUSED_ bool cl_module_types_gpu_draw_call(cl_module_types_Typer *w, cl_module_ast_Node *n);
-#line 1910 "clc/types/gpu.c-l"
+#line 1928 "clc/types/gpu.c-l"
 static CL_UNUSED_ bool cl_module_types_gpu_run_call(cl_module_types_Typer *w, cl_module_ast_Node *n);
-#line 2156 "clc/types/gpu.c-l"
+#line 2174 "clc/types/gpu.c-l"
 static CL_UNUSED_ bool cl_module_types_shaders_ready(void);
 #line 212 "std/map.c-l"
 static CL_UNUSED_ _Bool cl_module_std_map_add__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_arena_Arena(cl_module_std_map_Map__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_arena_Arena *map, const cl_module_std_str_Str *key, const size_t *value);
@@ -21017,23 +21037,23 @@ static CL_UNUSED_ bool cl_module_types_generic_expand(cl_module_program_File *f)
         "}\n";
 #line 120 "clc/types/gpu.c-l"
     static cl_module_std_list_List__cl_module_types_Said__0__cl_module_std_heap_Heap cl_module_types_said;
-#line 707 "clc/types/gpu.c-l"
+#line 721 "clc/types/gpu.c-l"
     static cl_module_std_list_List__cl_module_types_ShaderUse__0__cl_module_std_heap_Heap cl_module_types_shader_uses;
-#line 952 "clc/types/gpu.c-l"
+#line 966 "clc/types/gpu.c-l"
 // The calls written with gpu.ALONE (once it is taken out of them): a group
 // of one each, so they don't make their caller wait.
 static cl_module_std_list_List__cl_module_ast_Node_p__0__cl_module_std_heap_Heap cl_module_types_alone_calls;
-#line 983 "clc/types/gpu.c-l"
+#line 997 "clc/types/gpu.c-l"
 // Each function's answer, once worked out (func -> waits).
 static cl_module_std_list_List__cl_module_ast_Node_p__0__cl_module_std_heap_Heap cl_module_types_waits_func;
-#line 985 "clc/types/gpu.c-l"
-static cl_module_std_list_List___Bool__0__cl_module_std_heap_Heap cl_module_types_waits_answer;
 #line 999 "clc/types/gpu.c-l"
+static cl_module_std_list_List___Bool__0__cl_module_std_heap_Heap cl_module_types_waits_answer;
+#line 1013 "clc/types/gpu.c-l"
 // Group code: the functions gpu.run / gpu.add run, the ones called with
 // gpu.ALONE, and what they call (their calls of a function that waits are
 // in the same group: no gpu.ALONE).
 static cl_module_std_list_List__cl_module_ast_Node_p__0__cl_module_std_heap_Heap cl_module_types_group_funcs;
-#line 1040 "clc/types/gpu.c-l"
+#line 1054 "clc/types/gpu.c-l"
 static cl_module_std_list_List__cl_module_types_AloneCall__0__cl_module_std_heap_Heap cl_module_types_alone_pending;
 #line 474 "clc/types/info.c-l"
 static cl_module_types_Bound cl_module_types_bound;
@@ -31684,9 +31704,23 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_types_Said__0__cl_module_st
             cl_module_types_gpu_error(c, t->f, at, what);
             return;
         }
+        // (its types and functions: [int, twice]apply's f is twice)
+        cl_module_types_GBind caller = cl_module_types_gl_bind;
+        if (callee->kind == cl_module_ast_INSTANCE && item->kind == cl_module_ast_GENERIC_DEF) {
+            cl_module_types_Type *types[16];
+            if (cl_module_types_generic_instance_args(t->f, callee, m, item, types, NULL)) {
+                cl_module_types_GBind gb = {};
+                gb.file = m;
+                gb.def = item;
+                gb.count = item->names.len;
+                for (size_t k = 0; k < gb.count; k++) gb.types[k] = cl_module_types_gl_sub(types[k]);
+                cl_module_types_gl_bind = gb;
+            }
+        }
         cl_module_types_gpu_check_func(c, m, func, fname);
+        cl_module_types_gl_bind = caller;
     }
-#line 367 "clc/types/gpu.c-l"
+#line 381 "clc/types/gpu.c-l"
     static void cl_module_types_gpu_walk(cl_module_types_GpuCheck *c, cl_module_types_Typer *t, cl_module_ast_Node *n) {
         if (!n || c->failed) return;
         size_t mark = t->vars.len;
@@ -31786,7 +31820,7 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_types_Said__0__cl_module_st
         }
         t->vars.len = mark;
     }
-#line 467 "clc/types/gpu.c-l"
+#line 481 "clc/types/gpu.c-l"
     // Function func (in file g, called name) and everything it calls.
     static void cl_module_types_gpu_check_func(cl_module_types_GpuCheck *c, cl_module_program_File *g, cl_module_ast_Node *func, cl_module_std_str_Str name) {
         if (c->failed) return;
@@ -31817,12 +31851,12 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_types_Said__0__cl_module_st
         if (func->kids.len) cl_module_types_gpu_walk(c, &t, func->kids.ptr[0]);
         c->open.len--;
         c->chain.len--;
-#line 478 "clc/types/gpu.c-l"
+#line 492 "clc/types/gpu.c-l"
               t.vars = cl_module_std_list_free__cl_module_types_Var__0__cl_module_std_heap_Heap(t.vars);
-#line 496 "clc/types/gpu.c-l"
+#line 510 "clc/types/gpu.c-l"
 
     }
-#line 510 "clc/types/gpu.c-l"
+#line 524 "clc/types/gpu.c-l"
     // What the code of function func of m is made from besides its body: its
     // generic's types now (gl_bind), what calls it; and the module whose
     // code asks (gpu_uses_body: each marks the bodies it uses). Into key.
@@ -31837,7 +31871,7 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_types_Said__0__cl_module_st
             cl_module_types_print(cl_module_types_gl_bind.types[k], slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX), cl_module_types_TY_EMIT, key);
         }
     }
-#line 525 "clc/types/gpu.c-l"
+#line 539 "clc/types/gpu.c-l"
     // gpu_check_func, not again for a function found fine before.
     static void cl_module_types_gpu_check_once(cl_module_types_GpuCheck *c, cl_module_program_File *m, cl_module_ast_Node *func, cl_module_std_str_Str name) {
         static cl_module_std_map_Map__cl_module_std_str_Str___Bool__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *fine;
@@ -31847,22 +31881,22 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_types_Said__0__cl_module_st
         cl_module_types_gpu_func_key(c, m, func, &key);
         cl_module_std_str_Str k = slice_const__char(key);
         if (cl_module_std_map_get_ptr__cl_module_std_str_Str___Bool__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(fine, &k)) {
-#line 530 "clc/types/gpu.c-l"
+#line 544 "clc/types/gpu.c-l"
               key = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(key);
-#line 533 "clc/types/gpu.c-l"
+#line 547 "clc/types/gpu.c-l"
 return; }
         cl_module_types_gpu_check_func(c, m, func, name);
         if (c->failed) {
-#line 530 "clc/types/gpu.c-l"
+#line 544 "clc/types/gpu.c-l"
               key = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(key);
-#line 535 "clc/types/gpu.c-l"
+#line 549 "clc/types/gpu.c-l"
 return; }
         k = cl_module_std_str_from_c(cl_module_program_keep(cl_module_types_the_prog, slice_const__char(key)));
         bool yes = true;
         cl_module_std_map_insert__cl_module_std_str_Str___Bool__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(fine, &k, &yes);
-#line 530 "clc/types/gpu.c-l"
+#line 544 "clc/types/gpu.c-l"
               key = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(key);
-#line 538 "clc/types/gpu.c-l"
+#line 552 "clc/types/gpu.c-l"
 
     }
 #line 119 "std/map.c-l"
@@ -32102,7 +32136,7 @@ static CL_UNUSED_ _Bool cl_module_std_stable_list_init__cl_module_std_map_Slot__
         l->next = (cl_module_std_map_Slot__cl_module_std_str_Str__cl_module_types_GlslMade_p__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *)(l->from[b] + (l->len + ((size_t)1 << 3)) * sizeof(cl_module_std_map_Slot__cl_module_std_str_Str__cl_module_types_GlslMade_p__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap));
         l->end = (cl_module_std_map_Slot__cl_module_std_str_Str__cl_module_types_GlslMade_p__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *)(l->from[b] + (((size_t)1 << 3) << (b + 1)) * sizeof(cl_module_std_map_Slot__cl_module_std_str_Str__cl_module_types_GlslMade_p__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap));
     }
-#line 541 "clc/types/gpu.c-l"
+#line 555 "clc/types/gpu.c-l"
     // gpu_glsl, its result kept for the next call with the same things.
     static _Bool cl_module_types_gpu_glsl_once(cl_module_types_GpuCheck *c, cl_module_program_File *m, cl_module_ast_Node *func, slice__const_int axis, int dims, const size_t local[3], cl_module_std_str_Buf *out, cl_module_std_list_List__cl_module_types_GpuArg__0__cl_module_std_heap_Heap *args, cl_module_std_list_List__cl_module_types_GpuLeaf__0__cl_module_std_heap_Heap *leaves, size_t *push_size, int *needs, cl_module_types_GlDraw *draw) {
         static cl_module_std_map_Map__cl_module_std_str_Str__cl_module_types_GlslMade_p__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *made;
@@ -32137,15 +32171,15 @@ static CL_UNUSED_ _Bool cl_module_std_stable_list_init__cl_module_std_map_Slot__
             *needs = g->needs;
             if (draw) draw->bindings = g->bindings;
             { _Bool cl_24926735146765970685_ret = (true);
-#line 548 "clc/types/gpu.c-l"
+#line 562 "clc/types/gpu.c-l"
               key = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(key);
-#line 576 "clc/types/gpu.c-l"
+#line 590 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
         }
         if (!cl_module_types_gpu_glsl(c, m, func, axis, dims, local, out, args, leaves, push_size, needs, draw)) { _Bool cl_24926735146765970685_ret = (false);
-#line 548 "clc/types/gpu.c-l"
+#line 562 "clc/types/gpu.c-l"
               key = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(key);
-#line 578 "clc/types/gpu.c-l"
+#line 592 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
         cl_module_types_GlslMade *g = cl_module_std_mem_zero_bytes(sizeof(cl_module_types_GlslMade));
         g->glsl = cl_module_std_str_add(g->glsl, slice_const__char(*out));
@@ -32157,12 +32191,12 @@ return cl_24926735146765970685_ret; }
         k = cl_module_std_str_from_c(cl_module_program_keep(cl_module_types_the_prog, slice_const__char(key)));
         cl_module_std_map_insert__cl_module_std_str_Str__cl_module_types_GlslMade_p__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(made, &k, &g);
         { _Bool cl_24926735146765970685_ret = (true);
-#line 548 "clc/types/gpu.c-l"
+#line 562 "clc/types/gpu.c-l"
               key = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(key);
-#line 588 "clc/types/gpu.c-l"
+#line 602 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
     }
-#line 591 "clc/types/gpu.c-l"
+#line 605 "clc/types/gpu.c-l"
     // Is token at inside an #if in the function whose { is open? (What it
     // names may be there only in that #if.)
     static bool cl_module_types_in_if_branch(cl_module_types_Typer *w, size_t open, size_t at) {
@@ -32236,7 +32270,7 @@ static CL_UNUSED_ cl_module_std_list_List__uint64_t__0__cl_module_std_heap_Heap 
     static CL_UNUSED_ inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__uint64_t__0__cl_module_std_heap_Heap(cl_module_std_list_List__uint64_t__0__cl_module_std_heap_Heap l) {
         return l.ptr ? ((cl_module_std_heap_Heap *)0) : NULL;
     }
-#line 609 "clc/types/gpu.c-l"
+#line 623 "clc/types/gpu.c-l"
     // A table a GPU call at token at needs (a kernel's SPIR-V, Params ...):
     // its name into out, and "static const type name[] = { items };" after
     // the { of the function the call is in (once for the same table). The C
@@ -32271,9 +32305,9 @@ static CL_UNUSED_ cl_module_std_list_List__uint64_t__0__cl_module_std_heap_Heap 
         snprintf(name, sizeof name, "cl_gpu_%zu", w->tables_before + k + 1);
         cl_module_types_tt_add(out, cl_module_std_str_from_c(name));
         if (k < w->tables.len) {
-#line 628 "clc/types/gpu.c-l"
-              body = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(body);
 #line 642 "clc/types/gpu.c-l"
+              body = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(body);
+#line 656 "clc/types/gpu.c-l"
 return; }
         w->tables = cl_module_std_list_push__uint64_t__0__cl_module_std_heap_Heap(w->tables, key);
         cl_module_std_str_Buf *t = &w->tables_text;
@@ -32285,19 +32319,19 @@ return; }
         *(t) = cl_module_std_str_add(*t, slice_of__const_char("[] = { ", sizeof("[] = { ") - 1, 0, SIZE_MAX));
         *(t) = cl_module_std_str_add(*t, slice_const__char(body));
         *(t) = cl_module_std_str_add(*t, slice_of__const_char(" };", sizeof(" };") - 1, 0, SIZE_MAX));
-#line 628 "clc/types/gpu.c-l"
+#line 642 "clc/types/gpu.c-l"
               body = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(body);
-#line 652 "clc/types/gpu.c-l"
+#line 666 "clc/types/gpu.c-l"
 
     }
-#line 655 "clc/types/gpu.c-l"
+#line 669 "clc/types/gpu.c-l"
     // The function's tables so far, written after its { (all at once: a
     // program's shaders are megabytes, copied each time its text grows).
     static void cl_module_types_put_tables(cl_module_types_Typer *w) {
         if (w->tables_text.len) cl_module_types_tw_wrap(w, w->tables_tok, slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX), slice_const__char(w->tables_text));
         w->tables_text = cl_module_std_list_clear__char__0__cl_module_std_heap_Heap(w->tables_text);
     }
-#line 662 "clc/types/gpu.c-l"
+#line 676 "clc/types/gpu.c-l"
     // A slice of structs' fields (its Leafs), after a ", ": each { offsetof(T,
     // path), its place there, sizeof the field, conv, cols }, and how many.
     static void cl_module_types_gpu_write_leaves(cl_module_types_Typer *w, size_t at, cl_module_types_TText *out, cl_module_types_Type *st, slice__const_cl_module_types_GpuLeaf leaves) {
@@ -32326,12 +32360,12 @@ return; }
         cl_module_types_gpu_table(w, at, "cl_module_std_gpu_Leaf", &items, out);
         cl_module_types_tt_add(out, slice_of__const_char(", ", sizeof(", ") - 1, 0, SIZE_MAX));
         out->text = cl_module_std_str_add_uint(out->text, leaves.len);
-#line 666 "clc/types/gpu.c-l"
+#line 680 "clc/types/gpu.c-l"
               items.text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(items.text);
-#line 689 "clc/types/gpu.c-l"
+#line 703 "clc/types/gpu.c-l"
 
     }
-#line 692 "clc/types/gpu.c-l"
+#line 706 "clc/types/gpu.c-l"
     // Is t a pointer to std/window's Window (gpu.draw(win, ...))?
     static bool cl_module_types_gpu_window_type(const cl_module_types_Type *t) {
         cl_module_types_Type *r = cl_module_types_real(cl_module_types_pointee(t));
@@ -32390,7 +32424,7 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_types_ShaderUse__0__cl_modu
     static CL_UNUSED_ inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_types_ShaderUse__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_ShaderUse__0__cl_module_std_heap_Heap l) {
         return l.ptr ? ((cl_module_std_heap_Heap *)0) : NULL;
     }
-#line 709 "clc/types/gpu.c-l"
+#line 723 "clc/types/gpu.c-l"
     // The SPIR-V of glsl begun, *id which one (0: none is needed: clc
     // -print-glsl, or clc starts again). false: an error at token tok.
     static bool cl_module_types_gpu_shader(cl_module_types_Typer *w, size_t tok, cl_module_std_str_Str glsl, const char *stage, unsigned long long *id) {
@@ -32402,20 +32436,20 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_types_ShaderUse__0__cl_modu
             why = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(why, '\0');
             cl_module_types_error_w(w, tok, why.ptr);
             { bool cl_24926735146765970685_ret = (false);
-#line 715 "clc/types/gpu.c-l"
+#line 729 "clc/types/gpu.c-l"
               why = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(why);
-#line 719 "clc/types/gpu.c-l"
+#line 733 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
         }
         cl_module_types_ShaderUse u = {*id, w->f, tok};
         cl_module_types_shader_uses = cl_module_std_list_push__cl_module_types_ShaderUse__0__cl_module_std_heap_Heap(cl_module_types_shader_uses, u);
         { bool cl_24926735146765970685_ret = (true);
-#line 715 "clc/types/gpu.c-l"
+#line 729 "clc/types/gpu.c-l"
               why = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(why);
-#line 723 "clc/types/gpu.c-l"
+#line 737 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
     }
-#line 726 "clc/types/gpu.c-l"
+#line 740 "clc/types/gpu.c-l"
     // The SPIR-V (strings of SPIRV_PIECE bytes: platform.put_spirv): a table
     // (gpu_table), then its length: "cl_gpu_1, 1234".
     static void cl_module_types_gpu_write_spirv(cl_module_types_Typer *w, size_t at, cl_module_types_TText *out, unsigned long long id) {
@@ -32427,9 +32461,9 @@ return cl_24926735146765970685_ret; }
         cl_module_types_tt_add(out, slice_of__const_char(", ", sizeof(", ") - 1, 0, SIZE_MAX));
         if (id) cl_module_platform_spirv_name(id, true, &out->text);
         else cl_module_types_tt_add(out, slice_of__const_char("0", sizeof("0") - 1, 0, SIZE_MAX));
-#line 730 "clc/types/gpu.c-l"
+#line 744 "clc/types/gpu.c-l"
               items.text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(items.text);
-#line 736 "clc/types/gpu.c-l"
+#line 750 "clc/types/gpu.c-l"
 
     }
 #line 8 "<clc slices>"
@@ -32437,7 +32471,7 @@ return cl_24926735146765970685_ret; }
     if (hi == SIZE_MAX) hi = s.len;
     return (slice__const_cl_module_types_GpuLeaf){ lo ? s.ptr + lo : s.ptr, hi - lo };
 }
-#line 739 "clc/types/gpu.c-l"
+#line 753 "clc/types/gpu.c-l"
     // The kernel std/gpu runs for func (of file m), after its GLSL and
     // SPIR-V: a table of one (gpu_table). arg_base: its
     // arguments' first place in the call's void *[] (a draw's pixel
@@ -32527,15 +32561,15 @@ return cl_24926735146765970685_ret; }
         }
         cl_module_types_tt_add(head, slice_of__const_char(" } }", sizeof(" } }") - 1, 0, SIZE_MAX));
         cl_module_types_gpu_table(w, at, "cl_module_std_gpu_Kernel", &kernel, out);
-#line 748 "clc/types/gpu.c-l"
+#line 762 "clc/types/gpu.c-l"
               {
             kernel.text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(kernel.text);
             params.text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(params.text);
         }
-#line 829 "clc/types/gpu.c-l"
+#line 843 "clc/types/gpu.c-l"
 
     }
-#line 832 "clc/types/gpu.c-l"
+#line 846 "clc/types/gpu.c-l"
     // A gpu.run's (or draw's) { }: each argument in a one-item array of
     // its parameter's type, its place in a void *[] (gpu.INDEX and the
     // like: NULL). first: the void *[] starts here (else it goes on from
@@ -32562,16 +32596,16 @@ return cl_24926735146765970685_ret; }
             cl_module_types_tt_add(&close, slice_of__const_char("}", sizeof("}") - 1, 0, SIZE_MAX));
             cl_module_types_wrap_typed(w, a->first, &open, NULL);
             cl_module_types_wrap_typed(w, a->last, NULL, &close);
-#line 848 "clc/types/gpu.c-l"
+#line 862 "clc/types/gpu.c-l"
                   {
                 open.text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(open.text);
                 close.text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(close.text);
             }
-#line 857 "clc/types/gpu.c-l"
+#line 871 "clc/types/gpu.c-l"
 
         }
     }
-#line 861 "clc/types/gpu.c-l"
+#line 875 "clc/types/gpu.c-l"
     // gpu.run as std/gpu's launch (see the top): gpu.INDEX's places are
     // NULL; spv: the SPIR-V's id (gpu_shader);
     // args: each argument's kind and place (glsl.c-l), push_size.
@@ -32589,9 +32623,9 @@ return cl_24926735146765970685_ret; }
             for (size_t i = fn->first; i <= fn->last + 1; i++) cl_module_types_tw_set(w, i, slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX));   // f and its ,
             cl_module_types_gpu_write_items(w, items, m, func, true);
             {
-#line 871 "clc/types/gpu.c-l"
+#line 885 "clc/types/gpu.c-l"
               head.text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(head.text);
-#line 879 "clc/types/gpu.c-l"
+#line 893 "clc/types/gpu.c-l"
 return; }
         }
         cl_module_types_gpu_write_kernel(w, n->first, &head, m, func, spv, args, leaves, push_size, dims, needs, local, 0);
@@ -32615,12 +32649,12 @@ return; }
             cl_module_types_tw_set(w, callee->op, slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX));                // .
             cl_module_types_tw_set(w, callee->name, slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX));              // add
             cl_module_types_tw_set(w, callee->last + 1, slice_of__const_char(", ", sizeof(", ") - 1, 0, SIZE_MAX));
-#line 891 "clc/types/gpu.c-l"
+#line 905 "clc/types/gpu.c-l"
                   {
                 pre.text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(pre.text);
                 post.text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(post.text);
             }
-#line 901 "clc/types/gpu.c-l"
+#line 915 "clc/types/gpu.c-l"
         // (
         }
         // the sizes: n -> n, 1, 1; {w, h} -> w, h, 1
@@ -32637,14 +32671,14 @@ return; }
         if (more.text.len) cl_module_types_wrap_typed(w, count->last, NULL, &more);
         for (size_t i = fn->first; i <= fn->last + 1; i++) cl_module_types_tw_set(w, i, slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX));   // f and its ,
         cl_module_types_gpu_write_items(w, items, m, func, true);
-#line 905 "clc/types/gpu.c-l"
+#line 919 "clc/types/gpu.c-l"
               more.text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(more.text);
-#line 871 "clc/types/gpu.c-l"
+#line 885 "clc/types/gpu.c-l"
               head.text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(head.text);
-#line 916 "clc/types/gpu.c-l"
+#line 930 "clc/types/gpu.c-l"
 
     }
-#line 921 "clc/types/gpu.c-l"
+#line 935 "clc/types/gpu.c-l"
 static CL_UNUSED_ // GPU code of the file being typed (walking) uses the body of function
 // func of file g: noted if g is another module or that code stays when g's
 // bodies are left out (this one isn't, again: load/known.c-l); if it was
@@ -32654,12 +32688,12 @@ void cl_module_types_gpu_uses_body(cl_module_program_File *g, cl_module_ast_Node
     func->flags |= 4194304u;
     if (func->flags & 524288u) cl_module_types_the_prog->need_whole = true;
 }
-#line 931 "clc/types/gpu.c-l"
+#line 945 "clc/types/gpu.c-l"
 static CL_UNUSED_ // Does function func of f wait for its group (for a module's record)?
 bool cl_module_types_gpu_waits_for(cl_module_program_File *f, cl_module_ast_Node *func) {
     return cl_module_types_gpu_imported(f) && cl_module_types_gpu_waits(f, func);
 }
-#line 940 "clc/types/gpu.c-l"
+#line 954 "clc/types/gpu.c-l"
 static _Bool cl_module_types_gpu_func_waits(cl_module_program_File *f, cl_module_ast_Node *func, cl_module_std_list_List__cl_module_ast_Node_p__0__cl_module_std_heap_Heap *seen) {
     if (!func) return false;
     if (func->kind == cl_module_ast_GENERIC_DEF) func = func->kids.len ? func->kids.ptr[0] : NULL;
@@ -32671,7 +32705,7 @@ static _Bool cl_module_types_gpu_func_waits(cl_module_program_File *f, cl_module
     *(seen) = cl_module_std_list_push__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(*seen, func);
     return cl_module_types_gpu_waits_in(f, func->kids.ptr[0], seen);
 }
-#line 956 "clc/types/gpu.c-l"
+#line 970 "clc/types/gpu.c-l"
 static bool cl_module_types_gpu_alone_marked(cl_module_program_File *f, cl_module_ast_Node *n) {
     if (n->kids.len > 1 && cl_module_types_gpu_axis(f, n->kids.ptr[n->kids.len - 1]) == 7) return true;
     for (size_t k = 0; k < cl_module_types_alone_calls.len; k++) {
@@ -32679,7 +32713,7 @@ static bool cl_module_types_gpu_alone_marked(cl_module_program_File *f, cl_modul
     }
     return false;
 }
-#line 964 "clc/types/gpu.c-l"
+#line 978 "clc/types/gpu.c-l"
 static _Bool cl_module_types_gpu_waits_in(cl_module_program_File *f, cl_module_ast_Node *n, cl_module_std_list_List__cl_module_ast_Node_p__0__cl_module_std_heap_Heap *seen) {
     if (!n) return false;
     if (n->kind == cl_module_ast_CALL && cl_module_types_gpu_alone_marked(f, n)) return false;     // (a group of one)
@@ -32698,7 +32732,7 @@ static _Bool cl_module_types_gpu_waits_in(cl_module_program_File *f, cl_module_a
     }
     return false;
 }
-#line 987 "clc/types/gpu.c-l"
+#line 1001 "clc/types/gpu.c-l"
 static CL_UNUSED_ bool cl_module_types_gpu_waits(cl_module_program_File *f, cl_module_ast_Node *func) {
     for (size_t k = 0; k < cl_module_types_waits_func.len; k++) {
         if (cl_module_types_waits_func.ptr[k] == func) return cl_module_types_waits_answer.ptr[k];
@@ -32709,19 +32743,19 @@ static CL_UNUSED_ bool cl_module_types_gpu_waits(cl_module_program_File *f, cl_m
     cl_module_types_waits_func = cl_module_std_list_push__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(cl_module_types_waits_func, func);
     cl_module_types_waits_answer = cl_module_std_list_push___Bool__0__cl_module_std_heap_Heap(cl_module_types_waits_answer, w);
     { bool cl_24926735146765970685_ret = (w);
-#line 992 "clc/types/gpu.c-l"
+#line 1006 "clc/types/gpu.c-l"
           seen = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(seen);
-#line 996 "clc/types/gpu.c-l"
+#line 1010 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
 }
-#line 1004 "clc/types/gpu.c-l"
+#line 1018 "clc/types/gpu.c-l"
 static bool cl_module_types_gpu_is_group_func(cl_module_ast_Node *func) {
     for (size_t k = 0; k < cl_module_types_group_funcs.len; k++) {
         if (cl_module_types_group_funcs.ptr[k] == func) return true;
     }
     return false;
 }
-#line 1013 "clc/types/gpu.c-l"
+#line 1027 "clc/types/gpu.c-l"
 static CL_UNUSED_ void cl_module_types_gpu_mark_group(cl_module_program_File *f, cl_module_ast_Node *func) {
     if (func && func->kind == cl_module_ast_GENERIC_DEF) func = func->kids.len ? func->kids.ptr[0] : NULL;
     if (!func || func->kind != cl_module_ast_FUNC || cl_module_types_gpu_is_group_func(func)) return;
@@ -32729,7 +32763,7 @@ static CL_UNUSED_ void cl_module_types_gpu_mark_group(cl_module_program_File *f,
     cl_module_types_group_funcs = cl_module_std_list_push__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(cl_module_types_group_funcs, func);
     if (func->kids.len) cl_module_types_gpu_mark_calls(f, func->kids.ptr[0]);
 }
-#line 1021 "clc/types/gpu.c-l"
+#line 1035 "clc/types/gpu.c-l"
 static void cl_module_types_gpu_mark_calls(cl_module_program_File *f, cl_module_ast_Node *n) {
     if (!n) return;
     if (n->kind == cl_module_ast_CALL && n->kids.len && n->kids.ptr[0]->kind == cl_module_ast_NAME) {
@@ -32740,7 +32774,7 @@ static void cl_module_types_gpu_mark_calls(cl_module_program_File *f, cl_module_
     }
     for (size_t k = 0; k < n->kids.len; k++) cl_module_types_gpu_mark_calls(f, n->kids.ptr[k]);
 }
-#line 1042 "clc/types/gpu.c-l"
+#line 1056 "clc/types/gpu.c-l"
 static CL_UNUSED_ // The calls of a function that waits with no gpu.ALONE, outside group code:
 // errors. false if there was one.
 bool cl_module_types_gpu_alone_report(cl_module_program_Program *prog) {
@@ -32812,7 +32846,7 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_types_AloneCall__0__cl_modu
     static CL_UNUSED_ inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_types_AloneCall__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_AloneCall__0__cl_module_std_heap_Heap l) {
         return l.ptr ? ((cl_module_std_heap_Heap *)0) : NULL;
     }
-#line 1063 "clc/types/gpu.c-l"
+#line 1077 "clc/types/gpu.c-l"
 static CL_UNUSED_ // A plain call of a function that waits (gpu.wait_group): its last argument
 // gpu.ALONE (each call a group of one) taken out of the call; without it, or
 // on one that doesn't wait, an error. (Inside a function that waits too: no
@@ -32873,7 +32907,7 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_types_GpuLeaf__0__cl_module
     slice__const_cl_module_types_GpuLeaf slice_const__cl_module_types_GpuLeaf(slice__cl_module_types_GpuLeaf s) {
     return (slice__const_cl_module_types_GpuLeaf){ s.ptr, s.len };
 }
-#line 1110 "clc/types/gpu.c-l"
+#line 1124 "clc/types/gpu.c-l"
 static CL_UNUSED_ // gpu.store(a), gpu.load(a), gpu.drop(a): written as std/gpu's store_now
 // (a's slice, sizeof its item, its conversion: only clc knows int64_t from
 // long, size_t from unsigned long). false if n isn't one.
@@ -32934,9 +32968,9 @@ bool cl_module_types_gpu_store_call(cl_module_types_Typer *w, cl_module_ast_Node
     if (!st) {
         cl_module_types_error_w(w, a->first, "a type clc can't work out here");
         { bool cl_24926735146765970685_ret = (true);
-#line 1158 "clc/types/gpu.c-l"
+#line 1172 "clc/types/gpu.c-l"
           vb = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(vb);
-#line 1169 "clc/types/gpu.c-l"
+#line 1183 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
     }
     // a slice of structs: its fields (as a run's: std430 there)
@@ -32950,11 +32984,11 @@ return cl_24926735146765970685_ret; }
         bool ok = cl_module_types_gl_struct_slice(&g, w->f, a->first, elem, &leaves, &gpu_size);
         cl_module_types_gl_free(&g);
         if (!ok) { bool cl_24926735146765970685_ret = (true);
-#line 1174 "clc/types/gpu.c-l"
+#line 1188 "clc/types/gpu.c-l"
           leaves = cl_module_std_list_free__cl_module_types_GpuLeaf__0__cl_module_std_heap_Heap(leaves);
-#line 1158 "clc/types/gpu.c-l"
+#line 1172 "clc/types/gpu.c-l"
           vb = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(vb);
-#line 1181 "clc/types/gpu.c-l"
+#line 1195 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
         conv = 5;
     }
@@ -32984,19 +33018,19 @@ return cl_24926735146765970685_ret; }
     cl_module_types_wrap_typed(w, a->first, &open, NULL);
     cl_module_types_wrap_typed(w, a->last, NULL, &close);
     { bool cl_24926735146765970685_ret = (true);
-#line 1189 "clc/types/gpu.c-l"
+#line 1203 "clc/types/gpu.c-l"
           {
         open.text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(open.text);
         close.text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(close.text);
     }
-#line 1174 "clc/types/gpu.c-l"
+#line 1188 "clc/types/gpu.c-l"
           leaves = cl_module_std_list_free__cl_module_types_GpuLeaf__0__cl_module_std_heap_Heap(leaves);
-#line 1158 "clc/types/gpu.c-l"
+#line 1172 "clc/types/gpu.c-l"
           vb = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(vb);
-#line 1209 "clc/types/gpu.c-l"
+#line 1223 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
 }
-#line 1212 "clc/types/gpu.c-l"
+#line 1226 "clc/types/gpu.c-l"
 // A draw's generic pixel function's types (def, of file m) into types:
 // from its gpu.CORNER parameters (corner: what the corner function gives),
 // then from the rest of its { } (items). false: an error said.
@@ -33046,7 +33080,7 @@ static bool cl_module_types_gpu_pixel_types(cl_module_types_Typer *w, cl_module_
     }
     return true;
 }
-#line 1262 "clc/types/gpu.c-l"
+#line 1276 "clc/types/gpu.c-l"
 // The function fn names in a gpu.run / gpu.draw (what: its name, for
 // errors), with a c-like body: *m its file, *item its FUNC, *fname its
 // name; a generic one's types from [float]f, else worked out from its { }
@@ -33106,7 +33140,7 @@ static bool cl_module_types_gpu_kernel_func(cl_module_types_Typer *w, cl_module_
     }
     return true;
 }
-#line 1322 "clc/types/gpu.c-l"
+#line 1336 "clc/types/gpu.c-l"
 static CL_UNUSED_ // gpu.sum(a, &out), gpu.min, gpu.max (the same), gpu.reduce(a, f, &out):
 // checked, the reduction's code made (glsl.c-l), written as std/gpu's
 // reduce_now(code, its length, needs, "sum", (slice){a}, sizeof(T), &out,
@@ -33169,9 +33203,9 @@ bool cl_module_types_gpu_reduce_call(cl_module_types_Typer *w, cl_module_ast_Nod
         snprintf(msg, sizeof msg, "gpu.%s of %s isn't on the GPU yet", which, bad);
         cl_module_types_error_w(w, a->first, msg);
         { bool cl_24926735146765970685_ret = (true);
-#line 1365 "clc/types/gpu.c-l"
+#line 1379 "clc/types/gpu.c-l"
           vb = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(vb);
-#line 1383 "clc/types/gpu.c-l"
+#line 1397 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
     }
     cl_module_types_Type *ot = cl_module_types_expr_type(w, out);
@@ -33181,9 +33215,9 @@ return cl_24926735146765970685_ret; }
                  "gpu.%s(a, %s&out)", which, which, op == 3 ? "f, " : "");
         cl_module_types_error_w(w, out->first, msg);
         { bool cl_24926735146765970685_ret = (true);
-#line 1365 "clc/types/gpu.c-l"
+#line 1379 "clc/types/gpu.c-l"
           vb = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(vb);
-#line 1391 "clc/types/gpu.c-l"
+#line 1405 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
     }
     cl_module_types_GpuCheck c = {};
@@ -33208,17 +33242,17 @@ return cl_24926735146765970685_ret; }
             cl_module_types_error_w(w, fn->first, "gpu.reduce needs a function by its own name (not a pointer to "
                     "one or an expression: clc must know which function goes to the GPU)");
             { bool cl_24926735146765970685_ret = (true);
-#line 1405 "clc/types/gpu.c-l"
+#line 1419 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 1394 "clc/types/gpu.c-l"
+#line 1408 "clc/types/gpu.c-l"
           {
         c.chain = cl_module_std_list_free__cl_module_std_str_Str__0__cl_module_std_heap_Heap(c.chain);
         c.open = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.open);
         c.done = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.done);
     }
-#line 1365 "clc/types/gpu.c-l"
+#line 1379 "clc/types/gpu.c-l"
           vb = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(vb);
-#line 1414 "clc/types/gpu.c-l"
+#line 1428 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
         }
         if (!cl_module_types_gpu_resolve(w->f, fn_tok, &m, &item, &name)) {
@@ -33226,17 +33260,17 @@ return cl_24926735146765970685_ret; }
                      (int)fname.len, fname.ptr);
             cl_module_types_error_w(w, fn->first, msg);
             { bool cl_24926735146765970685_ret = (true);
-#line 1405 "clc/types/gpu.c-l"
+#line 1419 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 1394 "clc/types/gpu.c-l"
+#line 1408 "clc/types/gpu.c-l"
           {
         c.chain = cl_module_std_list_free__cl_module_std_str_Str__0__cl_module_std_heap_Heap(c.chain);
         c.open = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.open);
         c.done = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.done);
     }
-#line 1365 "clc/types/gpu.c-l"
+#line 1379 "clc/types/gpu.c-l"
           vb = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(vb);
-#line 1420 "clc/types/gpu.c-l"
+#line 1434 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
         }
         if (item->kind == cl_module_ast_GENERIC_DEF) {      // [float]f: its types
@@ -33247,31 +33281,31 @@ return cl_24926735146765970685_ret; }
                          (int)fname.len, fname.ptr);
                 cl_module_types_error_w(w, fn->first, msg);
                 { bool cl_24926735146765970685_ret = (true);
-#line 1405 "clc/types/gpu.c-l"
+#line 1419 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 1394 "clc/types/gpu.c-l"
+#line 1408 "clc/types/gpu.c-l"
           {
         c.chain = cl_module_std_list_free__cl_module_std_str_Str__0__cl_module_std_heap_Heap(c.chain);
         c.open = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.open);
         c.done = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.done);
     }
-#line 1365 "clc/types/gpu.c-l"
+#line 1379 "clc/types/gpu.c-l"
           vb = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(vb);
-#line 1429 "clc/types/gpu.c-l"
+#line 1443 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
             }
             if (!cl_module_types_generic_instance_args(w->f, fn, m, item, types, NULL)) { bool cl_24926735146765970685_ret = (true);
-#line 1405 "clc/types/gpu.c-l"
+#line 1419 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 1394 "clc/types/gpu.c-l"
+#line 1408 "clc/types/gpu.c-l"
           {
         c.chain = cl_module_std_list_free__cl_module_std_str_Str__0__cl_module_std_heap_Heap(c.chain);
         c.open = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.open);
         c.done = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.done);
     }
-#line 1365 "clc/types/gpu.c-l"
+#line 1379 "clc/types/gpu.c-l"
           vb = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(vb);
-#line 1431 "clc/types/gpu.c-l"
+#line 1445 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
             cl_module_types_gl_bind.file = m;
             cl_module_types_gl_bind.def = item;
@@ -33284,17 +33318,17 @@ return cl_24926735146765970685_ret; }
                      "c-like code)", (int)fname.len, fname.ptr);
             cl_module_types_error_w(w, fn->first, msg);
             { bool cl_24926735146765970685_ret = (true);
-#line 1405 "clc/types/gpu.c-l"
+#line 1419 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 1394 "clc/types/gpu.c-l"
+#line 1408 "clc/types/gpu.c-l"
           {
         c.chain = cl_module_std_list_free__cl_module_std_str_Str__0__cl_module_std_heap_Heap(c.chain);
         c.open = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.open);
         c.done = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.done);
     }
-#line 1365 "clc/types/gpu.c-l"
+#line 1379 "clc/types/gpu.c-l"
           vb = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(vb);
-#line 1442 "clc/types/gpu.c-l"
+#line 1456 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
         }
         cl_module_types_Type *ret = cl_module_types_gl_sub(cl_module_types_item_type(m, item, item->name, true));
@@ -33313,34 +33347,34 @@ return cl_24926735146765970685_ret; }
                      (int)tb.len, tb.ptr);
             cl_module_types_error_w(w, fn->first, msg);
             { bool cl_24926735146765970685_ret = (true);
-#line 1452 "clc/types/gpu.c-l"
+#line 1466 "clc/types/gpu.c-l"
                   tb = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(tb);
-#line 1405 "clc/types/gpu.c-l"
+#line 1419 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 1394 "clc/types/gpu.c-l"
+#line 1408 "clc/types/gpu.c-l"
           {
         c.chain = cl_module_std_list_free__cl_module_std_str_Str__0__cl_module_std_heap_Heap(c.chain);
         c.open = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.open);
         c.done = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.done);
     }
-#line 1365 "clc/types/gpu.c-l"
+#line 1379 "clc/types/gpu.c-l"
           vb = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(vb);
-#line 1459 "clc/types/gpu.c-l"
+#line 1473 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
         }
         cl_module_types_gpu_check_once(&c, m, item, fname);
         if (c.failed) { bool cl_24926735146765970685_ret = (true);
-#line 1405 "clc/types/gpu.c-l"
+#line 1419 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 1394 "clc/types/gpu.c-l"
+#line 1408 "clc/types/gpu.c-l"
           {
         c.chain = cl_module_std_list_free__cl_module_std_str_Str__0__cl_module_std_heap_Heap(c.chain);
         c.open = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.open);
         c.done = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.done);
     }
-#line 1365 "clc/types/gpu.c-l"
+#line 1379 "clc/types/gpu.c-l"
           vb = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(vb);
-#line 1462 "clc/types/gpu.c-l"
+#line 1476 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
     }
     cl_module_std_str_Buf glsl = { 0, 0 };
@@ -33351,21 +33385,21 @@ return cl_24926735146765970685_ret; }
     cl_module_types_GBind fbind = cl_module_types_gl_bind;
     if (!cl_module_types_gpu_reduce_glsl(&c, w->f, a->first, elem, op, m, item, &fbind, 128, &glsl, &needs)) {
         { bool cl_24926735146765970685_ret = (true);
-#line 1465 "clc/types/gpu.c-l"
+#line 1479 "clc/types/gpu.c-l"
           {
         glsl = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(glsl);
     }
-#line 1405 "clc/types/gpu.c-l"
+#line 1419 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 1394 "clc/types/gpu.c-l"
+#line 1408 "clc/types/gpu.c-l"
           {
         c.chain = cl_module_std_list_free__cl_module_std_str_Str__0__cl_module_std_heap_Heap(c.chain);
         c.open = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.open);
         c.done = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.done);
     }
-#line 1365 "clc/types/gpu.c-l"
+#line 1379 "clc/types/gpu.c-l"
           vb = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(vb);
-#line 1471 "clc/types/gpu.c-l"
+#line 1485 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
     }
     char where[300];
@@ -33375,41 +33409,41 @@ return cl_24926735146765970685_ret; }
     cl_module_types_the_prog->glsl = cl_module_std_str_add(cl_module_types_the_prog->glsl, slice_const__char(glsl));
     unsigned long long spv = 0;
     if (!cl_module_types_gpu_shader(w, callee->first, slice_const__char(glsl), "compute", &spv)) { bool cl_24926735146765970685_ret = (true);
-#line 1465 "clc/types/gpu.c-l"
+#line 1479 "clc/types/gpu.c-l"
           {
         glsl = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(glsl);
     }
-#line 1405 "clc/types/gpu.c-l"
+#line 1419 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 1394 "clc/types/gpu.c-l"
+#line 1408 "clc/types/gpu.c-l"
           {
         c.chain = cl_module_std_list_free__cl_module_std_str_Str__0__cl_module_std_heap_Heap(c.chain);
         c.open = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.open);
         c.done = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.done);
     }
-#line 1365 "clc/types/gpu.c-l"
+#line 1379 "clc/types/gpu.c-l"
           vb = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(vb);
-#line 1479 "clc/types/gpu.c-l"
+#line 1493 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
     cl_module_types_Type *st = cl_module_types_slice_of(elem);
     if (!st) {
         cl_module_types_error_w(w, a->first, "a type clc can't work out here");
         { bool cl_24926735146765970685_ret = (true);
-#line 1465 "clc/types/gpu.c-l"
+#line 1479 "clc/types/gpu.c-l"
           {
         glsl = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(glsl);
     }
-#line 1405 "clc/types/gpu.c-l"
+#line 1419 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 1394 "clc/types/gpu.c-l"
+#line 1408 "clc/types/gpu.c-l"
           {
         c.chain = cl_module_std_list_free__cl_module_std_str_Str__0__cl_module_std_heap_Heap(c.chain);
         c.open = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.open);
         c.done = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.done);
     }
-#line 1365 "clc/types/gpu.c-l"
+#line 1379 "clc/types/gpu.c-l"
           vb = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(vb);
-#line 1483 "clc/types/gpu.c-l"
+#line 1497 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
     }
     // reduce_now(code, its length, needs, "sum", (slice){a}, sizeof(T), out, empty: 0)
@@ -33440,30 +33474,30 @@ return cl_24926735146765970685_ret; }
     cl_module_types_tt_add(&tail, op == 0 ? slice_of__const_char(", true", sizeof(", true") - 1, 0, SIZE_MAX) : slice_of__const_char(", false", sizeof(", false") - 1, 0, SIZE_MAX));
     cl_module_types_wrap_typed(w, out->last, NULL, &tail);
     { bool cl_24926735146765970685_ret = (true);
-#line 1488 "clc/types/gpu.c-l"
+#line 1502 "clc/types/gpu.c-l"
           {
         head.text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(head.text);
         close.text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(close.text);
         tail.text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(tail.text);
     }
-#line 1465 "clc/types/gpu.c-l"
+#line 1479 "clc/types/gpu.c-l"
           {
         glsl = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(glsl);
     }
-#line 1405 "clc/types/gpu.c-l"
+#line 1419 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 1394 "clc/types/gpu.c-l"
+#line 1408 "clc/types/gpu.c-l"
           {
         c.chain = cl_module_std_list_free__cl_module_std_str_Str__0__cl_module_std_heap_Heap(c.chain);
         c.open = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.open);
         c.done = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.done);
     }
-#line 1365 "clc/types/gpu.c-l"
+#line 1379 "clc/types/gpu.c-l"
           vb = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(vb);
-#line 1512 "clc/types/gpu.c-l"
+#line 1526 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
 }
-#line 1515 "clc/types/gpu.c-l"
+#line 1529 "clc/types/gpu.c-l"
 // The { } of a gpu.draw's function (corner: the corner function's, else
 // the pixel function's) checked against func's parameters: gpu.INDEX
 // (corner), gpu.X, gpu.Y, gpu.CORNER (pixel: the corner type ct); its
@@ -33557,7 +33591,7 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_types_GpuArg__0__cl_module_
     slice__const_cl_module_types_GpuArg slice_const__cl_module_types_GpuArg(slice__cl_module_types_GpuArg s) {
     return (slice__const_cl_module_types_GpuArg){ s.ptr, s.len };
 }
-#line 1595 "clc/types/gpu.c-l"
+#line 1609 "clc/types/gpu.c-l"
 static CL_UNUSED_ // gpu.draw({w, h}, img, n, corner, { ... }, paint, { ... }): checked, its
 // two shaders made (glsl.c-l), written as std/gpu's draw_now(&corner's
 // kernel, &paint's, w, h, (slice){img}, n, (void *[]){ both { }'s
@@ -33603,6 +33637,10 @@ bool cl_module_types_gpu_draw_call(cl_module_types_Typer *w, cl_module_ast_Node 
     if (form == cl_module_types_GPU_ADD_RECEIVER) cl_module_types_type_visit(w, callee->kids.ptr[0]);
     for (size_t j = 1; j < n->kids.len; j++) cl_module_types_type_visit(w, n->kids.ptr[j]);
     if (w->print) return true;
+    if (w->in_generic) {                          // (per version, as gpu.run's)
+        cl_module_types_open_kind(w);
+        return true;
+    }
     char msg[500];
     // the size's place in n.kids (a window's draw: none, nor a picture: its
     // count at 2)
@@ -33671,9 +33709,9 @@ bool cl_module_types_gpu_draw_call(cl_module_types_Typer *w, cl_module_ast_Node 
     cl_module_ast_Node *kv, *kf;
     cl_module_std_str_Str vname, fname;
     if (!cl_module_types_gpu_kernel_func(w, fv, iv, "gpu.draw", &mv, &kv, &vname, NULL)) { bool cl_24926735146765970685_ret = (true);
-#line 1702 "clc/types/gpu.c-l"
+#line 1720 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 1707 "clc/types/gpu.c-l"
+#line 1725 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
     cl_module_types_GBind bind_v = cl_module_types_gl_bind;                      // (a generic one's types; each function's
                                                  // in gl_bind while it is looked at)
@@ -33692,21 +33730,21 @@ return cl_24926735146765970685_ret; }
                  vname.ptr, places > 1 ? " (this one has more)" : "");
         cl_module_types_error_w(w, fv->first, msg);
         { bool cl_24926735146765970685_ret = (true);
-#line 1702 "clc/types/gpu.c-l"
+#line 1720 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 1724 "clc/types/gpu.c-l"
+#line 1742 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
     }
     if (!cl_module_types_gpu_draw_items(w, iv, mv, kv, vname, true, ct)) { bool cl_24926735146765970685_ret = (true);
-#line 1702 "clc/types/gpu.c-l"
+#line 1720 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 1726 "clc/types/gpu.c-l"
+#line 1744 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
     // the pixel function: vec4 paint(...)
     if (!cl_module_types_gpu_kernel_func(w, ff, iff, "gpu.draw", &mf, &kf, &fname, ct)) { bool cl_24926735146765970685_ret = (true);
-#line 1702 "clc/types/gpu.c-l"
+#line 1720 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 1728 "clc/types/gpu.c-l"
+#line 1746 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
     cl_module_types_GBind bind_f = cl_module_types_gl_bind;
     cl_module_types_Type *ft = cl_module_types_gl_sub(cl_module_types_item_type(mf, kf, kf->name, true));
@@ -33726,9 +33764,9 @@ return cl_24926735146765970685_ret; }
             size_t en = 0, ec = 0;
             const char *sc = cl_module_types_gl_scalar(fty);
             fine = (cl_module_types_gl_vec(fty, &eb, &en, &ec) && cl_module_std_str_eq(slice_const__char(eb), slice_of__const_char("vec4", sizeof("vec4") - 1, 0, SIZE_MAX))) || (sc && strcmp(sc, "float") == 0);
-#line 1743 "clc/types/gpu.c-l"
+#line 1761 "clc/types/gpu.c-l"
                   eb = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(eb);
-#line 1746 "clc/types/gpu.c-l"
+#line 1764 "clc/types/gpu.c-l"
 
         }
         if (!fine || k < 2 || k > 4) {
@@ -33737,11 +33775,11 @@ return cl_24926735146765970685_ret; }
                      (int)fname.len, fname.ptr);
             cl_module_types_error_w(w, ff->first, msg);
             { bool cl_24926735146765970685_ret = (true);
-#line 1732 "clc/types/gpu.c-l"
+#line 1750 "clc/types/gpu.c-l"
           vb = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(vb);
-#line 1702 "clc/types/gpu.c-l"
+#line 1720 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 1753 "clc/types/gpu.c-l"
+#line 1771 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
         }
         outs = (int)k;
@@ -33751,19 +33789,19 @@ return cl_24926735146765970685_ret; }
                  cl_module_types_gl_is_struct(ft) ? " (a struct of colors: draw into gpu.targets(a, b, ...))" : "");
         cl_module_types_error_w(w, ff->first, msg);
         { bool cl_24926735146765970685_ret = (true);
-#line 1732 "clc/types/gpu.c-l"
+#line 1750 "clc/types/gpu.c-l"
           vb = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(vb);
-#line 1702 "clc/types/gpu.c-l"
+#line 1720 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 1761 "clc/types/gpu.c-l"
+#line 1779 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
     }
     if (!cl_module_types_gpu_draw_items(w, iff, mf, kf, fname, false, ct)) { bool cl_24926735146765970685_ret = (true);
-#line 1732 "clc/types/gpu.c-l"
+#line 1750 "clc/types/gpu.c-l"
           vb = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(vb);
-#line 1702 "clc/types/gpu.c-l"
+#line 1720 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 1763 "clc/types/gpu.c-l"
+#line 1781 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
     cl_module_types_GpuCheck c = {};
 
@@ -33779,17 +33817,17 @@ return cl_24926735146765970685_ret; }
     cl_module_types_gl_bind = bind_f;
     cl_module_types_gpu_check_once(&c, mf, kf, fname);
     if (c.failed) { bool cl_24926735146765970685_ret = (true);
-#line 1765 "clc/types/gpu.c-l"
+#line 1783 "clc/types/gpu.c-l"
           {
         c.chain = cl_module_std_list_free__cl_module_std_str_Str__0__cl_module_std_heap_Heap(c.chain);
         c.open = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.open);
         c.done = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.done);
     }
-#line 1732 "clc/types/gpu.c-l"
+#line 1750 "clc/types/gpu.c-l"
           vb = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(vb);
-#line 1702 "clc/types/gpu.c-l"
+#line 1720 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 1777 "clc/types/gpu.c-l"
+#line 1795 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
     // the two shaders
     cl_module_std_list_List__int__0__cl_module_std_heap_Heap axv = { 0, 0 }; cl_module_std_list_List__int__0__cl_module_std_heap_Heap axf = { 0, 0 };
@@ -33814,7 +33852,7 @@ return cl_24926735146765970685_ret; }
     cl_module_types_GlDraw dv = {1, 0, 4, ct, mv, kv->name, 0, 0, NULL};
     cl_module_types_gl_bind = bind_v;
     if (!cl_module_types_gpu_glsl_once(&c, mv, kv, slice_const__int(axv), 1, one, &glv, &argv, &leafv, &push_v, &needs_v, &dv)) { bool cl_24926735146765970685_ret = (true);
-#line 1783 "clc/types/gpu.c-l"
+#line 1801 "clc/types/gpu.c-l"
           {
         axv = cl_module_std_list_free__int__0__cl_module_std_heap_Heap(axv);
         axf = cl_module_std_list_free__int__0__cl_module_std_heap_Heap(axf);
@@ -33825,22 +33863,22 @@ return cl_24926735146765970685_ret; }
         glv = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(glv);
         glf = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(glf);
     }
-#line 1765 "clc/types/gpu.c-l"
+#line 1783 "clc/types/gpu.c-l"
           {
         c.chain = cl_module_std_list_free__cl_module_std_str_Str__0__cl_module_std_heap_Heap(c.chain);
         c.open = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.open);
         c.done = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.done);
     }
-#line 1732 "clc/types/gpu.c-l"
+#line 1750 "clc/types/gpu.c-l"
           vb = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(vb);
-#line 1702 "clc/types/gpu.c-l"
+#line 1720 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 1800 "clc/types/gpu.c-l"
+#line 1818 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
     cl_module_types_GlDraw df = {2, dv.bindings, (push_v + 3) & ~(size_t)3, ct, mv, kv->name, 0, outs, ft};
     cl_module_types_gl_bind = bind_f;
     if (!cl_module_types_gpu_glsl_once(&c, mf, kf, slice_const__int(axf), 1, one, &glf, &argf, &leaff, &push_f, &needs_f, &df)) { bool cl_24926735146765970685_ret = (true);
-#line 1783 "clc/types/gpu.c-l"
+#line 1801 "clc/types/gpu.c-l"
           {
         axv = cl_module_std_list_free__int__0__cl_module_std_heap_Heap(axv);
         axf = cl_module_std_list_free__int__0__cl_module_std_heap_Heap(axf);
@@ -33851,22 +33889,22 @@ return cl_24926735146765970685_ret; }
         glv = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(glv);
         glf = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(glf);
     }
-#line 1765 "clc/types/gpu.c-l"
+#line 1783 "clc/types/gpu.c-l"
           {
         c.chain = cl_module_std_list_free__cl_module_std_str_Str__0__cl_module_std_heap_Heap(c.chain);
         c.open = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.open);
         c.done = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.done);
     }
-#line 1732 "clc/types/gpu.c-l"
+#line 1750 "clc/types/gpu.c-l"
           vb = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(vb);
-#line 1702 "clc/types/gpu.c-l"
+#line 1720 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 1803 "clc/types/gpu.c-l"
+#line 1821 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
     if (push_f > ((size_t)64 << 10)) {
         cl_module_types_error_w(w, callee->first, "gpu.draw: the two functions' values take more than 64 KB");
         { bool cl_24926735146765970685_ret = (true);
-#line 1783 "clc/types/gpu.c-l"
+#line 1801 "clc/types/gpu.c-l"
           {
         axv = cl_module_std_list_free__int__0__cl_module_std_heap_Heap(axv);
         axf = cl_module_std_list_free__int__0__cl_module_std_heap_Heap(axf);
@@ -33877,17 +33915,17 @@ return cl_24926735146765970685_ret; }
         glv = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(glv);
         glf = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(glf);
     }
-#line 1765 "clc/types/gpu.c-l"
+#line 1783 "clc/types/gpu.c-l"
           {
         c.chain = cl_module_std_list_free__cl_module_std_str_Str__0__cl_module_std_heap_Heap(c.chain);
         c.open = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.open);
         c.done = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.done);
     }
-#line 1732 "clc/types/gpu.c-l"
+#line 1750 "clc/types/gpu.c-l"
           vb = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(vb);
-#line 1702 "clc/types/gpu.c-l"
+#line 1720 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 1806 "clc/types/gpu.c-l"
+#line 1824 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
     }
     if (push_f > 128) {                    // (more than push constants: a buffer, after
@@ -33908,7 +33946,7 @@ return cl_24926735146765970685_ret; }
     if (!cl_module_types_gpu_shader(w, callee->first, slice_const__char(glv), "vertex", &spv_v) ||
         !cl_module_types_gpu_shader(w, callee->first, slice_const__char(glf), "fragment", &spv_f)) {
         { bool cl_24926735146765970685_ret = (true);
-#line 1783 "clc/types/gpu.c-l"
+#line 1801 "clc/types/gpu.c-l"
           {
         axv = cl_module_std_list_free__int__0__cl_module_std_heap_Heap(axv);
         axf = cl_module_std_list_free__int__0__cl_module_std_heap_Heap(axf);
@@ -33919,17 +33957,17 @@ return cl_24926735146765970685_ret; }
         glv = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(glv);
         glf = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(glf);
     }
-#line 1765 "clc/types/gpu.c-l"
+#line 1783 "clc/types/gpu.c-l"
           {
         c.chain = cl_module_std_list_free__cl_module_std_str_Str__0__cl_module_std_heap_Heap(c.chain);
         c.open = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.open);
         c.done = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.done);
     }
-#line 1732 "clc/types/gpu.c-l"
+#line 1750 "clc/types/gpu.c-l"
           vb = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(vb);
-#line 1702 "clc/types/gpu.c-l"
+#line 1720 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 1825 "clc/types/gpu.c-l"
+#line 1843 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
     }
     // draw_now(&kv, &kf, w, h, (slice){img}, n, (void *[]){ ... }, settings);
@@ -33957,12 +33995,12 @@ return cl_24926735146765970685_ret; }
         cl_module_types_tw_set(w, callee->op, slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX));                // .
         cl_module_types_tw_set(w, callee->name, slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX));              // draw
         cl_module_types_tw_set(w, callee->last + 1, slice_of__const_char(", ", sizeof(", ") - 1, 0, SIZE_MAX));
-#line 1841 "clc/types/gpu.c-l"
+#line 1859 "clc/types/gpu.c-l"
               {
             pre.text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(pre.text);
             post.text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(post.text);
         }
-#line 1851 "clc/types/gpu.c-l"
+#line 1869 "clc/types/gpu.c-l"
         // (
     }
     cl_module_types_TText head = {}, open = {}, close = {};
@@ -33987,13 +34025,13 @@ return cl_24926735146765970685_ret; }
         if (!st) {
             cl_module_types_error_w(w, pic->first, "a type clc can't work out here");
             { bool cl_24926735146765970685_ret = (true);
-#line 1854 "clc/types/gpu.c-l"
+#line 1872 "clc/types/gpu.c-l"
           {
         head.text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(head.text);
         open.text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(open.text);
         close.text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(close.text);
     }
-#line 1783 "clc/types/gpu.c-l"
+#line 1801 "clc/types/gpu.c-l"
           {
         axv = cl_module_std_list_free__int__0__cl_module_std_heap_Heap(axv);
         axf = cl_module_std_list_free__int__0__cl_module_std_heap_Heap(axf);
@@ -34004,17 +34042,17 @@ return cl_24926735146765970685_ret; }
         glv = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(glv);
         glf = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(glf);
     }
-#line 1765 "clc/types/gpu.c-l"
+#line 1783 "clc/types/gpu.c-l"
           {
         c.chain = cl_module_std_list_free__cl_module_std_str_Str__0__cl_module_std_heap_Heap(c.chain);
         c.open = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.open);
         c.done = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.done);
     }
-#line 1732 "clc/types/gpu.c-l"
+#line 1750 "clc/types/gpu.c-l"
           vb = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(vb);
-#line 1702 "clc/types/gpu.c-l"
+#line 1720 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 1874 "clc/types/gpu.c-l"
+#line 1892 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
         }
         cl_module_types_slice_from(w, pic, st, false);           // an array: a slice
@@ -34047,18 +34085,18 @@ return cl_24926735146765970685_ret; }
         cl_module_types_wrap_typed(w, iff->last, NULL, &sclose);
     }
     { bool cl_24926735146765970685_ret = (true);
-#line 1892 "clc/types/gpu.c-l"
+#line 1910 "clc/types/gpu.c-l"
           {
         sopen.text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(sopen.text);
         sclose.text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(sclose.text);
     }
-#line 1854 "clc/types/gpu.c-l"
+#line 1872 "clc/types/gpu.c-l"
           {
         head.text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(head.text);
         open.text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(open.text);
         close.text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(close.text);
     }
-#line 1783 "clc/types/gpu.c-l"
+#line 1801 "clc/types/gpu.c-l"
           {
         axv = cl_module_std_list_free__int__0__cl_module_std_heap_Heap(axv);
         axf = cl_module_std_list_free__int__0__cl_module_std_heap_Heap(axf);
@@ -34069,20 +34107,20 @@ return cl_24926735146765970685_ret; }
         glv = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(glv);
         glf = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(glf);
     }
-#line 1765 "clc/types/gpu.c-l"
+#line 1783 "clc/types/gpu.c-l"
           {
         c.chain = cl_module_std_list_free__cl_module_std_str_Str__0__cl_module_std_heap_Heap(c.chain);
         c.open = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.open);
         c.done = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.done);
     }
-#line 1732 "clc/types/gpu.c-l"
+#line 1750 "clc/types/gpu.c-l"
           vb = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(vb);
-#line 1702 "clc/types/gpu.c-l"
+#line 1720 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 1905 "clc/types/gpu.c-l"
+#line 1923 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
 }
-#line 1908 "clc/types/gpu.c-l"
+#line 1926 "clc/types/gpu.c-l"
 static CL_UNUSED_ // gpu.run(n, f, { ... }): checked and written as std/gpu's launch. false
 // if n isn't one (true: done, its parts too).
 bool cl_module_types_gpu_run_call(cl_module_types_Typer *w, cl_module_ast_Node *n) {
@@ -34188,9 +34226,9 @@ bool cl_module_types_gpu_run_call(cl_module_types_Typer *w, cl_module_ast_Node *
     cl_module_types_GBind old_bind = cl_module_types_gl_bind;
 
     if (!cl_module_types_gpu_kernel_func(w, fn, items, "gpu.run", &m, &item, &fname, NULL)) { bool cl_24926735146765970685_ret = (true);
-#line 2011 "clc/types/gpu.c-l"
+#line 2029 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 2012 "clc/types/gpu.c-l"
+#line 2030 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
     cl_module_types_gpu_mark_group(m, item);                     // (its calls are in its groups)
     if (items->kids.len != item->names.len) {
@@ -34198,9 +34236,9 @@ return cl_24926735146765970685_ret; }
                  (int)fname.len, fname.ptr, item->names.len, items->kids.len);
         cl_module_types_error_w(w, items->first, msg);
         { bool cl_24926735146765970685_ret = (true);
-#line 2011 "clc/types/gpu.c-l"
+#line 2029 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 2018 "clc/types/gpu.c-l"
+#line 2036 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
     }
     int into_kind = 0;                           // (f's value: 1 a vec4, 2 a float)
@@ -34218,16 +34256,16 @@ return cl_24926735146765970685_ret; }
                      fname.ptr, (int)fname.len, fname.ptr);
             cl_module_types_error_w(w, fn->first, msg);
             { bool cl_24926735146765970685_ret = (true);
-#line 2024 "clc/types/gpu.c-l"
+#line 2042 "clc/types/gpu.c-l"
               vb = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(vb);
-#line 2011 "clc/types/gpu.c-l"
+#line 2029 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 2034 "clc/types/gpu.c-l"
+#line 2052 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
         }
-#line 2024 "clc/types/gpu.c-l"
+#line 2042 "clc/types/gpu.c-l"
               vb = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(vb);
-#line 2035 "clc/types/gpu.c-l"
+#line 2053 "clc/types/gpu.c-l"
 
     }
     bool used[3] = {};                          // gpu.X, Y, Z given
@@ -34236,9 +34274,9 @@ return cl_24926735146765970685_ret; }
         if (a->kind == cl_module_ast_DESIGNATED) {
             cl_module_types_error_w(w, a->first, "gpu.run's { }: plain arguments, in order (no .x = or [i] =)");
             { bool cl_24926735146765970685_ret = (true);
-#line 2011 "clc/types/gpu.c-l"
+#line 2029 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 2042 "clc/types/gpu.c-l"
+#line 2060 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
         }
         int axis = cl_module_types_gpu_axis(w->f, a);
@@ -34247,27 +34285,27 @@ return cl_24926735146765970685_ret; }
             cl_module_types_error_w(w, a->first, "gpu.ALONE is a plain CPU call's last argument (f(..., "
                     "gpu.ALONE): each call a group of one), not gpu.run's");
             { bool cl_24926735146765970685_ret = (true);
-#line 2011 "clc/types/gpu.c-l"
+#line 2029 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 2049 "clc/types/gpu.c-l"
+#line 2067 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
         }
         if (axis == 8) {
             cl_module_types_error_w(w, a->first, "gpu.CORNER goes in gpu.draw's pixel function's { } (the "
                     "corners' values, blended), not gpu.run's");
             { bool cl_24926735146765970685_ret = (true);
-#line 2011 "clc/types/gpu.c-l"
+#line 2029 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 2054 "clc/types/gpu.c-l"
+#line 2072 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
         }
         if (axis == 9) {
             cl_module_types_error_w(w, a->first, "gpu.INSTANCE goes in gpu.draw's corner function's { } (which "
                     "copy, with gpu.Draw.instances), not gpu.run's");
             { bool cl_24926735146765970685_ret = (true);
-#line 2011 "clc/types/gpu.c-l"
+#line 2029 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 2059 "clc/types/gpu.c-l"
+#line 2077 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
         }
         if (axis == 6) {                         // gpu.GROUP_MEM: on a slice parameter
@@ -34280,9 +34318,9 @@ return cl_24926735146765970685_ret; }
                          (int)fname.len, fname.ptr, (int)pn.len, pn.ptr);
                 cl_module_types_error_w(w, a->first, msg);
                 { bool cl_24926735146765970685_ret = (true);
-#line 2011 "clc/types/gpu.c-l"
+#line 2029 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 2070 "clc/types/gpu.c-l"
+#line 2088 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
             }
             continue;
@@ -34293,9 +34331,9 @@ return cl_24926735146765970685_ret; }
                      axis % 3 == 1 ? "2D or 3D" : "3D", axis % 3 == 1 ? "{w, h}" : "{w, h, d}");
             cl_module_types_error_w(w, a->first, msg);
             { bool cl_24926735146765970685_ret = (true);
-#line 2011 "clc/types/gpu.c-l"
+#line 2029 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 2079 "clc/types/gpu.c-l"
+#line 2097 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
         }
         // (more than once is fine: each gets the same index, f(i, i))
@@ -34308,9 +34346,9 @@ return cl_24926735146765970685_ret; }
                      (int)pn.len, pn.ptr);
             cl_module_types_error_w(w, a->first, msg);
             { bool cl_24926735146765970685_ret = (true);
-#line 2011 "clc/types/gpu.c-l"
+#line 2029 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 2090 "clc/types/gpu.c-l"
+#line 2108 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
         }
         if (axis < 3) used[axis] = true;
@@ -34320,9 +34358,9 @@ return cl_24926735146765970685_ret; }
                  "(one of %.*s's integer parameters)", (int)fname.len, fname.ptr);
         cl_module_types_error_w(w, items->first, msg);
         { bool cl_24926735146765970685_ret = (true);
-#line 2011 "clc/types/gpu.c-l"
+#line 2029 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 2098 "clc/types/gpu.c-l"
+#line 2116 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
     }
     for (int d = 0; d < dims && dims > 1; d++) {
@@ -34332,9 +34370,9 @@ return cl_24926735146765970685_ret; }
                  d == 0 ? "X" : d == 1 ? "Y" : "Z", (int)fname.len, fname.ptr);
         cl_module_types_error_w(w, items->first, msg);
         { bool cl_24926735146765970685_ret = (true);
-#line 2011 "clc/types/gpu.c-l"
+#line 2029 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 2106 "clc/types/gpu.c-l"
+#line 2124 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
     }
     cl_module_types_GpuCheck c = {};
@@ -34348,15 +34386,15 @@ return cl_24926735146765970685_ret; }
     c.into = into_kind;
     cl_module_types_gpu_check_once(&c, m, item, fname);
     if (c.failed) { bool cl_24926735146765970685_ret = (true);
-#line 2109 "clc/types/gpu.c-l"
+#line 2127 "clc/types/gpu.c-l"
           {
         c.chain = cl_module_std_list_free__cl_module_std_str_Str__0__cl_module_std_heap_Heap(c.chain);
         c.open = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.open);
         c.done = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.done);
     }
-#line 2011 "clc/types/gpu.c-l"
+#line 2029 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 2118 "clc/types/gpu.c-l"
+#line 2136 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
     // the GLSL (step 2b: made into SPIR-V)
     cl_module_std_list_List__int__0__cl_module_std_heap_Heap axis = { 0, 0 };
@@ -34374,23 +34412,23 @@ return cl_24926735146765970685_ret; }
 
     if (!cl_module_types_gpu_glsl_once(&c, m, item, slice_const__int(axis), dims, local, &glsl, &args, &leaves, &push_size, &needs, NULL)) {
         { bool cl_24926735146765970685_ret = (true);
-#line 2132 "clc/types/gpu.c-l"
+#line 2150 "clc/types/gpu.c-l"
           leaves = cl_module_std_list_free__cl_module_types_GpuLeaf__0__cl_module_std_heap_Heap(leaves);
-#line 2124 "clc/types/gpu.c-l"
+#line 2142 "clc/types/gpu.c-l"
           {
         axis = cl_module_std_list_free__int__0__cl_module_std_heap_Heap(axis);
         args = cl_module_std_list_free__cl_module_types_GpuArg__0__cl_module_std_heap_Heap(args);
         glsl = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(glsl);
     }
-#line 2109 "clc/types/gpu.c-l"
+#line 2127 "clc/types/gpu.c-l"
           {
         c.chain = cl_module_std_list_free__cl_module_std_str_Str__0__cl_module_std_heap_Heap(c.chain);
         c.open = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.open);
         c.done = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.done);
     }
-#line 2011 "clc/types/gpu.c-l"
+#line 2029 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 2134 "clc/types/gpu.c-l"
+#line 2152 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
     }
     const cl_module_text_Token *where_tok = &w->toks.ptr[callee->kind == cl_module_ast_MEMBER ? callee->name : callee->first];
@@ -34403,23 +34441,23 @@ return cl_24926735146765970685_ret; }
     // its SPIR-V (glslc; not for -print-glsl)
     unsigned long long spv = 0;
     if (!cl_module_types_gpu_shader(w, callee->first, slice_const__char(glsl), "compute", &spv)) { bool cl_24926735146765970685_ret = (true);
-#line 2132 "clc/types/gpu.c-l"
+#line 2150 "clc/types/gpu.c-l"
           leaves = cl_module_std_list_free__cl_module_types_GpuLeaf__0__cl_module_std_heap_Heap(leaves);
-#line 2124 "clc/types/gpu.c-l"
+#line 2142 "clc/types/gpu.c-l"
           {
         axis = cl_module_std_list_free__int__0__cl_module_std_heap_Heap(axis);
         args = cl_module_std_list_free__cl_module_types_GpuArg__0__cl_module_std_heap_Heap(args);
         glsl = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(glsl);
     }
-#line 2109 "clc/types/gpu.c-l"
+#line 2127 "clc/types/gpu.c-l"
           {
         c.chain = cl_module_std_list_free__cl_module_std_str_Str__0__cl_module_std_heap_Heap(c.chain);
         c.open = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.open);
         c.done = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.done);
     }
-#line 2011 "clc/types/gpu.c-l"
+#line 2029 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 2145 "clc/types/gpu.c-l"
+#line 2163 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
     if (group) {                                 // (written: not C's)
         for (size_t i = group->first - 1; i <= group->last; i++) cl_module_types_tw_set(w, i, slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX));   // , and it
@@ -34427,26 +34465,26 @@ return cl_24926735146765970685_ret; }
     cl_module_types_gpu_write_launch(w, n, into ? -1 : form, m, item, spv, slice_const__cl_module_types_GpuArg(args), slice_const__cl_module_types_GpuLeaf(leaves), push_size, dims,
                      needs | (into ? 8 : 0), local);
     { bool cl_24926735146765970685_ret = (true);
-#line 2132 "clc/types/gpu.c-l"
+#line 2150 "clc/types/gpu.c-l"
           leaves = cl_module_std_list_free__cl_module_types_GpuLeaf__0__cl_module_std_heap_Heap(leaves);
-#line 2124 "clc/types/gpu.c-l"
+#line 2142 "clc/types/gpu.c-l"
           {
         axis = cl_module_std_list_free__int__0__cl_module_std_heap_Heap(axis);
         args = cl_module_std_list_free__cl_module_types_GpuArg__0__cl_module_std_heap_Heap(args);
         glsl = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(glsl);
     }
-#line 2109 "clc/types/gpu.c-l"
+#line 2127 "clc/types/gpu.c-l"
           {
         c.chain = cl_module_std_list_free__cl_module_std_str_Str__0__cl_module_std_heap_Heap(c.chain);
         c.open = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.open);
         c.done = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(c.done);
     }
-#line 2011 "clc/types/gpu.c-l"
+#line 2029 "clc/types/gpu.c-l"
           cl_module_types_gl_bind = old_bind;
-#line 2151 "clc/types/gpu.c-l"
+#line 2169 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
 }
-#line 2154 "clc/types/gpu.c-l"
+#line 2172 "clc/types/gpu.c-l"
 static CL_UNUSED_ // Once every file is typed: waits for glslc (platform.spirv_finish). false
 // if it didn't take a shader: the error is at its call.
 bool cl_module_types_shaders_ready(void) {

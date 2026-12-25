@@ -6,7 +6,7 @@
 // (each frame: what's ready; at the end, frames shown until all are in):
 // each frame's two sections in order, named, heavy longer than light, each
 // frame given once in order. No marks: nothing to give; a 33rd section in
-// a frame: an error.
+// a frame: an error. A section of runs into a texture: timed too.
 #import std/window
 #import std/gpu
 #import std/vec
@@ -31,6 +31,13 @@ vec.vec4 paint_heavy(Point p, int steps) {
     float a = p.color.x;
     for (int i = 0; i < steps; i++) a = a * 0.999f + 0.001f * (float)(i & 7);
     return (vec.vec4){a, p.color.y, p.color.z, 1};
+}
+
+// the same, a run's pixel
+vec.vec4 wave(int x, int y, int steps) {
+    float a = (float)(x ^ y);
+    for (int i = 0; i < steps; i++) a = a * 0.999f + 0.001f * (float)(i & 7);
+    return (vec.vec4){a, a, a, 1};
 }
 
 enum { W = 160, H = 120, T = 256, FRAMES = 6 };
@@ -109,5 +116,22 @@ int main() {
     }
     printf("sections: number %d refused: %s\n", k, gpu.why());
     win.show();
+    // runs into a texture are timed as draws are
+    size_t shown = 0;
+    double runs = -1;
+    for (int k = 0; k < 8 && runs < 0 && win.next(); k++) {
+        int steps = 400;
+        size_t f = 0;
+        if (!gpu.mark(win, "runs") || !gpu.run(tex, wave, {gpu.X, gpu.Y, steps}) || !gpu.mark(win, "")) {
+            printf("the runs' frame: %s\n", gpu.why());
+            break;
+        }
+        win.show();
+        if (!shown) shown = gpu.frame(win);
+        while (gpu.times(win, got, &f)) {
+            if (f >= shown && strcmp(got[0].name, "runs") == 0) runs = got[0].ms;
+        }
+    }
+    printf("a section of runs into a texture: timed %s\n", runs > 0.001 ? "yes" : "no");
     return 0;
 }

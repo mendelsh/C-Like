@@ -361,7 +361,21 @@ static {
             gpu_error(c, t.f, at, what);
             return;
         }
+        // (its types and functions: [int, twice]apply's f is twice)
+        GBind caller = gl_bind;
+        if (callee.kind == ast.INSTANCE && item.kind == ast.GENERIC_DEF) {
+            Type *types[MAX_TYPE_PARAMS];
+            if (generic_instance_args(t.f, callee, m, item, types, NULL)) {
+                GBind gb = {};
+                gb.file = m;
+                gb.def = item;
+                gb.count = item.names.len;
+                for (size_t k = 0; k < gb.count; k++) gb.types[k] = gl_sub(types[k]);
+                gl_bind = gb;
+            }
+        }
         gpu_check_func(c, m, func, fname);
+        gl_bind = caller;
     }
 
     void gpu_walk(GpuCheck *c, Typer *t, ast.Node *n) {
@@ -1637,6 +1651,10 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
     if (form == GPU_ADD_RECEIVER) type_visit(w, callee.kids[0]);
     for (size_t j = 1; j < n.kids.len; j++) type_visit(w, n.kids[j]);
     if (w.print) return true;
+    if (w.in_generic) {                          // (per version, as gpu.run's)
+        open_kind(w);
+        return true;
+    }
     char msg[500];
     // the size's place in n.kids (a window's draw: none, nor a picture: its
     // count at 2)

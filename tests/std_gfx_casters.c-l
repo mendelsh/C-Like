@@ -1,0 +1,149 @@
+// needs: gpu
+// std/gfx/light's casters for cascades and the atlas beyond plain meshes,
+// read back from the map: a skinned square (its joint moved it aside), a
+// morphed one, copies (each cascade only the ones near it), a cut-out (a
+// texture half clear), copies whose corners a function moves
+// (gfx.draw_instanced_moved, light.cast_all_moved), and the same into a
+// spot's tile. The sun straight down on a camera looking along -z; what
+// counts is where in the world the light is stopped.
+#import std/gfx
+#import std/gfx/light
+#import std/gpu
+#import std/vec
+#import std/math
+#include <stdio.h>
+
+struct Wind {
+    vec.vec3 push;
+    float each;                  // more for each copy
+};
+
+vec.vec3 sway(gfx.Corner c, vec.vec3 local, uint32_t copy, Wind w) {
+    return c.world + w.push * (1 + w.each * (float)copy) + (vec.vec3){0, local.y, 0};
+}
+
+vec.vec4 white(gfx.Corner c) { return (vec.vec4){1, 1, 1, 1}; }
+
+void probe(size_t i, const vec.vec4 at[..], gpu.Shadow map, const vec.mat4 to_map[..], const vec.vec4 spheres[..],
+           float g_seen[..]) {
+    vec.vec4 p = at[i];
+    g_seen[i] = light.cascade_seen((vec.vec3){p.x, p.y, p.z}, map, to_map, spheres);
+}
+
+void probe_tile(size_t i, const vec.vec4 at[..], gpu.Shadow map, const vec.mat4 to_map[..], const vec.vec4 rects[..],
+                float g_seen[..]) {
+    vec.vec4 p = at[i];
+    g_seen[i] = light.atlas_seen((vec.vec3){p.x, p.y, p.z}, (vec.vec3){0, 6, -5}, map, to_map, rects,
+                                 (light.Tiles){0, 1});
+}
+
+// the ground at x -3 .. 3 (z -5): # where no light comes
+void show(const char *what, light.Cascades *cs, bool ok) {
+    vec.vec4 at[13];
+    float seen[13] = {};
+    for (int i = 0; i < 13; i++) at[i] = (vec.vec4){(float)(i - 6) * 0.5f, 0, -5, 1};
+    if (!ok) printf("%s\n", gfx.why());
+    if (!gpu.run(13, probe, {gpu.INDEX, at, cs.map, cs.to_map, cs.spheres, seen})) printf("%s\n", gpu.why());
+    printf("%-22s ", what);
+    for (int i = 0; i < 13; i++) printf("%c", seen[i] < 0.5f ? '#' : '.');
+    printf("\n");
+}
+
+void show_tile(const char *what, light.Atlas *a, bool ok) {
+    vec.vec4 at[13];
+    float seen[13] = {};
+    for (int i = 0; i < 13; i++) at[i] = (vec.vec4){(float)(i - 6) * 0.5f, 0, -5, 1};
+    if (!ok) printf("%s\n", gfx.why());
+    if (!gpu.run(13, probe_tile, {gpu.INDEX, at, a.map, a.to_map, a.rects, seen})) printf("%s\n", gpu.why());
+    printf("%-22s ", what);
+    for (int i = 0; i < 13; i++) printf("%c", seen[i] < 0.5f ? '#' : '.');
+    printf("\n");
+}
+
+int main(void) {
+    defer gfx.close();
+    // a square lying flat, 1 x 1, its left half clear in the texture
+    vec.vec3 pos[4] = {{-0.6f, 0, -0.6f}, {0.6f, 0, -0.6f}, {-0.6f, 0, 0.6f}, {0.6f, 0, 0.6f}};
+    vec.vec2 uv[4] = {{0, 0}, {1, 0}, {0, 1}, {1, 1}};
+    uint32_t index[6] = {0, 1, 3, 0, 3, 2};
+    gfx.Mesh flat = {.pos = pos, .uv = uv, .index = index};
+    uint32_t half[2] = {0x00ffffffu, 0xffffffffu};
+    gpu.Texture leaf = gpu.texture(half, 2, 1);
+    leaf.nearest = true;
+    vec.vec4 joints[4] = {}, weights[4] = {{1, 0, 0, 0}, {1, 0, 0, 0}, {1, 0, 0, 0}, {1, 0, 0, 0}};
+    vec.mat4 pose[1] = {vec.translate((vec.vec3){2, 0, 0})};
+    gfx.Skin skin = {.joints = joints, .weights = weights, .matrices = pose};
+    vec.vec3 off[4] = {{-2, 0, 0}, {-2, 0, 0}, {-2, 0, 0}, {-2, 0, 0}};
+    float w[1] = {1};
+    gfx.Morph mo = {.pos = off, .weights = w};
+    vec.mat4 places[4] = {vec.translate((vec.vec3){-2, 0, 0}), vec.translate((vec.vec3){0, 0, 0}),
+                          vec.translate((vec.vec3){2, 0, 0}), vec.translate((vec.vec3){0, 0, -4000})};
+    gfx.Transform at = {.pos = {0, 1, -5}};
+    vec.vec3 middle = {0, 1, -5};
+
+    gfx.Camera cam = {.pos = {0, 2, 0}, .target = {0, 1.5f, -10}, .fov = 1.0f, .far = 100};
+    light.Sun sun = {.dir = {0, -1, 0}};
+    light.Cascades cs = light.cascades(1024, 3);
+    defer cs.drop();
+    #define FIT() light.fit(&cs, &cam, 1, sun, 60)
+    bool ok = FIT() && light.cast_all(&cs, &flat, at);
+    show("plain", &cs, ok);
+    ok = FIT() && light.cast_all(&cs, &flat, at, leaf);
+    show("cut out", &cs, ok);
+    ok = FIT() && light.cast_all_skinned(&cs, &flat, &skin, at, middle, 3);
+    show("skinned", &cs, ok);
+    ok = FIT() && light.cast_all_skinned(&cs, &flat, &skin, at, (vec.vec3){0, 1, 5000}, 3);
+    show("skinned, far off", &cs, ok);
+    ok = FIT() && light.cast_all_skinned(&cs, &flat, &skin, at, middle, 3, leaf, 0.5f);
+    show("skinned, cut out", &cs, ok);
+    ok = FIT() && light.cast_all_morphed(&cs, &flat, &mo, NULL, at, middle, 3);
+    show("morphed", &cs, ok);
+    ok = FIT() && light.cast_all_morphed(&cs, &flat, &mo, &skin, at, middle, 3);
+    show("morphed and skinned", &cs, ok);
+    ok = FIT() && light.cast_all_instanced(&cs, &flat, at, places);
+    show("copies", &cs, ok);
+    ok = FIT() && light.cast_all_instanced(&cs, &flat, at, places, leaf);
+    show("copies, cut out", &cs, ok);
+    ok = FIT() && light.cast_all_instanced(&cs, &flat, at, places[3..4]);
+    show("one copy, far off", &cs, ok);
+
+    // moved by sway: copy 1 a unit right, copy 2 one and a half (copy 0 far
+    // off, in no cascade: the others keep their numbers)
+    vec.mat4 there[3] = {vec.translate((vec.vec3){0, 1, -4000}), vec.translate((vec.vec3){-2, 1, -5}), vec.translate((vec.vec3){0.5f, 1, -5})};
+    Wind wind = {{0.5f, 0, 0}, 1};
+    ok = FIT() && light.cast_all_instanced(&cs, &flat, (gfx.Transform){}, there);
+    show("two copies", &cs, ok);
+    ok = FIT() && [Wind, sway]light.cast_all_moved(&cs, &flat, there, wind, 1);
+    show("moved", &cs, ok);
+    ok = FIT() && [Wind, sway]light.cast_all_moved(&cs, &flat, there, wind, 1, leaf, 0.5f);
+    show("moved, cut out", &cs, ok);
+
+    // a spot 6 up, straight down
+    light.Atlas a = light.atlas(1024, 512);
+    defer a.release();
+    #define SPOT() (a.restart() && light.spot_tiles(&a, (vec.vec3){0, 6, -5}, (vec.vec3){0, -1, 0}, 0.7f, 20).count == 1)
+    light.Tiles t = {0, 1};
+    ok = SPOT() && light.cast_tiles(&a, t, &flat, at, leaf);
+    show_tile("spot: cut out", &a, ok);
+    ok = SPOT() && light.cast_tiles_skinned(&a, t, &flat, &skin, at);
+    show_tile("spot: skinned", &a, ok);
+    ok = SPOT() && light.cast_tiles_morphed(&a, t, &flat, &mo, NULL, at);
+    show_tile("spot: morphed", &a, ok);
+    ok = SPOT() && light.cast_tiles_instanced(&a, t, &flat, at, places);
+    show_tile("spot: copies", &a, ok);
+
+    // seen from above, the copies drawn where sway puts them
+    static uint32_t px[64 * 16];
+    gfx.Target pic = gfx.picture(64, 16, px);
+    gfx.Camera top = {.pos = {0, 9, -5}, .target = {0, 0, -5}, .up = {0, 0, -1}, .ortho = 1};
+    for (int moved = 0; moved < 2; moved++) {
+        gfx.clear(pic, 0xff000000u);
+        ok = moved ? gfx.draw_instanced_moved(pic, &flat, &top, (gfx.Transform){}, there, Wind, sway, wind, white) :
+                     gfx.draw_instanced_with(pic, &flat, &top, (gfx.Transform){}, there, white);
+        if (!ok) printf("%s\n", gfx.why());
+        printf("%-22s ", moved ? "seen, moved" : "seen");
+        for (int x = 2; x < 64; x += 4) printf("%c", px[8 * 64 + x] == 0xffffffffu ? '#' : '.');
+        printf("\n");
+    }
+    return 0;
+}
