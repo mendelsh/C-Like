@@ -6,6 +6,8 @@
 #
 #   make             build/clc
 #   make test        all tests (also: clc compiles itself to the same C)
+#   make std         all of std compiled into clc's cache (after a new clc or a
+#                    change in std: the next program doesn't wait for it)
 #   make examples    the programs in examples/ (nbody: N bodies on the GPU;
 #                    triangle: the smallest gpu.draw; texture: a picture on a
 #                    square; cube: a lit cube drawn by the GPU, saved as a .bmp;
@@ -41,6 +43,10 @@ build/runtests: tests/runner/runner.c-l tests/runner/proc.c-l $(BIN)
 test: build/runtests
 	build/runtests $(T)
 
+# (no CLC_HOME: as a program's build finds std, its cache is the same)
+std: $(BIN)
+	$(BIN) -o build/std_all tests/std_all.c-l
+
 # examples/: each program built (not run: some need a GPU); examples/nbody
 # then runs as examples/nbody [bodies] [steps]
 EXAMPLES := $(patsubst %.c-l,%,$(wildcard examples/*.c-l))
@@ -57,4 +63,4 @@ bootstrap: $(BIN)
 clean:
 	rm -rf build
 
-.PHONY: test clean bootstrap examples
+.PHONY: test clean bootstrap examples std

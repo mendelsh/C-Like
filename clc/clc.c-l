@@ -556,9 +556,9 @@ program.File *group_head(program.File *f) {
     return f.parts ? (*f.parts)[0] : f;
 }
 
-// Marks into need the modules (their first files) that f's module imports,
-// directly or not.
-void mark_imports(program.File *f, [program.File *]list.List *need) {
+// The modules f's module imports, directly or not, added to *need (their
+// first files): each after what it imports itself.
+void mark_imports(program.File *f, [program.File *]list.List *seen, [program.File *]list.List *need) {
     program.File *one[1] = {f};
     program.File *files[..] = one[0..1];
     if (f.parts) files = *f.parts;
@@ -566,22 +566,26 @@ void mark_imports(program.File *f, [program.File *]list.List *need) {
         for (size_t k = 0; k < files[i].imports.len; k++) {
             program.File *m = group_head(files[i].imports[k].module);
             bool had = false;
-            for (size_t j = 0; j < need.len && !had; j++) had = (*need)[j] == m;
+            for (size_t j = 0; j < seen.len && !had; j++) had = (*seen)[j] == m;
             if (had) continue;
+            seen.push(m);
+            mark_imports(m, seen, need);
             need.push(m);
-            mark_imports(m, need);
         }
     }
 }
 
 // The modules (their first files) whose declarations are in unit's C:
-// what its files import, directly or not.
+// what its files import, directly or not. In an order that comes from the
+// unit alone: std's units are then the same in every program.
 void unit_needs(Run *r, program.File *unit, [program.File *]list.List *need) {
     program.File *head = group_head(unit);
+    [program.File *]list.List seen = {};
+    defer seen.free();
     // the main unit: every file with no #module (plain C names: one unit)
     for (size_t i = 0; i < r.prog.order.len; i++) {
         program.File *f = r.prog.order[i];
-        if (f == head || (!head.module.len && !f.module.len)) mark_imports(f, need);
+        if (f == head || (!head.module.len && !f.module.len)) mark_imports(f, &seen, need);
     }
 }
 
@@ -596,11 +600,11 @@ void unit_prelude(Run *r, program.File *unit, [program.File *]list.List *need, s
     }
     [program.File *]list.List files = {};
     defer files.free();
-    for (size_t i = 0; i < r.prog.order.len; i++) {
-        program.File *f = r.prog.order[i], *h = group_head(f);
-        bool in = h == head;
-        for (size_t k = 0; k < need.len && !in; k++) in = (*need)[k] == h;
-        if (in) files.push(f);
+    for (size_t i = 0; i <= need.len; i++) {
+        program.File *h = i < need.len ? (*need)[i] : head;
+        if (i < need.len && h == head) continue;
+        for (size_t k = 0; h.parts && k < (*h.parts).len; k++) files.push((*h.parts)[k]);
+        if (!h.parts) files.push(h);
     }
     emit.emit_prelude(files, out);
 }
@@ -651,18 +655,13 @@ bool make_unit(Run *r, program.File *unit, str.Buf *c, str.Buf *key) {
     }
     bool uses_rotate = false;
     bool ok = true;
-    // the declarations of what it imports first (in the program's order),
-    // then its own C
-    for (size_t i = 0; ok && i < r.prog.order.len; i++) {
-        program.File *f = r.prog.order[i];
-        if (f.parts && f != (*f.parts)[0]) continue;
+    // the declarations of what it imports first, then its own C
+    for (size_t i = 0; ok && i < need.len; i++) {
+        program.File *f = need[i];
         program.File *one[1] = {f};
         program.File *group[..] = one[0..1];
         if (f.parts) group = *f.parts;
-        bool needed = false;
-        for (size_t j = 0; j < need.len && !needed; j++) needed = need[j] == f;
-        bool own_file = f == head || (main_unit && !f.module.len);
-        if (!needed || own_file) continue;
+        if (f == head || (main_unit && !f.module.len)) continue;     // (its own)
         ok = emit.emit_declarations(&r.prog, group, &body, &uses_rotate);
         emit.UnitText t = { "", f.c_module, emit.can_leave_out(), f.in_std };
         texts.push(t);
@@ -722,14 +721,69 @@ struct UnitJob {
     str.Buf obj;                 // its object (in the cache, by its key)
     str.Buf tmp_obj;             // compiled here first, then renamed to obj
     str.Buf cmd;
+    str.Buf split_cmd;           // the same, by several gcc at once (split_unit), or ""
     str.Buf messages;            // the C compiler's (explained after)
     bool cached;                 // obj was there: nothing to compile
     int status;
 };
 
-// The units' compiles, shared by the threads that run them. (In the
-// program's order: the biggest ones first, all at once, was slower: 25 s for
-// 17 on 4 cores of 2 threads.)
+// Is f's module so big that a build waits for it alone (std/physics/rigid: 30
+// s, with everything else done after 15)? Then gcc makes its code in parts,
+// at once on several cores: its link-time optimizer, for this one file, and
+// a usual object comes out. (Not with -Wall: some warnings would come late.)
+bool split_unit(Run *r, program.File *f) {
+    str.Str macros = platform.facts().macros;
+    if (!str.contains(macros, "#define __GNUC__ ") || str.contains(macros, "#define __clang__ ") ||
+        !str.contains(macros, "#define __linux__ ") || strcmp(r.opt, "-O0") == 0 ||
+        str.contains(r.unit_flags, "-flto") || str.contains(r.unit_flags, " -W")) {
+        return false;
+    }
+    size_t size = f.code.len;
+    if (f.parts) {
+        size = 0;
+        for (size_t i = 0; i < (*f.parts).len; i++) size += (*f.parts)[i].code.len;
+    }
+    return size > 300000;
+}
+
+// j's split_cmd from its cmd: gcc reads the C and stops before the code
+// (x.o.lto); a link of that alone makes the code, in parts, as a usual
+// object; the names gcc gave to what the parts share (f.lto_priv.0: the
+// same in another split unit) are made the object's own.
+void add_split(UnitJob *j) {
+    int parts = thread.cpus();
+    parts = parts < 2 ? 2 : parts > 8 ? 8 : parts;
+    str.Buf lto = {}, *b = &j.split_cmd;
+    defer lto.free();
+    lto.add(j.tmp_obj);
+    lto.add(".lto");
+    size_t at = str.find(j.cmd, " -c ");
+    size_t o = str.find(j.cmd, " -o ");          // (cc flags -o object file.c)
+    if (at == str.NONE || o == str.NONE) return;
+    b.add(j.cmd[0..o]);
+    b.add(" -flto -fno-fat-lto-objects -o ");
+    os.quote(b, lto);
+    b.push(' ');
+    os.quote(b, j.c_path);
+    os.output_to(b, j.messages);
+    b.add(" && ");
+    b.add(j.cmd[0..at]);
+    char more[64];
+    snprintf(more, sizeof more, " -r -flinker-output=nolto-rel -flto=%d -o ", parts);
+    b.add(str.from_c(more));
+    os.quote(b, j.tmp_obj);
+    b.push(' ');
+    os.quote(b, lto);
+    b.add(" 2>/dev/null && objcopy --wildcard --localize-symbol='*.lto_priv.*' ");
+    os.quote(b, j.tmp_obj);
+    b.add(" 2>/dev/null; made=$?; rm -f ");
+    os.quote(b, lto);
+    b.add("; exit $made");
+}
+
+// The units' compiles, shared by the threads that run them: the split ones
+// first, the others in the program's order. (The biggest ones first, all at
+// once, was slower: 25 s for 17 on 4 cores of 2 threads.)
 struct UnitPool {
     [UnitJob]list.List *jobs;
     size_t next;
@@ -741,9 +795,12 @@ void compile_units(UnitPool *pool) {
         pool.m.lock();
         size_t i = pool.next++;
         pool.m.unlock();
-        if (i >= pool.jobs.len) return;
-        UnitJob *j = &(*pool.jobs)[i];
-        if (!j.cached) j.status = os.system_status(j.cmd);
+        if (i >= 2 * pool.jobs.len) return;
+        UnitJob *j = &(*pool.jobs)[i % pool.jobs.len];
+        if (j.cached || (j.split_cmd.len > 0) != (i < pool.jobs.len)) continue;
+        // (a gcc that can't, or a mistake: as usual, with its messages)
+        if (j.split_cmd.len && os.system_status(j.split_cmd) == 0) continue;
+        j.status = os.system_status(j.cmd);
     }
 }
 
@@ -940,6 +997,7 @@ int build_units(Run *r, str.Str program_path) {
             jobs[k].obj.free();
             jobs[k].tmp_obj.free();
             jobs[k].cmd.free();
+            jobs[k].split_cmd.free();
             jobs[k].messages.free();
         }
         jobs.free();
@@ -1069,6 +1127,7 @@ int build_units(Run *r, str.Str program_path) {
         j.tmp_obj.add(dir);
         j.tmp_obj.add(str.from_c(tmp));
         j.tmp_obj.add(str.from_c(ext));
+        platform.put_spirv(&j.c);
         if (!write_file(j.c_path, j.c)) return 1;
         j.cmd.add(flags);
         str.Buf a = {};
@@ -1087,6 +1146,7 @@ int build_units(Run *r, str.Str program_path) {
         if (gnu && os.errors_on_terminal()) j.cmd.add(" -fdiagnostics-color=always");
         j.messages.add(j.c_path);
         j.messages.add(".messages");
+        if (split_unit(r, j.head)) add_split(j);
         os.output_to(&j.cmd, j.messages);
     }
     r.d.print(stderr);                           // (warnings; not before a build starts again)
@@ -1106,10 +1166,7 @@ int build_units(Run *r, str.Str program_path) {
     for (size_t k = 0; k < jobs.len; k++) {
         UnitJob *j = &jobs[k];
         if (j.cached) continue;
-        long long t, size = 0;
-        os.stamp(j.messages, &t, &size);
-        compiled_loud = compiled_loud || size > 0;
-        explain_c_messages(&r.prog, str.c(&j.messages));
+        if (explain_c_messages(&r.prog, str.c(&j.messages), j.c_path)) compiled_loud = true;
         remove(str.c(&j.messages));
         const char *keep = getenv("CLC_KEEP_C");         // (CLC_KEEP_C=1: each unit's C stays, to look at)
         if (!(keep && *keep == '1')) remove(str.c(&j.c_path));
@@ -1243,10 +1300,11 @@ bool error_place(str.Str line, str.Str *file, unsigned *at) {
 // The C compiler's messages (in file path), printed to stderr; after the
 // first error in a generic's copy, a note: the use that made the copy. gcc
 // says which function ("In function 'max__int'"); for the others, the
-// error's line in a generic's body (all its copies' uses, up to 3).
-void explain_c_messages(program.Program *prog, const char *path) {
+// error's line in a generic's body (all its copies' uses, up to 3). true:
+// it had some (MSVC's always start with c_path's file name: left out).
+bool explain_c_messages(program.Program *prog, const char *path, str.Str c_path) {
     FILE *in = fopen(path, "rb");
-    if (!in) return;
+    if (!in) return false;
     str.Buf all = {};
     defer all.free();
     char buf[4096];
@@ -1274,7 +1332,13 @@ void explain_c_messages(program.Program *prog, const char *path) {
     defer note.free();
     bool color = os.errors_on_terminal();
     str.Str rest = all, line;
+    bool msvc = platform.facts().msvc, said = false;
     while (rest.len && str.next(&rest, "\n", &line)) {
+        if (msvc && !said) {
+            str.Str name = str.trim(line);
+            if (!name.len || str.ends_with(c_path, name)) continue;
+        }
+        said = true;
         if (note.len && line.len && line[0] != ' ') {   // (a new message: the note first)
             fprintf(stderr, "%.*s", (int)note.len, note.ptr);
             note.clear();
@@ -1353,6 +1417,7 @@ void explain_c_messages(program.Program *prog, const char *path) {
         }
     }
     if (note.len) fprintf(stderr, "%.*s", (int)note.len, note.ptr);
+    return said;
 }
 
 // The program built: -o's path, or the .c-l file's without .c-l.
@@ -1454,6 +1519,7 @@ int compile(Run *r, int argc, char **argv) {
         }
     }
     bool loaded = load.load_program(&r.prog, str.from_c(r.cl_path));
+    if (!types.shaders_ready()) loaded = false;  // (also after an error: glslc's files)
     if (r.prog.need_whole) {                     // (GPU code calls one that was left out)
         step_done("loaded (needs all)");
         return os.run_again(argc, argv, "CLC_WHOLE", "1");
@@ -1486,6 +1552,7 @@ int compile(Run *r, int argc, char **argv) {
         program.File *group[..] = one[0..1];
         if (root.parts) group = *root.parts;
         bool ok = emit.emit_header(&r.prog, group, &h, &rot);
+        platform.put_spirv(&h);
         r.d.print(stderr);
         if (ok && r.mode == MODE_PRINT_H) {
             ok = write_out(stdout, h);
@@ -1519,6 +1586,7 @@ int compile(Run *r, int argc, char **argv) {
         return 1;
     }
     if (!units) r.d.print(stderr);
+    platform.put_spirv(&c);
     if (r.mode == MODE_PRINT_C) return write_out(stdout, c) ? 0 : 1;
 
     // foo.c-l -> the program foo (-release: and its C, foo.c); -o out: out
@@ -1593,7 +1661,7 @@ int compile(Run *r, int argc, char **argv) {
             messages.add(".messages");
             os.output_to(&cmd, messages);
             status = os.system_status(cmd) == 0 ? 0 : 1;
-            explain_c_messages(&r.prog, str.c(&messages));
+            explain_c_messages(&r.prog, str.c(&messages), c_path);
             remove(str.c(&messages));
         }
 

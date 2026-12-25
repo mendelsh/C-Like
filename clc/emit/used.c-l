@@ -310,7 +310,10 @@ void put_used(const UnitText texts[..], bool lines, str.Buf *c, str.Buf *key) {
     }
     for (size_t i = 0; i < u.parts.len; i++) {
         Part *p = &u.parts[i];
-        if (!p.used && p.copy) continue;
+        if (!p.used && p.copy) {                 // (its line ends too: the text before may be an #endif)
+            if (c.len && (*c)[c.len - 1] != '\n') c.push('\n');
+            continue;
+        }
         if (p.copy) {
             add_unmarked(c, p.text);
         } else if (!p.used) {

@@ -1,0 +1,75 @@
+// Every module of std in one program (a new one goes here too): their C
+// together, and names that clash. make std builds this file, so all of std
+// is in clc's cache before a program needs it.
+#import std/arena
+#import std/atomic
+#import std/audio
+#import std/bc
+#import std/bits
+#import std/bitset
+#import std/crypto/aead
+#import std/crypto/ed25519
+#import std/crypto/hacl
+#import std/crypto/mldsa
+#import std/crypto/mlkem
+#import std/crypto/x25519
+#import std/field
+#import std/file
+#import std/fixed
+#import std/frame
+#import std/gfx
+#import std/gfx/font
+#import std/gfx/light
+#import std/gfx/model
+#import std/gfx/pbr
+#import std/gfx/post
+#import std/gltf
+#import std/gpu
+#import std/hash
+#import std/heap
+#import std/ids
+#import std/image
+#import std/json
+#import std/ktx
+#import std/lifo
+#import std/list
+#import std/map
+#import std/math
+#import std/mem
+#import std/mesh
+#import std/net
+#import std/ode
+#import std/physics/articulated
+#import std/physics/collision
+#import std/physics/collision/counted
+#import std/physics/exact
+#import std/physics/fluid
+#import std/physics/particles
+#import std/physics/rigid
+#import std/physics/scene
+#import std/physics/soft
+#import std/physics/space
+#import std/physics/space/bvh
+#import std/random
+#import std/sha256
+#import std/simd
+#import std/simd8
+#import std/slab
+#import std/sort
+#import std/stable_list
+#import std/str
+#import std/thread
+#import std/time
+#import std/truetype
+#import std/type
+#import std/ui
+#import std/vec
+#import std/watch
+#import std/window
+#import std/zlib
+#include <stdio.h>
+
+int main(void) {
+    printf("all of std\n");
+    return 0;
+}

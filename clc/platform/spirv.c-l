@@ -3,11 +3,18 @@
 // ($VULKAN_SDK/bin/glslc). Cached like a system header: spv-<hash>.spv in
 // the cache folder, the hash of glslc's path, size and time and the text
 // (a new glslc makes it again).
+//
+// glslc takes about 0.3 s for a shader, and a renderer has dozens: each
+// starts as soon as clc knows its text (spirv_start), several at once,
+// while clc goes on. The C has only a name for its bytes until it's written
+// (spirv_name); then they are put in (put_spirv).
 #module platform
 
 #import std/str
 #import std/file
 #import std/mem
+#import std/list
+#import std/thread
 #import os
 #include <stdio.h>
 #include <stdlib.h>
@@ -66,29 +73,78 @@ static {
         return true;
     }
 
+    // One shader: its text's hash (its name), its bytes once they're there.
+    struct Shader {
+        unsigned long long id;
+        str.Buf code;                // the SPIR-V
+        str.Buf cache;               // its file in the cache ("": no cache)
+        str.Buf src, spv, msgs, cmd; // glslc's files and command
+        bool started;                // it wasn't in the cache: glslc makes it
+        bool worked;                 // (glslc)
+        bool read;                   // code is there, or failed says why
+        bool failed;
+    };
+
+    [Shader *]list.List shaders;
+    size_t next_shader;              // the first that no thread has taken
+    bool all_started;                // (spirv_finish: no more will come)
+    thread.Mutex shaders_lock;       // (for these three)
+    thread.Cond shaders_more;
+    thread.Thread glslc_threads[32];
+    size_t glslc_count;              // of glslc_threads
+
+    Shader *find_shader(unsigned long long id) {
+        for (size_t i = 0; i < shaders.len; i++) {
+            if (shaders[i].id == id) return shaders[i];
+        }
+        return NULL;
+    }
+
+    // Runs glslc for the shaders as they come, until all are done.
+    void make_shaders(int *unused) {
+        (void)unused;
+        for (;;) {
+            shaders_lock.lock();
+            while (next_shader == shaders.len && !all_started) shaders_more.wait(&shaders_lock);
+            Shader *s = next_shader < shaders.len ? shaders[next_shader++] : NULL;
+            shaders_lock.unlock();
+            if (!s) return;
+            if (!s.started) continue;
+            s.worked = os.system_status(s.cmd) == 0;
+        }
+    }
+
+    // glslc's bytes for s, read and kept in the cache; its files removed.
+    void take_shader(Shader *s) {
+        if (s.read) return;
+        s.read = true;
+        s.failed = !(s.worked && add_file(s.spv, &s.code) && s.code.len && s.code.len % 4 == 0);
+        if (s.failed) {
+            s.code.clear();
+            s.code.add("glslc didn't take the GLSL clc wrote (a clc bug; clc -print-glsl shows it):\n");
+            add_file(s.msgs, &s.code);
+        } else if (s.cache.len) {
+            save(s.cache, write_bytes, &s.code);
+        }
+        str.Buf *paths[3] = {&s.src, &s.spv, &s.msgs};
+        for (size_t k = 0; k < 3; k++) remove(str.c(paths[k]));
+    }
+
 }
 
-// The SPIR-V (its bytes) for glsl, a compute shader, into *out. false if it
-// can't be made: *why says why (no glslc, or glslc's own messages).
-bool spirv(str.Str glsl, str.Buf *out, str.Buf *why) {
-    return spirv_stage(glsl, "compute", out, why);
-}
-
-// The same for a shader of stage (glslc's -fshader-stage: compute,
-// vertex, fragment).
-bool spirv_stage(str.Str glsl, const char *stage, str.Buf *out, str.Buf *why) {
-    out.clear();
+// The SPIR-V of glsl, a shader of stage (glslc's -fshader-stage: compute,
+// vertex, fragment): from the cache, or glslc starts on it. *id: which one,
+// for the functions below. false if it can't be made: *why says why (no
+// glslc).
+bool spirv_start(str.Str glsl, const char *stage, unsigned long long *id, str.Buf *why) {
     why.clear();
     if (!find_glslc()) {
         why.add("gpu.run needs glslc to make the GPU's code (SPIR-V): install it (Ubuntu: "
                 "apt install glslc; Windows: the Vulkan SDK), or set GLSLC to it");
         return false;
     }
-    str.Buf key = {}, cache = {};
-    defer {
-        key.free();
-        cache.free();
-    }
+    str.Buf key = {};
+    defer key.free();
     key.add(glslc_key);
     key.push('|');
     if (strcmp(stage, "compute") != 0) {         // (compute: the key as it was)
@@ -96,51 +152,141 @@ bool spirv_stage(str.Str glsl, const char *stage, str.Buf *out, str.Buf *why) {
         key.push('|');
     }
     key.add(glsl);
+    *id = text_hash(key);
+    if (find_shader(*id)) return true;
+    Shader *s = [Shader]mem.zero(1);
+    s.id = *id;
     char leaf[48];
-    snprintf(leaf, sizeof leaf, "/spv-%016llx.spv", text_hash(key));
-    bool have_dir = cache_dir(&cache);
-    if (have_dir) {
-        cache.add(str.from_c(leaf));
-        if (add_file(cache, out) && out.len && out.len % 4 == 0) return true;
-        out.clear();
+    snprintf(leaf, sizeof leaf, "/spv-%016llx.spv", *id);
+    if (cache_dir(&s.cache)) {
+        s.cache.add(str.from_c(leaf));
+        s.read = add_file(s.cache, &s.code) && s.code.len && s.code.len % 4 == 0;
+        if (!s.read) s.code.clear();
+    } else {
+        s.cache.clear();
     }
-    // glslc on a temporary file: x.comp -> x.comp.spv, its messages x.comp.txt
-    char name[48];
-    snprintf(name, sizeof name, "clc-kernel-%d.comp", os.pid());
-    str.Buf src = {}, spv = {}, msgs = {}, cmd = {};
-    defer {
-        src.free();
-        spv.free();
-        msgs.free();
-        cmd.free();
+    if (!s.read) {
+        // glslc on a temporary file: x.comp -> x.comp.spv, its messages x.comp.txt
+        char name[64];
+        snprintf(name, sizeof name, "clc-kernel-%d-%zu.comp", os.pid(), shaders.len);
+        if (!temp_c_file(glsl, str.from_c(name), &s.src)) {
+            why.add("gpu.run: can't write a temporary file for glslc");
+            s.cache.free();
+            s.src.free();
+            mem.free(s);
+            return false;
+        }
+        s.spv.add(s.src);
+        s.spv.add(".spv");
+        s.msgs.add(s.src);
+        s.msgs.add(".txt");
+        os.quote(&s.cmd, glslc_path);
+        s.cmd.add(" -fshader-stage=");
+        s.cmd.add(str.from_c(stage));
+        s.cmd.add(" --target-env=vulkan1.1 -O -o ");
+        os.quote(&s.cmd, s.spv);
+        s.cmd.push(' ');
+        os.quote(&s.cmd, s.src);
+        os.output_to(&s.cmd, s.msgs);
+        s.started = true;
     }
-    if (!temp_c_file(glsl, str.from_c(name), &src)) {
-        why.add("gpu.run: can't write a temporary file for glslc");
-        return false;
+    size_t most = (size_t)thread.cpus();
+    if (most > glslc_threads.len) most = glslc_threads.len;
+    if (s.started && glslc_count < most) {       // (none can start: spirv_finish makes them)
+        thread.Thread t = thread.start(make_shaders, (int *)NULL);
+        if (t.ok) glslc_threads[glslc_count++] = t;
     }
-    spv.add(src);
-    spv.add(".spv");
-    msgs.add(src);
-    msgs.add(".txt");
-    os.quote(&cmd, glslc_path);
-    cmd.add(" -fshader-stage=");
-    cmd.add(str.from_c(stage));
-    cmd.add(" --target-env=vulkan1.1 -O -o ");
-    os.quote(&cmd, spv);
-    cmd.push(' ');
-    os.quote(&cmd, src);
-    os.output_to(&cmd, msgs);
-    bool ok = os.system_status(cmd) == 0 && add_file(spv, out) && out.len && out.len % 4 == 0;
-    if (!ok) {
-        out.clear();
-        why.add("glslc didn't take the GLSL clc wrote (a clc bug; clc -print-glsl shows it):\n");
-        add_file(msgs, why);
+    shaders_lock.lock();
+    shaders.push(s);
+    shaders_lock.unlock();
+    shaders_more.signal();
+    return true;
+}
+
+// Waits for glslc: all the shaders started are there then (or failed).
+void spirv_finish(void) {
+    shaders_lock.lock();
+    all_started = true;
+    shaders_lock.unlock();
+    shaders_more.broadcast();
+    make_shaders(NULL);                          // (this thread helps)
+    for (size_t i = 0; i < glslc_count; i++) glslc_threads[i].join();
+    glslc_count = 0;
+    all_started = false;
+    for (size_t i = 0; i < shaders.len; i++) take_shader(shaders[i]);
+}
+
+// After spirv_finish: what glslc said about shader id if it failed, or "".
+str.Str spirv_error(unsigned long long id) {
+    Shader *s = find_shader(id);
+    if (s && s.failed) return s.code;
+    return "";
+}
+
+// What stands for a shader's bytes, and for their count, in the C clc
+// writes, until put_spirv.
+#define SPIRV_NAME "cl_spirv_"
+#define SPIRV_SIZE "size_"
+
+void spirv_name(unsigned long long id, bool size, str.Buf *out) {
+    char b[48];
+    snprintf(b, sizeof b, SPIRV_NAME "%s%016llx", size ? SPIRV_SIZE : "", id);
+    out.add(str.from_c(b));
+}
+
+// std/gpu's SPIRV_PIECE: the SPIR-V's strings, at most this many bytes
+// (MSVC takes no longer ones).
+#define SPIRV_PIECE 32768
+
+static {
+
+    // The bytes as strings of SPIRV_PIECE, each in pieces of 64 for the eye.
+    void add_strings(str.Str spv, str.Buf *out) {
+        for (size_t i = 0; i < spv.len; i++) {
+            if (i % SPIRV_PIECE == 0) out.add(i ? "\", \"" : "\"");
+            else if (i % 64 == 0) out.add("\" \"");
+            unsigned char c = (unsigned char)spv[i];
+            char hex[4] = {'\\', 'x', "0123456789abcdef"[c >> 4], "0123456789abcdef"[c & 15]};
+            out.add(hex[0..4]);
+        }
+        out.push('"');
     }
-    str.Buf *paths[3] = {&src, &spv, &msgs};
-    for (size_t k = 0; k < 3; k++) {
-        paths[k].push('\0');
-        remove(paths[k].ptr);
+
+}
+
+// The shaders' bytes and sizes in *c, where their names are (spirv_name).
+void put_spirv(str.Buf *c) {
+    size_t at = str.find(*c, SPIRV_NAME);
+    if (at == str.NONE) return;
+    str.Buf out = {};
+    size_t room = c.len;
+    for (size_t i = 0; i < shaders.len; i++) room += shaders[i].code.len * 4 + shaders[i].code.len / 16 + 16;
+    out = out.reserve(room);
+    str.Str rest = *c;
+    while (at != str.NONE) {
+        out.add(rest[0..at]);
+        size_t p = at + strlen(SPIRV_NAME);
+        bool size = str.starts_with(rest[p..], SPIRV_SIZE);
+        if (size) p += strlen(SPIRV_SIZE);
+        unsigned long long id = 0;
+        size_t digits = 0;
+        for (; digits < 16 && p + digits < rest.len; digits++) {
+            const char *hex = "0123456789abcdef", *d = strchr(hex, rest[p + digits]);
+            if (!d || !*d) break;
+            id = id * 16 + (unsigned long long)(d - hex);
+        }
+        Shader *s = digits == 16 ? find_shader(id) : NULL;
+        if (!s) {                                // (a name of the program's own)
+            out.add(rest[at..p]);
+            rest = rest[p..];
+        } else {
+            if (size) out.add_uint(s.code.len);
+            else add_strings(s.code, &out);
+            rest = rest[p + 16..];
+        }
+        at = str.find(rest, SPIRV_NAME);
     }
-    if (ok && have_dir) save(cache, write_bytes, out);
-    return ok;
+    out.add(rest);
+    c.free();
+    *c = out;
 }

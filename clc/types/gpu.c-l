@@ -30,9 +30,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-// std/gpu's SPIRV_PIECE: the SPIR-V's strings, at most this many bytes
-#define SPIRV_PIECE 32768
-
 // The calls written as std/gpu's launch: gpu.run(n, f, { }), gpu.add(&b,
 // n, f, { }), b.add(n, f, { }).
 enum { GPU_RUN, GPU_ADD, GPU_ADD_RECEIVER, GPU_WINDOW };
@@ -700,32 +697,50 @@ static {
                str.eq(r.def_file.tokens[r.def_tok].text, "Window");
     }
 
-    // The SPIR-V as strings of SPIRV_PIECE bytes (std/gpu: MSVC's limit),
-    // each in pieces of 64 for the eye: a table (gpu_table), then its
-    // length: "cl_gpu_1, 1234".
-    void gpu_write_spirv(Typer *w, size_t at, TText *out, str.Str spv) {
+    // A shader being made (platform.spirv_start), and where it's used: for
+    // glslc's message, if it doesn't take it.
+    struct ShaderUse {
+        unsigned long long id;
+        program.File *f;
+        size_t tok;
+    };
+    [ShaderUse]list.List shader_uses;
+
+    // The SPIR-V of glsl begun, *id which one (0: none is needed: clc
+    // -print-glsl, or clc starts again). false: an error at token tok.
+    bool gpu_shader(Typer *w, size_t tok, str.Str glsl, const char *stage, unsigned long long *id) {
+        *id = 0;
+        if (the_prog.glsl_only || the_prog.need_whole) return true;
+        str.Buf why = {};
+        defer why.free();
+        if (!platform.spirv_start(glsl, stage, id, &why)) {
+            why.push('\0');
+            error_w(w, tok, why.ptr);
+            return false;
+        }
+        ShaderUse u = {*id, w.f, tok};
+        shader_uses.push(u);
+        return true;
+    }
+
+    // The SPIR-V (strings of SPIRV_PIECE bytes: platform.put_spirv): a table
+    // (gpu_table), then its length: "cl_gpu_1, 1234".
+    void gpu_write_spirv(Typer *w, size_t at, TText *out, unsigned long long id) {
         TText items = {}, *head = &items;
         defer items.text.free();
-        if (!spv.len) tt_add(head, "NULL");
-        head.text = head.text.reserve(spv.len * 4 + spv.len / 16 + 16);
-        for (size_t i = 0; i < spv.len; i++) {
-            if (i % SPIRV_PIECE == 0) tt_add(head, i ? "\", \"" : "\"");
-            else if (i % 64 == 0) tt_add(head, "\" \"");
-            unsigned char c = (unsigned char)spv[i];
-            char hex[4] = {'\\', 'x', "0123456789abcdef"[c >> 4], "0123456789abcdef"[c & 15]};
-            tt_add(head, hex[0..4]);
-        }
-        if (spv.len) head.text.push('"');
+        if (id) platform.spirv_name(id, false, &head.text);
+        else tt_add(head, "NULL");
         gpu_table(w, at, "char *const", &items, out);
         tt_add(out, ", ");
-        out.text.add_uint(spv.len);
+        if (id) platform.spirv_name(id, true, &out.text);
+        else tt_add(out, "0");
     }
 
     // The kernel std/gpu runs for func (of file m), after its GLSL and
     // SPIR-V: a table of one (gpu_table). arg_base: its
     // arguments' first place in the call's void *[] (a draw's pixel
     // function: after the corner function's).
-    void gpu_write_kernel(Typer *w, size_t at, TText *out, program.File *m, ast.Node *func, str.Str spv,
+    void gpu_write_kernel(Typer *w, size_t at, TText *out, program.File *m, ast.Node *func, unsigned long long spv,
                           const GpuArg args[..], const GpuLeaf leaves[..], size_t push_size, int dims,
                           int needs, const size_t local[3], size_t arg_base) {
         str.Str fname = m.tokens[func.name].text;
@@ -844,10 +859,10 @@ static {
     }
 
     // gpu.run as std/gpu's launch (see the top): gpu.INDEX's places are
-    // NULL; spv: the SPIR-V, written as a string ("\x03\x02...", static);
+    // NULL; spv: the SPIR-V's id (gpu_shader);
     // args: each argument's kind and place (glsl.c-l), push_size.
     void gpu_write_launch(Typer *w, ast.Node *n, int form, program.File *m, ast.Node *func,
-                          str.Str spv, const GpuArg args[..], const GpuLeaf leaves[..],
+                          unsigned long long spv, const GpuArg args[..], const GpuLeaf leaves[..],
                           size_t push_size, int dims, int needs, const size_t local[3]) {
         size_t at = form == GPU_ADD ? 2 : 1;
         ast.Node *callee = n.kids[0], *count = n.kids[at], *fn = n.kids[at + 1];
@@ -1446,11 +1461,9 @@ bool gpu_reduce_call(Typer *w, ast.Node *n) {
         gpu_check_once(&c, m, item, fname);
         if (c.failed) return true;
     }
-    str.Buf glsl = {}, spv = {}, why = {};
+    str.Buf glsl = {};
     defer {
         glsl.free();
-        spv.free();
-        why.free();
     }
     int needs = 0;
     GBind fbind = gl_bind;
@@ -1462,11 +1475,8 @@ bool gpu_reduce_call(Typer *w, ast.Node *n) {
              w.f.path.ptr, w.toks[callee.first].line);
     the_prog.glsl.add(str.from_c(where));
     the_prog.glsl.add(glsl);
-    if (!the_prog.glsl_only && !the_prog.need_whole && !platform.spirv(glsl, &spv, &why)) {
-        why.push('\0');
-        error_w(w, callee.first, why.ptr);
-        return true;
-    }
+    unsigned long long spv = 0;
+    if (!gpu_shader(w, callee.first, glsl, "compute", &spv)) return true;
     Type *st = slice_of(elem);
     if (!st) {
         error_w(w, a.first, "a type clc can't work out here");
@@ -1769,7 +1779,7 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
     [int]list.List axv = {}, axf = {};
     [GpuArg]list.List argv = {}, argf = {};
     [GpuLeaf]list.List leafv = {}, leaff = {};
-    str.Buf glv = {}, glf = {}, spv_v = {}, spv_f = {}, why = {};
+    str.Buf glv = {}, glf = {};
     defer {
         axv.free();
         axf.free();
@@ -1779,9 +1789,6 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
         leaff.free();
         glv.free();
         glf.free();
-        spv_v.free();
-        spv_f.free();
-        why.free();
     }
     for (size_t k = 0; k < iv.kids.len; k++) axv.push(gpu_axis(w.f, iv.kids[k]));
     for (size_t k = 0; k < iff.kids.len; k++) axf.push(gpu_axis(w.f, iff.kids[k]));
@@ -1812,10 +1819,9 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
              (int)fname.len, fname.ptr, (int)w.f.path.len, w.f.path.ptr, where_tok.line);
     the_prog.glsl.add(str.from_c(where));
     the_prog.glsl.add(glf);
-    if (!the_prog.glsl_only && !the_prog.need_whole && (!platform.spirv_stage(glv, "vertex", &spv_v, &why) ||
-                                !platform.spirv_stage(glf, "fragment", &spv_f, &why))) {
-        why.push('\0');
-        error_w(w, callee.first, why.ptr);
+    unsigned long long spv_v = 0, spv_f = 0;
+    if (!gpu_shader(w, callee.first, glv, "vertex", &spv_v) ||
+        !gpu_shader(w, callee.first, glf, "fragment", &spv_f)) {
         return true;
     }
     // draw_now(&kv, &kf, w, h, (slice){img}, n, (void *[]){ ... }, settings);
@@ -2135,20 +2141,27 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
     the_prog.glsl.add(str.from_c(where));
     the_prog.glsl.add(glsl);
     // its SPIR-V (glslc; not for -print-glsl)
-    str.Buf spv = {}, why = {};
-    defer {
-        spv.free();
-        why.free();
-    }
-    if (!the_prog.glsl_only && !the_prog.need_whole && !platform.spirv(glsl, &spv, &why)) {
-        why.push('\0');
-        error_w(w, callee.first, why.ptr);
-        return true;
-    }
+    unsigned long long spv = 0;
+    if (!gpu_shader(w, callee.first, glsl, "compute", &spv)) return true;
     if (group) {                                 // (written: not C's)
         for (size_t i = group.first - 1; i <= group.last; i++) tw_set(w, i, "");   // , and it
     }
     gpu_write_launch(w, n, into ? -1 : form, m, item, spv, args, leaves, push_size, dims,
                      needs | (into ? 8 : 0), local);
     return true;
+}
+
+// Once every file is typed: waits for glslc (platform.spirv_finish). false
+// if it didn't take a shader: the error is at its call.
+bool shaders_ready(void) {
+    platform.spirv_finish();
+    bool ok = true;
+    for (size_t i = 0; i < shader_uses.len; i++) {
+        ShaderUse u = shader_uses[i];
+        str.Str why = platform.spirv_error(u.id);
+        if (!why.len) continue;
+        if (ok) program.error_at(u.f, u.tok, the_prog.d, why);
+        ok = false;
+    }
+    return ok;
 }
