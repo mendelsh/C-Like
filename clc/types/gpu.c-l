@@ -26,6 +26,7 @@
 #import program
 #import names
 #import platform
+#import spirv
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -54,14 +55,14 @@ static {
     }
 
     // Is token tok of f a type parameter of the generic copy being looked
-    // at (gl_bind: [S]lit's S) given a function ([red]lit)? Then that
+    // at (gpu_generic: [S]lit's S) given a function ([red]lit)? Then that
     // function (*m, *item, *name): the call S(c) is a call of it.
     bool gpu_bound_func(program.File *f, size_t tok, program.File **m, ast.Node **item, size_t *name) {
-        if (!gl_bind.def || f != gl_bind.file) return false;
+        if (!gpu_generic.def || f != gpu_generic.file) return false;
         str.Str s = f.tokens[tok].text;
-        for (size_t i = 0; i < gl_bind.def.names.len && i < gl_bind.count; i++) {
-            if (!str.eq(gl_bind.file.tokens[gl_bind.def.names[i]].text, s)) continue;
-            Type *ty = gl_bind.types[i];
+        for (size_t i = 0; i < gpu_generic.def.names.len && i < gpu_generic.count; i++) {
+            if (!str.eq(gpu_generic.file.tokens[gpu_generic.def.names[i]].text, s)) continue;
+            Type *ty = gpu_generic.types[i];
             if (!ty || !ty.file || ty.end <= ty.first) return false;
             if (!gpu_resolve(ty.file, ty.first, m, item, name)) return false;
             ast.Node *fn = (*item).kind == ast.GENERIC_DEF && (*item).kids.len ? (*item).kids[0] : *item;
@@ -197,7 +198,7 @@ static {
         gpu_error(c, g, i, what);
     }
 
-    // Is m std/math or std/vec (the GPU has their functions: GLSL's own)?
+    // Is m std/math or std/vec (the GPU has their functions: its own)?
     bool gpu_builtin_module(program.File *m) {
         return m && m.in_std && (str.eq(m.module, "math") || str.eq(m.module, "vec") ||
                                  str.eq(m.module, "atomic"));
@@ -259,7 +260,7 @@ static {
         gpu_callee(c, t, callee);                    // (first: printf, then its "...")
         size_t from = 1;
         if (gpu_atomic_call(t, n) && n.kids.len > 1) {
-            // atomic.add(&a[i], v): its & on an item of a slice (glsl.c-l:
+            // atomic.add(&a[i], v): its & on an item of a slice (gpu_code.c-l:
             // atomicAdd(v_a[i], v)), the one & GPU code has
             ast.Node *at = n.kids[1];
             while (at.kind == ast.PAREN && at.kids.len == 1) at = at.kids[0];
@@ -344,7 +345,7 @@ static {
              str.eq(m.tokens[item.name].text, "sample_dir") || str.eq(m.tokens[item.name].text, "sample_dir_level") ||
              str.eq(m.tokens[item.name].text, "ddx") ||
              str.eq(m.tokens[item.name].text, "ddy") || str.eq(m.tokens[item.name].text, "discard"))) {
-            return;                                  // gpu.sample: GLSL's textureLod
+            return;                                  // gpu.sample: a texture's color
         }
         ast.Node *func = item.kind == ast.GENERIC_DEF && item.kids.len ? item.kids[0] : item;
         // a declaration: C's library; also a header's function with a body
@@ -365,20 +366,20 @@ static {
             return;
         }
         // (its types and functions: [int, twice]apply's f is twice)
-        GBind caller = gl_bind;
+        GpuGeneric caller = gpu_generic;
         if (callee.kind == ast.INSTANCE && item.kind == ast.GENERIC_DEF) {
             Type *types[MAX_TYPE_PARAMS];
             if (generic_instance_args(t.f, callee, m, item, types, NULL)) {
-                GBind gb = {};
+                GpuGeneric gb = {};
                 gb.file = m;
                 gb.def = item;
                 gb.count = item.names.len;
-                for (size_t k = 0; k < gb.count; k++) gb.types[k] = gl_sub(types[k]);
-                gl_bind = gb;
+                for (size_t k = 0; k < gb.count; k++) gb.types[k] = gpu_type(types[k]);
+                gpu_generic = gb;
             }
         }
         gpu_check_func(c, m, func, fname);
-        gl_bind = caller;
+        gpu_generic = caller;
     }
 
     void gpu_walk(GpuCheck *c, Typer *t, ast.Node *n) {
@@ -398,7 +399,7 @@ static {
                     Type *ty = d.names[k].type;
                     size_t nt = d.names[k].name;
                     if (nt == NO_TOKEN || (ty && ty.kind == TY_FUNC)) continue;
-                    if (gl_is_texture(ty)) {
+                    if (gpu_is_texture(ty)) {
                         gpu_name_error(c, g, nt, "a gpu.Texture variable (GPU code takes a "
                                        "texture as a parameter and uses it there: it can't be copied)");
                         return;
@@ -452,7 +453,7 @@ static {
         case ast.ASM:
             gpu_error(c, g, n.first, "asm (GPU code has none)");
             return;
-        case ast.SLICE:                          // (given to a function: glsl.c-l)
+        case ast.SLICE:                          // (given to a function: gpu_code.c-l)
             for (size_t k = 0; k < n.kids.len; k++) gpu_walk(c, t, n.kids[k]);
             break;
         case ast.CAST:
@@ -516,8 +517,8 @@ static {
     // A GPU function's code, made once: gfx's draw is a macro with a
     // gpu.draw for each kind of target, and a program draws many times
     // with the same functions.
-    struct GlslMade {
-        str.Buf glsl;
+    struct GpuMade {
+        str.Buf code;
         [GpuArg]list.List args;
         [GpuLeaf]list.List leaves;
         size_t push_size, bindings;
@@ -525,17 +526,17 @@ static {
     };
 
     // What the code of function func of m is made from besides its body: its
-    // generic's types now (gl_bind), what calls it; and the module whose
+    // generic's types now (gpu_generic), what calls it; and the module whose
     // code asks (gpu_uses_body: each marks the bodies it uses). Into key.
     void gpu_func_key(const GpuCheck *c, program.File *m, ast.Node *func, str.Buf *key) {
         char s[120];
         void *asks = walking && !walking_kept ? walking.parts ? (void *)walking.parts : (void *)walking : NULL;
-        snprintf(s, sizeof s, "%p %p %p %p %d %s", asks, (void *)m, (void *)func, (void *)gl_bind.def, c.into,
+        snprintf(s, sizeof s, "%p %p %p %p %d %s", asks, (void *)m, (void *)func, (void *)gpu_generic.def, c.into,
                  c.call ? c.call : "");
         key.add(str.from_c(s));
-        for (size_t k = 0; gl_bind.def && k < gl_bind.count; k++) {
+        for (size_t k = 0; gpu_generic.def && k < gpu_generic.count; k++) {
             key.push('|');
-            print(gl_bind.types[k], "", TY_EMIT, key);
+            print(gpu_generic.types[k], "", TY_EMIT, key);
         }
     }
 
@@ -555,11 +556,11 @@ static {
         fine.insert(&k, &yes);
     }
 
-    // gpu_glsl, its result kept for the next call with the same things.
-    bool gpu_glsl_once(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], int dims,
+    // gpu_code, its result kept for the next call with the same things.
+    bool gpu_code_once(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], int dims,
                        const size_t local[3], str.Buf *out, [GpuArg]list.List *args,
-                       [GpuLeaf]list.List *leaves, size_t *push_size, int *needs, GlDraw *draw) {
-        static [str.Str, GlslMade *]map.Map *made;
+                       [GpuLeaf]list.List *leaves, size_t *push_size, int *needs, GpuDraw *draw) {
+        static [str.Str, GpuMade *]map.Map *made;
         if (!made) made = map.create_map();
         str.Buf key = {};
         defer key.free();
@@ -572,19 +573,19 @@ static {
             key.push(' ');
         }
         if (draw) {
-            snprintf(s, sizeof s, "|%d %zu %zu %p %zu %d|", draw.stage, draw.binding, draw.push,
-                     (void *)draw.file, draw.tok, draw.outs);
+            snprintf(s, sizeof s, "|%d %zu %zu %p %zu %d %zu|", draw.stage, draw.binding, draw.push,
+                     (void *)draw.file, draw.tok, draw.outs, draw.values_at);
             key.add(str.from_c(s));
             if (draw.corner) print(draw.corner, "", TY_EMIT, &key);
             key.push('|');
             if (draw.ret) print(draw.ret, "", TY_EMIT, &key);
         }
         str.Str k = key;
-        GlslMade **had = made.get_ptr(&k);
+        GpuMade **had = made.get_ptr(&k);
         if (had) {
-            GlslMade *g = *had;
+            GpuMade *g = *had;
             out.clear();
-            out.add(g.glsl);
+            out.add(g.code);
             for (size_t i = 0; i < g.args.len; i++) args.push(g.args[i]);
             for (size_t i = 0; i < g.leaves.len; i++) leaves.push(g.leaves[i]);
             *push_size = g.push_size;
@@ -592,9 +593,9 @@ static {
             if (draw) draw.bindings = g.bindings;
             return true;
         }
-        if (!gpu_glsl(c, m, func, axis, dims, local, out, args, leaves, push_size, needs, draw)) return false;
-        GlslMade *g = mem.zero_bytes(sizeof(GlslMade));
-        g.glsl.add(*out);
+        if (!gpu_code(c, m, func, axis, dims, local, out, args, leaves, push_size, needs, draw)) return false;
+        GpuMade *g = mem.zero_bytes(sizeof(GpuMade));
+        g.code.add(*out);
         for (size_t i = 0; i < args.len; i++) g.args.push((*args)[i]);
         for (size_t i = 0; i < leaves.len; i++) g.leaves.push((*leaves)[i]);
         g.push_size = *push_size;
@@ -714,30 +715,16 @@ static {
                str.eq(r.def_file.tokens[r.def_tok].text, "Window");
     }
 
-    // A shader being made (platform.spirv_start), and where it's used: for
-    // glslc's message, if it doesn't take it.
-    struct ShaderUse {
-        unsigned long long id;
-        program.File *f;
-        size_t tok;
-    };
-    [ShaderUse]list.List shader_uses;
-
-    // The SPIR-V of glsl begun, *id which one (0: none is needed: clc
-    // -print-glsl, or clc starts again). false: an error at token tok.
-    bool gpu_shader(Typer *w, size_t tok, str.Str glsl, const char *stage, unsigned long long *id) {
-        *id = 0;
-        if (the_prog.glsl_only || the_prog.need_whole) return true;
-        str.Buf why = {};
-        defer why.free();
-        if (!platform.spirv_start(glsl, stage, id, &why)) {
-            why.push('\0');
-            error_w(w, tok, why.ptr);
-            return false;
+    // A shader is made: its id for gpu_write_spirv (0: clc starts again,
+    // there's nothing to write). where: which call's it is (-print-spirv).
+    unsigned long long gpu_shader(str.Str where, str.Str code) {
+        if (the_prog.need_whole) return 0;
+        if (the_prog.print_spirv) {
+            the_prog.spirv.add(where);
+            spirv.print(code, &the_prog.spirv);
+            the_prog.spirv.push('\n');
         }
-        ShaderUse u = {*id, w.f, tok};
-        shader_uses.push(u);
-        return true;
+        return platform.spirv_add(code);
     }
 
     // The SPIR-V (strings of SPIRV_PIECE bytes: platform.put_spirv): a table
@@ -753,7 +740,7 @@ static {
         else tt_add(out, "0");
     }
 
-    // The kernel std/gpu runs for func (of file m), after its GLSL and
+    // The kernel std/gpu runs for func (of file m), after its code and
     // SPIR-V: a table of one (gpu_table). arg_base: its
     // arguments' first place in the call's void *[] (a draw's pixel
     // function: after the corner function's).
@@ -783,7 +770,7 @@ static {
             tt_add(head, "{ ");
             head.text.add_int(args[k].kind);
             tt_add(head, ", ");
-            Type *pt = gl_sub(param_at(m, func.name, args[k].arg));
+            Type *pt = gpu_type(param_at(m, func.name, args[k].arg));
             Type *r = real(pt);
             str.Str path = str.from_c(args[k].path);
             if (args[k].kind == 0 || args[k].kind == 4) {
@@ -859,7 +846,7 @@ static {
                 tw_set(w, a.first, "NULL");
                 continue;
             }
-            Type *pt = gl_sub(param_at(m, func.name, k));
+            Type *pt = gpu_type(param_at(m, func.name, k));
             slice_from(w, a, pt, false);             // an array, a string: a slice
             TText open = {}, close = {};
             defer {
@@ -877,7 +864,7 @@ static {
 
     // gpu.run as std/gpu's launch (see the top): gpu.INDEX's places are
     // NULL; spv: the SPIR-V's id (gpu_shader);
-    // args: each argument's kind and place (glsl.c-l), push_size.
+    // args: each argument's kind and place (gpu_code.c-l), push_size.
     void gpu_write_launch(Typer *w, ast.Node *n, int form, program.File *m, ast.Node *func,
                           unsigned long long spv, const GpuArg args[..], const GpuLeaf leaves[..],
                           size_t push_size, int dims, int needs, const size_t local[3]) {
@@ -1169,15 +1156,14 @@ bool gpu_store_call(Typer *w, ast.Node *n) {
         error_w(w, a.first, msg);
         return true;
     }
-    // the conversion, as gpu_glsl's for a slice parameter
+    // the conversion, as gpu_code's for a slice parameter
     int conv = 0;
-    str.Buf vb = {};
-    defer vb.free();
-    size_t vn = 0, vc = 0;
+    spirv.Kind vkind;
+    unsigned vcols;
     Base eb = arith_base(elem);
-    if (gl_vec(elem, &vb, &vn, &vc)) conv = 0;
+    if (gpu_vec(elem, &vkind, &vcols)) conv = 0;
     else if (eb == T_BOOL) conv = 2;
-    else if (!gl_int64(elem) && (gl_wide(elem) || (is_integer(eb) && base_size(eb) == 8))) {
+    else if (!gpu_int64(elem) && (gpu_wide(elem) || (is_integer(eb) && base_size(eb) == 8))) {
         conv = base_signed(eb) || gpu_size_type(elem) == 2 ? 4 : 1;
     }
     Type *st = slice_of(elem);
@@ -1189,13 +1175,8 @@ bool gpu_store_call(Typer *w, ast.Node *n) {
     [GpuLeaf]list.List leaves = {};
     size_t gpu_size = 0;
     defer leaves.free();
-    if (gl_is_struct(elem)) {
-        Glsl g = {};
-        g.c.w = w;
-        g.c.at = callee.first;
-        bool ok = gl_struct_slice(&g, w.f, a.first, elem, &leaves, &gpu_size);
-        gl_free(&g);
-        if (!ok) return true;
+    if (gpu_is_struct(elem)) {
+        if (!gpu_struct_leaves(w, callee.first, a.first, elem, &leaves, &gpu_size)) return true;
         conv = 5;
     }
     char cname[48];
@@ -1280,7 +1261,7 @@ static bool gpu_pixel_types(Typer *w, program.File *m, ast.Node *def, ast.Node *
 // errors), with a c-like body: *m its file, *item its FUNC, *fname its
 // name; a generic one's types from [float]f, else worked out from its { }
 // (items; a draw's pixel function: also from gpu.CORNER, corner the type
-// it stands for), into gl_bind. false: an error said.
+// it stands for), into gpu_generic. false: an error said.
 static bool gpu_kernel_func(Typer *w, ast.Node *fn, ast.Node *items, const char *what,
                             program.File **m, ast.Node **item, str.Str *fname, Type *corner) {
     char msg[400];
@@ -1306,7 +1287,7 @@ static bool gpu_kernel_func(Typer *w, ast.Node *fn, ast.Node *items, const char 
         error_w(w, fn.first, msg);
         return false;
     }
-    gl_bind = (GBind){};
+    gpu_generic = (GpuGeneric){};
     if ((*item).kind == ast.GENERIC_DEF) {
         ast.Node *def = *item;
         Type *types[MAX_TYPE_PARAMS];
@@ -1321,10 +1302,10 @@ static bool gpu_kernel_func(Typer *w, ast.Node *fn, ast.Node *items, const char 
                           NULL);
         }
         if (!ok) return false;
-        gl_bind.file = *m;
-        gl_bind.def = def;
-        gl_bind.count = def.names.len;
-        for (size_t k = 0; k < gl_bind.count; k++) gl_bind.types[k] = types[k];
+        gpu_generic.file = *m;
+        gpu_generic.def = def;
+        gpu_generic.count = def.names.len;
+        for (size_t k = 0; k < gpu_generic.count; k++) gpu_generic.types[k] = types[k];
         *item = def.kids[0];
     }
     if ((*item).kind != ast.FUNC || (*m).is_header) {
@@ -1337,7 +1318,7 @@ static bool gpu_kernel_func(Typer *w, ast.Node *fn, ast.Node *items, const char 
 }
 
 // gpu.sum(a, &out), gpu.min, gpu.max (the same), gpu.reduce(a, f, &out):
-// checked, the reduction's code made (glsl.c-l), written as std/gpu's
+// checked, the reduction's code made (gpu_code.c-l), written as std/gpu's
 // reduce_now(code, its length, needs, "sum", (slice){a}, sizeof(T), &out,
 // zero_if_empty). false if n isn't one.
 bool gpu_reduce_call(Typer *w, ast.Node *n) {
@@ -1378,19 +1359,18 @@ bool gpu_reduce_call(Typer *w, ast.Node *n) {
     if (unknown(elem)) return true;
     // the items: what a buffer holds as it is here (no conversion)
     const char *bad = gpu_type_problem(elem, false);
-    str.Buf vb = {};
-    defer vb.free();
-    size_t vn = 0, vc = 0;
-    bool vec = gl_vec(elem, &vb, &vn, &vc);
+    spirv.Kind vkind;
+    unsigned vcols, vn = gpu_vec(elem, &vkind, &vcols);
+    bool vec = vn != 0;
     Base eb = arith_base(elem);
     if (!bad && real(elem) && real(elem).kind == TY_ARRAY) bad = "arrays";
     if (!bad && vec && vn == 3) bad = "3-item vectors (or matrices of them)";
     if (!bad && vec && (op == 1 || op == 2)) bad = "vectors (min and max are a number's)";
-    if (!bad && gl_is_struct(elem)) bad = "structs";
+    if (!bad && gpu_is_struct(elem)) bad = "structs";
     if (!bad && !vec && eb == T_BOOL) bad = "bool";
-    if (!bad && !vec && gl_narrow(elem)) bad = "8 or 16-bit integers (use int)";
-    if (!bad && !vec && !gl_int64(elem) &&
-        (gl_wide(elem) || (is_integer(eb) && base_size(eb) == 8))) {
+    if (!bad && !vec && gpu_narrow(elem)) bad = "8 or 16-bit integers (use int)";
+    if (!bad && !vec && !gpu_int64(elem) &&
+        (gpu_wide(elem) || (is_integer(eb) && base_size(eb) == 8))) {
         bad = "size_t or long (8 bytes here, 4 on the GPU: use uint64_t or int64_t)";
     }
     if (!bad && !vec && !is_integer(eb) && eb != T_FLOAT && eb != T_DOUBLE) bad = "not numbers";
@@ -1418,9 +1398,9 @@ bool gpu_reduce_call(Typer *w, ast.Node *n) {
     c.call = "gpu.reduce";
     program.File *m = w.f;
     ast.Node *item = NULL;
-    GBind old_bind = gl_bind;
-    defer gl_bind = old_bind;
-    gl_bind = (GBind){};
+    GpuGeneric old_bind = gpu_generic;
+    defer gpu_generic = old_bind;
+    gpu_generic = (GpuGeneric){};
     if (fn) {                                    // T f(T, T), c-like, by its name
         size_t fn_tok = fn.kind == ast.INSTANCE ? fn.name : fn.first;
         str.Str fname = w.toks[fn_tok].text;
@@ -1446,10 +1426,10 @@ bool gpu_reduce_call(Typer *w, ast.Node *n) {
                 return true;
             }
             if (!generic_instance_args(w.f, fn, m, item, types, NULL)) return true;
-            gl_bind.file = m;
-            gl_bind.def = item;
-            gl_bind.count = item.names.len;
-            for (size_t k = 0; k < gl_bind.count; k++) gl_bind.types[k] = types[k];
+            gpu_generic.file = m;
+            gpu_generic.def = item;
+            gpu_generic.count = item.names.len;
+            for (size_t k = 0; k < gpu_generic.count; k++) gpu_generic.types[k] = types[k];
             item = item.kids[0];
         }
         if (item.kind != ast.FUNC || m.is_header) {
@@ -1458,10 +1438,10 @@ bool gpu_reduce_call(Typer *w, ast.Node *n) {
             error_w(w, fn.first, msg);
             return true;
         }
-        Type *ret = gl_sub(item_type(m, item, item.name, true));
+        Type *ret = gpu_type(item_type(m, item, item.name, true));
         bool fits = item.names.len == 2 && ret && same(ret, elem, true);
         for (size_t k = 0; fits && k < 2; k++) {
-            Type *pt = gl_sub(param_type(m, item, item.names[k]));
+            Type *pt = gpu_type(param_type(m, item, item.names[k]));
             fits = pt && same(pt, elem, true);
         }
         if (!fits) {
@@ -1478,22 +1458,19 @@ bool gpu_reduce_call(Typer *w, ast.Node *n) {
         gpu_check_once(&c, m, item, fname);
         if (c.failed) return true;
     }
-    str.Buf glsl = {};
+    str.Buf code = {};
     defer {
-        glsl.free();
+        code.free();
     }
     int needs = 0;
-    GBind fbind = gl_bind;
-    if (!gpu_reduce_glsl(&c, w.f, a.first, elem, op, m, item, &fbind, 128, &glsl, &needs)) {
+    GpuGeneric fbind = gpu_generic;
+    if (!gpu_reduce_code(&c, w.f, a.first, elem, op, m, item, &fbind, 128, &code, &needs)) {
         return true;
     }
     char where[300];
-    snprintf(where, sizeof where, "// gpu.%s(...) at %.*s:%u\n", which, (int)w.f.path.len,
+    snprintf(where, sizeof where, "; gpu.%s(...) at %.*s:%u\n", which, (int)w.f.path.len,
              w.f.path.ptr, w.toks[callee.first].line);
-    the_prog.glsl.add(str.from_c(where));
-    the_prog.glsl.add(glsl);
-    unsigned long long spv = 0;
-    if (!gpu_shader(w, callee.first, glsl, "compute", &spv)) return true;
+    unsigned long long spv = gpu_shader(str.from_c(where), code);
     Type *st = slice_of(elem);
     if (!st) {
         error_w(w, a.first, "a type clc can't work out here");
@@ -1550,7 +1527,7 @@ static bool gpu_draw_items(Typer *w, ast.Node *items, program.File *m, ast.Node 
     bool index = false;
     for (size_t k = 0; k < items.kids.len; k++) {
         ast.Node *a = items.kids[k];
-        Type *pt = gl_sub(param_at(m, func.name, k));
+        Type *pt = gpu_type(param_at(m, func.name, k));
         str.Str pn = m.tokens[func.names[k]].text;
         if (a.kind == ast.DESIGNATED) {
             error_w(w, a.first, "gpu.draw's { }: plain arguments, in order (no .x = or [i] =)");
@@ -1610,7 +1587,7 @@ static bool gpu_draw_items(Typer *w, ast.Node *items, program.File *m, ast.Node 
 }
 
 // gpu.draw({w, h}, img, n, corner, { ... }, paint, { ... }): checked, its
-// two shaders made (glsl.c-l), written as std/gpu's draw_now(&corner's
+// two shaders made (gpu_code.c-l), written as std/gpu's draw_now(&corner's
 // kernel, &paint's, w, h, (slice){img}, n, (void *[]){ both { }'s
 // arguments }). false if n isn't one.
 bool gpu_draw_call(Typer *w, ast.Node *n) {
@@ -1630,15 +1607,15 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
         form = n.kids.len > 1 && n.kids[1].kind != ast.INIT_LIST ? GPU_ADD : GPU_RUN;
         Type *first = form == GPU_ADD ? expr_type(w, n.kids[1]) : NULL;
         if (first && gpu_window_type(first)) form = GPU_WINDOW;
-        if (first && gl_is_texture(first)) {     // gpu.draw(t, ...): into a gpu.target
+        if (first && gpu_is_texture(first)) {     // gpu.draw(t, ...): into a gpu.target
             form = GPU_WINDOW;
             to_texture = true;
         }
-        if (first && !unknown(first) && gl_is_targets(first)) {   // gpu.draw(gpu.targets(a, b), ...)
+        if (first && !unknown(first) && gpu_is_targets(first)) {   // gpu.draw(gpu.targets(a, b), ...)
             form = GPU_WINDOW;
             to_targets = true;
         }
-        if (first && !unknown(first) && gl_is_gpu(first, "Canvas")) {
+        if (first && !unknown(first) && gpu_is_gpu(first, "Canvas")) {
             form = GPU_WINDOW;
             to_canvas = true;
         }
@@ -1719,23 +1696,23 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
         error_w(w, count.first, "gpu.draw: how many corners, a whole number (3 for each triangle)");
         return true;
     }
-    GBind old_bind = gl_bind;
-    defer gl_bind = old_bind;
+    GpuGeneric old_bind = gpu_generic;
+    defer gpu_generic = old_bind;
     // the corner function: T corner(...), T a gpu.Place or a struct with one
     program.File *mv, *mf;
     ast.Node *kv, *kf;
     str.Str vname, fname;
     if (!gpu_kernel_func(w, fv, iv, "gpu.draw", &mv, &kv, &vname, NULL)) return true;
-    GBind bind_v = gl_bind;                      // (a generic one's types; each function's
-                                                 // in gl_bind while it is looked at)
-    Type *ct = gl_sub(item_type(mv, kv, kv.name, true));
+    GpuGeneric bind_v = gpu_generic;                      // (a generic one's types; each function's
+                                                 // in gpu_generic while it is looked at)
+    Type *ct = gpu_type(item_type(mv, kv, kv.name, true));
     int places = 0;
     if (ct && gpu_place(ct)) {
         places = 1;
-    } else if (ct && gl_is_struct(ct)) {
+    } else if (ct && gpu_is_struct(ct)) {
         str.Str fld;
         Type *ft;
-        for (size_t k = 0; gl_field(real(ct), k, &fld, &ft); k++) places += gpu_place(ft);
+        for (size_t k = 0; gpu_field(real(ct), k, &fld, &ft); k++) places += gpu_place(ft);
     }
     if (ct && !unknown(ct) && places != 1) {
         snprintf(msg, sizeof msg, "gpu.draw: %.*s (the corner function) must give a gpu.Place (where "
@@ -1747,24 +1724,17 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
     if (!gpu_draw_items(w, iv, mv, kv, vname, true, ct)) return true;
     // the pixel function: vec4 paint(...)
     if (!gpu_kernel_func(w, ff, iff, "gpu.draw", &mf, &kf, &fname, ct)) return true;
-    GBind bind_f = gl_bind;
-    Type *ft = gl_sub(item_type(mf, kf, kf.name, true));
-    str.Buf vb = {};
-    defer vb.free();
-    size_t vn = 0, vc = 0;
+    GpuGeneric bind_f = gpu_generic;
+    Type *ft = gpu_type(item_type(mf, kf, kf.name, true));
     int outs = 0;                                // (gpu.targets: its struct's fields)
     if (to_targets && ft && !unknown(ft)) {
         Type *fr = real(ft);
         str.Str fld;
         Type *fty;
         size_t k = 0;
-        bool fine = gl_is_struct(ft);
-        for (; fine && gl_field(fr, k, &fld, &fty); k++) {
-            str.Buf eb = {};
-            defer eb.free();
-            size_t en = 0, ec = 0;
-            const char *sc = gl_scalar(fty);
-            fine = (gl_vec(fty, &eb, &en, &ec) && str.eq(eb, "vec4")) || (sc && strcmp(sc, "float") == 0);
+        bool fine = gpu_is_struct(ft);
+        for (; fine && gpu_field(fr, k, &fld, &fty); k++) {
+            fine = gpu_vec4(fty) || gpu_kind(fty) == spirv.K_FLOAT;
         }
         if (!fine || k < 2 || k > 4) {
             snprintf(msg, sizeof msg, "gpu.draw into gpu.targets(...): %.*s (the pixel function) must give "
@@ -1774,10 +1744,10 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
             return true;
         }
         outs = (int)k;
-    } else if (ft && !unknown(ft) && !(gl_vec(ft, &vb, &vn, &vc) && str.eq(vb, "vec4"))) {
+    } else if (ft && !unknown(ft) && !gpu_vec4(ft)) {
         snprintf(msg, sizeof msg, "gpu.draw: %.*s (the pixel function) must give its color, a "
                  "vec.vec4 of 0 .. 1 (red, green, blue, alpha)%s", (int)fname.len, fname.ptr,
-                 gl_is_struct(ft) ? " (a struct of colors: draw into gpu.targets(a, b, ...))" : "");
+                 gpu_is_struct(ft) ? " (a struct of colors: draw into gpu.targets(a, b, ...))" : "");
         error_w(w, ff.first, msg);
         return true;
     }
@@ -1791,16 +1761,16 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
     c.w = w;
     c.at = callee.first;
     c.call = "gpu.draw";
-    gl_bind = bind_v;
+    gpu_generic = bind_v;
     gpu_check_once(&c, mv, kv, vname);
-    gl_bind = bind_f;
+    gpu_generic = bind_f;
     gpu_check_once(&c, mf, kf, fname);
     if (c.failed) return true;
     // the two shaders
     [int]list.List axv = {}, axf = {};
     [GpuArg]list.List argv = {}, argf = {};
     [GpuLeaf]list.List leafv = {}, leaff = {};
-    str.Buf glv = {}, glf = {};
+    str.Buf codev = {}, codef = {};
     defer {
         axv.free();
         axf.free();
@@ -1808,43 +1778,43 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
         argf.free();
         leafv.free();
         leaff.free();
-        glv.free();
-        glf.free();
+        codev.free();
+        codef.free();
     }
     for (size_t k = 0; k < iv.kids.len; k++) axv.push(gpu_axis(w.f, iv.kids[k]));
     for (size_t k = 0; k < iff.kids.len; k++) axf.push(gpu_axis(w.f, iff.kids[k]));
     static const size_t one[3] = {1, 1, 1};
     size_t push_v = 0, push_f = 0;
     int needs_v = 0, needs_f = 0;
-    GlDraw dv = {1, 0, 4, ct, mv, kv.name, 0, 0, NULL};
-    gl_bind = bind_v;
-    if (!gpu_glsl_once(&c, mv, kv, axv, 1, one, &glv, &argv, &leafv, &push_v, &needs_v, &dv)) return true;
-    GlDraw df = {2, dv.bindings, (push_v + 3) & ~(size_t)3, ct, mv, kv.name, 0, outs, ft};
-    gl_bind = bind_f;
-    if (!gpu_glsl_once(&c, mf, kf, axf, 1, one, &glf, &argf, &leaff, &push_f, &needs_f, &df)) return true;
+    GpuDraw dv = {1, 0, 4, ct, mv, kv.name, 0, 0, NULL};
+    gpu_generic = bind_v;
+    if (!gpu_code_once(&c, mv, kv, axv, 1, one, &codev, &argv, &leafv, &push_v, &needs_v, &dv)) return true;
+    GpuDraw df = {2, dv.bindings, (push_v + 3) & ~(size_t)3, ct, mv, kv.name, 0, outs, ft};
+    gpu_generic = bind_f;
+    if (!gpu_code_once(&c, mf, kf, axf, 1, one, &codef, &argf, &leaff, &push_f, &needs_f, &df)) return true;
     if (push_f > VALUES_MOST) {
         error_w(w, callee.first, "gpu.draw: the two functions' values take more than 64 KB");
         return true;
     }
-    if (push_f > PUSH_MOST) {                    // (more than push constants: a buffer, after
-        gl_values_in_buffer(&glv, df.bindings);  // both functions' slices)
-        gl_values_in_buffer(&glf, df.bindings);
+    if (push_f > PUSH_MOST) {                    // (more than push constants: both again, with
+        dv.values_at = df.values_at = df.bindings + 1;   // a buffer for them after their slices)
+        argv.clear();
+        leafv.clear();
+        argf.clear();
+        leaff.clear();
+        gpu_generic = bind_v;
+        if (!gpu_code_once(&c, mv, kv, axv, 1, one, &codev, &argv, &leafv, &push_v, &needs_v, &dv)) return true;
+        gpu_generic = bind_f;
+        if (!gpu_code_once(&c, mf, kf, axf, 1, one, &codef, &argf, &leaff, &push_f, &needs_f, &df)) return true;
     }
     char where[300];
     const text.Token *where_tok = &w.toks[callee.kind == ast.MEMBER ? callee.name : callee.first];
-    snprintf(where, sizeof where, "// gpu.draw(..., %.*s, ...) at %.*s:%u (each corner)\n",
+    snprintf(where, sizeof where, "; gpu.draw(..., %.*s, ...) at %.*s:%u (each corner)\n",
              (int)vname.len, vname.ptr, (int)w.f.path.len, w.f.path.ptr, where_tok.line);
-    the_prog.glsl.add(str.from_c(where));
-    the_prog.glsl.add(glv);
-    snprintf(where, sizeof where, "// gpu.draw(..., %.*s, ...) at %.*s:%u (each pixel)\n",
+    unsigned long long spv_v = gpu_shader(str.from_c(where), codev);
+    snprintf(where, sizeof where, "; gpu.draw(..., %.*s, ...) at %.*s:%u (each pixel)\n",
              (int)fname.len, fname.ptr, (int)w.f.path.len, w.f.path.ptr, where_tok.line);
-    the_prog.glsl.add(str.from_c(where));
-    the_prog.glsl.add(glf);
-    unsigned long long spv_v = 0, spv_f = 0;
-    if (!gpu_shader(w, callee.first, glv, "vertex", &spv_v) ||
-        !gpu_shader(w, callee.first, glf, "fragment", &spv_f)) {
-        return true;
-    }
+    unsigned long long spv_f = gpu_shader(str.from_c(where), codef);
     // draw_now(&kv, &kf, w, h, (slice){img}, n, (void *[]){ ... }, settings);
     // add_draw(&b, &kv, ...)
     if (form == GPU_RUN) {
@@ -1877,10 +1847,10 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
         open.text.free();
         close.text.free();
     }
-    gl_bind = bind_v;
+    gpu_generic = bind_v;
     gpu_write_kernel(w, n.first, &head, mv, kv, spv_v, argv, leafv, push_v, 1, needs_v, one, 0);
     tt_add(&head, ", ");
-    gl_bind = bind_f;
+    gpu_generic = bind_f;
     gpu_write_kernel(w, n.first, &head, mf, kf, spv_f, argf, leaff, push_f, 1, needs_f | outs << 8, one, iv.kids.len);
     tt_add(&head, ", ");
     if (to_window) {                             // after win's ,: the kernels
@@ -1903,11 +1873,11 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
         wrap_typed(w, pic.last, NULL, &close);
     }
     for (size_t i = fv.first; i <= fv.last + 1; i++) tw_set(w, i, "");     // corner and its ,
-    gl_bind = bind_v;
+    gpu_generic = bind_v;
     gpu_write_items(w, iv, mv, kv, true);
     tw_set(w, iv.last, "");                      // (its } : the pixel function's go on)
     for (size_t i = ff.first; i <= ff.last + 1; i++) tw_set(w, i, "");     // paint and its ,
-    gl_bind = bind_f;
+    gpu_generic = bind_f;
     gpu_write_items(w, iff, mf, kf, false);
     TText sopen = {}, sclose = {};
     defer {
@@ -1972,7 +1942,7 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
     ast.Node *group = n.kids.len == at + 4 ? n.kids[at + 3] : NULL;     // , 256 / {16, 16}
     int dims = 1;                                // n; {w, h}: 2; {w, h, d}: 3
     Type *count_type = count.kind == ast.INIT_LIST ? NULL : expr_type(w, count);
-    bool into = count_type && !unknown(count_type) && gl_is_texture(count_type);   // gpu.run(t, f, { })
+    bool into = count_type && !unknown(count_type) && gpu_is_texture(count_type);   // gpu.run(t, f, { })
     if (into && form != GPU_RUN) {
         error_w(w, count.first, "a run into a texture is gpu.run(t, f, {gpu.X, gpu.Y, ...}) (sent with the "
                 "draws into textures, in order), not a batch's add");
@@ -2028,8 +1998,8 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
     program.File *m;
     ast.Node *item;
     str.Str fname;
-    GBind old_bind = gl_bind;
-    defer gl_bind = old_bind;
+    GpuGeneric old_bind = gpu_generic;
+    defer gpu_generic = old_bind;
     if (!gpu_kernel_func(w, fn, items, "gpu.run", &m, &item, &fname, NULL)) return true;
     gpu_mark_group(m, item);                     // (its calls are in its groups)
     if (items.kids.len != item.names.len) {
@@ -2040,13 +2010,9 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
     }
     int into_kind = 0;                           // (f's value: 1 a vec4, 2 a float)
     if (into) {
-        Type *ft = gl_sub(item_type(m, item, item.name, true));
-        str.Buf vb = {};
-        defer vb.free();
-        size_t vn = 0, vc = 0;
-        const char *sc = ft ? gl_scalar(ft) : NULL;
-        if (ft && gl_vec(ft, &vb, &vn, &vc) && str.eq(vb, "vec4")) into_kind = 1;
-        else if (sc && strcmp(sc, "float") == 0) into_kind = 2;
+        Type *ft = gpu_type(item_type(m, item, item.name, true));
+        if (ft && gpu_vec4(ft)) into_kind = 1;
+        else if (ft && gpu_kind(ft) == spirv.K_FLOAT) into_kind = 2;
         if (!into_kind) {
             snprintf(msg, sizeof msg, "gpu.run(t, %.*s, { }): %.*s gives the pixel's value: a vec.vec4 "
                      "(red, green, blue, alpha) or a float (a one-channel texture's)", (int)fname.len,
@@ -2080,7 +2046,7 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
             return true;
         }
         if (axis == 6) {                         // gpu.GROUP_MEM: on a slice parameter
-            Type *gt = gl_sub(param_at(m, item.name, k));
+            Type *gt = gpu_type(param_at(m, item.name, k));
             Type *gr = real(gt);
             if (!gr || gr.kind != TY_SLICE) {
                 str.Str pn = m.tokens[item.names[k]].text;
@@ -2100,7 +2066,7 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
             return true;
         }
         // (more than once is fine: each gets the same index, f(i, i))
-        Type *it = gl_sub(param_at(m, item.name, k));
+        Type *it = gpu_type(param_at(m, item.name, k));
         if (it && !is_integer(arith_base(it))) {
             str.Str pn = m.tokens[item.names[k]].text;
             str.Str at = w.toks[a.last].text;
@@ -2137,33 +2103,29 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
     c.into = into_kind;
     gpu_check_once(&c, m, item, fname);
     if (c.failed) return true;
-    // the GLSL (made into SPIR-V)
+    // the code
     [int]list.List axis = {};
     [GpuArg]list.List args = {};
     size_t push_size = 0;
-    str.Buf glsl = {};
+    str.Buf code = {};
     defer {
         axis.free();
         args.free();
-        glsl.free();
+        code.free();
     }
     for (size_t k = 0; k < items.kids.len; k++) axis.push(gpu_axis(w.f, items.kids[k]));
     int needs = 0;
     [GpuLeaf]list.List leaves = {};
     defer leaves.free();
-    if (!gpu_glsl_once(&c, m, item, axis, dims, local, &glsl, &args, &leaves, &push_size, &needs, NULL)) {
+    if (!gpu_code_once(&c, m, item, axis, dims, local, &code, &args, &leaves, &push_size, &needs, NULL)) {
         return true;
     }
     const text.Token *where_tok = &w.toks[callee.kind == ast.MEMBER ? callee.name : callee.first];
     char where[300];
-    snprintf(where, sizeof where, "// %s(..., %.*s, ...) at %.*s:%u\n",
+    snprintf(where, sizeof where, "; %s(..., %.*s, ...) at %.*s:%u\n",
              form == GPU_RUN ? "gpu.run" : form == GPU_ADD ? "gpu.add" : "b.add",
              (int)fname.len, fname.ptr, (int)w.f.path.len, w.f.path.ptr, where_tok.line);
-    the_prog.glsl.add(str.from_c(where));
-    the_prog.glsl.add(glsl);
-    // its SPIR-V (glslc; not for -print-glsl)
-    unsigned long long spv = 0;
-    if (!gpu_shader(w, callee.first, glsl, "compute", &spv)) return true;
+    unsigned long long spv = gpu_shader(str.from_c(where), code);
     if (group) {                                 // (written: not C's)
         for (size_t i = group.first - 1; i <= group.last; i++) tw_set(w, i, "");   // , and it
     }
@@ -2184,19 +2146,4 @@ bool gpu_run_or_dead(Typer *w, ast.Node *n) {
     the_prog.d.quiet--;
     if (one) w.failed = failed;
     return one;
-}
-
-// Once every file is typed: waits for glslc (platform.spirv_finish). false
-// if it didn't take a shader: the error is at its call.
-bool shaders_ready(void) {
-    platform.spirv_finish();
-    bool ok = true;
-    for (size_t i = 0; i < shader_uses.len; i++) {
-        ShaderUse u = shader_uses[i];
-        str.Str why = platform.spirv_error(u.id);
-        if (!why.len || (u.tok < u.f.dead.len && u.f.dead[u.tok])) continue;   // (dead: gpu_run_or_dead)
-        if (ok) program.error_at(u.f, u.tok, the_prog.d, why);
-        ok = false;
-    }
-    return ok;
 }

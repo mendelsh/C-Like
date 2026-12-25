@@ -1,5 +1,5 @@
 // needs: gpu-double
-// ^^ of doubles (GLSL has no double pow: clc writes its own), ^^ and
+// ^^ of doubles (the GPU has none: clc writes its own), ^^ and
 // rotates of 64-bit integers. Checked against the CPU: doubles within
 // 1e-13, integers exactly.
 #import std/gpu

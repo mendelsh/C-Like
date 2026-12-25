@@ -22,7 +22,7 @@ tests/**
 !tests/fonts/*.py
 !tests/fonts/LICENSE*
 !tests/**/*.decls
-!tests/**/*.glsl
+!tests/**/*.spirv
 !tests/**/*.h
 !tests/*/main.c
 !tests/module_c_include/calc/helper.c

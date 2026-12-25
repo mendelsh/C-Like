@@ -1,6 +1,6 @@
 // needs: gpu
-// Enum constants in GPU code: each enum's constants written once as GLSL
-// consts, in order (an = value, or the one before + 1), also a module's
+// Enum constants in GPU code: each enum's constants written once as
+// numbers, in order (an = value, or the one before + 1), also a module's
 // (gpu.BLEND_ALPHA, gpu.POINTS).
 #import std/gpu
 #include <stdio.h>

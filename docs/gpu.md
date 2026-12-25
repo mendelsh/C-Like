@@ -5,8 +5,8 @@ an array, for each corner of a triangle, or for each pixel. There is no
 second language to write and nothing to set up. `std/gfx` builds on it:
 meshes, cameras, lights, models.
 
-You need `glslc` to build such a program (Ubuntu: `sudo apt install glslc`;
-Windows: the Vulkan SDK) and Vulkan to run it.
+Such a program needs Vulkan to run (it comes with the graphics driver), and
+nothing extra to build.
 
 - [Run a function on the GPU](#run-a-function-on-the-gpu)
 - [What GPU code can do](#what-gpu-code-can-do)
@@ -82,7 +82,8 @@ In GPU code a `{ }` names its type: `(vec.vec3){1, 0, 0}`.
 
 `double` and `int64_t` work where the GPU has them.
 
-`clc -print-glsl file.c-l` shows the code the GPU gets.
+`clc -print-spirv file.c-l` shows the code the GPU gets (SPIR-V, what Vulkan
+takes).
 
 ## Pictures and volumes: 2D and 3D runs
 

@@ -764,6 +764,7 @@ like) before the first `#include` is moved to the very top of the C.
 | a struct a C header names (`typedef struct Counter Counter;`) | define it in the module, `struct Counter { ... };`: it keeps its C name (it is the header's type) |
 | a C header's macro-made template (`#define NAME ...` then `#include "verstable.h"`) | put the `#define`s and the `#include` in a C header of your own: a module's `#define` is `cl_module_m_NAME` in C |
 | GNU C (labels as values, `asm`, `__attribute__`) | passes through to the C compiler |
+| look at the GPU's code | `clc -print-spirv foo.c-l` |
 | look at the C | `clc -emit-c foo.c-l` (or `-print-c`); `#line`s point at the `.c-l` |
 
 ## Names

@@ -1,6 +1,6 @@
 // needs: gpu
 // std/math's sin, cos, ..., log2, atan2 on the CPU (C's) and on the GPU
-// (GLSL's): the same within the GPU's own precision (1e-5 here; asin,
+// (its own): the same within the GPU's own precision (1e-5 here; asin,
 // acos, atan, atan2 5e-4: Vulkan allows them 4096 ulp).
 #import std/gpu
 #import std/math

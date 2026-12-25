@@ -1725,8 +1725,8 @@ The GPU and 3D have pages of their own:
   worlds (`gfx`, `gfx/light`, `gfx/pbr`, `gfx/post`, `gfx/font`, `gltf`,
   `gfx/model`, `gfx/stream`, `gfx/terrain`).
 
-Building such a program needs `glslc` (Ubuntu: `sudo apt install glslc`;
-Windows: the Vulkan SDK), running it needs Vulkan.
+Such a program needs Vulkan to run (it comes with the graphics driver), and
+nothing extra to build.
 
 ## window
 

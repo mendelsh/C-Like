@@ -74,7 +74,7 @@ enum Mode {
     MODE_REWRITES,  // the same after all rewrites (versions too)
     MODE_TYPES,     // only print the expressions' types
     MODE_DECLS,     // only print the declarations' type trees
-    MODE_GLSL,      // only print each gpu.run's kernel as GLSL
+    MODE_SPIRV,     // only print the GPU's code
     MODE_EXPAND,    // only print the file with its macros expanded
     MODE_RUN,       // build, then run the program
     MODE_EMIT_H,    // only write a module's .h (for C code)
@@ -237,8 +237,8 @@ void usage() {
         "                versions (to test clc)\n"
         "  -types        only print every expression with its type\n"
         "  -decls        only print every declared name with its type tree\n"
-        "  -print-glsl   only print each gpu.run's function as GLSL (a Vulkan\n"
-        "                compute shader)\n"
+        "  -print-spirv  only print the GPU's code (SPIR-V) for each gpu.run\n"
+        "                and gpu.draw\n"
         "  -expand       only print the file with its macros expanded\n"
         "  -facts        show what clc knows about the platform\n"
         "  -run          build with -O1 and run; arguments after file.c-l\n"
@@ -484,8 +484,8 @@ int print_loaded(Run *r, program.File *root) {
         }
         if (r.prog.slices && !types.print_decls(r.prog.slices, false, &out, &r.d)) ok = false;
         status = ok ? 0 : 2;
-    } else if (r.mode == MODE_GLSL) {
-        out.add(r.prog.glsl);
+    } else if (r.mode == MODE_SPIRV) {
+        out.add(r.prog.spirv);
         status = 0;
     } else if (r.mode == MODE_EXPAND) {
         out.add(root.code);
@@ -1459,7 +1459,7 @@ int compile(Run *r, int argc, char **argv) {
 
     r.prog.names_only = r.mode == MODE_DECLS || r.mode == MODE_NAMES;
     r.prog.expand_only = r.mode == MODE_EXPAND;
-    r.prog.glsl_only = r.mode == MODE_GLSL;
+    r.prog.print_spirv = r.mode == MODE_SPIRV;
     r.prog.methods = r.mode != MODE_AST && r.mode != MODE_TYPES && r.mode != MODE_DECLS &&
                      r.mode != MODE_EXPAND && r.mode != MODE_NAMES;
     // a build from units (-release: one C file; or CLC_SPLIT=0) leaves out
@@ -1501,7 +1501,6 @@ int compile(Run *r, int argc, char **argv) {
         }
     }
     bool loaded = load.load_program(&r.prog, str.from_c(r.cl_path));
-    if (!types.shaders_ready()) loaded = false;  // (also after an error: glslc's files)
     if (r.prog.need_whole) {                     // (GPU code calls one that was left out)
         step_done("loaded (needs all)");
         return os.run_again(argc, argv, "CLC_WHOLE", "1");
@@ -1701,8 +1700,8 @@ int main(int argc, char **argv) {
             r.mode = MODE_TYPES;
         } else if (strcmp(arg, "-decls") == 0) {
             r.mode = MODE_DECLS;
-        } else if (strcmp(arg, "-print-glsl") == 0) {
-            r.mode = MODE_GLSL;
+        } else if (strcmp(arg, "-print-spirv") == 0) {
+            r.mode = MODE_SPIRV;
         } else if (strcmp(arg, "-checks") == 0) {
             r.prog.checks = true;
         } else if (strncmp(arg, "-M", 2) == 0) {     // -M dir: a library folder

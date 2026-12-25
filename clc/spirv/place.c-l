@@ -1,0 +1,275 @@
+// Places: what can be read and (most of them) written: a variable, a
+// buffer's item, a field of it, some of a vector's items.
+//
+//     spirv.Place p = m.variable(t);              // a new local variable
+//     m.store(&p, v);
+//     spirv.Place x = m.field_of(&p, 0), i = m.item_of(&x, k);
+//     spirv.Value v = m.load(&i);
+//
+// A buffer's items aren't always in it as they are in the code:
+// - a bool is a uint (Ty.stored), also inside a struct;
+// - a vec3 (or a matrix of vec3 columns) is 12 bytes (36, 48) as in C,
+//   where the GPU would have 16: the buffer is of floats, three each
+//   (P_NUMBERS);
+// - an 8 or 16-bit item is a part of a uint (P_PACKED).
+#module spirv
+
+#import std/str
+#import std/list
+
+enum PlaceKind {
+    P_NONE,
+    P_VALUE,                 // no place: a value (a call's result), its parts read from it
+    P_POINTER,               // memory: root, then the indexes at[0..n]
+    P_NUMBERS,               // a buffer of numbers: a vec3 or a matrix of them, from number first
+    P_PACKED,                // a buffer of uints: 8 or 16-bit item number first
+};
+
+#define PLACE_DEEP 24        // (indexes: a buffer's, its item's, a field's in a field's ...)
+
+struct Place {
+    PlaceKind kind;
+    Ty *ty;                  // what it holds, in the code
+    Id root;                 // a variable
+    unsigned class;          // where it is
+    bool stored;             // as a buffer has it
+    Id at[PLACE_DEEP];
+    int n;
+    Id pointer;              // (its address, once it's needed)
+    Value value;
+    Value first;             // (a uint)
+    int bits;                // P_PACKED: 8 or 16, less than 0: a signed one
+    unsigned char items[4];  // some of a vector's items, in this order (v.zx)
+    int picked;              // how many (0: not that), of a:
+    Ty *whole_type;
+};
+
+// A new variable of the function being written.
+Place variable(Module *m, Ty *t, str.Str called = "") {
+    Place p = {P_POINTER, t};
+    p.class = IN_FUNCTION;
+    p.root = new_id(m);
+    put(&m.fn.vars, OP_VARIABLE, {m.pointer_id(IN_FUNCTION, t.id), p.root, IN_FUNCTION});
+    m.name(p.root, called);
+    return p;
+}
+
+Place in_place(Value v) {
+    Place p = {P_VALUE, v.ty};
+    p.value = v;
+    return p;
+}
+
+// Is p a whole variable of the function (what a call can be given)?
+bool is_variable(const Place *p) {
+    return p.kind == P_POINTER && p.class == IN_FUNCTION && !p.n && !p.picked;
+}
+
+// One more index on p, a t from here on.
+static Place deeper(Place p, Id index, Ty *t) {
+    p.at[p.n++] = index;
+    p.pointer = 0;
+    p.ty = t;
+    return p;
+}
+
+// p's address.
+Id address(Module *m, Place *p) {
+    if (!p.n) return p.root;
+    if (p.pointer) return p.pointer;
+    unsigned w[PLACE_DEEP + 1] = {p.root};
+    for (int i = 0; i < p.n; i++) w[1 + i] = p.at[i];
+    Id to = p.stored ? m.stored_id(p.ty) : p.ty.id;
+    p.pointer = m.op(OP_ACCESS_CHAIN, m.pointer_id(p.class, to), w[0..1 + p.n]);
+    return p.pointer;
+}
+
+// Number k of a P_NUMBERS place: its own place.
+static Place number_at(Module *m, const Place *p, Value k) {
+    Place q = *p;
+    q.kind = P_POINTER;
+    q.stored = true;
+    q.n = 0;
+    q.pointer = 0;
+    q.at[q.n++] = m.uint_id(0);
+    q.at[q.n++] = m.binary(ADD, p.first, k).id;
+    q.ty = scalar_of(p.ty);
+    return q;
+}
+
+// Field k of the struct in p.
+Place field_of(Module *m, const Place *p, unsigned k) {
+    if (p.kind == P_VALUE) return in_place(m.part(p.value, k));
+    return deeper(*p, m.int_value((int)k).id, p.ty.fields[k]);
+}
+
+// Item i of the array, column i of the matrix, or item i of the vector in
+// p.
+Place item_of(Module *m, Place *p, Value i) {
+    if (p.picked) {                              // v.zx[1]: v.x
+        if (i.known && i.bits < (uint64_t)p.picked) {
+            Place q = *p;
+            q.picked = 0;
+            q.ty = p.whole_type;
+            return m.item_of(&q, m.uint(p.items[i.bits]));
+        }
+        Place q = in_place(m.load(p));
+        return m.item_of(&q, i);
+    }
+    if (p.kind == P_NUMBERS) {
+        i = m.convert(i, m.scalar(K_UINT));
+        if (p.ty.kind == K_VECTOR) return number_at(m, p, i);
+        Place q = *p;
+        q.first = m.binary(ADD, p.first, m.binary(MUL, i, m.uint(p.ty.elem.count)));
+        q.ty = p.ty.elem;
+        return q;
+    }
+    if (p.kind != P_VALUE) return deeper(*p, i.id, p.ty.elem);
+    if (i.known && i.bits < p.ty.count) return in_place(m.part(p.value, (unsigned)i.bits));
+    if (p.ty.kind == K_VECTOR) {
+        return in_place({m.op(OP_VECTOR_EXTRACT_DYNAMIC, p.ty.elem.id, {p.value.id, i.id}), p.ty.elem});
+    }
+    Place v = m.variable(p.ty);                  // (any index: only memory has that)
+    m.store(&v, p.value);
+    return m.item_of(&v, i);
+}
+
+// Some of the vector's items (v.x, v.zyx).
+Place items_of(Module *m, Place *p, const unsigned char at[..]) {
+    unsigned char on[4];
+    Place q = *p;
+    for (size_t i = 0; i < at.len; i++) on[i] = p.picked ? p.items[at[i]] : at[i];
+    if (p.picked) {
+        q.ty = p.whole_type;
+        q.picked = 0;
+    }
+    if (at.len == 1) return m.item_of(&q, m.uint(on[0]));
+    if (p.kind == P_VALUE) return in_place(m.pick(p.value, at));
+    q.whole_type = q.ty;
+    q.ty = m.vector(q.ty.elem, (unsigned)at.len);
+    q.picked = (int)at.len;
+    for (size_t i = 0; i < at.len; i++) q.items[i] = on[i];
+    return q;
+}
+
+static {
+
+    // v, read from a buffer as t's stored type, as a t.
+    Value from_stored(Module *m, Value v, Ty *t) {
+        if (t.same) return {v.id, t};
+        if (t.kind == K_BOOL || t.kind == K_VECTOR) {
+            Ty *u = m.scalar(K_UINT);
+            return m.convert({v.id, t.kind == K_BOOL ? u : m.vector(u, t.count)}, t);
+        }
+        size_t n = t.kind == K_STRUCT ? t.fields.len : t.count;
+        [Value]list.List parts = {};
+        defer parts.free();
+        for (size_t i = 0; i < n; i++) {
+            Ty *pt = t.kind == K_STRUCT ? t.fields[i] : t.elem;
+            Value x = {m.op(OP_COMPOSITE_EXTRACT, m.stored_id(pt), {v.id, (unsigned)i})};
+            parts.push(from_stored(m, x, pt));
+        }
+        return m.make(t, parts);
+    }
+
+    // v as a buffer has it.
+    Id to_stored(Module *m, Value v) {
+        Ty *t = v.ty;
+        if (t.same) return v.id;
+        if (t.kind == K_BOOL) return m.convert(v, m.scalar(K_UINT)).id;
+        if (t.kind == K_VECTOR) return m.convert(v, m.vector(m.scalar(K_UINT), t.count)).id;
+        size_t n = t.kind == K_STRUCT ? t.fields.len : t.count;
+        Words w = {};
+        defer w.free();
+        for (size_t i = 0; i < n; i++) w.push(to_stored(m, m.part(v, (unsigned)i)));
+        return m.op(OP_COMPOSITE_CONSTRUCT, m.stored_id(t), w);
+    }
+
+    // Where a packed item is: its uint's place, and how many bits up it is.
+    Place packed_in(Module *m, const Place *p, Value *up) {
+        bool bytes = p.bits == 8 || p.bits == -8;
+        Place q = *p;
+        q.kind = P_POINTER;
+        q.stored = true;
+        q.ty = m.scalar(K_UINT);
+        q.pointer = 0;
+        q.n = 0;
+        q.at[q.n++] = m.uint_id(0);
+        q.at[q.n++] = m.binary(SHR, p.first, m.uint(bytes ? 2 : 1)).id;
+        *up = m.binary(MUL, m.binary(AND, p.first, m.uint(bytes ? 3 : 1)), m.uint(bytes ? 8 : 16));
+        return q;
+    }
+
+}
+
+// An int cut to 8 or 16 bits (bits: less than 0, a signed one), as C stores
+// it in a char or a short.
+Value cut(Module *m, Value v, int bits) {
+    v = m.convert(v, m.scalar(K_INT));
+    if (bits > 0) return m.binary(AND, v, m.int_value((1 << bits) - 1));
+    Value up = m.int_value(32 + bits);
+    return m.binary(SHR, m.binary(SHL, v, up), up);
+}
+
+// What is in p.
+Value load(Module *m, Place *p) {
+    if (p.kind == P_VALUE) return p.value;
+    if (p.picked) {
+        if (p.kind == P_POINTER) {
+            Place q = *p;
+            q.picked = 0;
+            q.ty = p.whole_type;
+            return m.pick(m.load(&q), p.items[0..p.picked]);
+        }
+        Value parts[4];
+        for (int i = 0; i < p.picked; i++) {
+            Place q = m.item_of(p, m.uint((unsigned)i));
+            parts[i] = m.load(&q);
+        }
+        return m.make(p.ty, parts[0..p.picked]);
+    }
+    if (p.kind == P_NUMBERS) {
+        Value parts[4];
+        for (unsigned i = 0; i < p.ty.count; i++) {
+            Place q = m.item_of(p, m.uint(i));
+            parts[i] = m.load(&q);
+        }
+        return m.make(p.ty, parts[0..p.ty.count]);
+    }
+    if (p.kind == P_PACKED) {
+        Value up;
+        Place q = packed_in(m, p, &up);
+        Value v = m.convert(m.binary(SHR, m.load(&q), up), m.scalar(K_INT));
+        return m.cut(v, p.bits);
+    }
+    if (!p.stored || p.ty.same) return {m.op(OP_LOAD, p.ty.id, {m.address(p)}), p.ty};
+    Id id = m.op(OP_LOAD, m.stored_id(p.ty), {m.address(p)});
+    return from_stored(m, {id}, p.ty);
+}
+
+// v into p (of p's type; a P_PACKED one: an int, cut).
+void store(Module *m, Place *p, Value v) {
+    if (p.picked || p.kind == P_NUMBERS) {       // (its own numbers only: the others may
+        unsigned n = p.picked ? (unsigned)p.picked : p.ty.count;     // be other items')
+        for (unsigned i = 0; i < n; i++) {
+            Place q = m.item_of(p, m.uint(i));
+            m.store(&q, m.part(v, i));
+        }
+        return;
+    }
+    if (p.kind == P_PACKED) {
+        // (its own bits only, with atomics: the uint's others may be
+        // another thread's)
+        Value up, u = m.convert(v, m.scalar(K_UINT));
+        Place q = packed_in(m, p, &up);
+        Value most = m.uint(p.bits == 8 || p.bits == -8 ? 0xff : 0xffff);
+        Id at = m.address(&q), one = m.uint_id(1), none = m.uint_id(0);
+        Value off = m.complement(m.binary(SHL, most, up)), on = m.binary(SHL, m.binary(AND, u, most), up);
+        m.op(OP_ATOMIC_AND, q.ty.id, {at, one, none, off.id});
+        m.op(OP_ATOMIC_OR, q.ty.id, {at, one, none, on.id});
+        return;
+    }
+    if (p.kind != P_POINTER) return;
+    Id id = p.stored ? to_stored(m, v) : v.id;
+    m.act(OP_STORE, {m.address(p), id});
+}

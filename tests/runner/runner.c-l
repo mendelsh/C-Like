@@ -22,19 +22,20 @@
 //                         64-bit Linux / macOS: skipped elsewhere)
 //   NAME.h                clc -print-h output must match this file
 //   NAME.decls            clc -decls output must match this file
-//   NAME.glsl             clc -print-glsl output must match this file
-//                         (each gpu.run's function as GLSL)
+//   NAME.spirv            clc -print-spirv output must match this file
 //
 // A test whose .c-l file has a line "// needs: gnu" or "// needs: vla" is
-// not built with MSVC (no GNU C, no VLAs); one with "// needs: glslc"
-// (gpu.run) not where there is no glslc (GLSLC, or glslc in PATH); one
-// with "// needs: gpu" not where gpu.run can't run (a small program that
-// runs one is tried first; CLC_GPU=llvmpipe: on lavapipe, Mesa's CPU one),
+// not built with MSVC (no GNU C, no VLAs); one with "// needs: gpu" not
+// where gpu.run can't run (a small program that runs one is tried first;
+// CLC_GPU=llvmpipe: on lavapipe, Mesa's CPU one),
 // "// needs: gpu-double" not on a GPU with no double (Intel Xe has none:
 // a second program tries one), "// needs: window" (std/window, drawing
 // into it) only in Xvfb with lavapipe (xvfb-run -a env CLC_GPU=llvmpipe:
 // no window on the screen; a probe tries it first). One with a line "// strict"
 // is built with -Wall -Wextra -Werror (gcc, clang): no warning at all.
+// Where spirv-as and spirv-val are (SPIRV-Tools), the GPU code of every
+// test that needs a GPU or a window goes through them too, there or not: a
+// driver takes wrong code without a word.
 //
 // C project tests: tests/NAME/main.c is plain C that uses c-like modules
 // (NAME/x.c-l, or a folder NAME/x/). Each module gets x.c and x.h from
@@ -106,14 +107,14 @@ static [size_t]list.List order;          // which job runs first
 static size_t next_job;                  // in order
 static int phase_now;
 static size_t printed;
-static int passed, failed, types_skipped, needs_skipped, glslc_skipped, gpu_skipped;
+static int passed, failed, types_skipped, needs_skipped, gpu_skipped;
 static int double_skipped, window_skipped;
 static str.Buf clc;                      // CLC
 static [char *]list.List cc;             // CC, its words
 static bool msvc;
 static bool types_here;
-static bool glslc_here;              // glslc runs (for gpu.run's SPIR-V)
-static bool gpu_here;                // and gpu.run runs
+static bool spirv_here;              // spirv-as and spirv-val run
+static bool gpu_here;                // gpu.run runs
 static bool gpu_double_here;         // with double (some GPUs have none: Intel Xe)
 static bool window_here;             // a window test runs (Xvfb, lavapipe: never on the screen)
 static bool tokens_built, selfhost_built;
@@ -396,7 +397,7 @@ static {
         str.Buf want_types = path_of("%s/%s.types", dir, base);
         str.Buf want_h = path_of("%s/%s.h", dir, base);
         str.Buf want_decls = path_of("%s/%s.decls", dir, base);
-        str.Buf want_glsl = path_of("%s/%s.glsl", dir, base);
+        str.Buf want_spirv = path_of("%s/%s.spirv", dir, base);
         str.Buf log = path_of("%s/log", work.ptr);
         str.Buf got = path_of("%s/got", work.ptr);
         bool ok = true;
@@ -410,19 +411,14 @@ static {
         }
         if (!proc.is_file(want_out.ptr) && !proc.is_file(want_ast.ptr) &&
             !proc.is_file(want_types.ptr) && !proc.is_file(want_h.ptr) &&
-            !proc.is_file(want_decls.ptr) && !proc.is_file(want_glsl.ptr)) {
-            addf(&j.out, "FAIL %s: needs %s/%s.out, .ast, .types, .h, .decls or .glsl\n", name, dir, base);
+            !proc.is_file(want_decls.ptr) && !proc.is_file(want_spirv.ptr)) {
+            addf(&j.out, "FAIL %s: needs %s/%s.out, .ast, .types, .h, .decls or .spirv\n", name, dir, base);
             ok = false;
         } else if (proc.is_file(want_out.ptr) && msvc &&
                    (has_line_start(src.ptr, "// needs: gnu") ||
                     has_line_start(src.ptr, "// needs: vla"))) {
             proc.lock();
             needs_skipped++;                 // (MSVC: no GNU C, no VLAs)
-            proc.unlock();
-        } else if (proc.is_file(want_out.ptr) && !glslc_here &&
-                   (has_line_start(src.ptr, "// needs: glslc") || has_line_start(src.ptr, "// needs: gpu"))) {
-            proc.lock();
-            glslc_skipped++;                 // (gpu.run's SPIR-V needs glslc)
             proc.unlock();
         } else if (proc.is_file(want_out.ptr) && !gpu_here && has_line_start(src.ptr, "// needs: gpu")) {
             proc.lock();
@@ -491,9 +487,13 @@ static {
             run_clc(no_env, got.ptr, got.ptr, "-decls", src.ptr, NULL);
             ok = check(j, "type trees", want_decls.ptr, got.ptr);
         }
-        if (ok && proc.is_file(want_glsl.ptr)) {
-            run_clc(no_env, got.ptr, got.ptr, "-print-glsl", src.ptr, NULL);
-            ok = check(j, "GLSL", want_glsl.ptr, got.ptr);
+        if (ok && proc.is_file(want_spirv.ptr)) {
+            run_clc(no_env, got.ptr, got.ptr, "-print-spirv", src.ptr, NULL);
+            ok = check(j, "SPIR-V", want_spirv.ptr, got.ptr);
+        }
+        if (ok && spirv_here && (has_line_start(src.ptr, "// needs: gpu") ||
+                                 has_line_start(src.ptr, "// needs: window"))) {
+            ok = valid_spirv(j, src.ptr, work);
         }
         pass_fail(j, ok);
         work.free();
@@ -503,9 +503,44 @@ static {
         want_types.free();
         want_h.free();
         want_decls.free();
-        want_glsl.free();
+        want_spirv.free();
         log.free();
         got.free();
+    }
+
+    // Each shader of the program src (clc -print-spirv, a "; " line before
+    // each) through spirv-as and spirv-val, its files in the folder work.
+    bool valid_spirv(Job *j, const char *src, str.Str work) {
+        str.Buf text = path_of("%.*s/spirv", (int)work.len, work.ptr);
+        str.Buf code = path_of("%.*s/spv", (int)work.len, work.ptr);
+        str.Buf log = path_of("%.*s/spirv.log", (int)work.len, work.ptr);
+        defer {
+            text.free();
+            code.free();
+            log.free();
+        }
+        if (run_clc(no_env, text.ptr, log.ptr, "-print-spirv", src, NULL) != 0) {
+            addf(&j.out, "FAIL %s: clc -print-spirv\n", src);
+            add_indented(&j.out, log.ptr, 0);
+            return false;
+        }
+        char all[..] = file.read_all(str.from_c(text.ptr));
+        defer mem.free(all.ptr);
+        str.Str rest = all;
+        while (str.starts_with(rest, "; ")) {
+            size_t next = str.find(rest, "\n; ");
+            str.Str one = next == str.NONE ? rest : rest[0..next + 1];
+            rest = next == str.NONE ? rest[rest.len..] : rest[next + 1..];
+            write_text(text.ptr, one);
+            if (run_prog(log.ptr, log.ptr, "spirv-as", "--target-env", "vulkan1.1", "-o", code.ptr, text.ptr,
+                         NULL) == 0 &&
+                run_prog(log.ptr, log.ptr, "spirv-val", "--target-env", "vulkan1.1", code.ptr, NULL) == 0) continue;
+            size_t line = str.find(one, "\n");
+            addf(&j.out, "FAIL %s: wrong SPIR-V, %.*s\n", src, (int)line, one.ptr);
+            add_indented(&j.out, log.ptr, 0);
+            return false;
+        }
+        return true;
     }
 
     // tests/NAME/main.c with modules NAME/x.c-l and NAME/x/
@@ -719,7 +754,7 @@ static {
             ok = false;
         }
         if (ok && !cache_size(j)) ok = false;
-        if (ok && glslc_here && !cache_gpu(j)) ok = false;
+        if (ok && !cache_gpu(j)) ok = false;
         if (ok) addf(&j.out, "ok   cache (modules kept between builds)\n");
         j.result = ok ? R_PASS : R_FAIL;
     }
@@ -1527,9 +1562,9 @@ int main(int argc, char **argv) {
     proc.remove_tree(WORK);
     proc.make_dirs(WORK);
     types_here = facts_here();               // (and the facts cached, first)
-    const char *glslc = getenv("GLSLC");
-    glslc_here = run_prog(NULL, NULL, glslc && *glslc ? glslc : "glslc", "--version", NULL) == 0;
-    gpu_here = glslc_here && gpu_runs("int");
+    spirv_here = run_prog(NULL, NULL, "spirv-as", "--version", NULL) == 0 &&
+                 run_prog(NULL, NULL, "spirv-val", "--version", NULL) == 0;
+    gpu_here = gpu_runs("int");
     gpu_double_here = gpu_here && gpu_runs("double");
     window_here = gpu_here && !msvc && window_runs();
     make_jobs();
@@ -1546,10 +1581,6 @@ int main(int argc, char **argv) {
     if (needs_skipped) {
         if (notes.len) notes.add("; ");
         addf(&notes, "%d programs not built: they need GNU C or VLAs, MSVC has neither", needs_skipped);
-    }
-    if (glslc_skipped) {
-        if (notes.len) notes.add("; ");
-        addf(&notes, "%d programs not built: they need glslc (gpu.run)", glslc_skipped);
     }
     if (gpu_skipped) {
         if (notes.len) notes.add("; ");

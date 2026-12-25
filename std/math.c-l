@@ -14,7 +14,7 @@
 //                      a float program doesn't get double math by mistake)
 //     math.sin(x), cos, tan, asin, acos, atan, math.atan2(y, x), sinh,
 //     cosh, tanh, exp, exp2, log, log2: C's (sinf, sin, sinl), also on
-//     the GPU (GLSL's, float only there, in its precision: asin, acos,
+//     the GPU (its own, float only there, in its precision: asin, acos,
 //     atan, atan2 about 1e-4 off on AMD's and lavapipe, Vulkan allows
 //     4096 ulp; the others about 1e-6)
 //

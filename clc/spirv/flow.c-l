@@ -1,0 +1,111 @@
+// if, loops and switch: SPIR-V wants each to say where it ends (its merge
+// block) before it starts.
+//
+//     spirv.If i;                                 spirv.Loop l;
+//     m.if_begin(&i, c);                          m.loop_begin(&l);
+//     ...                                         m.loop_test(&l, c);    // (its condition)
+//     m.if_else(&i);       // if there is one     ...                    // its body
+//     ...                                         m.loop_step(&l);
+//     m.if_end(&i);                               ...                    // the step
+//                                                 m.loop_end(&l);
+#module spirv
+
+struct If {
+    Id other, end;
+    bool has_else;
+    bool reached;            // something comes to its end
+};
+
+struct Loop {
+    Id head, step, end;
+    bool reached;            // (a break, or the condition: false)
+};
+
+// Goes on in block to.
+void jump(Module *m, Id to) {
+    m.last(OP_BRANCH, {to});
+}
+
+// Block id, where other blocks join; reached: does one come here?
+static void join(Module *m, Id id, bool reached) {
+    m.label(id);
+    if (!reached) m.last(OP_UNREACHABLE, {});
+}
+
+void if_begin(Module *m, If *i, Value c) {
+    *i = {};
+    i.reached = false;
+    if (m.fn.dead) {
+        i.end = 0;
+        return;
+    }
+    Id yes = new_id(m);
+    i.other = new_id(m);
+    i.end = new_id(m);
+    m.act(OP_SELECTION_MERGE, {i.end, 0});
+    m.last(OP_BRANCH_CONDITIONAL, {m.truth(c).id, yes, i.other});
+    m.label(yes);
+}
+
+void if_else(Module *m, If *i) {
+    if (!i.end) return;
+    i.reached = i.reached || !m.fn.dead;
+    jump(m, i.end);
+    m.label(i.other);
+    i.has_else = true;
+}
+
+void if_end(Module *m, If *i) {
+    if (!i.end) return;
+    i.reached = i.reached || !m.fn.dead;
+    jump(m, i.end);
+    if (!i.has_else) {                           // (nothing to do: on to the end)
+        m.label(i.other);
+        jump(m, i.end);
+        i.reached = true;
+    }
+    join(m, i.end, i.reached);
+}
+
+void loop_begin(Module *m, Loop *l) {
+    *l = {};
+    if (m.fn.dead) return;
+    l.head = new_id(m);
+    l.step = new_id(m);
+    l.end = new_id(m);
+    jump(m, l.head);
+    m.label(l.head);
+    m.act(OP_LOOP_MERGE, {l.end, l.step, 0});
+    Id body = new_id(m);
+    jump(m, body);
+    m.label(body);
+}
+
+// Leaves the loop unless c.
+void loop_test(Module *m, Loop *l, Value c) {
+    if (m.fn.dead) return;
+    c = m.truth(c);
+    if (c.known && c.bits) return;
+    Id on = new_id(m);
+    m.last(OP_BRANCH_CONDITIONAL, {c.id, on, l.end});
+    l.reached = true;
+    m.label(on);
+}
+
+void loop_step(Module *m, Loop *l) {
+    if (!l.head) return;
+    jump(m, l.step);
+    m.label(l.step);
+}
+
+// Back to its start (if again: a do's condition; NULL: always).
+void loop_end(Module *m, Loop *l, const Value *again = NULL) {
+    if (!l.head) return;
+    if (again && !(again.known && again.bits)) {
+        m.last(OP_BRANCH_CONDITIONAL, {m.truth(*again).id, l.head, l.end});
+        l.reached = true;
+    } else {
+        jump(m, l.head);
+    }
+    join(m, l.end, l.reached);
+}

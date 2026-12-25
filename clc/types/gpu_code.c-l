@@ -1,0 +1,2921 @@
+// A gpu.run kernel (or a gpu.draw's function, a reduction) as SPIR-V, what
+// Vulkan takes: the function as written and the helpers it calls, from
+// their trees (clc -print-spirv shows it). clc/spirv has the instructions;
+// here is what c-like code means in them.
+//
+// - The kernel's slices are its buffers (a binding each), its values one
+//   block of push constants at offsets clc works out (std430's rules;
+//   std/gpu packs them the same way), or a buffer past PUSH_MOST bytes.
+// - The GPU can't pass a buffer to a function: a helper given slices is
+//   written once per set of them (GpuBound), with each one's first item and
+//   length as numbers. An array given where a slice goes is a pointer to
+//   it; a texture is the kernel's own.
+// - size_t, ptrdiff_t, long are 32-bit on the GPU, char and short an int
+//   cut to size where it is stored.
+// - A number literal takes the type of what it is used with (f * 0.5 is a
+//   float, d * 0.5 a double: g.dbl).
+// - defer runs where its block is left (written there, as in C).
+// What isn't there yet is an error that says so.
+#module types
+
+#import std/str
+#import std/list
+#import text
+#import ast
+#import program
+#import spirv
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static {
+
+    // One of the kernel's slices.
+    struct GpuBuffer {
+        size_t tok;                      // its name (in kfile)
+        spirv.Ty *item;
+        spirv.Id var;
+        bool group;                      // gpu.GROUP_MEM: the group's memory,
+        unsigned count;                  // this many items
+        unsigned numbers;                // not 0: an item is this many numbers (a vec3's 3)
+        int bits;                        // not 0: 8 / 16-bit items (Place.bits)
+        size_t length;                   // (bits) its length: which of the values
+    };
+
+    // What a function's parameter that isn't a value stands for.
+    enum { B_BUFFER = 1, B_ARRAY, B_TEXTURE, B_TEXTURES, B_TEXTURE_ITEM };
+    struct GpuBound {
+        program.File *f;
+        size_t tok;                      // the parameter
+        int kind;
+        size_t which;                    // which buffer, which texture
+        spirv.Place array;               // B_ARRAY
+        spirv.Value first, len;          // its first item, its length (first.ty NULL: from 0,
+                                         // the kernel's own); B_TEXTURE_ITEM: first, which one
+    };
+
+    struct GpuTexture {
+        size_t tok;
+        spirv.Id var, type, image;       // its variable, its type, the image in it
+        bool shadow, cube;
+        bool many;                       // a gpu.Texture slice (TEXTURES_MOST of them),
+        size_t length;                   // its length: which of the values
+    };
+
+    // A function written: a copy of it for its types and what it's given.
+    struct GpuCopy {
+        str.Buf key;
+        spirv.Id id;
+        spirv.Ty *ret;
+    };
+
+    // An array copied for a call: its items go back after it.
+    struct GpuBack {
+        spirv.Place from, copy;
+    };
+
+    struct GpuLocal {
+        size_t tok;
+        spirv.Place place;
+    };
+
+    // A const global used (or an enum's constant).
+    struct GpuGlobal {
+        program.File *f;
+        size_t tok;
+        spirv.Place place;
+    };
+
+    struct GpuDefer {
+        ast.Node *n;
+        size_t vars;                     // the names it sees: Typer.vars' first ones
+    };
+
+    // A loop or a switch around: where break and continue go.
+    struct GpuJump {
+        bool loop;
+        spirv.Id end, step;
+        bool reached;                    // a break comes to its end
+        size_t defers;                   // (the ones from here on run first)
+    };
+
+    // One of the kernel's values: its type, its place in their block.
+    struct GpuValue {
+        spirv.Ty *ty;
+        size_t offset;
+    };
+
+    #define TEXTURES_MOST 256            // (std/gpu's TEXARR_MAX)
+
+    struct GpuCode {
+        GpuCheck c;                      // errors (and the chain of calls)
+        spirv.Module m;
+        bool pixel;                      // a gpu.draw's pixel function
+        program.File *kfile;             // the kernel
+        [GpuBuffer]list.List buffers;
+        [GpuTexture]list.List textures;
+        [GpuValue]list.List values;      // (the first: n)
+        spirv.Id block;                  // their variable
+        unsigned block_class;
+        [GpuBound]list.List bound;          // the current function's: from bound_base on
+        size_t bound_base;
+        [GpuCopy]list.List copies;
+        [GpuLocal]list.List locals;      // (the same: from local_base on)
+        size_t local_base;
+        [GpuGlobal]list.List globals;
+        spirv.Fn init;                   // the globals that aren't constants there, worked out
+        bool has_init;                   // when main starts
+        [GpuDefer]list.List defers;
+        size_t defer_base;
+        [GpuJump]list.List jumps;
+        size_t jump_base;
+        Type *ret_type;                  // the current function's
+        bool has_wait;                   // gpu.wait_group(): whole groups only (needs 4)
+        size_t push_end;                 // the values' size so far (bytes)
+        bool dbl;                        // the expression being written goes into a double: its
+                                         // literals are doubles (0.1f isn't 0.1)
+    };
+
+    void gc_error(GpuCode *g, program.File *f, size_t tok, const char *what) {
+        gpu_error(&g.c, f, tok, what);
+    }
+
+    // What an expression gives after an error (never used).
+    spirv.Value gc_bad(GpuCode *g) {
+        return g.m.int_value(0);
+    }
+
+    ast.Node *gc_bare(ast.Node *n) {
+        while (n.kind == ast.PAREN && n.kids.len == 1) n = n.kids[0];
+        return n;
+    }
+
+    // --- types ---
+
+    // A std/vec vector or matrix type there, or NULL.
+    spirv.Ty *gc_vec(GpuCode *g, const Type *t) {
+        spirv.Kind kind;
+        unsigned cols, n = gpu_vec(t, &kind, &cols);
+        if (!n) return NULL;
+        spirv.Ty *v = g.m.vector(g.m.scalar(kind), n);
+        return cols ? g.m.matrix(v, cols) : v;
+    }
+
+    // Array type r's length: a number, a generic's value, an enum's
+    // constant or a const global; 0 (an error said) if clc can't tell.
+    size_t gc_length(GpuCode *g, program.File *f, size_t tok, const Type *r) {
+        size_t n = gpu_array_n(r);
+        if (n) return n;
+        if (r.file && r.end == r.first + 3 && r.file.tokens[r.first + 1].kind == text.NAME) {
+            Typer t = {};
+            defer t.vars.free();
+            t.f = r.file;
+            t.toks = r.file.tokens;
+            spirv.Place p;
+            if (gc_constant(g, &t, r.first + 1, &p) && p.kind == spirv.P_VALUE && p.value.known &&
+                spirv.is_int(p.value.ty) && p.value.bits && p.value.bits < 1u << 24) {
+                return (size_t)p.value.bits;
+            }
+        }
+        gc_error(g, f, tok, "an array whose size clc can't see here (on the GPU: a number, or a constant's "
+                 "name)");
+        return 0;
+    }
+
+    // t's type there. NULL (an error at tok of f) if the GPU can't have it
+    // yet.
+    spirv.Ty *gc_type(GpuCode *g, program.File *f, size_t tok, const Type *t) {
+        if (!t) {
+            gc_error(g, f, tok, "a type clc can't work out here");
+            return NULL;
+        }
+        Type *r = real(t);
+        if (r && r.kind == TY_ARRAY && !gpu_size_type(t)) {
+            size_t n = gc_length(g, f, tok, r);
+            spirv.Ty *e = n ? gc_type(g, f, tok, r.elem) : NULL;
+            return e ? g.m.array(e, (unsigned)n) : NULL;
+        }
+        if (r && r.kind == TY_BASE && r.base == T_VOID) return g.m.scalar(spirv.K_VOID);
+        spirv.Kind k = gpu_kind(t);
+        if (k != spirv.K_VOID) return g.m.scalar(k);
+        spirv.Ty *v = gc_vec(g, t);
+        if (v) return v;
+        if (gpu_is_struct(t)) return gc_struct(g, f, tok, t);
+        gc_error(g, f, tok, "this type isn't on the GPU yet (numbers, bool, std/vec's "
+                 "vectors and float matrices, and structs of them are)");
+        return NULL;
+    }
+
+    spirv.Ty *gc_struct(GpuCode *g, program.File *f, size_t tok, const Type *t) {
+        Type *r = real(t);
+        program.File *sf;
+        size_t open, close;
+        if (!struct_body(r, &sf, &open, &close)) return NULL;
+        str.Buf key = {};
+        defer key.free();
+        char s[60];
+        snprintf(s, sizeof s, "%p %zu ", (void *)sf, open);
+        key.add(str.from_c(s));
+        if (r.kind == TY_GENERIC) print(r, "", TY_EMIT, &key);     // (a generic's version)
+        spirv.Ty *had = g.m.find_struct(key);
+        if (had) return had;
+        [spirv.Ty *]list.List fields = {};
+        defer fields.free();
+        str.Str name;
+        Type *ft;
+        for (size_t k = 0; gpu_field(r, k, &name, &ft); k++) {
+            spirv.Ty *one = gc_type(g, f, tok, ft);
+            if (!one) return NULL;
+            fields.push(one);
+        }
+        if (!fields.len) {
+            gc_error(g, f, tok, "a struct with no fields (the GPU has none)");
+            return NULL;
+        }
+        return g.m.structure(key, fields, text.is_name(&sf.tokens[open - 1], "struct") ? "" : sf.tokens[open - 1].text);
+    }
+
+    // Field name of struct type t: its number there (the ones that take no
+    // room aren't there), or -1.
+    int gc_field(const Type *t, str.Str name) {
+        Type *r = real(t);
+        str.Str nm;
+        Type *ft;
+        for (size_t k = 0; gpu_field(r, k, &nm, &ft); k++) {
+            if (str.eq(nm, name)) return (int)k;
+        }
+        return -1;
+    }
+
+    // --- names ---
+
+    // What parameter the name n is (a slice, a texture), or NULL.
+    GpuBound *gc_bound(GpuCode *g, Typer *t, ast.Node *n) {
+        n = gc_bare(n);
+        if (n.kind != ast.NAME) return NULL;
+        Var *v = find_var(t, t.toks[n.first].text);
+        if (!v) return NULL;
+        for (size_t k = g.bound.len; k > g.bound_base; k--) {
+            GpuBound *b = &g.bound[k - 1];
+            if (b.f == t.f && b.tok == v.tok) return b;
+        }
+        return NULL;
+    }
+
+    // Is n a slice of gpu.Texture (a kernel has one at most)?
+    bool gc_is_textures(GpuCode *g, Typer *t, ast.Node *n) {
+        GpuBound *b = gc_bound(g, t, n);
+        return b && b.kind == B_TEXTURES;
+    }
+
+    // One of the kernel's values, read.
+    spirv.Value gc_value(GpuCode *g, size_t which) {
+        spirv.Place p = {spirv.P_POINTER, g.values[which].ty};
+        p.root = g.block;
+        p.class = g.block_class;
+        p.stored = true;
+        p.at[p.n++] = g.m.int_value((int)which).id;
+        return g.m.load(&p);
+    }
+
+    // Slice b's length.
+    spirv.Value gc_slice_len(GpuCode *g, const GpuBound *b) {
+        if (b.first.ty) return b.len;
+        if (b.kind == B_TEXTURES) return gc_value(g, g.textures[b.which].length);
+        GpuBuffer *s = &g.buffers[b.which];
+        if (s.group) return g.m.uint(s.count);
+        if (s.bits) return gc_value(g, s.length);
+        spirv.Ty *u = g.m.scalar(spirv.K_UINT);
+        spirv.Value n = {g.m.op(spirv.OP_ARRAY_LENGTH, u.id, {s.var, 0}), u};
+        return s.numbers > 1 ? g.m.binary(spirv.DIV, n, g.m.uint(s.numbers)) : n;
+    }
+
+    // An index as the GPU's instructions take it.
+    spirv.Value gc_index(GpuCode *g, spirv.Value i) {
+        if (spirv.is_int(i.ty) && !spirv.is_wide(i.ty)) return i;
+        return g.m.convert(i, g.m.scalar(spirv.K_UINT));
+    }
+
+    // Item i of slice b.
+    spirv.Place gc_slice_item(GpuCode *g, const GpuBound *b, spirv.Value i) {
+        spirv.Ty *u = g.m.scalar(spirv.K_UINT);
+        i = gc_index(g, i);
+        if (b.first.ty) i = g.m.binary(spirv.ADD, b.first, g.m.convert(i, u));
+        if (b.kind == B_ARRAY) {
+            spirv.Place p = b.array;
+            return g.m.item_of(&p, i);
+        }
+        GpuBuffer *s = &g.buffers[b.which];
+        spirv.Place p = {spirv.P_POINTER, s.item};
+        p.root = s.var;
+        p.class = s.group ? spirv.IN_GROUP : spirv.IN_BUFFER;
+        p.stored = !s.group;
+        if (s.bits || s.numbers) {
+            i = g.m.convert(i, u);
+            p.kind = s.bits ? spirv.P_PACKED : spirv.P_NUMBERS;
+            p.bits = s.bits;
+            p.first = s.numbers ? g.m.binary(spirv.MUL, i, g.m.uint(s.numbers)) : i;
+            return p;
+        }
+        if (!s.group) p.at[p.n++] = g.m.int_value(0).id;
+        p.at[p.n++] = i.id;
+        return p;
+    }
+
+    // A const global's (or an enum's constant's) value for token tok of t's
+    // file: *p. false if tok is neither.
+    bool gc_constant(GpuCode *g, Typer *t, size_t tok, spirv.Place *p) {
+        program.File *m;
+        ast.Node *item;
+        size_t name;
+        bool saved = g.dbl;
+        defer g.dbl = saved;
+        if (gpu_resolve(t.f, tok, &m, &item, &name) && item.kind == ast.DECL) {
+            for (size_t k = 0; k < g.globals.len; k++) {
+                if (g.globals[k].f == m && g.globals[k].tok == name) {
+                    *p = g.globals[k].place;
+                    return true;
+                }
+            }
+            Type *ty = item_type(m, item, name, false);
+            TyDecl d;
+            if (!read_decl_resolved(m, item.first, item.last + 1, &d)) return false;
+            for (size_t k = 0; k < d.names.len; k++) {
+                if (d.names[k].name != name) continue;
+                Typer ct = {};
+                defer ct.vars.free();
+                ct.f = m;
+                ct.toks = m.tokens;
+                size_t eq = d.names[k].value;
+                spirv.Ty *want = gc_type(g, m, name, ty);
+                if (!want) return true;
+                for (size_t j = 0; j < item.kids.len && eq != NO_TOKEN; j++) {
+                    if (item.kids[j].first <= eq) continue;
+                    // (worked out before main's code: once, whatever loop uses it)
+                    spirv.Fn *here = g.m.fn;
+                    g.m.fn = &g.init;
+                    g.dbl = gpu_dbl_type(ty);
+                    spirv.Value v = gc_to(g, &ct, item.kids[j], ty);
+                    if (g.c.failed) {
+                        g.m.fn = here;
+                        return true;
+                    }
+                    bool fixed = g.m.is_constant(v);
+                    if (fixed && (spirv.is_scalar(want) || want.kind == spirv.K_VECTOR)) {
+                        *p = spirv.in_place(v);
+                    } else {
+                        *p = (spirv.Place){spirv.P_POINTER, want};
+                        p.class = spirv.IN_PRIVATE;
+                        p.root = g.m.global(g.m.pointer_id(spirv.IN_PRIVATE, want.id), spirv.IN_PRIVATE,
+                                            fixed ? v.id : 0);
+                        g.m.name(p.root, m.tokens[name].text);
+                        if (!fixed) {
+                            g.m.store(p, v);
+                            g.has_init = true;
+                        }
+                    }
+                    g.m.fn = here;
+                    GpuGlobal one = {m, name, *p};
+                    g.globals.push(one);
+                    return true;
+                }
+                gc_error(g, m, name, "a constant with no value here");
+                return true;
+            }
+            return false;
+        }
+        ast.Node *d;
+        size_t open, at;
+        if (!enum_constant_at(t.f, tok, &m, &d, &open, &at)) return false;
+        for (size_t k = 0; k < g.globals.len; k++) {
+            if (g.globals[k].f == m && g.globals[k].tok == at) {
+                *p = g.globals[k].place;
+                return true;
+            }
+        }
+        // the whole enum, in order: each its = value, or the one before + 1
+        text.Token toks[..] = m.tokens;
+        size_t close = text.match(toks, open);
+        Typer ct = {};
+        defer ct.vars.free();
+        ct.f = m;
+        ct.toks = toks;
+        spirv.Value v = g.m.int_value(-1);
+        g.dbl = false;
+        for (size_t i = open + 1; i < close && !g.c.failed; i++) {
+            if (toks[i].kind != text.NAME ||
+                !(text.is_punct(&toks[i - 1], "{") || text.is_punct(&toks[i - 1], ","))) {
+                continue;
+            }
+            v = g.m.binary(spirv.ADD, v, g.m.int_value(1));
+            if (text.is_punct(&toks[i + 1], "=")) {
+                ast.Node *val = NULL;
+                for (size_t j = 0; j < d.kids.len && !val; j++) {
+                    if (d.kids[j].first == i + 2) val = d.kids[j];
+                }
+                spirv.Fn *here = g.m.fn;
+                g.m.fn = &g.init;
+                if (val) v = g.m.convert(gc_expr(g, &ct, val), g.m.scalar(spirv.K_INT));
+                g.m.fn = here;
+                if (!val || !v.known) {
+                    gc_error(g, m, i, "an enum's value clc can't work out for the GPU here");
+                    return true;
+                }
+            }
+            GpuGlobal one = {m, i, spirv.in_place(v)};
+            g.globals.push(one);
+            if (i == at) *p = one.place;
+        }
+        return true;
+    }
+
+    // --- places ---
+
+    bool gc_is_assign(str.Str op) {
+        return op.len && op[op.len - 1] == '=' && !str.eq(op, "==") && !str.eq(op, "!=") && !str.eq(op, "<=") &&
+               !str.eq(op, ">=");
+    }
+
+    // x.f, a field of a struct, some of a vector's items.
+    spirv.Place gc_place_field(GpuCode *g, Typer *t, ast.Node *n, const Type *bt, str.Str f) {
+        spirv.Place p = gc_place(g, t, n.kids[0]);
+        if (g.c.failed) return p;
+        if ((str.eq(f, "col") && mat_generic(bt)) || (str.eq(f, "at") && vec_generic(bt))) return p;
+        if (p.ty.kind == spirv.K_STRUCT) {
+            int k = gc_field(bt, f);
+            if (k >= 0) return g.m.field_of(&p, (unsigned)k);
+        } else if (p.ty.kind == spirv.K_VECTOR && f.len >= 1 && f.len <= 4) {
+            unsigned char at[4];
+            bool all = true;
+            for (size_t i = 0; i < f.len; i++) {
+                int c = gpu_component(f[i..i + 1]);
+                all = all && c >= 0 && (unsigned)c < p.ty.count;
+                at[i] = (unsigned char)c;
+            }
+            if (all) return g.m.items_of(&p, at[0..f.len]);
+        }
+        gc_error(g, t.f, n.name, "this field isn't on the GPU");
+        return spirv.in_place(gc_bad(g));
+    }
+
+    // n as a place (a variable, an item, a field), or its value as one.
+    spirv.Place gc_place(GpuCode *g, Typer *t, ast.Node *n) {
+        n = gc_bare(n);
+        if (g.c.failed) return spirv.in_place(gc_bad(g));
+        switch (n.kind) {
+        case ast.NAME: {
+            str.Str s = t.toks[n.first].text;
+            if (str.eq(s, "true") || str.eq(s, "false")) {
+                return spirv.in_place(g.m.constant(g.m.scalar(spirv.K_BOOL), s.len == 4));
+            }
+            GpuBound *b = gc_bound(g, t, n);
+            if (b) {
+                gc_error(g, t.f, n.first, b.kind == B_TEXTURE || b.kind == B_TEXTURE_ITEM ?
+                         "a gpu.Texture used as a value (it is read by gpu.sample and the like)" :
+                         "a slice used as a value (GPU code reads its items and its .len, or gives it to a "
+                         "function)");
+                return spirv.in_place(gc_bad(g));
+            }
+            Var *v = find_var(t, s);
+            if (v) {
+                for (size_t k = g.locals.len; k > g.local_base; k--) {
+                    if (g.locals[k - 1].tok == v.tok) return g.locals[k - 1].place;
+                }
+            }
+            spirv.Place p = {};
+            if (!v && gc_constant(g, t, n.first, &p)) return g.c.failed ? spirv.in_place(gc_bad(g)) : p;
+            gc_error(g, t.f, n.first, "a name the GPU can't have yet");
+            return spirv.in_place(gc_bad(g));
+        }
+        case ast.INDEX: {
+            ast.Node *base = gc_bare(n.kids[0]);
+            if (gpu_no_room_item(t, n)) {         // uv[j] with uv of 0: a zero (never runs: j < 0)
+                Type *at = real(gpu_type_of(t, n.kids[0]));
+                spirv.Ty *e = gc_type(g, t.f, n.first, at.elem);
+                return spirv.in_place(e ? g.m.zero(e) : gc_bad(g));
+            }
+            bool saved = g.dbl;
+            defer g.dbl = saved;
+            GpuBound *b = gc_bound(g, t, base);
+            if (b && (b.kind == B_BUFFER || b.kind == B_ARRAY)) {
+                GpuBound slice = *b;                // (the list may move while the index is written)
+                g.dbl = false;
+                return gc_slice_item(g, &slice, gc_expr(g, t, n.kids[1]));
+            }
+            if (b) {
+                gc_error(g, t.f, n.first, "a gpu.Texture used as a value (it is read by gpu.sample and the "
+                         "like)");
+                return spirv.in_place(gc_bad(g));
+            }
+            spirv.Place p = gc_place(g, t, base);
+            g.dbl = false;
+            spirv.Value i = gc_index(g, gc_expr(g, t, n.kids[1]));
+            if (g.c.failed) return spirv.in_place(gc_bad(g));
+            if (p.ty.kind != spirv.K_ARRAY && p.ty.kind != spirv.K_VECTOR && p.ty.kind != spirv.K_MATRIX) {
+                gc_error(g, t.f, n.first, "an item of this isn't on the GPU");
+                return spirv.in_place(gc_bad(g));
+            }
+            return g.m.item_of(&p, i);
+        }
+        case ast.MEMBER: {
+            str.Str f = t.toks[n.name].text;
+            Type *bt = gpu_type_of(t, n.kids[0]);
+            if (gpu_is_texture(bt) || gc_bound(g, t, n.kids[0]) || (str.eq(f, "len") && !gpu_is_struct(bt))) {
+                break;                           // (values: a size, a length)
+            }
+            return gc_place_field(g, t, n, bt, f);
+        }
+        default:
+            break;
+        }
+        return spirv.in_place(gc_expr(g, t, n));
+    }
+
+    // v, a value of C type ty there, as a variable of ty keeps it: its type,
+    // a char or a short cut to size.
+    spirv.Value gc_as(GpuCode *g, spirv.Value v, const Type *ty, spirv.Ty *to) {
+        int narrow = gpu_narrow(ty);
+        if (narrow) return g.m.cut(v, narrow == 1 ? -8 : narrow == 2 ? 8 : narrow == 3 ? -16 : 16);
+        return g.m.convert(v, to);
+    }
+
+    // v into p, a place of C type ty (converted as C does); what is there
+    // then.
+    spirv.Value gc_set(GpuCode *g, program.File *f, size_t tok, spirv.Place *p, spirv.Value v, const Type *ty) {
+        if (g.c.failed) return v;
+        v = gc_as(g, v, ty, p.ty);
+        if (v.ty != p.ty) {
+            gc_error(g, f, tok, "a value of another type than where it goes (on the GPU)");
+            return v;
+        }
+        if (p.kind == spirv.P_VALUE) {
+            gc_error(g, f, tok, "this can't be set (it is a value, or a constant)");
+            return v;
+        }
+        g.m.store(p, v);
+        return v;
+    }
+
+    // --- expressions ---
+
+    // n as a value of type target (a variable, a parameter, a return value).
+    spirv.Value gc_to(GpuCode *g, Typer *t, ast.Node *n, const Type *target) {
+        ast.Node *b = gc_bare(n);
+        if (b.kind == ast.INIT_LIST) return gc_list(g, t, b, target);
+        spirv.Ty *to = gc_type(g, t.f, n.first, target);
+        if (!to) return gc_bad(g);
+        spirv.Value v = gc_expr(g, t, n);
+        if (g.c.failed) return v;
+        v = gc_as(g, v, target, to);
+        if (v.ty != to) {
+            gc_error(g, t.f, n.first, "a value of another type than where it goes (on the GPU)");
+        }
+        return v;
+    }
+
+    // n written; first: does it go into a double (g.dbl, for its literals)?
+    spirv.Value gc_expr(GpuCode *g, Typer *t, ast.Node *n) {
+        if (!n || g.c.failed) return gc_bad(g);
+        bool saved = g.dbl;
+        defer g.dbl = saved;
+        switch (n.kind) {
+        case ast.BINARY: {
+            str.Str op = t.toks[n.op].text;
+            ast.Node *x = n.kids[0], *y = n.kids[1];
+            if (str.eq(op, "&&") || str.eq(op, "||")) g.dbl = false;
+            else if (gc_is_assign(op)) g.dbl = gpu_dbl_type(gpu_type_of(t, x));         // x = ..., x += ...
+            else if (gc_arith(op) >= (int)spirv.LESS) g.dbl = gpu_is_double(t, x) || gpu_is_double(t, y);
+            else if (!str.eq(op, ",")) g.dbl = saved || gpu_is_double(t, x) || gpu_is_double(t, y);
+            break;
+        }
+        case ast.TERNARY:
+            g.dbl = saved || gpu_is_double(t, n.kids[1]) || gpu_is_double(t, n.kids[2]);
+            break;
+        case ast.CAST:
+            g.dbl = gpu_dbl_type(gpu_type_of(t, n));
+            break;
+        case ast.CALL:
+            g.dbl = false;                       // (per parameter)
+            break;
+        case ast.UNARY:
+            if (text.is_punct(&t.toks[n.op], "!")) g.dbl = false;
+            break;
+        default:
+            break;
+        }
+        return gc_expr_now(g, t, n);
+    }
+
+    // op (without an =) as spirv's, or -1.
+    int gc_arith(str.Str op) {
+        static const char *const names[] = {"+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", "<", ">", "<=",
+                                            ">=", "==", "!="};
+        for (int k = 0; k < 16; k++) {
+            if (str.eq(op, str.from_c(names[k]))) return k;
+        }
+        return -1;
+    }
+
+    // x op y, both worked out (op without its =).
+    spirv.Value gc_binary(GpuCode *g, Typer *t, ast.Node *n, str.Str op, spirv.Value x, spirv.Value y) {
+        if (g.c.failed) return x;
+        if (str.eq(op, "^^") || str.eq(op, "<<<") || str.eq(op, ">>>")) return gc_power_rotate(g, t, n, op, x, y);
+        bool xm = x.ty.kind == spirv.K_MATRIX, ym = y.ty.kind == spirv.K_MATRIX;
+        spirv.Value v = {};
+        int code = gc_arith(op);
+        if (str.eq(op, "@")) {                   // v @ w, m @ v, a @ b
+            if (xm || ym) v = g.m.product(x, y);
+            else if (x.ty.kind == spirv.K_VECTOR && y.ty.kind == spirv.K_VECTOR) v = g.m.dot(x, y);
+        } else if (code >= 0) {
+            v = g.m.binary((spirv.Arith)code, x, y);
+            if (v.ty && v.ty.kind == spirv.K_VECTOR && code >= (int)spirv.LESS) {   // (one answer)
+                v = code == (int)spirv.DIFFERS ? g.m.any_of(v) : g.m.all_of(v);
+            }
+        }
+        if (v.ty) return v;
+        char what[200];
+        snprintf(what, sizeof what, "%.*s of these types isn't on the GPU", (int)op.len, op.ptr);
+        gc_error(g, t.f, n.op, what);
+        return x;
+    }
+
+    // x ^^ y, x <<< y, x >>> y.
+    spirv.Value gc_power_rotate(GpuCode *g, Typer *t, ast.Node *n, str.Str op, spirv.Value x, spirv.Value y) {
+        if (!spirv.is_scalar(x.ty) || !spirv.is_scalar(y.ty)) {
+            gc_error(g, t.f, n.op, "this operator's sides need number types here");
+            return x;
+        }
+        if (str.eq(op, "^^")) return gc_power(g, x, y);
+        if (spirv.is_float(x.ty) || spirv.is_float(y.ty)) {
+            gc_error(g, t.f, n.op, "rotate needs integers");
+            return x;
+        }
+        if (gpu_wide(gpu_type_of(t, n.kids[0])) && !gpu_int64(gpu_type_of(t, n.kids[0]))) {
+            gc_error(g, t.f, n.op, "a rotate of a size_t or long (64 bits here, 32 on the GPU: "
+                     "rotate a uint64_t, an unsigned or an int)");
+            return x;
+        }
+        // (x << (n & 31)) | (x >> (-n & 31)), unsigned
+        spirv.Ty *ty = g.m.common(x.ty, x.ty), *u = g.m.scalar(spirv.K_UINT);
+        spirv.Value bits = g.m.uint(spirv.is_wide(ty) ? 63 : 31), k = g.m.convert(y, u);
+        spirv.Value back = g.m.binary(spirv.AND, g.m.negate(k), bits);
+        k = g.m.binary(spirv.AND, k, bits);
+        x = g.m.convert(x, g.m.scalar(spirv.is_wide(ty) ? spirv.K_ULONG : spirv.K_UINT));
+        bool left = str.eq(op, "<<<");
+        spirv.Value a = g.m.binary(left ? spirv.SHL : spirv.SHR, x, k);
+        spirv.Value b = g.m.binary(left ? spirv.SHR : spirv.SHL, x, back);
+        return g.m.convert(g.m.binary(spirv.OR, a, b), ty);
+    }
+
+    // A number as written: an integer that doesn't fit in 32 bits is a
+    // 64-bit one; a floating one a float, or a double (g.dbl).
+    spirv.Value gc_number(GpuCode *g, str.Str s) {
+        bool hex = s.len > 1 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X');
+        bool bin = s.len > 1 && s[0] == '0' && (s[1] == 'b' || s[1] == 'B');
+        bool floating = false, f_suffix = false, u_suffix = false;
+        char digits[128];
+        size_t nd = 0;
+        for (size_t i = 0; i < s.len; i++) {
+            char c = s[i];
+            if (c == '.' || (!hex && (c == 'e' || c == 'E')) || (hex && (c == 'p' || c == 'P'))) floating = true;
+            if (!hex && (c == 'f' || c == 'F')) f_suffix = true;
+            else if (c == 'u' || c == 'U') u_suffix = true;
+            else if (c != 'l' && c != 'L' && c != '\'' && nd + 1 < sizeof digits) digits[nd++] = c;
+        }
+        if (hex && floating && nd && (digits[nd - 1] == 'f' || digits[nd - 1] == 'F')) nd--;   // (0x1p3f)
+        digits[nd] = '\0';
+        if (floating) {
+            if (g.dbl && !f_suffix) return g.m.number(g.m.scalar(spirv.K_DOUBLE), strtod(digits, NULL));
+            return g.m.number(g.m.scalar(spirv.K_FLOAT), (double)strtof(digits, NULL));
+        }
+        unsigned long long v = bin ? strtoull(digits + 2, NULL, 2) : strtoull(digits, NULL, 0);
+        bool plain = !hex && !bin && digits[0] != '0';   // (a decimal one: never unsigned by itself)
+        spirv.Kind k = u_suffix ? (v > 0xffffffffull ? spirv.K_ULONG : spirv.K_UINT) :
+                       v <= 0x7fffffffull ? spirv.K_INT : v <= 0xffffffffull && !plain ? spirv.K_UINT :
+                       v <= 0x7fffffffffffffffull ? spirv.K_LONG : spirv.K_ULONG;
+        return g.m.constant(g.m.scalar(k), v);
+    }
+
+    // Can n be worked out where it isn't needed: short, nothing it could do
+    // wrong (no call, no item, no division)?
+    bool gc_cheap(Typer *t, ast.Node *n, int *left) {
+        if (--*left < 0) return false;
+        switch (n.kind) {
+        case ast.NUMBER:
+        case ast.CHAR:
+        case ast.NAME:
+            return true;
+        case ast.PAREN:
+        case ast.CAST:
+            return n.kids.len && gc_cheap(t, n.kids[n.kids.len - 1], left);
+        case ast.MEMBER:
+            return !gpu_is_texture(gpu_type_of(t, n.kids[0])) && gc_cheap(t, n.kids[0], left);
+        case ast.UNARY: {
+            str.Str op = t.toks[n.op].text;
+            return !str.eq(op, "++") && !str.eq(op, "--") && gc_cheap(t, n.kids[0], left);
+        }
+        case ast.BINARY: {
+            str.Str op = t.toks[n.op].text;
+            int code = gc_arith(op);
+            if (code < 0 ? !str.eq(op, "&&") && !str.eq(op, "||") : code == (int)spirv.DIV || code == (int)spirv.REM) {
+                return false;
+            }
+            return gc_cheap(t, n.kids[0], left) && gc_cheap(t, n.kids[1], left);
+        }
+        default:
+            return false;
+        }
+    }
+
+    // a && b, a || b: b only if it is needed.
+    spirv.Value gc_logic(GpuCode *g, Typer *t, ast.Node *n, bool is_and) {
+        spirv.Module *m = &g.m;
+        spirv.Value a = m.truth(gc_expr(g, t, n.kids[0]));
+        if (a.known) return (a.bits != 0) == is_and ? m.truth(gc_expr(g, t, n.kids[1])) : a;
+        int most = 12;
+        if (gc_cheap(t, n.kids[1], &most) || m.fn.dead) {
+            spirv.Value b = gc_expr(g, t, n.kids[1]);
+            return is_and ? m.both(a, b) : m.either(a, b);
+        }
+        spirv.Id first = m.fn.block, more = m.new_id(), end = m.new_id();
+        m.act(spirv.OP_SELECTION_MERGE, {end, 0});
+        m.last(spirv.OP_BRANCH_CONDITIONAL, {a.id, is_and ? more : end, is_and ? end : more});
+        m.label(more);
+        spirv.Value b = m.truth(gc_expr(g, t, n.kids[1]));
+        spirv.Id second = m.fn.block;
+        m.jump(end);
+        m.label(end);
+        spirv.Ty *ty = m.scalar(spirv.K_BOOL);
+        return {m.op(spirv.OP_PHI, ty.id, {a.id, first, b.id, second}), ty};
+    }
+
+    // The type both sides of a ? : are made: NULL if there is none.
+    spirv.Ty *gc_meet(GpuCode *g, spirv.Ty *a, spirv.Ty *b) {
+        if (a == b) return a;
+        if (spirv.is_scalar(a) && spirv.is_scalar(b)) return g.m.common(a, b);
+        if (a.kind == spirv.K_VECTOR && b.kind == spirv.K_VECTOR && a.count == b.count) {
+            return g.m.vector(g.m.common(a.elem, b.elem), a.count);
+        }
+        return NULL;
+    }
+
+    spirv.Value gc_ternary(GpuCode *g, Typer *t, ast.Node *n) {
+        spirv.Module *m = &g.m;
+        spirv.Value c = m.truth(gc_expr(g, t, n.kids[0]));
+        ast.Node *x = n.kids[1], *y = n.kids[2];
+        if (g.c.failed) return c;
+        if (c.known || m.fn.dead) return gc_expr(g, t, c.known && !c.bits ? y : x);
+        int most = 12;
+        bool cheap = gc_cheap(t, x, &most) && gc_cheap(t, y, &most);
+        spirv.Value a, b;
+        spirv.Ty *ty;
+        if (cheap) {
+            a = gc_expr(g, t, x);
+            b = gc_expr(g, t, y);
+            if (g.c.failed) return a;
+            ty = gc_meet(g, a.ty, b.ty);
+            if (ty && (spirv.is_scalar(ty) || ty.kind == spirv.K_VECTOR)) {
+                return m.select(c, m.convert(a, ty), m.convert(b, ty));
+            }
+        }
+        // (a struct, or a side that may not be worked out for nothing)
+        spirv.Id yes = m.new_id(), no = m.new_id(), end = m.new_id();
+        m.act(spirv.OP_SELECTION_MERGE, {end, 0});
+        m.last(spirv.OP_BRANCH_CONDITIONAL, {c.id, yes, no});
+        m.label(yes);
+        if (!cheap) a = gc_expr(g, t, x);
+        spirv.Id after_a = m.fn.block;
+        bool a_ends = m.fn.dead;
+        size_t place = m.fn.body.len;            // (a's conversion goes here: b's type isn't known yet)
+        m.jump(end);
+        m.label(no);
+        if (!cheap) b = gc_expr(g, t, y);
+        if (g.c.failed) return c;
+        ty = gc_meet(g, a.ty, b.ty);
+        if (!ty) {
+            gc_error(g, t.f, n.first, "a ? : of two types that don't meet (on the GPU)");
+            return c;
+        }
+        b = m.convert(b, ty);
+        spirv.Id after_b = m.fn.block;
+        bool b_ends = m.fn.dead;
+        m.jump(end);
+        if (a.ty != ty && !a_ends) {
+            spirv.Words tail = {};
+            defer tail.free();
+            tail.append(m.fn.body.ptr[place..m.fn.body.len]);
+            m.fn.body.len = place;
+            m.fn.dead = false;
+            a = m.convert(a, ty);
+            m.fn.body.append(tail);
+        }
+        m.label(end);
+        if (a_ends && b_ends) m.last(spirv.OP_UNREACHABLE, {});
+        if (ty.kind == spirv.K_VOID) return {0, ty};
+        if (a_ends || b_ends) return a_ends ? b : a;
+        return {m.op(spirv.OP_PHI, ty.id, {a.id, after_a, b.id, after_b}), ty};
+    }
+
+    // ++x, x--, ...
+    spirv.Value gc_step(GpuCode *g, Typer *t, ast.Node *n, bool before) {
+        spirv.Place p = gc_place(g, t, n.kids[0]);
+        if (g.c.failed) return gc_bad(g);
+        spirv.Value old = g.m.load(&p);
+        bool up = str.eq(t.toks[n.op].text, "++");
+        spirv.Value now = gc_binary(g, t, n, up ? "+" : "-", old, g.m.int_value(1));
+        now = gc_set(g, t.f, n.op, &p, now, gpu_type_of(t, n.kids[0]));
+        return before ? now : old;
+    }
+
+    spirv.Value gc_assign(GpuCode *g, Typer *t, ast.Node *n, str.Str op) {
+        ast.Node *x = n.kids[0], *y = n.kids[1];
+        if (gpu_no_room_item(t, x)) return gc_expr(g, t, y);      // (uv of 0: never runs)
+        Type *xt = gpu_type_of(t, x);
+        if (op.len == 1) {
+            spirv.Place p = gc_place(g, t, x);
+            if (g.c.failed) return gc_bad(g);
+            spirv.Value v = gc_bare(y).kind == ast.INIT_LIST ? gc_list(g, t, gc_bare(y), xt) : gc_expr(g, t, y);
+            return gc_set(g, t.f, n.op, &p, v, xt);
+        }
+        spirv.Place p = gc_place(g, t, x);
+        spirv.Value b = gc_expr(g, t, y);
+        if (g.c.failed) return b;
+        spirv.Value a = g.m.load(&p);
+        return gc_set(g, t.f, n.op, &p, gc_binary(g, t, n, op[0..op.len - 1], a, b), xt);
+    }
+
+    spirv.Value gc_expr_now(GpuCode *g, Typer *t, ast.Node *n) {
+        spirv.Module *m = &g.m;
+        switch (n.kind) {
+        case ast.NUMBER:
+            return gc_number(g, t.toks[n.first].text);
+        case ast.CHAR:
+            return m.int_value((int)gpu_char_value(t.toks[n.first].text));
+        case ast.PAREN:
+            return n.kids.len ? gc_expr(g, t, n.kids[0]) : gc_bad(g);
+        case ast.NAME:
+        case ast.INDEX: {
+            spirv.Place p = gc_place(g, t, n);
+            return m.load(&p);
+        }
+        case ast.UNARY: {
+            str.Str op = t.toks[n.op].text;
+            if (str.eq(op, "++") || str.eq(op, "--")) return gc_step(g, t, n, true);
+            spirv.Value v = gc_expr(g, t, n.kids[0]);
+            if (g.c.failed) return v;
+            if (str.eq(op, "!")) return m.opposite(v);
+            if (str.eq(op, "-")) return m.negate(v);
+            if (str.eq(op, "+")) return v;
+            spirv.Value not = str.eq(op, "~") ? m.complement(v) : (spirv.Value){};
+            if (not.ty) return not;
+            break;
+        }
+        case ast.POSTFIX:
+            return gc_step(g, t, n, false);
+        case ast.BINARY: {
+            str.Str op = t.toks[n.op].text;
+            if (gc_is_assign(op)) return gc_assign(g, t, n, op);
+            if (str.eq(op, "&&") || str.eq(op, "||")) return gc_logic(g, t, n, op[0] == '&');
+            spirv.Value x = gc_expr(g, t, n.kids[0]), y = gc_expr(g, t, n.kids[1]);
+            return str.eq(op, ",") ? y : gc_binary(g, t, n, op, x, y);
+        }
+        case ast.TERNARY:
+            return gc_ternary(g, t, n);
+        case ast.CALL:
+            return gc_call(g, t, n);
+        case ast.MEMBER: {
+            str.Str f = t.toks[n.name].text;
+            Type *bt = gpu_type_of(t, n.kids[0]);
+            if (gpu_is_texture(bt)) return gc_texture_size(g, t, n, f);
+            GpuBound *b = gc_bound(g, t, n.kids[0]);
+            if (b) {                             // a slice's length
+                if (!str.eq(f, "len")) {
+                    gc_error(g, t.f, n.name, "a slice's .ptr (GPU code has no pointers)");
+                    return gc_bad(g);
+                }
+                GpuBound slice = *b;
+                return gc_slice_len(g, &slice);
+            }
+            Type *br = real(bt);
+            if (str.eq(f, "len") && br && br.kind == TY_ARRAY) {     // an array's
+                size_t len = is_zero_array(br) ? 0 : gc_length(g, t.f, n.first, br);
+                return m.uint((unsigned)len);
+            }
+            if (str.eq(f, "len") && !gpu_is_struct(bt)) break;
+            spirv.Place p = gc_place(g, t, n);
+            return m.load(&p);
+        }
+        case ast.CAST: {
+            Type *ty = gpu_type_of(t, n);
+            spirv.Ty *to = gc_type(g, t.f, n.first, ty);
+            ast.Node *what = gc_bare(n.kids[n.kids.len - 1]);
+            bool unused = to && to.kind == spirv.K_VOID;     // (void)x
+            if (unused && (gc_bound(g, t, what) || (what.kind == ast.INDEX && gc_is_textures(g, t, what.kids[0])))) {
+                return {0, to};                      // (a slice or a texture has no value)
+            }
+            spirv.Value v = gc_expr(g, t, what);
+            if (g.c.failed) return v;
+            if (unused) return {0, to};
+            v = gc_as(g, v, ty, to);
+            if (v.ty == to) return v;
+            gc_error(g, t.f, n.first, "a cast the GPU doesn't have");
+            return v;
+        }
+        case ast.COMPOUND:
+            return gc_list(g, t, n.kids[1], gpu_type_of(t, n));
+        case ast.SLICE:
+            gc_error(g, t.f, n.first, "a part of a slice, a[lo..hi], here (on the GPU only given to "
+                     "a function: f(a[lo..hi]))");
+            return gc_bad(g);
+        case ast.INIT_LIST:
+            gc_error(g, t.f, n.first, "a { } whose type clc can't tell here: write (vec3){ ... }");
+            return gc_bad(g);
+        default:
+            break;
+        }
+        char what[200];
+        snprintf(what, sizeof what, "this (%.*s ...) isn't on the GPU yet", (int)t.toks[n.first].text.len,
+                 t.toks[n.first].text.ptr);
+        gc_error(g, t.f, n.first, what);
+        return gc_bad(g);
+    }
+
+    // --- { } ---
+
+    // A { } for type want: its fields, items, numbers, in order or by name;
+    // the ones left out are zero.
+    spirv.Value gc_list(GpuCode *g, Typer *t, ast.Node *items, const Type *want) {
+        spirv.Module *m = &g.m;
+        bool saved = g.dbl;
+        defer g.dbl = saved;
+        spirv.Ty *ty = want ? gc_type(g, t.f, items.first, want) : NULL;
+        if (!ty) {
+            if (!g.c.failed) gc_error(g, t.f, items.first, "a { } whose type clc can't tell here");
+            return gc_bad(g);
+        }
+        g.dbl = gpu_dbl_type(want);
+        if (!items.kids.len) return m.zero(ty);
+        if (spirv.is_scalar(ty)) {
+            if (items.kids.len == 1) return gc_to(g, t, items.kids[0], want);
+            gc_error(g, t.f, items.first, "more than one item for a number");
+            return gc_bad(g);
+        }
+        if (ty.kind == spirv.K_VECTOR || ty.kind == spirv.K_MATRIX) return gc_numbers(g, t, items, want, ty);
+        // a struct or an array: the item for each field (C's rule: the ones
+        // after a .name = or a [k] = go on from there)
+        Type *r = real(want);
+        bool array = ty.kind == spirv.K_ARRAY;
+        size_t n = ty.count;
+        str.Str name;
+        if (!array) {
+            n = 0;
+            while (field_name_at(r, n, &name)) n++;      // (also the ones that take no room)
+        }
+        if (n > 4096) {
+            gc_error(g, t.f, items.first, "a { } of more than 4096 items");
+            return gc_bad(g);
+        }
+        [ast.Node *]list.List slot = {};
+        defer slot.free();
+        slot = slot.resize(n);
+        size_t next = 0;
+        for (size_t j = 0; j < items.kids.len; j++) {
+            ast.Node *it = items.kids[j];
+            if (it.kind == ast.DESIGNATED) {
+                size_t d = it.first, at = str.NONE;
+                if (array) {
+                    if (text.is_punct(&t.toks[d], "[") && it.op == d + 3 && t.toks[d + 1].kind == text.NUMBER) {
+                        at = (size_t)strtoull(t.toks[d + 1].text.ptr, NULL, 0);
+                    }
+                } else if (text.is_punct(&t.toks[d], ".") && it.op == d + 2) {
+                    at = field_number(r, t.toks[d + 1].text);
+                }
+                if (at == str.NONE || at >= n) {
+                    gc_error(g, t.f, it.first, array ? "this [k] = needs a number in the array here (on the GPU)" :
+                             "this .field = isn't one of the struct's (or .a.b =: not on the GPU yet)");
+                    return gc_bad(g);
+                }
+                slot[at] = it.kids[0];
+                next = at + 1;
+                continue;
+            }
+            if (next >= n) {
+                gc_error(g, t.f, array ? it.first : items.first, array ? "more items than the array has" :
+                         "more items than the struct has fields");
+                return gc_bad(g);
+            }
+            slot[next++] = it;
+        }
+        [spirv.Value]list.List parts = {};
+        defer parts.free();
+        for (size_t k = 0; k < n; k++) {
+            Type *ft = r.elem;
+            if (!array) {
+                field_name_at(r, k, &name);
+                ft = field_type(r, name);
+                if (takes_no_room(ft)) continue;         // (not on the GPU: its item is left out)
+            }
+            spirv.Ty *part = array ? ty.elem : ty.fields[parts.len];
+            g.dbl = gpu_dbl_type(ft);
+            parts.push(slot[k] ? gc_to(g, t, slot[k], ft) : m.zero(part));
+            if (g.c.failed) return gc_bad(g);
+        }
+        return m.make(ty, parts);
+    }
+
+    // The same for a vector or a matrix: numbers, vectors (a matrix's
+    // columns: a { } each).
+    spirv.Value gc_numbers(GpuCode *g, Typer *t, ast.Node *items, const Type *want, spirv.Ty *ty) {
+        spirv.Module *m = &g.m;
+        bool mat = ty.kind == spirv.K_MATRIX;
+        // (a vector is a struct with an array in C: {{1, 2, 3}} is {1, 2, 3})
+        while (items.kids.len == 1 && items.kids[0].kind == ast.INIT_LIST &&
+               (!mat || (items.kids[0].kids.len && items.kids[0].kids[0].kind == ast.INIT_LIST))) {
+            items = items.kids[0];
+        }
+        Type *col = NULL;
+        if (mat) {
+            Type *mt = mat_generic(want), *args[2] = {mt.args[1], mt.args[2]};
+            col = std_vec_type(mt, "vec", args[0..2]);
+        }
+        spirv.Ty *one = spirv.scalar_of(ty);
+        unsigned rows = mat ? ty.elem.count : ty.count, most = mat ? rows * ty.count : rows;
+        spirv.Value all[16];
+        unsigned n = 0;
+        for (size_t k = 0; k < items.kids.len; k++) {
+            ast.Node *it = items.kids[k];
+            if (it.kind == ast.DESIGNATED) {
+                gc_error(g, t.f, it.first, "a designated item in a vector's or matrix's { } "
+                         "(on the GPU: the items in order)");
+                return gc_bad(g);
+            }
+            if (it.kind == ast.INIT_LIST && !mat) {
+                gc_error(g, t.f, it.first, "a { } inside a vector's { }");
+                return gc_bad(g);
+            }
+            spirv.Value v = it.kind == ast.INIT_LIST ? gc_list(g, t, it, col) : gc_expr(g, t, it);
+            if (g.c.failed) return v;
+            if (items.kids.len == 1 && v.ty == ty) return v;
+            unsigned parts = v.ty.kind == spirv.K_VECTOR ? v.ty.count : 1;
+            if (n + parts > most || (!spirv.is_scalar(v.ty) && v.ty.kind != spirv.K_VECTOR)) {
+                gc_error(g, t.f, it.first, "more items than the vector or matrix has");
+                return gc_bad(g);
+            }
+            for (unsigned i = 0; i < parts; i++) all[n++] = m.convert(parts > 1 ? m.part(v, i) : v, one);
+        }
+        while (n < most) all[n++] = m.zero(one);
+        if (!mat) return m.make(ty, all[0..n]);
+        spirv.Value cols[4];
+        for (unsigned i = 0; i < ty.count; i++) cols[i] = m.make(ty.elem, all[i * rows..(i + 1) * rows]);
+        return m.make(ty, cols[0..ty.count]);
+    }
+
+    // --- statements ---
+
+    void gc_run_defers(GpuCode *g, Typer *t, size_t mark) {
+        [Var]list.List hidden = {};
+        defer hidden.free();
+        size_t count = g.defers.len;
+        for (size_t k = count; k > mark && !g.c.failed && !g.m.fn.dead; k--) {
+            GpuDefer d = g.defers[k - 1];
+            // (it sees the names of where it was written)
+            hidden.clear();
+            hidden.append(t.vars.ptr[d.vars..t.vars.len]);
+            size_t all = t.vars.len;
+            t.vars.len = d.vars;
+            g.defers.len = k - 1;
+            if (d.n.kids.len) gc_stmt(g, t, d.n.kids[0]);
+            t.vars.len = d.vars;
+            t.vars.append(hidden);
+            t.vars.len = all;
+        }
+        // (the ones run are still there: other ways out run them too)
+        g.defers.len = count;
+    }
+
+    void gc_block(GpuCode *g, Typer *t, ast.Node *n) {
+        size_t mark = t.vars.len, dmark = g.defers.len;
+        for (size_t k = 0; k < n.kids.len && !g.c.failed; k++) gc_stmt(g, t, n.kids[k]);
+        gc_run_defers(g, t, dmark);              // the block's end
+        g.defers.len = dmark;
+        t.vars.len = mark;
+    }
+
+    // A statement of its own names (an if's, a loop's body).
+    void gc_body(GpuCode *g, Typer *t, ast.Node *n) {
+        size_t mark = t.vars.len, dmark = g.defers.len;
+        gc_stmt(g, t, n);
+        gc_run_defers(g, t, dmark);
+        g.defers.len = dmark;
+        t.vars.len = mark;
+    }
+
+    void gc_decl(GpuCode *g, Typer *t, ast.Node *n) {
+        TyDecl d;
+        if (!read_decl_resolved(t.f, n.first, n.last + 1, &d)) {
+            gc_error(g, t.f, n.first, "a declaration clc can't read here");
+            return;
+        }
+        for (size_t k = 0; k < d.names.len && !g.c.failed; k++) {
+            size_t nt = d.names[k].name;
+            Type *ty = gpu_type(d.names[k].type);
+            if (nt == NO_TOKEN || (ty && ty.kind == TY_FUNC)) continue;
+            spirv.Ty *vt = gc_type(g, t.f, nt, ty);
+            if (!vt) return;
+            GpuLocal l = {nt, g.m.variable(vt, t.toks[nt].text)};
+            size_t eq = d.names[k].value;
+            add_var(t, nt, ty);
+            g.locals.push(l);
+            for (size_t j = 0; j < n.kids.len && eq != NO_TOKEN && !g.m.fn.dead; j++) {
+                if (n.kids[j].first <= eq) continue;
+                bool saved = g.dbl;
+                g.dbl = gpu_dbl_type(ty);         // (double x = 0.1)
+                spirv.Value v = gc_to(g, t, n.kids[j], ty);
+                g.dbl = saved;
+                if (!g.c.failed) g.m.store(&l.place, v);
+                break;
+            }
+        }
+    }
+
+    // A loop's body: break and continue go to l.
+    void gc_loop_body(GpuCode *g, Typer *t, ast.Node *n, spirv.Loop *l) {
+        GpuJump j = {true, l.end, l.step, false, g.defers.len};
+        g.jumps.push(j);
+        gc_body(g, t, n);
+        g.jumps.len--;
+        l.reached = l.reached || g.jumps.ptr[g.jumps.len].reached;
+    }
+
+    void gc_switch(GpuCode *g, Typer *t, ast.Node *n) {
+        spirv.Module *m = &g.m;
+        spirv.Value v = gc_expr(g, t, n.kids[0]);
+        ast.Node *body = n.kids[1];
+        if (g.c.failed) return;
+        if (spirv.is_float(v.ty) || !spirv.is_scalar(v.ty) || body.kind != ast.BLOCK) {
+            gc_error(g, t.f, n.first, "a switch the GPU can't have (of an integer, with a { })");
+            return;
+        }
+        v = m.convert(v, m.common(v.ty, v.ty));
+        // each case's block (one for case 1: case 2:), before any is written
+        spirv.Id end = m.new_id(), other = end;
+        spirv.Words at = {}, cases = {};
+        defer {
+            at.free();
+            cases.free();
+        }
+        bool was_label = false;
+        for (size_t k = 0; k < body.kids.len && !g.c.failed; k++) {
+            ast.Node *c = body.kids[k];
+            bool is_label = c.kind == ast.CASE || c.kind == ast.DEFAULT;
+            at.push(!is_label ? 0 : was_label ? at[k - 1] : m.new_id());
+            was_label = is_label;
+            if (c.kind == ast.DEFAULT) other = at[k];
+            if (c.kind != ast.CASE) continue;
+            spirv.Value x = m.convert(gc_expr(g, t, c.kids[0]), v.ty);
+            if (g.c.failed) return;
+            if (!x.known) {
+                gc_error(g, t.f, c.first, "a case whose value clc can't work out here");
+                return;
+            }
+            cases.push((unsigned)x.bits);
+            if (spirv.is_wide(v.ty)) cases.push((unsigned)(x.bits >> 32));
+            cases.push(at[k]);
+        }
+        spirv.Words w = {};
+        defer w.free();
+        w.push(v.id);
+        w.push(other);
+        w.append(cases);
+        m.act(spirv.OP_SELECTION_MERGE, {end, 0});
+        m.last(spirv.OP_SWITCH, w);
+        GpuJump j = {false, end, 0, other == end, g.defers.len};
+        g.jumps.push(j);
+        size_t mark = t.vars.len;
+        for (size_t k = 0; k < body.kids.len && !g.c.failed; k++) {
+            if (!at[k]) {
+                gc_stmt(g, t, body.kids[k]);
+            } else if (!k || at[k - 1] != at[k]) {
+                m.jump(at[k]);                   // (falls into it, if something comes here)
+                m.label(at[k]);
+            }
+        }
+        gc_run_defers(g, t, j.defers);
+        g.defers.len = j.defers;
+        t.vars.len = mark;
+        g.jumps.len--;
+        bool reached = g.jumps.ptr[g.jumps.len].reached || !m.fn.dead;
+        m.jump(end);
+        m.label(end);
+        if (!reached) m.last(spirv.OP_UNREACHABLE, {});
+    }
+
+    void gc_stmt(GpuCode *g, Typer *t, ast.Node *n) {
+        spirv.Module *m = &g.m;
+        if (!n || g.c.failed) return;
+        if (m.fn.dead && n.kind != ast.DECL) return;     // (after a return, a break)
+        switch (n.kind) {
+        case ast.DECL:
+            gc_decl(g, t, n);
+            return;
+        case ast.BLOCK:
+            gc_block(g, t, n);
+            return;
+        case ast.EMPTY:
+            return;
+        case ast.IF: {
+            int known = bound_cond(t, n.kids[0], gpu_type);    // type.kind(T, ...): only the
+            spirv.Value c = {};                               // branch this copy takes
+            if (known < 0) {
+                c = m.truth(gc_expr(g, t, n.kids[0]));
+                if (g.c.failed) return;
+                if (c.known) known = c.bits != 0;
+            }
+            if (known >= 0) {
+                if (known) gc_body(g, t, n.kids[1]);
+                else if (n.kids.len > 2) gc_body(g, t, n.kids[2]);
+                return;
+            }
+            spirv.If i;
+            m.if_begin(&i, c);
+            gc_body(g, t, n.kids[1]);
+            if (n.kids.len > 2) {
+                m.if_else(&i);
+                gc_body(g, t, n.kids[2]);
+            }
+            m.if_end(&i);
+            return;
+        }
+        case ast.WHILE: {
+            spirv.Loop l;
+            m.loop_begin(&l);
+            m.loop_test(&l, gc_expr(g, t, n.kids[0]));
+            gc_loop_body(g, t, n.kids[1], &l);
+            m.loop_step(&l);
+            m.loop_end(&l);
+            return;
+        }
+        case ast.DO: {
+            spirv.Loop l;
+            m.loop_begin(&l);
+            gc_loop_body(g, t, n.kids[0], &l);
+            m.loop_step(&l);
+            spirv.Value c = gc_expr(g, t, n.kids[1]);
+            m.loop_end(&l, &c);
+            return;
+        }
+        case ast.FOR: {
+            size_t mark = t.vars.len;
+            spirv.Loop l;
+            gc_stmt(g, t, n.kids[0]);
+            m.loop_begin(&l);
+            if (n.kids[1].kind != ast.EMPTY) m.loop_test(&l, gc_expr(g, t, n.kids[1]));
+            gc_loop_body(g, t, n.kids[3], &l);
+            m.loop_step(&l);
+            if (n.kids[2].kind != ast.EMPTY) gc_expr(g, t, n.kids[2]);
+            m.loop_end(&l);
+            t.vars.len = mark;
+            return;
+        }
+        case ast.SWITCH:
+            gc_switch(g, t, n);
+            return;
+        case ast.CASE:
+        case ast.DEFAULT:
+            gc_error(g, t.f, n.first, "a case inside another statement of its switch");
+            return;
+        case ast.BREAK:
+        case ast.CONTINUE: {
+            size_t k = g.jumps.len;
+            while (k > g.jump_base && n.kind == ast.CONTINUE && !g.jumps[k - 1].loop) k--;
+            if (k == g.jump_base) return;
+            gc_run_defers(g, t, g.jumps[k - 1].defers);
+            if (m.fn.dead) return;
+            GpuJump *j = &g.jumps[k - 1];
+            if (n.kind == ast.BREAK) j.reached = true;
+            m.jump(n.kind == ast.BREAK ? j.end : j.step);
+            return;
+        }
+        case ast.RETURN: {
+            spirv.Value v = {};
+            if (n.kids.len) {
+                g.dbl = gpu_dbl_type(g.ret_type);
+                v = gc_to(g, t, n.kids[0], g.ret_type);
+                g.dbl = false;
+            }
+            gc_run_defers(g, t, g.defer_base);   // (x is read first)
+            if (g.c.failed) return;
+            if (v.id) m.last(spirv.OP_RETURN_VALUE, {v.id});
+            else m.last(spirv.OP_RETURN, {});
+            return;
+        }
+        case ast.DEFER: {                        // runs where its block is left
+            GpuDefer d = {n, t.vars.len};
+            g.defers.push(d);
+            return;
+        }
+        default:
+            gc_expr(g, t, n);
+            return;
+        }
+    }
+
+    // --- ^^ ---
+
+    // A helper written once: its id (0: not yet).
+    spirv.Id gc_helper(GpuCode *g, str.Str key) {
+        for (size_t k = 0; k < g.copies.len; k++) {
+            if (str.eq(g.copies[k].key, key)) return g.copies[k].id;
+        }
+        return 0;
+    }
+
+    void gc_keep_helper(GpuCode *g, str.Str key, spirv.Id id, spirv.Ty *ret) {
+        GpuCopy one = {{}, id, ret};
+        one.key.add(key);
+        g.copies.push(one);
+    }
+
+    // if (c) return v;
+    void gc_return_if(spirv.Module *m, spirv.Value c, spirv.Value v) {
+        spirv.If i;
+        m.if_begin(&i, c);
+        m.last(spirv.OP_RETURN_VALUE, {v.id});
+        m.if_end(&i);
+    }
+
+    // x to the power of the whole number n > 0 or 0, n known.
+    spirv.Value gc_times(spirv.Module *m, spirv.Value x, uint64_t n) {
+        spirv.Value r = {};
+        for (; n; n >>= 1) {
+            if (n & 1) r = r.ty ? m.binary(spirv.MUL, r, x) : x;
+            if (n > 1) x = m.binary(spirv.MUL, x, x);
+        }
+        return r.ty ? r : m.fill(x.ty, 1);
+    }
+
+    // The same, n not known: a loop.
+    spirv.Value gc_times_loop(spirv.Module *m, spirv.Value x, spirv.Value n) {
+        spirv.Place r = m.variable(x.ty), a = m.variable(x.ty), k = m.variable(n.ty);
+        m.store(&r, m.fill(x.ty, 1));
+        m.store(&a, x);
+        m.store(&k, n);
+        spirv.Value none = m.zero(n.ty), one = m.fill(n.ty, 1);
+        spirv.Loop l;
+        m.loop_begin(&l);
+        m.loop_test(&l, m.binary(spirv.DIFFERS, m.load(&k), none));
+        spirv.If i;
+        m.if_begin(&i, m.binary(spirv.DIFFERS, m.binary(spirv.AND, m.load(&k), one), none));
+        m.store(&r, m.binary(spirv.MUL, m.load(&r), m.load(&a)));
+        m.if_end(&i);
+        m.store(&a, m.binary(spirv.MUL, m.load(&a), m.load(&a)));
+        m.store(&k, m.binary(spirv.SHR, m.load(&k), one));
+        m.loop_step(&l);
+        m.loop_end(&l);
+        return m.load(&r);
+    }
+
+    // Integers, exact by squaring and wrapping; a negative power is
+    // 1 / x^n in integer division.
+    void gc_whole_power(spirv.Module *m, spirv.Value x, spirv.Value n) {
+        spirv.Ty *ux = m.scalar(spirv.is_wide(x.ty) ? spirv.K_ULONG : spirv.K_UINT);
+        spirv.Ty *un = m.scalar(spirv.is_wide(n.ty) ? spirv.K_ULONG : spirv.K_UINT);
+        if (spirv.is_signed(n.ty)) {
+            spirv.Value one = m.fill(x.ty, 1), none = m.zero(x.ty), r;
+            r = m.select(m.binary(spirv.SAME, x, one), one, none);
+            if (spirv.is_signed(x.ty)) {
+                spirv.Value less = m.fill(x.ty, -1);
+                spirv.Value odd = m.truth(m.binary(spirv.AND, n, m.fill(n.ty, 1)));
+                r = m.select(m.binary(spirv.SAME, x, less), m.select(odd, less, one), r);
+            }
+            gc_return_if(m, m.binary(spirv.LESS, n, m.zero(n.ty)), r);
+        }
+        spirv.Value v = gc_times_loop(m, m.convert(x, ux), m.convert(n, un));
+        m.last(spirv.OP_RETURN_VALUE, {m.convert(v, x.ty).id});
+    }
+
+    // log2 of a double x > 0: its exponent, and 2 atanh((m - 1) / (m + 1))
+    // of the rest (the GPU has log2 for float only).
+    spirv.Value gc_log2_double(spirv.Module *m, spirv.Value x) {
+        spirv.Ty *d = x.ty, *i = m.scalar(spirv.K_INT);
+        spirv.Id pair = m.type_once(spirv.OP_TYPE_STRUCT, {d.id, i.id});
+        spirv.Id both = m.op(spirv.OP_EXT_INST, pair, {m.maths, spirv.M_FREXP, x.id});
+        spirv.Value f = {m.op(spirv.OP_COMPOSITE_EXTRACT, d.id, {both, 0}), d};
+        spirv.Value e = {m.op(spirv.OP_COMPOSITE_EXTRACT, i.id, {both, 1}), i};
+        spirv.Value low = m.binary(spirv.LESS, f, m.number(d, 0.70710678118654752));
+        f = m.select(low, m.binary(spirv.MUL, f, m.number(d, 2)), f);
+        e = m.select(low, m.binary(spirv.SUB, e, m.int_value(1)), e);
+        spirv.Value one = m.number(d, 1);
+        spirv.Value s = m.binary(spirv.DIV, m.binary(spirv.SUB, f, one), m.binary(spirv.ADD, f, one));
+        spirv.Value s2 = m.binary(spirv.MUL, s, s), sum = m.number(d, 1.0 / 25);
+        for (int k = 11; k >= 0; k--) {
+            sum = m.binary(spirv.ADD, m.binary(spirv.MUL, sum, s2), m.number(d, 1.0 / (2 * k + 1)));
+        }
+        s = m.binary(spirv.MUL, m.binary(spirv.MUL, m.binary(spirv.MUL, m.number(d, 2), s), sum),
+                     m.number(d, 1.4426950408889634074));
+        return m.binary(spirv.ADD, m.convert(e, d), s);
+    }
+
+    // 2 to the power of a double: the whole part by ldexp, the rest by
+    // exp's series on [-ln 2 / 2, ln 2 / 2].
+    spirv.Value gc_exp2_double(spirv.Module *m, spirv.Value t) {
+        spirv.Ty *d = t.ty;
+        t = m.math(spirv.M_F_CLAMP, d, {t, m.number(d, -1100), m.number(d, 1100)});
+        spirv.Value n = m.math(spirv.M_FLOOR, d, {m.binary(spirv.ADD, t, m.number(d, 0.5))});
+        spirv.Value z = m.binary(spirv.MUL, m.binary(spirv.SUB, t, n), m.number(d, 0.69314718055994530942));
+        spirv.Value one = m.number(d, 1), r = one;
+        for (int k = 16; k >= 1; k--) {
+            r = m.binary(spirv.ADD, one, m.binary(spirv.DIV, m.binary(spirv.MUL, r, z), m.number(d, k)));
+        }
+        return m.math(spirv.M_LDEXP, d, {r, m.convert(n, m.scalar(spirv.K_INT))});
+    }
+
+    // A float's (a double's) power: a whole one from -64 to 64 by squaring,
+    // else 2^(y log2 x), with C's rules for 0, x < 0, inf and nan.
+    void gc_float_power(spirv.Module *m, spirv.Value x, spirv.Value y) {
+        spirv.Ty *t = x.ty, *yes = m.scalar(spirv.K_BOOL), *u = m.scalar(spirv.K_UINT);
+        bool wide = t.kind == spirv.K_DOUBLE;
+        spirv.Value none = m.number(t, 0), one = m.number(t, 1), inf, nan;
+        if (wide) {
+            spirv.Ty *two = m.vector(u, 2);
+            inf = m.math(spirv.M_PACK_DOUBLE, t, {m.make(two, {m.uint(0), m.uint(0x7ff00000)})});
+            nan = m.math(spirv.M_PACK_DOUBLE, t, {m.make(two, {m.uint(0), m.uint(0x7ff80000)})});
+        } else {
+            inf = m.same_bits(m.uint(0x7f800000), t);
+            nan = m.same_bits(m.uint(0x7fc00000), t);
+        }
+        gc_return_if(m, m.either(m.binary(spirv.SAME, y, none), m.binary(spirv.SAME, x, one)), one);
+        spirv.Value xn = {m.op(spirv.OP_IS_NAN, yes.id, {x.id}), yes};
+        spirv.Value yn = {m.op(spirv.OP_IS_NAN, yes.id, {y.id}), yes};
+        gc_return_if(m, m.either(xn, yn), m.binary(spirv.ADD, x, y));
+        spirv.Value ax = m.math(spirv.M_F_ABS, t, {x}), ay = m.math(spirv.M_F_ABS, t, {y});
+        spirv.Value endless = {m.op(spirv.OP_IS_INF, yes.id, {y.id}), yes};
+        spirv.Value whole = m.both(m.opposite(endless), m.binary(spirv.SAME, y, m.math(spirv.M_TRUNC, t, {y})));
+        spirv.Value up = m.binary(spirv.GREATER, y, none);
+        spirv.If i;
+        m.if_begin(&i, m.both(whole, m.binary(spirv.LESS_EQ, ay, m.number(t, 64))));
+        spirv.Value r = gc_times_loop(m, x, m.convert(ay, u));
+        m.last(spirv.OP_RETURN_VALUE, {m.select(up, r, m.binary(spirv.DIV, one, r)).id});
+        m.if_end(&i);
+        // (abs(y) an odd number: the ones past the type's whole numbers are even)
+        spirv.Value half = m.binary(spirv.MUL, ay, m.number(t, 0.5));
+        spirv.Value odd = m.both(m.both(whole, m.binary(spirv.LESS, ay, m.number(t, wide ? 9007199254740992.0 :
+                                                                                      16777216.0))),
+                                 m.binary(spirv.DIFFERS, half, m.math(spirv.M_FLOOR, t, {half})));
+        spirv.Value more = m.binary(spirv.GREATER, ax, one);
+        spirv.Value past = m.select(m.binary(spirv.SAME, more, up), inf, none);
+        gc_return_if(m, endless, m.select(m.binary(spirv.SAME, ax, one), one, past));
+        spirv.Value below = m.binary(spirv.LESS, x, none);
+        gc_return_if(m, m.both(below, m.opposite(whole)), nan);
+        spirv.Place out = m.variable(t);
+        spirv.Value x_end = {m.op(spirv.OP_IS_INF, yes.id, {x.id}), yes}, zero = m.binary(spirv.SAME, ax, none);
+        m.if_begin(&i, m.either(zero, x_end));
+        m.store(&out, m.select(m.binary(spirv.SAME, zero, up), none, inf));      // (0 up, inf down: 0)
+        m.if_else(&i);
+        spirv.If j;
+        m.if_begin(&j, m.binary(spirv.SAME, y, m.number(t, 0.5)));
+        m.store(&out, m.math(spirv.M_SQRT, t, {ax}));
+        m.if_else(&j);
+        if (wide) m.store(&out, gc_exp2_double(m, m.binary(spirv.MUL, y, gc_log2_double(m, ax))));
+        else m.store(&out, m.math(spirv.M_EXP2, t, {m.binary(spirv.MUL, y, m.math(spirv.M_LOG2, t, {ax}))}));
+        m.if_end(&j);
+        m.if_end(&i);
+        // (a zero's sign: its top bit)
+        spirv.Value top;
+        if (wide) top = m.part(m.math(spirv.M_UNPACK_DOUBLE, m.vector(u, 2), {x}), 1);
+        else top = m.same_bits(x, u);
+        spirv.Value minus = m.truth(m.binary(spirv.SHR, top, m.uint(31)));
+        r = m.load(&out);
+        m.last(spirv.OP_RETURN_VALUE, {m.select(m.both(odd, minus), m.negate(r), r).id});
+    }
+
+    // x ^^ y, two numbers.
+    spirv.Value gc_power(GpuCode *g, spirv.Value x, spirv.Value y) {
+        spirv.Module *m = &g.m;
+        bool whole = !spirv.is_float(x.ty) && !spirv.is_float(y.ty);
+        if (whole) {
+            x = m.convert(x, m.common(x.ty, x.ty));
+            y = m.convert(y, m.common(y.ty, y.ty));
+            if (y.known && !(spirv.is_signed(y.ty) && (int64_t)y.bits < 0)) return gc_times(m, x, y.bits);
+        } else {
+            spirv.Ty *t = m.scalar(x.ty.kind == spirv.K_DOUBLE || y.ty.kind == spirv.K_DOUBLE ? spirv.K_DOUBLE :
+                                   spirv.K_FLOAT);
+            x = m.convert(x, t);
+            y = m.convert(y, t);
+            double p = y.known ? spirv.number_of(y) : 0.5;
+            if (p >= -64 && p <= 64 && p == (double)(int)p) {
+                spirv.Value r = gc_times(m, x, (uint64_t)(p < 0 ? -p : p));
+                return p < 0 ? m.binary(spirv.DIV, m.number(t, 1), r) : r;
+            }
+        }
+        char key[40];
+        snprintf(key, sizeof key, "^^ %d %d", (int)x.ty.kind, (int)y.ty.kind);
+        spirv.Id f = gc_helper(g, str.from_c(key));
+        if (!f) {
+            spirv.Fn fn = {};
+            spirv.Id at[2];
+            m.fn_begin(&fn, x.ty, {x.ty.id, y.ty.id}, at);
+            f = fn.id;
+            m.name(f, "power");
+            if (whole) gc_whole_power(m, {at[0], x.ty}, {at[1], y.ty});
+            else gc_float_power(m, {at[0], x.ty}, {at[1], y.ty});
+            m.fn_end(&fn);
+            gc_keep_helper(g, str.from_c(key), f, x.ty);
+        }
+        return {m.op(spirv.OP_FUNCTION_CALL, x.ty.id, {f, x.id, y.id}), x.ty};
+    }
+
+    // --- textures ---
+
+    // A texture n names: which of the kernel's, and which of its items
+    // (item.ty NULL: it is no slice). false: none.
+    bool gc_texture(GpuCode *g, Typer *t, ast.Node *n, size_t *which, spirv.Value *item) {
+        spirv.Module *m = &g.m;
+        n = gc_bare(n);
+        *item = {};
+        GpuBound *b = gc_bound(g, t, n);
+        if (b && (b.kind == B_TEXTURE || b.kind == B_TEXTURE_ITEM)) {
+            *which = b.which;
+            if (b.kind == B_TEXTURE_ITEM) *item = b.first;
+            return true;
+        }
+        if (n.kind != ast.INDEX || !gc_is_textures(g, t, n.kids[0])) return false;
+        *which = gc_bound(g, t, n.kids[0]).which;
+        spirv.Ty *u = m.scalar(spirv.K_UINT);
+        spirv.Value i = m.convert(gc_expr(g, t, n.kids[1]), u);
+        spirv.Value last = m.binary(spirv.SUB, gc_value(g, g.textures[*which].length), m.uint(1));
+        *item = m.math(spirv.M_U_MIN, u, {i, last});
+        return true;
+    }
+
+    // Texture n, ready to be sampled (tx: which it is); 0 after an error.
+    spirv.Id gc_sampler(GpuCode *g, Typer *t, ast.Node *n, GpuTexture *tx) {
+        spirv.Module *m = &g.m;
+        size_t which;
+        spirv.Value item;
+        if (!gc_texture(g, t, n, &which, &item)) {
+            if (!g.c.failed) {
+                gc_error(g, t.f, n.first, "a gpu.Texture the GPU can't follow here (a parameter, or an item of "
+                         "a slice of them, is)");
+            }
+            return 0;
+        }
+        *tx = g.textures[which];
+        if (!item.ty) return m.op(spirv.OP_LOAD, tx.type, {tx.var});
+        spirv.Id i = m.op(spirv.OP_COPY, item.ty.id, {item.id});     // (its own id: marked)
+        spirv.Id at = m.op(spirv.OP_ACCESS_CHAIN, m.pointer_id(spirv.IN_TEXTURES, tx.type), {tx.var, i});
+        spirv.Id s = m.op(spirv.OP_LOAD, tx.type, {at});
+        m.mark(i, spirv.D_NON_UNIFORM);
+        m.mark(at, spirv.D_NON_UNIFORM);
+        m.mark(s, spirv.D_NON_UNIFORM);
+        return s;
+    }
+
+    // t.w, t.h
+    spirv.Value gc_texture_size(GpuCode *g, Typer *t, ast.Node *n, str.Str f) {
+        spirv.Module *m = &g.m;
+        if (!str.eq(f, "w") && !str.eq(f, "h")) {
+            char what[300];
+            snprintf(what, sizeof what, ".%.*s of a gpu.Texture: GPU code has its .w and .h "
+                     "only (.nearest, .repeat and .aniso are set on the copy given to gpu.run or "
+                     "gpu.draw)", (int)f.len, f.ptr);
+            gc_error(g, t.f, n.name, what);
+            return gc_bad(g);
+        }
+        GpuTexture tx;
+        spirv.Id s = gc_sampler(g, t, n.kids[0], &tx);
+        if (!s) return gc_bad(g);
+        m.cap(spirv.CAP_IMAGE_QUERY);
+        spirv.Id image = m.op(spirv.OP_IMAGE, tx.image, {s});
+        if (tx.many) m.mark(image, spirv.D_NON_UNIFORM);
+        spirv.Ty *two = m.vector(m.scalar(spirv.K_INT), 2);
+        spirv.Value size = {m.op(spirv.OP_IMAGE_QUERY_SIZE_LOD, two.id, {image, m.int_value(0).id}), two};
+        return m.convert(m.part(size, str.eq(f, "w") ? 0 : 1), m.scalar(spirv.K_UINT));
+    }
+
+    // Argument n as a float, or a vector of count of them.
+    spirv.Value gc_floats(GpuCode *g, Typer *t, ast.Node *n, unsigned count) {
+        spirv.Ty *f = g.m.scalar(spirv.K_FLOAT);
+        spirv.Ty *want = count > 1 ? g.m.vector(f, count) : f;
+        spirv.Value v = {};
+        if (gc_bare(n).kind == ast.INIT_LIST && count > 1) {
+            [spirv.Value]list.List parts = {};
+            defer parts.free();
+            ast.Node *l = gc_bare(n);
+            for (size_t k = 0; k < l.kids.len && k < count; k++) parts.push(g.m.convert(gc_expr(g, t, l.kids[k]), f));
+            while (parts.len < count) parts.push(g.m.zero(f));
+            return g.m.make(want, parts);
+        }
+        v = g.m.convert(gc_expr(g, t, n), want);
+        if (v.ty != want && !g.c.failed) {
+            gc_error(g, t.f, n.first, "a value of another type than where it goes (on the GPU)");
+        }
+        return v;
+    }
+
+    // gpu.sample and the like, name of std/gpu. false: none of them.
+    bool gc_sample(GpuCode *g, Typer *t, ast.Node *n, str.Str name, ast.Node *args[..], spirv.Value *out) {
+        spirv.Module *m = &g.m;
+        spirv.Ty *f = m.scalar(spirv.K_FLOAT), *color = m.vector(f, 4);
+        GpuTexture tx;
+        #define LOD 2
+        #define GRAD 4
+        if (str.eq(name, "shadow") && args.len == 3) {           // the GPU's compare
+            spirv.Id s = gc_sampler(g, t, args[0], &tx);
+            spirv.Value uv = gc_floats(g, t, args[1], 2), z = gc_floats(g, t, args[2], 1);
+            if (g.c.failed) return true;
+            if (g.pixel) *out = {m.op(spirv.OP_SAMPLE_DREF_IMPLICIT, f.id, {s, uv.id, z.id}), f};
+            else *out = {m.op(spirv.OP_SAMPLE_DREF_EXPLICIT, f.id, {s, uv.id, z.id, LOD, m.number(f, 0).id}), f};
+            return true;
+        }
+        bool dir = name.len >= 10 && str.eq(name[0..10], "sample_dir");
+        bool level = str.eq(name, "sample_level") || str.eq(name, "sample_dir_level");
+        bool grad = str.eq(name, "sample_grad");
+        if (!level && !grad && !str.eq(name, "sample") && !str.eq(name, "sample_dir")) return false;
+        if (args.len != (grad ? 4u : level ? 3u : 2u)) return false;
+        if (gpu_is_cube(gpu_type_of(t, args[0])) != dir) {
+            gc_error(g, t.f, n.first, dir ? "gpu.sample_dir reads a gpu.Cube parameter (a cube: gpu.cube); a "
+                     "gpu.Texture is read by gpu.sample(t, uv)" : "a gpu.Cube is read by gpu.sample_dir(c, dir) "
+                     "(or gpu.sample_dir_level(c, dir, lod))");
+            return true;
+        }
+        spirv.Id s = gc_sampler(g, t, args[0], &tx);
+        spirv.Value at = gc_floats(g, t, args[1], dir ? 3 : 2);
+        if (g.c.failed) return true;
+        if (grad) {
+            spirv.Value dx = gc_floats(g, t, args[2], 2), dy = gc_floats(g, t, args[3], 2);
+            *out = {m.op(spirv.OP_SAMPLE_EXPLICIT, color.id, {s, at.id, GRAD, dx.id, dy.id}), color};
+        } else if (level) {
+            spirv.Value lod = gc_floats(g, t, args[2], 1);
+            *out = {m.op(spirv.OP_SAMPLE_EXPLICIT, color.id, {s, at.id, LOD, lod.id}), color};
+        } else if (g.pixel) {                    // (by the pixels' rate: mipmaps)
+            *out = {m.op(spirv.OP_SAMPLE_IMPLICIT, color.id, {s, at.id}), color};
+        } else {
+            *out = {m.op(spirv.OP_SAMPLE_EXPLICIT, color.id, {s, at.id, LOD, m.number(f, 0).id}), color};
+        }
+        return true;
+    }
+
+    // --- std/math, std/vec, std/atomic ---
+
+    // How a function of std/vec or std/math is done there.
+    enum { F_FLOATS = 1,         // floats (an integer: as one), all of one shape
+           F_FLOAT_ONLY,         // the same, no doubles
+           F_NUMBERS,            // floats or integers: signed, unsigned instructions of their own
+           F_LESS, F_LESS_EQ, F_GREATER, F_GREATER_EQ, F_SAME, F_DIFFERS,
+           F_SELECT, F_ANY, F_ALL, F_NONE, F_ROUND, F_DOT, F_LENGTH, F_REFRACT, F_MATRIX, F_TRANSPOSE };
+    struct GpuMath {
+        const char *name;
+        unsigned char how, args, f, s, u;        // GLSL.std.450's: of floats, signed, unsigned
+    };
+    const GpuMath gc_maths[] = {
+        {"cross", F_FLOATS, 2, spirv.M_CROSS}, {"normalize", F_FLOATS, 1, spirv.M_NORMALIZE},
+        {"reflect", F_FLOATS, 2, spirv.M_REFLECT}, {"mix", F_FLOATS, 3, spirv.M_F_MIX},
+        {"step", F_FLOATS, 2, spirv.M_STEP}, {"step_v", F_FLOATS, 2, spirv.M_STEP},
+        {"smoothstep", F_FLOATS, 3, spirv.M_SMOOTH_STEP}, {"floor", F_FLOATS, 1, spirv.M_FLOOR},
+        {"ceil", F_FLOATS, 1, spirv.M_CEIL}, {"trunc", F_FLOATS, 1, spirv.M_TRUNC},
+        {"sqrt", F_FLOATS, 1, spirv.M_SQRT}, {"fract", F_FLOATS, 1, spirv.M_FRACT},
+        {"sin", F_FLOAT_ONLY, 1, spirv.M_SIN}, {"cos", F_FLOAT_ONLY, 1, spirv.M_COS},
+        {"tan", F_FLOAT_ONLY, 1, spirv.M_TAN}, {"asin", F_FLOAT_ONLY, 1, spirv.M_ASIN},
+        {"acos", F_FLOAT_ONLY, 1, spirv.M_ACOS}, {"atan", F_FLOAT_ONLY, 1, spirv.M_ATAN},
+        {"atan2", F_FLOAT_ONLY, 2, spirv.M_ATAN2}, {"sinh", F_FLOAT_ONLY, 1, spirv.M_SINH},
+        {"cosh", F_FLOAT_ONLY, 1, spirv.M_COSH}, {"tanh", F_FLOAT_ONLY, 1, spirv.M_TANH},
+        {"exp", F_FLOAT_ONLY, 1, spirv.M_EXP}, {"exp2", F_FLOAT_ONLY, 1, spirv.M_EXP2},
+        {"log", F_FLOAT_ONLY, 1, spirv.M_LOG}, {"log2", F_FLOAT_ONLY, 1, spirv.M_LOG2},
+        {"min", F_NUMBERS, 2, spirv.M_F_MIN, spirv.M_S_MIN, spirv.M_U_MIN},
+        {"max", F_NUMBERS, 2, spirv.M_F_MAX, spirv.M_S_MAX, spirv.M_U_MAX},
+        {"clamp", F_NUMBERS, 3, spirv.M_F_CLAMP, spirv.M_S_CLAMP, spirv.M_U_CLAMP},
+        {"clamp_v", F_NUMBERS, 3, spirv.M_F_CLAMP, spirv.M_S_CLAMP, spirv.M_U_CLAMP},
+        {"abs", F_NUMBERS, 1, spirv.M_F_ABS, spirv.M_S_ABS}, {"sign", F_NUMBERS, 1, spirv.M_F_SIGN, spirv.M_S_SIGN},
+        {"less", F_LESS, 2}, {"less_eq", F_LESS_EQ, 2}, {"greater", F_GREATER, 2}, {"greater_eq", F_GREATER_EQ, 2},
+        {"same", F_SAME, 2}, {"differs", F_DIFFERS, 2}, {"select", F_SELECT, 3}, {"any", F_ANY, 1}, {"all", F_ALL, 1},
+        {"none", F_NONE, 1}, {"round", F_ROUND, 1}, {"dot", F_DOT, 2}, {"length", F_LENGTH, 1, spirv.M_LENGTH},
+        {"distance", F_LENGTH, 2, spirv.M_DISTANCE}, {"refract", F_REFRACT, 3, spirv.M_REFRACT},
+        {"inverse", F_MATRIX, 1, spirv.M_INVERSE}, {"determinant", F_MATRIX, 1, spirv.M_DETERMINANT},
+        {"transpose", F_TRANSPOSE, 1},
+    };
+
+    const GpuMath *gc_math_named(str.Str name) {
+        for (size_t k = 0; k < gc_maths.len; k++) {
+            if (str.eq(name, str.from_c(gc_maths[k].name))) return &gc_maths[k];
+        }
+        return NULL;
+    }
+
+    // A call of std/vec's or std/math's function name (its own name, like
+    // sqrt or sqrt_f) with args.
+    spirv.Value gc_builtin(GpuCode *g, Typer *t, ast.Node *at, str.Str name, ast.Node *args[..]) {
+        spirv.Module *m = &g.m;
+        size_t u = name.len;                     // (sqrt_f, abs_i, max_d: the part before _x)
+        while (u > 0 && name[u - 1] != '_') u--;
+        const GpuMath *f = gc_math_named(name);
+        if (!f && u > 1) f = gc_math_named(name[0..u - 1]);
+        if (!f || f.args != args.len) {
+            char what[300];
+            snprintf(what, sizeof what, "%.*s (std/vec / std/math: not on the GPU yet)", (int)name.len, name.ptr);
+            gc_error(g, t.f, at.first, what);
+            return gc_bad(g);
+        }
+        bool any_double = false;
+        for (size_t k = 0; k < args.len; k++) any_double = any_double || gpu_is_double(t, args[k]);
+        if (any_double && f.how == F_FLOAT_ONLY) {
+            char what[300];
+            snprintf(what, sizeof what, "%s of a double (the GPU has it for float only: (float)x)", f.name);
+            gc_error(g, t.f, at.first, what);
+            return gc_bad(g);
+        }
+        bool saved = g.dbl;
+        g.dbl = any_double;                      // (max(d, 0.1): a double's 0.1)
+        spirv.Value v[3];
+        for (size_t k = 0; k < args.len; k++) v[k] = gc_expr(g, t, args[k]);
+        g.dbl = saved;
+        if (g.c.failed) return gc_bad(g);
+        // the shape and the number type they meet in
+        unsigned n = 0;
+        spirv.Ty *one = NULL;
+        bool numbers = true;
+        for (size_t k = 0; k < args.len; k++) {
+            if (f.how == F_SELECT && !k) continue;
+            spirv.Ty *s = spirv.scalar_of(v[k].ty);
+            if (v[k].ty.kind == spirv.K_VECTOR) n = v[k].ty.count;
+            numbers = numbers && spirv.is_scalar(s) && v[k].ty.kind != spirv.K_MATRIX;
+            one = one && numbers ? (one == s ? one : m.common(one, s)) : s;
+        }
+        if (f.how == F_TRANSPOSE && v[0].ty.kind == spirv.K_MATRIX) {
+            spirv.Ty *a = v[0].ty, *to = m.matrix(m.vector(a.elem.elem, a.count), a.elem.count);
+            return {m.op(spirv.OP_TRANSPOSE, to.id, {v[0].id}), to};
+        }
+        if (f.how == F_MATRIX && v[0].ty.kind == spirv.K_MATRIX) {
+            return m.math(f.f, f.f == spirv.M_INVERSE ? v[0].ty : one, {v[0]});
+        }
+        if (!numbers || f.how >= F_MATRIX) {
+            char what[300];
+            snprintf(what, sizeof what, "%s of this type isn't on the GPU yet", f.name);
+            gc_error(g, t.f, at.first, what);
+            return gc_bad(g);
+        }
+        bool floats = f.how == F_FLOATS || f.how == F_FLOAT_ONLY || f.how == F_ROUND || f.how == F_LENGTH ||
+                      f.how == F_REFRACT;
+        if (floats && !spirv.is_float(one)) one = m.scalar(spirv.K_FLOAT);
+        if (f.how == F_NUMBERS && one.kind == spirv.K_BOOL) one = m.scalar(spirv.K_INT);
+        spirv.Ty *ty = n ? m.vector(one, n) : one;
+        for (size_t k = 0; k < args.len; k++) {
+            if (!(f.how == F_SELECT && !k) && !(f.how == F_REFRACT && k == 2)) v[k] = m.convert(v[k], ty);
+        }
+        switch (f.how) {
+        case F_FLOATS:
+        case F_FLOAT_ONLY:
+            return m.math(f.f, ty, v[0..args.len]);
+        case F_NUMBERS: {
+            unsigned which = spirv.is_float(one) ? f.f : spirv.is_signed(one) ? f.s : f.u;
+            if (which) return m.math(which, ty, v[0..args.len]);
+            return f.f == spirv.M_F_ABS ? v[0] : m.convert(m.binary(spirv.DIFFERS, v[0], m.zero(ty)), ty);
+        }                                        // (unsigned: abs is itself, sign 0 or 1)
+        case F_LESS: return m.binary(spirv.LESS, v[0], v[1]);
+        case F_LESS_EQ: return m.binary(spirv.LESS_EQ, v[0], v[1]);
+        case F_GREATER: return m.binary(spirv.GREATER, v[0], v[1]);
+        case F_GREATER_EQ: return m.binary(spirv.GREATER_EQ, v[0], v[1]);
+        case F_SAME: return m.all_of(m.binary(spirv.SAME, v[0], v[1]));
+        case F_DIFFERS: return m.any_of(m.binary(spirv.DIFFERS, v[0], v[1]));
+        case F_SELECT: {
+            spirv.Ty *yes = m.scalar(spirv.K_BOOL);
+            spirv.Value c = m.convert(v[0], v[0].ty.kind == spirv.K_VECTOR ? m.vector(yes, v[0].ty.count) : yes);
+            return m.select(c, v[1], v[2]);
+        }
+        case F_ANY:
+        case F_NONE: {
+            spirv.Ty *yes = m.scalar(spirv.K_BOOL);
+            spirv.Value r = m.any_of(m.convert(v[0], n ? m.vector(yes, n) : yes));
+            return f.how == F_NONE ? m.opposite(r) : r;
+        }
+        case F_ALL: {
+            spirv.Ty *yes = m.scalar(spirv.K_BOOL);
+            return m.all_of(m.convert(v[0], n ? m.vector(yes, n) : yes));
+        }
+        case F_ROUND: {                          // C's: half away from zero
+            spirv.Value up = m.binary(spirv.ADD, m.math(spirv.M_F_ABS, ty, {v[0]}), m.fill(ty, 0.5));
+            return m.binary(spirv.MUL, m.math(spirv.M_F_SIGN, ty, {v[0]}), m.math(spirv.M_FLOOR, ty, {up}));
+        }
+        case F_DOT: return m.dot(v[0], v[1]);
+        case F_LENGTH: return m.math(f.f, one, v[0..args.len]);
+        default:                                 // refract(v, normal, eta)
+            return m.math(f.f, ty, {v[0], v[1], m.convert(v[2], m.scalar(spirv.K_FLOAT))});
+        }
+    }
+
+    // atomic.add(&a[i], v): on an int or unsigned item of one of gpu.run's
+    // slices (each gives the old value, as on the CPU). Relaxed:
+    // gpu.wait_group() orders the rest.
+    spirv.Value gc_atomic(GpuCode *g, Typer *t, ast.Node *n, str.Str name, ast.Node *args[..]) {
+        spirv.Module *m = &g.m;
+        if (!args.len) {
+            gc_error(g, t.f, n.first, "std/atomic without its place");
+            return gc_bad(g);
+        }
+        ast.Node *at = gc_bare(args[0]);
+        ast.Node *item = at.kind == ast.UNARY && at.kids.len ? gc_bare(at.kids[0]) : NULL;
+        GpuBound *b = item && item.kind == ast.INDEX ? gc_bound(g, t, item.kids[0]) : NULL;
+        if (!b || b.kind != B_BUFFER) {
+            gc_error(g, t.f, at.first, "std/atomic on the GPU takes an item of one of gpu.run's "
+                     "slices: atomic.add(&a[i], v)");
+            return gc_bad(g);
+        }
+        spirv.Place p = gc_place(g, t, item);
+        if (g.c.failed) return gc_bad(g);
+        if (p.kind != spirv.P_POINTER || (p.ty.kind != spirv.K_INT && p.ty.kind != spirv.K_UINT)) {
+            gc_error(g, t.f, at.first, "std/atomic on the GPU: an int or unsigned item (not a "
+                     "float, bool, 8 / 16 / 64-bit one, nor a vector's: not yet)");
+            return gc_bad(g);
+        }
+        bool swap = str.eq(name, "compare_swap"), load = str.eq(name, "load");
+        spirv.Value v[2];
+        bool fits = args.len == (swap ? 3u : load ? 1u : 2u);
+        for (size_t k = 1; k < args.len && fits; k++) v[k - 1] = m.convert(gc_expr(g, t, args[k]), p.ty);
+        if (g.c.failed) return gc_bad(g);
+        spirv.Id where = m.address(&p), all = m.uint_id(1), relaxed = m.uint_id(0);
+        bool s = p.ty.kind == spirv.K_INT;
+        if (load && fits) return {m.op(spirv.OP_ATOMIC_LOAD, p.ty.id, {where, all, relaxed}), p.ty};
+        if (swap && fits) {                      // (the new value, then the one it must be)
+            return {m.op(spirv.OP_ATOMIC_COMPARE_EXCHANGE, p.ty.id, {where, all, relaxed, relaxed, v[1].id, v[0].id}),
+                    p.ty};
+        }
+        if (str.eq(name, "store") && fits) {
+            m.act(spirv.OP_ATOMIC_STORE, {where, all, relaxed, v[0].id});
+            return {0, m.scalar(spirv.K_VOID)};
+        }
+        unsigned code = str.eq(name, "add") || str.eq(name, "sub") ? spirv.OP_ATOMIC_I_ADD :
+                        str.eq(name, "and") ? spirv.OP_ATOMIC_AND : str.eq(name, "or") ? spirv.OP_ATOMIC_OR :
+                        str.eq(name, "xor") ? spirv.OP_ATOMIC_XOR : str.eq(name, "swap") ? spirv.OP_ATOMIC_EXCHANGE :
+                        str.eq(name, "max") ? (s ? spirv.OP_ATOMIC_S_MAX : spirv.OP_ATOMIC_U_MAX) :
+                        str.eq(name, "min") ? (s ? spirv.OP_ATOMIC_S_MIN : spirv.OP_ATOMIC_U_MIN) : 0;
+        if (!code || !fits) {
+            gc_error(g, t.f, n.first, "this std/atomic function isn't on the GPU");
+            return gc_bad(g);
+        }
+        if (str.eq(name, "sub")) v[0] = m.negate(v[0]);
+        return {m.op(code, p.ty.id, {where, all, relaxed, v[0].id}), p.ty};
+    }
+
+    // --- calls ---
+
+    // n given where a slice goes: which buffer or array it is, its first
+    // item, its length. false if it's neither. (An array that isn't a
+    // whole variable: a copy, whole_from set to where it came from.)
+    bool gc_slice(GpuCode *g, Typer *t, ast.Node *n, GpuBound *out, spirv.Place *from) {
+        spirv.Module *m = &g.m;
+        spirv.Ty *u = m.scalar(spirv.K_UINT);
+        n = gc_bare(n);
+        if (n.kind == ast.SLICE) {               // a[lo..hi]: a part of one
+            ast.Node *lo = NULL, *hi = NULL;
+            for (size_t k = 1; k < n.kids.len; k++) {
+                if (n.kids[k].last < n.op) lo = n.kids[k];
+                else hi = n.kids[k];
+            }
+            if (!gc_slice(g, t, n.kids[0], out, from)) return false;
+            spirv.Value l = lo ? m.convert(gc_expr(g, t, lo), u) : m.uint(0);
+            if (hi) out.len = m.convert(gc_expr(g, t, hi), u);
+            out.first = m.binary(spirv.ADD, out.first, l);
+            out.len = m.binary(spirv.SUB, out.len, l);
+            return !g.c.failed;
+        }
+        GpuBound *b = gc_bound(g, t, n);
+        if (b) {
+            if (b.kind != B_BUFFER && b.kind != B_ARRAY) return false;
+            GpuBound one = *b;
+            one.len = gc_slice_len(g, &one);
+            if (!one.first.ty) one.first = m.uint(0);
+            *out = one;
+            return true;
+        }
+        Type *r = real(gpu_type_of(t, n));
+        if (!r || r.kind != TY_ARRAY) return false;
+        spirv.Place p = gc_place(g, t, n);       // an array here (a local one, a field, a constant)
+        if (g.c.failed || p.ty.kind != spirv.K_ARRAY) return false;
+        if (!spirv.is_variable(&p)) {
+            spirv.Place copy = m.variable(p.ty);
+            m.store(&copy, m.load(&p));
+            *from = p;
+            p = copy;
+        }
+        *out = {.kind = B_ARRAY, .array = p, .first = m.uint(0), .len = m.uint(p.ty.count)};
+        return true;
+    }
+
+    // Function func (of file f), its copy for what is given (one for each
+    // parameter; kind 0: a value) and a generic's types gb: written if it
+    // wasn't. The kernel: given has no first item (a buffer from its start).
+    GpuCopy gc_func(GpuCode *g, program.File *f, ast.Node *func, const GpuBound given[..], const GpuGeneric *gb) {
+        spirv.Module *m = &g.m;
+        str.Buf key = {};
+        defer key.free();
+        char s[60];
+        snprintf(s, sizeof s, "%p", (void *)func);
+        key.add(str.from_c(s));
+        if (gb && gb.def) {
+            for (size_t k = 0; k < gb.count; k++) {
+                key.push('|');
+                c_spelling(gb.types[k], &key);
+            }
+        }
+        for (size_t k = 0; k < given.len; k++) {
+            if (!given[k].kind) continue;
+            snprintf(s, sizeof s, "|%zu:%d %zu %u", k, given[k].kind, given[k].which,
+                     given[k].kind == B_ARRAY ? given[k].array.ty.id : 0u);
+            key.add(str.from_c(s));
+        }
+        for (size_t k = 0; k < g.copies.len; k++) {
+            if (str.eq(g.copies[k].key, key)) return g.copies[k];
+        }
+        // (a function is written in the middle of its caller: its own
+        // names, defers, jumps, types)
+        GpuGeneric old_bind = gpu_generic;
+        gpu_generic = gb ? *gb : (GpuGeneric){};
+        size_t old_bounds = g.bound_base, old_locals = g.local_base, old_defers = g.defer_base;
+        size_t old_jumps = g.jump_base, bounds = g.bound.len, locals = g.locals.len;
+        Type *old_ret = g.ret_type;
+        bool old_dbl = g.dbl;
+        g.bound_base = bounds;
+        g.local_base = locals;
+        g.defer_base = g.defers.len;
+        g.jump_base = g.jumps.len;
+        g.dbl = false;
+        defer {
+            gpu_generic = old_bind;
+            g.bound.len = bounds;
+            g.locals.len = locals;
+            g.defers.len = g.defer_base;
+            g.jumps.len = g.jump_base;
+            g.bound_base = old_bounds;
+            g.local_base = old_locals;
+            g.defer_base = old_defers;
+            g.jump_base = old_jumps;
+            g.ret_type = old_ret;
+            g.dbl = old_dbl;
+        }
+        GpuCopy none = {};
+        Typer t = {};
+        defer t.vars.free();
+        t.f = f;
+        t.toks = f.tokens;
+        g.ret_type = gpu_type(item_type(f, func, func.name, true));
+        spirv.Ty *ret = gc_type(g, f, func.name, g.ret_type);
+        if (!ret) return none;
+        spirv.Words in = {};                     // (its parameters: their types, their ids)
+        spirv.Words ids = {};
+        [spirv.Ty *]list.List of = {};
+        defer {
+            in.free();
+            ids.free();
+            of.free();
+        }
+        spirv.Id u = m.scalar(spirv.K_UINT).id;
+        for (size_t k = 0; k < func.names.len; k++) {
+            const GpuBound *b = k < given.len && given[k].kind ? &given[k] : NULL;
+            spirv.Ty *pt = b ? NULL : gc_type(g, f, func.names[k], gpu_type(param_type(f, func, func.names[k])));
+            of.push(pt);
+            if (!b) {
+                if (!pt) return none;
+                in.push(pt.id);
+                continue;
+            }
+            if (b.kind == B_ARRAY) in.push(m.pointer_id(spirv.IN_FUNCTION, b.array.ty.id));
+            if (b.first.ty) in.push(u);
+            if (b.first.ty && b.kind != B_TEXTURE_ITEM) in.push(u);
+        }
+        ids = ids.resize(in.len);
+        spirv.Fn fn = {};
+        m.fn_begin(&fn, ret, in, ids);
+        GpuCopy copy = {{}, fn.id, ret};
+        copy.key.add(key);
+        g.copies.push(copy);
+        m.name(fn.id, f.tokens[func.name].text);
+        size_t at = 0;
+        spirv.Ty *ut = m.scalar(spirv.K_UINT);
+        for (size_t k = 0; k < func.names.len; k++) {
+            size_t p = func.names[k];
+            add_var(&t, p, gpu_type(param_type(f, func, p)));
+            if (of[k]) {                         // (its own variable: it can be set)
+                GpuLocal l = {p, m.variable(of[k], f.tokens[p].text)};
+                m.store(&l.place, {ids[at++], of[k]});
+                g.locals.push(l);
+                continue;
+            }
+            GpuBound b = given[k];
+            b.f = f;
+            b.tok = p;
+            if (b.kind == B_ARRAY) {
+                b.array.root = ids[at++];
+                b.array.n = 0;
+            }
+            if (b.first.ty) b.first = {ids[at++], ut};
+            if (b.first.ty && b.kind != B_TEXTURE_ITEM) b.len = {ids[at++], ut};
+            g.bound.push(b);
+        }
+        gpu_uses_body(f, func);
+        if (func.kids.len) gc_block(g, &t, func.kids[0]);
+        if (!m.fn.dead) {
+            if (ret.kind == spirv.K_VOID) m.last(spirv.OP_RETURN, {});
+            else m.last(spirv.OP_RETURN_VALUE, {m.zero(ret).id});    // (C: it never comes here)
+        }
+        m.fn_end(&fn);
+        return copy;
+    }
+
+    // One of std/gpu's own functions, name. false: none of them.
+    bool gc_gpu_call(GpuCode *g, Typer *t, ast.Node *n, str.Str name, ast.Node *args[..], spirv.Value *out) {
+        spirv.Module *m = &g.m;
+        *out = {0, m.scalar(spirv.K_VOID)};
+        if (str.eq(name, "wait_group")) {        // the whole group here, its memory writes seen
+            m.act(spirv.OP_CONTROL_BARRIER, {m.uint_id(2), m.uint_id(2), m.uint_id(0x948)});
+            g.has_wait = true;
+            return true;
+        }
+        if (str.eq(name, "discard") && !args.len) {
+            if (!g.pixel) {
+                gc_error(g, t.f, n.first, "gpu.discard is for a gpu.draw's pixel function (its pixel not "
+                         "drawn)");
+                return true;
+            }
+            m.last(spirv.OP_KILL, {});
+            return true;
+        }
+        if ((str.eq(name, "ddx") || str.eq(name, "ddy")) && args.len == 1) {
+            if (!g.pixel) {
+                gc_error(g, t.f, n.first, "gpu.ddx and gpu.ddy are for a gpu.draw's pixel function "
+                         "(its neighbor pixels' values)");
+                return true;
+            }
+            spirv.Value v = gc_expr(g, t, args[0]);
+            if (g.c.failed) return true;
+            if (spirv.scalar_of(v.ty).kind != spirv.K_FLOAT) v = m.convert(v, m.scalar(spirv.K_FLOAT));
+            *out = {m.op(str.eq(name, "ddx") ? spirv.OP_DPDX : spirv.OP_DPDY, v.ty.id, {v.id}), v.ty};
+            return true;
+        }
+        return gc_sample(g, t, n, name, args, out);
+    }
+
+    // A call in GPU code (the checker has passed it).
+    spirv.Value gc_call(GpuCode *g, Typer *t, ast.Node *n) {
+        spirv.Module *m = &g.m;
+        int kv = type_kind_value(t, n, gpu_type);  // type.kind(T, ...): for this copy
+        if (kv >= 0) return m.constant(m.scalar(spirv.K_BOOL), kv != 0);
+        if (kv == -1) {
+            gc_error(g, t.f, n.first, "type.kind: clc can't tell this one's type here");
+            return gc_bad(g);
+        }
+        ast.Node *callee = gc_bare(n.kids[0]);
+        [ast.Node *]list.List args = {};
+        defer args.free();
+        program.File *f = NULL;
+        ast.Node *item = NULL;
+        size_t name;
+        if (callee.kind == ast.GENERIC) {        // std/math's floor(x): _Generic(x, ...)(x)
+            for (size_t j = 1; j < n.kids.len; j++) args.push(n.kids[j]);
+            ast.Node *ch = callee.kids.len > 1 ? callee.kids[1] : NULL;
+            ast.Node *v = ch && ch.kids.len ? ch.kids[ch.kids.len - 1] : NULL;
+            if (v && v.kind == ast.NAME && gpu_resolve(t.f, v.first, &f, &item, &name)) {
+                return gc_builtin(g, t, n, f.tokens[name].text, args);
+            }
+            gc_error(g, t.f, n.first, "a _Generic call clc can't write for the GPU");
+            return gc_bad(g);
+        }
+        if (callee.kind == ast.MEMBER) {         // x.f(...): f(x, ...)
+            Type *xt;
+            ast.Node *gdef;
+            ast.Node *fn = method_of(t, callee, &xt, &gdef, &f);
+            args.push(callee.kids[0]);
+            item = gdef ? gdef : fn;
+            name = fn.name;
+        } else {
+            size_t tok = callee.kind == ast.INSTANCE ? callee.name : callee.first;
+            if (!(callee.kind == ast.NAME && gpu_bound_func(t.f, tok, &f, &item, &name)) &&
+                !gpu_resolve(t.f, tok, &f, &item, &name)) {
+                gc_error(g, t.f, n.first, "a call clc can't follow");
+                return gc_bad(g);
+            }
+        }
+        for (size_t j = 1; j < n.kids.len; j++) args.push(n.kids[j]);
+        spirv.Value out;
+        ast.Node *own = item.kind == ast.GENERIC_DEF && item.kids.len ? item.kids[0] : item;
+        str.Str own_name = f.tokens[own.kind == ast.FUNC ? own.name : name].text;
+        if (f.in_std && str.eq(f.module, "gpu") && gc_gpu_call(g, t, n, f.tokens[name].text, args, &out)) return out;
+        if (f.in_std && str.eq(f.module, "atomic")) return gc_atomic(g, t, n, own_name, args);
+        if (gpu_builtin_module(f)) return gc_builtin(g, t, n, own_name, args);
+        GpuGeneric gb = {};                           // a generic: its copy for these types
+        if (item.kind == ast.GENERIC_DEF) {
+            program.File *go;
+            ast.Node *gd;
+            Type *types[MAX_TYPE_PARAMS];
+            bool ok = false;
+            if (callee.kind == ast.INSTANCE) {   // [float]f(...): written out
+                gd = generic_lookup(t.f, callee.name, false, &go);
+                ok = gd && generic_instance_args(t.f, callee, go, gd, types, NULL);
+            } else if (callee.kind == ast.NAME) {
+                gd = generic_lookup(t.f, callee.first, false, &go);
+                ok = gd && gpu_work_out(t, go, gd, args, types);
+            }
+            if (!ok) {
+                gc_error(g, t.f, n.first, "a generic call whose types clc can't work out here "
+                         "(on the GPU: write which version, [float]f(...))");
+                return gc_bad(g);
+            }
+            gb.file = go;
+            gb.def = gd;
+            gb.count = gd.names.len;
+            for (size_t k = 0; k < gb.count; k++) gb.types[k] = gpu_type(types[k]);
+            f = go;
+            item = gd.kids[0];
+        }
+        GpuGeneric *gbp = gb.def ? &gb : NULL;
+        if (args.len > item.names.len) {
+            gc_error(g, t.f, n.first, "a call with more arguments than the function has parameters");
+            return gc_bad(g);
+        }
+        // each parameter: what is given for it, and the call's arguments
+        [GpuBound]list.List given = {};
+        spirv.Words w = {};
+        [GpuBack]list.List back = {};               // (arrays copied for the call: their items back)
+        defer {
+            given.free();
+            w.free();
+            back.free();
+        }
+        w.push(0);
+        program.File *df = f;                    // (the parameters left out: where their defaults are)
+        ast.Node *d = item.defaults.len || gbp ? item : defaults_in(f, f.tokens[item.name].text, &df);
+        for (size_t k = 0; k < item.names.len && !g.c.failed; k++) {
+            Type *pt = gpu_callee_pt(gbp, f, item, item.names[k]);
+            Type *r = real(pt);
+            GpuBound b = {};
+            if (k < args.len && gpu_is_texture(pt)) {
+                spirv.Value which = {};
+                if (!gc_texture(g, t, args[k], &b.which, &which)) {
+                    if (!g.c.failed) gc_error(g, t.f, args[k].first, "a gpu.Texture the GPU can't follow here (a "
+                                              "parameter, or an item of a slice of them, is)");
+                    return gc_bad(g);
+                }
+                b.kind = which.ty ? B_TEXTURE_ITEM : B_TEXTURE;
+                b.first = which;
+                if (which.ty) w.push(which.id);
+                given.push(b);
+                continue;
+            }
+            if (r && r.kind == TY_SLICE && r.elem && gpu_is_texture(r.elem)) {    // (the kernel's)
+                if (k >= args.len || !gc_is_textures(g, t, args[k])) {
+                    gc_error(g, t.f, k < args.len ? args[k].first : n.first,
+                             "a function's gpu.Texture slice is the whole one gpu.run or gpu.draw was "
+                             "given (texs, not a part of it)");
+                    return gc_bad(g);
+                }
+                b.kind = B_TEXTURES;
+                b.which = gc_bound(g, t, args[k]).which;
+                given.push(b);
+                continue;
+            }
+            if (r && r.kind == TY_SLICE) {
+                GpuBack copied = {};
+                if (k >= args.len || !gc_slice(g, t, args[k], &b, &copied.from)) {
+                    gc_error(g, t.f, k < args.len ? args[k].first : n.first,
+                             "a slice the GPU can't follow here (one of gpu.run's, an array "
+                             "of a size written as a number, or a part of one, is)");
+                    return gc_bad(g);
+                }
+                if (copied.from.kind == spirv.P_POINTER && r.elem && !(r.elem.quals & TQ_CONST) &&
+                    copied.from.class != spirv.IN_PRIVATE) {
+                    copied.copy = b.array;
+                    back.push(copied);
+                }
+                if (b.kind == B_ARRAY) w.push(b.array.root);
+                w.push(b.first.id);
+                w.push(b.len.id);
+                given.push(b);
+                continue;
+            }
+            given.push(b);
+            g.dbl = gpu_dbl_type(pt);             // (its literals as its parameter's type)
+            spirv.Value v;
+            if (k < args.len) {
+                v = gc_to(g, t, args[k], pt);
+            } else {                             // left out: its default, as a C call gets it (read
+                ast.Node *dv = d && k < d.defaults.len ? d.defaults[k] : NULL;   // where it's written)
+                if (!dv) {
+                    gc_error(g, t.f, n.first, "a call with fewer arguments than the function has parameters");
+                    return gc_bad(g);
+                }
+                Typer dt = {};
+                defer dt.vars.free();
+                dt.f = df;
+                dt.toks = df.tokens;
+                GpuGeneric caller = gpu_generic;
+                gpu_generic = gb;                    // (its T's: the copy's)
+                v = gc_to(g, &dt, dv, pt);
+                gpu_generic = caller;
+            }
+            g.dbl = false;
+            w.push(v.id);
+        }
+        if (g.c.failed) return gc_bad(g);
+        GpuCopy copy = gc_func(g, f, item, given, gbp);
+        if (g.c.failed) return gc_bad(g);
+        w[0] = copy.id;
+        out = {m.op(spirv.OP_FUNCTION_CALL, copy.ret.id, w), copy.ret};
+        for (size_t k = 0; k < back.len; k++) m.store(&back[k].from, m.load(&back[k].copy));
+        return out;
+    }
+
+    // --- the entry points ---
+
+    void gc_start(GpuCode *g, GpuCheck *c) {
+        g.c.w = c.w;                             // (its own lists: errors only)
+        g.c.at = c.at;
+        g.c.call = c.call;
+        g.m.start();
+        g.m.named = the_prog.print_spirv;
+        g.m.fn_begin(&g.init, g.m.scalar(spirv.K_VOID), {});
+        g.m.name(g.init.id, "constants");
+        g.m.fn = NULL;
+    }
+
+    void gc_free(GpuCode *g) {
+        g.m.free();
+        for (size_t k = 0; k < g.copies.len; k++) g.copies[k].key.free();
+        g.copies.free();
+        g.buffers.free();
+        g.textures.free();
+        g.values.free();
+        g.bound.free();
+        g.locals.free();
+        g.globals.free();
+        g.defers.free();
+        g.jumps.free();
+        g.init.head.free();
+        g.init.vars.free();
+        g.init.body.free();
+        g.c.chain.free();
+        g.c.open.free();
+        g.c.done.free();
+    }
+
+    // Starts main: the constants worked out first.
+    void gc_main(GpuCode *g, spirv.Fn *fn) {
+        g.m.fn_begin(fn, g.m.scalar(spirv.K_VOID), {});
+        if (g.has_init) g.m.op(spirv.OP_FUNCTION_CALL, g.m.scalar(spirv.K_VOID).id, {g.init.id});
+    }
+
+    // Ends main (and the constants' function), and the module.
+    void gc_finish(GpuCode *g, spirv.Fn *fn, unsigned model, const unsigned mode[..], str.Buf *out, int *needs) {
+        spirv.Module *m = &g.m;
+        m.last(spirv.OP_RETURN, {});
+        m.fn_end(fn);
+        if (g.has_init) {
+            m.fn = &g.init;
+            m.last(spirv.OP_RETURN, {});
+            g.init.before = NULL;
+            m.fn_end(&g.init);
+        }
+        m.entry_point(model, fn.id);
+        spirv.Words w = {};
+        defer w.free();
+        w.push(fn.id);
+        w.append(mode);
+        if (mode.len) spirv.put(&m.modes, spirv.OP_EXECUTION_MODE, w);
+        *needs = g.has_wait ? 4 : 0;             // (whole groups: std/gpu checks n)
+        for (size_t k = 0; k < m.types.len; k++) {
+            spirv.Kind kind = m.types[k].kind;
+            if (kind == spirv.K_DOUBLE) *needs |= 1;
+            if (kind == spirv.K_LONG || kind == spirv.K_ULONG) *needs |= 2;
+        }
+        m.finish(out);
+    }
+
+    // A buffer of items of stored type item (stride bytes apart), at
+    // binding: its variable.
+    spirv.Id gc_buffer(GpuCode *g, spirv.Ty *item, size_t binding, bool read_only, str.Str called) {
+        spirv.Module *m = &g.m;
+        unsigned stride = (item.size + item.align - 1) / item.align * item.align;
+        spirv.Id stored = m.stored_id(item), array = m.new_id(), block = m.new_id();
+        spirv.put(&m.globals, spirv.OP_TYPE_RUNTIME_ARRAY, {array, stored});
+        m.mark(array, spirv.D_ARRAY_STRIDE, {stride});
+        spirv.put(&m.globals, spirv.OP_TYPE_STRUCT, {block, array});
+        m.mark(block, spirv.D_BLOCK);
+        m.mark_field(block, 0, item, 0);
+        if (read_only) m.mark_member(block, 0, spirv.D_NOT_WRITTEN);
+        spirv.Id var = m.global(m.pointer_id(spirv.IN_BUFFER, block), spirv.IN_BUFFER);
+        m.mark(var, spirv.D_SET, {0});
+        m.mark(var, spirv.D_BINDING, {(unsigned)binding});
+        m.name(var, called);
+        return var;
+    }
+
+    // The values' block (g.values): push constants, or past PUSH_MOST bytes
+    // a read-only buffer at binding.
+    void gc_values_block(GpuCode *g, bool in_buffer, size_t binding) {
+        spirv.Module *m = &g.m;
+        spirv.Words w = {};
+        defer w.free();
+        for (size_t k = 0; k < g.values.len; k++) w.push(m.stored_id(g.values[k].ty));
+        spirv.Id block = m.new_id();
+        m.globals.push((unsigned)(w.len + 2) << 16 | spirv.OP_TYPE_STRUCT);
+        m.globals.push(block);
+        m.globals.append(w);
+        m.mark(block, spirv.D_BLOCK);
+        for (size_t k = 0; k < g.values.len; k++) {
+            m.mark_field(block, (unsigned)k, g.values[k].ty, (unsigned)g.values[k].offset);
+            if (in_buffer) m.mark_member(block, (unsigned)k, spirv.D_NOT_WRITTEN);
+        }
+        g.block_class = in_buffer ? spirv.IN_BUFFER : spirv.IN_PUSH;
+        g.block = m.global(m.pointer_id(g.block_class, block), g.block_class);
+        m.name(g.block, "values");
+        if (!in_buffer) return;
+        m.mark(g.block, spirv.D_SET, {0});
+        m.mark(g.block, spirv.D_BINDING, {(unsigned)binding});
+    }
+
+    // One more value in their block, at the next place for a ty.
+    size_t gc_new_value(GpuCode *g, spirv.Ty *ty) {
+        g.push_end = gpu_round(g.push_end, ty.align);
+        GpuValue v = {ty, g.push_end};
+        g.values.push(v);
+        g.push_end += ty.size;
+        return g.values.len - 1;
+    }
+
+    // A value parameter of the kernel (or a part of one, at path): each
+    // number, vector and matrix in it a value of the block, with its GpuArg
+    // (how std/gpu puts it there).
+    bool gc_give(GpuCode *g, program.File *f, size_t p, Type *pt, char *path, size_t path_len, size_t arg,
+                 [GpuArg]list.List *args_out) {
+        Type *r = real(pt);
+        bool array = r && r.kind == TY_ARRAY && !gpu_size_type(pt);
+        if (gpu_is_struct(pt) || array) {
+            str.Str name;
+            Type *ft = array ? r.elem : NULL;
+            size_t n = array ? gc_length(g, f, p, r) : 0;
+            if (g.c.failed) return false;
+            if (n > 32) {
+                gc_error(g, f, p, "an array in a value for every item with a size clc can't "
+                         "see here (or more than 32 items)");
+                return false;
+            }
+            for (size_t k = 0; array ? k < n : gpu_field(r, k, &name, &ft); k++) {
+                int pl = array ? snprintf(path + path_len, 96 - path_len, "[%zu]", k) :
+                         snprintf(path + path_len, 96 - path_len, ".%.*s", (int)name.len, name.ptr);
+                if (pl < 0 || path_len + (size_t)pl >= 95) {
+                    gc_error(g, f, p, "a struct value nested too deep for clc here");
+                    return false;
+                }
+                bool ok = gc_give(g, f, p, ft, path, path_len + (size_t)pl, arg, args_out);
+                path[path_len] = '\0';
+                if (!ok) return false;
+            }
+            return true;
+        }
+        spirv.Ty *ty = gc_type(g, f, p, pt);
+        if (!ty) return false;
+        GpuArg info = {};
+        info.arg = arg;
+        memcpy(info.path, path, path_len + 1);
+        info.kind = 3;
+        size_t at = gc_new_value(g, ty);         // (first: the list grows)
+        info.offset = g.values[at].offset;
+        Base base = arith_base(pt);
+        int narrow = gpu_narrow(pt);
+        if (narrow) info.conv = narrow == 1 || narrow == 3 ? 6 : 7;              // 1 / 2 bytes here, an int there
+        else if (gpu_int64(pt)) info.conv = 0;                                    // (64 bits there too)
+        else if (gpu_size_type(pt) || base == T_LONG || base == T_ULONG) info.conv = 1;  // to 32 bits
+        else if (base == T_BOOL) info.conv = 2;
+        else if (ty.kind == spirv.K_MATRIX && ty.elem.count == 3) {
+            info.conv = 3;                       // vec3 columns: 12 bytes here, 16 there
+            info.cols = ty.count;
+        }
+        args_out.push(info);
+        return true;
+    }
+
+    // Value ty of the kernel, put together from the block's, from number
+    // *next on.
+    spirv.Value gc_given(GpuCode *g, spirv.Ty *ty, size_t *next) {
+        if (ty.kind != spirv.K_STRUCT && ty.kind != spirv.K_ARRAY) return gc_value(g, (*next)++);
+        [spirv.Value]list.List parts = {};
+        defer parts.free();
+        size_t n = ty.kind == spirv.K_STRUCT ? ty.fields.len : ty.count;
+        for (size_t k = 0; k < n; k++) {
+            parts.push(gc_given(g, ty.kind == spirv.K_STRUCT ? ty.fields[k] : ty.elem, next));
+        }
+        return g.m.make(ty, parts);
+    }
+
+    // One of the kernel's textures (many: a slice of them), at binding.
+    size_t gc_new_texture(GpuCode *g, program.File *f, size_t p, size_t binding, bool shadow, bool cube, bool many) {
+        spirv.Module *m = &g.m;
+        GpuTexture x = {p, 0, 0, 0, shadow, cube, many, 0};
+        x.image = m.type_once(spirv.OP_TYPE_IMAGE, {m.scalar(spirv.K_FLOAT).id, cube ? 3 : 1, shadow, 0, 0, 1, 0});
+        x.type = m.type_once(spirv.OP_TYPE_SAMPLED_IMAGE, {x.image});
+        spirv.Id all = x.type;
+        if (many) {
+            all = m.type_once(spirv.OP_TYPE_ARRAY, {x.type, m.uint_id(TEXTURES_MOST)});
+            m.cap(spirv.CAP_NON_UNIFORM);
+            m.cap(spirv.CAP_NON_UNIFORM_TEXTURES);
+            m.extension("SPV_EXT_descriptor_indexing");
+        }
+        x.var = m.global(m.pointer_id(spirv.IN_TEXTURES, all), spirv.IN_TEXTURES);
+        m.mark(x.var, spirv.D_SET, {0});
+        m.mark(x.var, spirv.D_BINDING, {(unsigned)binding});
+        m.name(x.var, f.tokens[p].text);
+        g.textures.push(x);
+        return g.textures.len - 1;
+    }
+
+    // A slice parameter of the kernel: its buffer at binding, its GpuArg.
+    bool gc_new_buffer(GpuCode *g, program.File *f, size_t p, Type *elem, size_t arg, size_t binding,
+                       [GpuArg]list.List *args_out, [GpuLeaf]list.List *leaves_out) {
+        spirv.Module *m = &g.m;
+        GpuArg info = {};
+        info.arg = arg;
+        spirv.Ty *ty = gc_type(g, f, p, elem);
+        if (!ty) return false;
+        if (ty.kind == spirv.K_ARRAY) {
+            gc_error(g, f, p, "a slice of arrays isn't on the GPU yet");
+            return false;
+        }
+        GpuBuffer b = {p, ty};
+        spirv.Ty *item = ty;                     // what the buffer is of
+        int narrow = gpu_narrow(elem);
+        Base base = arith_base(elem);
+        bool vec = ty.kind == spirv.K_VECTOR || ty.kind == spirv.K_MATRIX;
+        if (vec && (ty.kind == spirv.K_MATRIX ? ty.elem.count : ty.count) == 3) {
+            b.numbers = ty.kind == spirv.K_MATRIX ? 3 * ty.count : 3;
+            item = spirv.scalar_of(ty);
+        } else if (narrow) {                     // packed: 4 (2) to a uint there, as here
+            b.bits = narrow == 1 ? -8 : narrow == 2 ? 8 : narrow == 3 ? -16 : 16;
+            item = m.scalar(spirv.K_UINT);
+        } else if (ty.kind == spirv.K_BOOL) {    // 1 byte here, a uint there
+            info.conv = 2;
+        } else if (ty.kind == spirv.K_STRUCT) {  // std430's layout there, copied field by field
+            info.conv = 5;
+            info.leaf_first = leaves_out.len;
+            char path[96] = "";
+            if (!gc_leaves(g, f, p, elem, ty, 0, path, 0, leaves_out)) return false;
+            info.gpu_size = ty.size;
+            info.leaf_count = leaves_out.len - info.leaf_first;
+        } else if (!vec && !gpu_int64(elem) && (gpu_wide(elem) || (is_integer(base) && base_size(base) == 8))) {
+            info.conv = base_signed(base) || gpu_size_type(elem) == 2 ? 4 : 1;   // size_t, long: 8 bytes here,
+        }                                                                        // 4 there
+        bool ro = (elem.quals & TQ_CONST) != 0;
+        info.kind = ro ? 2 : 1;
+        args_out.push(info);
+        b.var = gc_buffer(g, item, binding, ro, f.tokens[p].text);
+        if (b.bits) {                            // its length (the uints don't say it): a value
+            b.length = gc_new_value(g, m.scalar(spirv.K_UINT));
+            GpuArg len = {};
+            len.kind = 4;
+            len.offset = g.values[b.length].offset;
+            len.arg = arg;
+            args_out.push(len);
+        }
+        g.buffers.push(b);
+        return true;
+    }
+
+    // The numbers in a slice's item of type t (ty there), at gpu there and
+    // path in C, into out.
+    bool gc_leaves(GpuCode *g, program.File *f, size_t tok, const Type *t, spirv.Ty *ty, size_t gpu, char *path,
+                   size_t path_len, [GpuLeaf]list.List *out) {
+        Type *r = real(t);
+        if (ty.kind == spirv.K_STRUCT || ty.kind == spirv.K_ARRAY) {
+            bool array = ty.kind == spirv.K_ARRAY;
+            str.Str name;
+            Type *ft = array ? r.elem : NULL;
+            for (size_t k = 0; array ? k < ty.count : gpu_field(r, k, &name, &ft); k++) {
+                int pl = array ? snprintf(path + path_len, 96 - path_len, "[%zu]", k) :
+                         snprintf(path + path_len, 96 - path_len, ".%.*s", (int)name.len, name.ptr);
+                if (pl < 0 || path_len + (size_t)pl >= 95) {
+                    gc_error(g, f, tok, "a struct nested too deep for clc here");
+                    return false;
+                }
+                size_t at = array ? k * gpu_round(ty.elem.size, ty.elem.align) : ty.offsets[k];
+                bool ok = gc_leaves(g, f, tok, ft, array ? ty.elem : ty.fields[k], gpu + at, path,
+                                    path_len + (size_t)pl, out);
+                path[path_len] = '\0';
+                if (!ok) return false;
+            }
+            return true;
+        }
+        GpuLeaf leaf = {};
+        memcpy(leaf.path, path, path_len + 1);
+        leaf.gpu = gpu;
+        Base base = arith_base(t);
+        int narrow = gpu_narrow(t);
+        if (base == T_BOOL) {
+            leaf.conv = 2;
+        } else if (narrow) {                     // a char, a short: an int there
+            leaf.conv = narrow == 1 || narrow == 3 ? 6 : 7;
+        } else if (ty.kind == spirv.K_MATRIX && ty.elem.count == 3) {    // columns 16 apart there
+            leaf.conv = 3;
+            leaf.cols = ty.count;
+        } else if (!gpu_int64(t) && (gpu_wide(t) || (is_integer(base) && base_size(base) == 8))) {
+            leaf.conv = base_signed(base) || gpu_size_type(t) == 2 ? 4 : 1;
+        }
+        out.push(leaf);
+        return true;
+    }
+
+    // A draw's corner: each blended field an output of the corner function's
+    // shader, an input of the pixel's (var: per field; 0 its gpu.Place).
+    bool gc_corner(GpuCode *g, GpuDraw *d, spirv.Ty **ty, [spirv.Id]list.List *vars) {
+        spirv.Module *m = &g.m;
+        *ty = gc_type(g, d.file, d.tok, d.corner);
+        if (!*ty) return false;
+        if (gpu_place(d.corner)) return true;
+        Type *r = real(d.corner);
+        str.Str name;
+        Type *ft;
+        unsigned loc = 0;
+        for (size_t k = 0; gpu_field(r, k, &name, &ft); k++) {
+            if (gpu_place(ft)) {
+                vars.push(0);
+                continue;
+            }
+            spirv.Ty *one = (*ty).fields[k], *s = one.kind == spirv.K_VECTOR ? one.elem : one;
+            bool fits = s.kind == spirv.K_FLOAT || ((s.kind == spirv.K_INT || s.kind == spirv.K_UINT));
+            if (!fits || loc >= 15) {
+                char what[300];
+                snprintf(what, sizeof what, loc >= 15 ? "more than 15 fields to blend in a corner "
+                         "(the GPU's limit: 16 places, one each)" :
+                         "the corner's field %.*s: a type the GPU doesn't blend between corners "
+                         "(float, int, unsigned and their 2, 3, 4-item vectors)", (int)name.len, name.ptr);
+                gc_error(g, d.file, d.tok, what);
+                return false;
+            }
+            unsigned class = d.stage == 1 ? spirv.IN_OUTPUT : spirv.IN_INPUT;
+            spirv.Id v = m.global(m.pointer_id(class, one.id), class);
+            m.mark(v, spirv.D_LOCATION, {loc++});
+            if (s.kind != spirv.K_FLOAT) m.mark(v, spirv.D_FLAT);    // (integers: the first corner's)
+            m.name(v, name);
+            vars.push(v);
+        }
+        return true;
+    }
+
+    // One of the GPU's own inputs, read.
+    spirv.Value gc_input(GpuCode *g, spirv.Ty *ty, unsigned which) {
+        return {g.m.op(spirv.OP_LOAD, ty.id, {g.m.built_in(ty, spirv.IN_INPUT, which)}), ty};
+    }
+
+}
+
+// The shader for gpu.run's kernel func (in file m), run over dims axes (1:
+// n; 2: {w, h}; 3: {w, h, d}), or one of a gpu.draw's two (draw), with
+// gpu.X / Y / Z's places in axis (one per parameter; -1 for a real
+// argument), into *out; what std/gpu needs of each argument into *args_out,
+// the values' size into *push_size, what the GPU must have into *needs.
+// false (an error, at the code, noted at gpu.run) if it can't be written.
+bool gpu_code(GpuCheck *c, program.File *f, ast.Node *func, const int axis[..], int dims,
+              const size_t local[3], str.Buf *out, [GpuArg]list.List *args_out,
+              [GpuLeaf]list.List *leaves_out, size_t *push_size, int *needs, GpuDraw *draw) {
+    GpuCode g = {};
+    defer gc_free(&g);
+    spirv.Module *m = &g.m;
+    gc_start(&g, c);
+    g.pixel = draw && draw.stage == 2;
+    g.c.chain.push(f.tokens[func.name].text);
+    g.kfile = f;
+    spirv.Ty *u = m.scalar(spirv.K_UINT), *u3 = m.vector(u, 3), *f1 = m.scalar(spirv.K_FLOAT);
+    spirv.Ty *f4 = m.vector(f1, 4);
+    for (int k = 0; k < (draw ? 1 : dims); k++) gc_new_value(&g, u);     // (n, n_y, n_z)
+    size_t heads = g.values.len;
+    if (draw) g.push_end = draw.push;
+    // what each parameter is: a buffer, a texture, one of the GPU's own, a value
+    [GpuBound]list.List given = {};
+    defer given.free();
+    size_t binding = draw ? draw.binding : 0;
+    for (size_t k = 0; k < func.names.len && !g.c.failed; k++) {
+        size_t p = func.names[k];
+        Type *pt = gpu_type(param_type(f, func, p)), *r = real(pt);
+        GpuArg info = {};
+        info.arg = k;
+        GpuBound b = {};
+        if (axis[k] == 6) {                      // gpu.GROUP_MEM
+            spirv.Ty *e = r && r.kind == TY_SLICE ? gc_type(&g, f, p, r.elem) : NULL;
+            if (!e) break;
+            if (e.kind == spirv.K_ARRAY) {
+                gc_error(&g, f, p, "group memory of arrays isn't on the GPU yet");
+                break;
+            }
+            args_out.push(info);                 // (kind 0: nothing to give it)
+            GpuBuffer mem = {p, e};
+            mem.group = true;
+            mem.count = (unsigned)(local[0] * local[1] * local[2]);
+            mem.var = m.global(m.pointer_id(spirv.IN_GROUP, m.array(e, mem.count).id), spirv.IN_GROUP);
+            m.name(mem.var, f.tokens[p].text);
+            g.buffers.push(mem);
+            b.kind = B_BUFFER;
+            b.which = g.buffers.len - 1;
+        } else if (axis[k] >= 0) {
+            args_out.push(info);                 // (kind 0)
+        } else if (gpu_is_texture(pt)) {
+            bool shadow = gpu_is_shadow(pt), cube = gpu_is_cube(pt);
+            info.kind = shadow ? 6 : cube ? 7 : 5;   // (6: bound with a comparing sampler)
+            args_out.push(info);
+            b.kind = B_TEXTURE;
+            b.which = gc_new_texture(&g, f, p, binding++, shadow, cube, false);
+        } else if (r && r.kind == TY_SLICE && r.elem && gpu_is_texture(r.elem)) {
+            if (gpu_is_shadow(r.elem) || gpu_is_cube(r.elem)) {
+                gc_error(&g, f, p, "a slice of gpu.Shadow or gpu.Cube (a gpu.Texture slice is of plain "
+                         "textures)");
+                break;
+            }
+            bool had = false;
+            for (size_t j = 0; j < g.textures.len; j++) had = had || g.textures[j].many;
+            if (had) {
+                gc_error(&g, f, p, "one gpu.Texture slice a function (gpu.run, gpu.draw)");
+                break;
+            }
+            info.kind = 8;
+            args_out.push(info);
+            b.kind = B_TEXTURES;
+            b.which = gc_new_texture(&g, f, p, binding++, false, false, true);
+            GpuArg len = {};
+            len.kind = 4;
+            len.arg = k;
+            g.textures[b.which].length = gc_new_value(&g, u);
+            len.offset = g.values[g.textures[b.which].length].offset;
+            args_out.push(len);
+        } else if (r && r.kind == TY_SLICE) {
+            if (!gc_new_buffer(&g, f, p, r.elem, k, binding++, args_out, leaves_out)) break;
+            b.kind = B_BUFFER;
+            b.which = g.buffers.len - 1;
+        } else {
+            char path[96] = "";
+            b.which = g.values.len;              // (its first value)
+            if (!gc_give(&g, f, p, pt, path, 0, k, args_out)) break;
+        }
+        given.push(b);
+    }
+    if (!g.c.failed && g.push_end > VALUES_MOST) {
+        gc_error(&g, f, func.name, "its values take more than 64 KB (more than 128 bytes: a buffer)");
+    }
+    if (g.c.failed) {
+        c.failed = true;
+        return false;
+    }
+    bool in_buffer = draw ? draw.values_at != 0 : g.push_end > PUSH_MOST;
+    gc_values_block(&g, in_buffer, draw ? draw.values_at - 1 : binding);
+    GpuGeneric kernel_bind = gpu_generic;                 // (a generic kernel: the caller set it)
+    GpuCopy kernel = gc_func(&g, f, func, given, &kernel_bind);
+    if (!g.c.failed && draw && g.has_wait) {
+        gc_error(&g, f, func.name, "gpu.wait_group in a gpu.draw's function (its items aren't "
+                 "in groups you can wait for)");
+    }
+    spirv.Ty *corner = NULL;                     // a draw's corner, its blended fields
+    [spirv.Id]list.List blended = {};
+    defer blended.free();
+    if (!g.c.failed && draw) gc_corner(&g, draw, &corner, &blended);
+    if (g.c.failed) {
+        c.failed = true;
+        return false;
+    }
+    // main: the item's place, the arguments, the call
+    spirv.Fn fn = {};
+    gc_main(&g, &fn);
+    spirv.Value at[6] = {}, all[3];
+    spirv.Value corner_in = {};
+    if (!draw) {
+        spirv.Value id = gc_input(&g, u3, spirv.B_GLOBAL_ID);
+        for (int k = 0; k < dims; k++) {
+            at[k] = m.part(id, (unsigned)k);
+            all[k] = gc_value(&g, (size_t)k);
+        }
+        bool groups = false;
+        for (size_t k = 0; k < axis.len; k++) groups = groups || (axis[k] >= 3 && axis[k] <= 5);
+        if (groups) {
+            id = gc_input(&g, u3, spirv.B_LOCAL_ID);
+            for (unsigned k = 0; k < 3; k++) at[3 + k] = m.part(id, k);
+        }
+        if (!g.has_wait) {                       // (a group that waits: every item, none leaves early)
+            spirv.Value past = m.binary(spirv.GREATER_EQ, at[0], all[0]);
+            for (int k = 1; k < dims; k++) past = m.either(past, m.binary(spirv.GREATER_EQ, at[k], all[k]));
+            spirv.If i;
+            m.if_begin(&i, past);
+            m.last(spirv.OP_RETURN, {});
+            m.if_end(&i);
+        }
+    } else if (draw.stage == 1) {
+        at[0] = m.convert(gc_input(&g, m.scalar(spirv.K_INT), spirv.B_VERTEX_INDEX), u);
+    } else {
+        spirv.Value here = gc_input(&g, f4, spirv.B_FRAG_COORD);
+        at[0] = m.convert(m.part(here, 0), u);
+        at[1] = m.convert(m.part(here, 1), u);
+        corner_in = here;
+        if (corner.kind == spirv.K_STRUCT) {
+            [spirv.Value]list.List parts = {};
+            defer parts.free();
+            for (size_t k = 0; k < corner.fields.len; k++) {
+                if (!blended[k]) parts.push(here);
+                else parts.push({m.op(spirv.OP_LOAD, corner.fields[k].id, {blended[k]}), corner.fields[k]});
+            }
+            corner_in = m.make(corner, parts);
+        }
+    }
+    spirv.Words w = {};
+    defer w.free();
+    w.push(kernel.id);
+    for (size_t k = 0; k < func.names.len; k++) {
+        if (given[k].kind) continue;
+        spirv.Ty *want = gc_type(&g, f, func.names[k], gpu_type(param_type(f, func, func.names[k])));
+        spirv.Value v;
+        if (axis[k] == 8) v = corner_in;         // gpu.CORNER
+        else if (axis[k] == 9) v = m.convert(gc_input(&g, m.scalar(spirv.K_INT), spirv.B_INSTANCE_INDEX), want);
+        else if (axis[k] >= 0) v = m.convert(at[axis[k]], want);
+        else v = gc_given(&g, want, &given[k].which);
+        w.push(v.id);
+    }
+    spirv.Value got = {m.op(spirv.OP_FUNCTION_CALL, kernel.ret.id, w), kernel.ret};
+    *push_size = g.push_end;
+    if (!draw) {
+        if (c.into) {                            // gpu.run(t, f, { }): its value into t's pixel
+            spirv.Ty *f0 = f1, *i2 = m.vector(m.scalar(spirv.K_INT), 2);
+            spirv.Value color = c.into == 1 ? m.convert(got, f4) :
+                                m.make(f4, {m.convert(got, f0), m.zero(f0), m.zero(f0), m.number(f0, 1)});
+            spirv.Id image = m.type_once(spirv.OP_TYPE_IMAGE, {f1.id, 1, 0, 0, 0, 2, 0});
+            spirv.Id var = m.global(m.pointer_id(spirv.IN_TEXTURES, image), spirv.IN_TEXTURES);
+            m.mark(var, spirv.D_SET, {0});
+            m.mark(var, spirv.D_BINDING, {(unsigned)(binding + (in_buffer ? 1 : 0))});
+            m.mark(var, spirv.D_NOT_READ);
+            m.cap(spirv.CAP_IMAGE_WRITE_ANY_FORMAT);
+            spirv.If i;
+            spirv.Value inside = m.constant(m.scalar(spirv.K_BOOL), 1);
+            if (g.has_wait) {
+                inside = m.both(m.binary(spirv.LESS, at[0], all[0]), m.binary(spirv.LESS, at[1], all[1]));
+                m.if_begin(&i, inside);
+            }
+            spirv.Value xy = m.convert(m.make(m.vector(u, 2), {at[0], at[1]}), i2);
+            m.act(spirv.OP_IMAGE_WRITE, {m.op(spirv.OP_LOAD, image, {var}), xy.id, color.id});
+            if (g.has_wait) m.if_end(&i);
+        }
+        gc_finish(&g, &fn, 5, {17, (unsigned)local[0], (unsigned)local[1], (unsigned)local[2]}, out, needs);
+        return true;
+    }
+    draw.bindings = binding;
+    if (draw.stage == 1) {
+        spirv.Id place = m.built_in(f4, spirv.IN_OUTPUT, spirv.B_POSITION);
+        spirv.Id size = m.built_in(f1, spirv.IN_OUTPUT, spirv.B_POINT_SIZE);
+        if (corner.kind != spirv.K_STRUCT) m.act(spirv.OP_STORE, {place, got.id});
+        else for (size_t k = 0; k < corner.fields.len; k++) {
+            m.act(spirv.OP_STORE, {blended[k] ? blended[k] : place, m.part(got, (unsigned)k).id});
+        }
+        m.act(spirv.OP_STORE, {size, m.number(f1, 1).id});       // (gpu.POINTS: a pixel each)
+        gc_finish(&g, &fn, 0, {}, out, needs);
+        return true;
+    }
+    int outs = draw.outs >= 2 ? draw.outs : 1;   // several targets: a struct's fields, in order
+    spirv.Id first = 0;
+    for (int k = 0; k < outs; k++) {
+        spirv.Id v = m.global(m.pointer_id(spirv.IN_OUTPUT, f4.id), spirv.IN_OUTPUT);
+        m.mark(v, spirv.D_LOCATION, {(unsigned)k});
+        spirv.Value color = draw.outs >= 2 ? m.part(got, (unsigned)k) : got;
+        if (color.ty.kind == spirv.K_FLOAT) {
+            color = m.make(f4, {color, m.zero(f1), m.zero(f1), m.number(f1, 1)});
+        }
+        m.act(spirv.OP_STORE, {v, color.id});
+        if (!k) first = v;
+    }
+    // lavapipe (Mesa 25.2) reads a fragment shader's push values wrong unless
+    // it reads n (the block's first) too: read, never true (a draw of no
+    // corners has no pixels), no discard (early depth stays)
+    if (g.values.len > heads) {
+        spirv.If i;
+        m.if_begin(&i, m.binary(spirv.SAME, gc_value(&g, 0), m.uint(0)));
+        m.act(spirv.OP_STORE, {first, m.zero(f4).id});
+        m.if_end(&i);
+    }
+    gc_finish(&g, &fn, 4, {7}, out, needs);      // (OriginUpperLeft)
+    return true;
+}
+
+// The reduction's code (std/gpu's reduce_now: gpu.sum, min, max, reduce):
+// items of type t (written at token tok of f), folded by op: 0 +, 1 min,
+// 2 max, 3 func (of file fm: T func(T, T); gb: a generic's types). Groups
+// of group items. false (an error said) if the GPU can't do it.
+//
+//     each item: folds every stride-th item from its own (the ones that
+//     start: stride of them); then the group, half by half (rem: its items
+//     that have a value); the first gives the group's.
+bool gpu_reduce_code(GpuCheck *c, program.File *f, size_t tok, Type *t, int op, program.File *fm,
+                     ast.Node *func, const GpuGeneric *gb, size_t group, str.Buf *out, int *needs) {
+    GpuCode g = {};
+    defer gc_free(&g);
+    spirv.Module *m = &g.m;
+    gc_start(&g, c);
+    g.kfile = f;
+    spirv.Ty *ty = gc_type(&g, f, tok, t);
+    if (ty && ty.kind == spirv.K_ARRAY) gc_error(&g, f, tok, "a reduction of arrays isn't on the GPU yet");
+    GpuCopy fold = {};
+    if (!g.c.failed && func) {
+        g.c.chain.push(fm.tokens[func.name].text);
+        fold = gc_func(&g, fm, func, {}, gb);
+        if (!g.c.failed && g.has_wait) {
+            gc_error(&g, fm, func.name, "a reduction's function waits for its group "
+                     "(gpu.wait_group: its items aren't all there)");
+        }
+    }
+    if (g.c.failed) {
+        c.failed = true;
+        return false;
+    }
+    spirv.Ty *u = m.scalar(spirv.K_UINT), *u3 = m.vector(u, 3);
+    for (int k = 0; k < 3; k++) gc_new_value(&g, u);         // (n, the items, stride)
+    gc_values_block(&g, false, 0);
+    GpuBuffer in = {0, ty}, to = {0, ty}, tile = {0, ty};
+    in.var = gc_buffer(&g, ty, 0, true, "in");
+    to.var = gc_buffer(&g, ty, 1, false, "out");
+    tile.group = true;
+    tile.count = (unsigned)group;
+    tile.var = m.global(m.pointer_id(spirv.IN_GROUP, m.array(ty, tile.count).id), spirv.IN_GROUP);
+    g.buffers.push(in);
+    g.buffers.push(to);
+    g.buffers.push(tile);
+    GpuBound from = {.kind = B_BUFFER, .which = 0}, into = {.kind = B_BUFFER, .which = 1};
+    GpuBound shared = {.kind = B_BUFFER, .which = 2};
+    // x and y into one
+    spirv.Fn both = {};
+    spirv.Id xy[2];
+    m.fn_begin(&both, ty, {ty.id, ty.id}, xy);
+    m.name(both.id, "fold");
+    spirv.Value x = {xy[0], ty}, y = {xy[1], ty}, r;
+    if (op == 0) r = m.binary(spirv.ADD, x, y);
+    else if (op == 1) r = m.select(m.binary(spirv.LESS, y, x), y, x);    // (the first of equal ones)
+    else if (op == 2) r = m.select(m.binary(spirv.LESS, x, y), y, x);
+    else r = {m.op(spirv.OP_FUNCTION_CALL, ty.id, {fold.id, x.id, y.id}), ty};
+    m.last(spirv.OP_RETURN_VALUE, {r.id});
+    spirv.Id fold_id = both.id;
+    m.fn_end(&both);
+
+    spirv.Fn fn = {};
+    gc_main(&g, &fn);
+    spirv.Value li = m.part(gc_input(&g, u3, spirv.B_LOCAL_ID), 0), i = m.part(gc_input(&g, u3, spirv.B_GLOBAL_ID), 0);
+    spirv.Value gi = m.part(gc_input(&g, u3, spirv.B_GROUP_ID), 0);
+    spirv.Value count = gc_value(&g, 1), stride = gc_value(&g, 2), none = m.uint(0);
+    spirv.Value has = m.binary(spirv.LESS, i, stride);
+    spirv.Place acc = m.variable(ty, "acc"), j = m.variable(u, "j"), p;
+    p = gc_slice_item(&g, &from, m.select(has, i, none));
+    m.store(&acc, m.load(&p));
+    spirv.If starts;
+    m.if_begin(&starts, has);
+    m.store(&j, m.binary(spirv.ADD, i, stride));
+    spirv.Loop l;
+    m.loop_begin(&l);
+    m.loop_test(&l, m.binary(spirv.LESS, m.load(&j), count));
+    p = gc_slice_item(&g, &from, m.load(&j));
+    spirv.Value a = m.load(&acc), b = m.load(&p);
+    m.store(&acc, {m.op(spirv.OP_FUNCTION_CALL, ty.id, {fold_id, a.id, b.id}), ty});
+    m.loop_step(&l);
+    m.store(&j, m.binary(spirv.ADD, m.load(&j), stride));
+    m.loop_end(&l);
+    m.if_end(&starts);
+    p = gc_slice_item(&g, &shared, li);
+    m.store(&p, m.load(&acc));
+    spirv.Value size = m.uint((unsigned)group), first = m.binary(spirv.MUL, gi, size);
+    spirv.Value left = m.math(spirv.M_U_MIN, u, {size, m.binary(spirv.SUB, stride, first)});
+    spirv.Value rem = m.select(m.binary(spirv.GREATER, stride, first), left, none);
+    unsigned barrier[3] = {m.uint_id(2), m.uint_id(2), m.uint_id(0x108)};        // (the group, its memory)
+    m.act(spirv.OP_CONTROL_BARRIER, barrier);
+    for (unsigned s = (unsigned)group / 2; s; s >>= 1) {
+        spirv.Value half = m.uint(s), other = m.binary(spirv.ADD, li, half);
+        spirv.If h;
+        m.if_begin(&h, m.both(m.binary(spirv.LESS, li, half), m.binary(spirv.LESS, other, rem)));
+        spirv.Place mine = gc_slice_item(&g, &shared, li), its = gc_slice_item(&g, &shared, other);
+        a = m.load(&mine);
+        b = m.load(&its);
+        m.store(&mine, {m.op(spirv.OP_FUNCTION_CALL, ty.id, {fold_id, a.id, b.id}), ty});
+        m.if_end(&h);
+        rem = m.math(spirv.M_U_MIN, u, {rem, half});
+        m.act(spirv.OP_CONTROL_BARRIER, barrier);
+    }
+    spirv.If last;
+    m.if_begin(&last, m.binary(spirv.SAME, li, none));
+    p = gc_slice_item(&g, &shared, none);
+    a = m.load(&p);
+    p = gc_slice_item(&g, &into, gi);
+    m.store(&p, a);
+    m.if_end(&last);
+    gc_finish(&g, &fn, 5, {17, (unsigned)group, 1, 1}, out, needs);
+    return true;
+}
+
+// The fields of a slice's struct items, for std/gpu to copy one by one:
+// where each is here and there, and an item's size there. false: an error
+// (at token tok, or the call's: at).
+bool gpu_struct_leaves(Typer *w, size_t at, size_t tok, Type *elem, [GpuLeaf]list.List *leaves, size_t *size) {
+    GpuCheck c = {};
+    c.w = w;
+    c.at = at;
+    GpuCode g = {};
+    defer gc_free(&g);
+    gc_start(&g, &c);
+    spirv.Ty *ty = gc_type(&g, w.f, tok, elem);
+    char path[96] = "";
+    if (!ty || !gc_leaves(&g, w.f, tok, elem, ty, 0, path, 0, leaves)) return false;
+    *size = ty.size;
+    return true;
+}

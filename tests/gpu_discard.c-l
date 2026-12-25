@@ -1,5 +1,5 @@
 // needs: gpu
-// gpu.discard() in a pixel function (GLSL's discard): a square drawn over
+// gpu.discard() in a pixel function: a square drawn over
 // a red picture, its left half's pixels discarded (the red stays, and their
 // depth isn't written: a square behind drawn after shows there); on the
 // CPU nothing.

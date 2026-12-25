@@ -1,0 +1,522 @@
+// spirv: a shader module (SPIR-V, what Vulkan takes) built piece by piece:
+// its types and constants (each once), its functions' instructions, and at
+// the end its words.
+//
+//     spirv.Module m = {};
+//     m.start();
+//     defer m.free();
+//     spirv.Fn main = {};
+//     m.fn_begin(&main, m.scalar(spirv.K_VOID), {});
+//     spirv.Value two = m.number(m.scalar(spirv.K_FLOAT), 2), four = m.binary(spirv.MUL, two, two);
+//     ...
+//     m.fn_end(&main);
+//     m.finish(&bytes);
+//
+// - Ids are SPIR-V's: a number for each result (0: none here).
+// - A Ty is a type of the code (bool, float, vec3, a struct). In a buffer
+//   it can be another one (stored_id): a bool is a uint there, structs and
+//   arrays say where their parts are (std430's places).
+// - values.c-l: numbers, vectors, matrices and what is done with them (a
+//   constant's work is done here, by clc). place.c-l: what can be read and
+//   written. flow.c-l: if, loops, switch. print.c-l: the module as text.
+//
+// Numbers: the SPIR-V specification (Khronos), version 1.3.
+#module spirv
+
+#import std/str
+#import std/list
+#import std/map
+#import std/hash
+#import std/arena
+#import std/mem
+#include <string.h>
+
+typedef unsigned Id;
+typedef [unsigned]list.List Words;
+
+enum Op {
+    OP_NAME = 5, OP_EXTENSION = 10, OP_EXT_INST_IMPORT = 11, OP_EXT_INST = 12, OP_MEMORY_MODEL = 14,
+    OP_ENTRY_POINT = 15, OP_EXECUTION_MODE = 16, OP_CAPABILITY = 17, OP_TYPE_VOID = 19, OP_TYPE_BOOL = 20,
+    OP_TYPE_INT = 21, OP_TYPE_FLOAT = 22, OP_TYPE_VECTOR = 23, OP_TYPE_MATRIX = 24, OP_TYPE_IMAGE = 25,
+    OP_TYPE_SAMPLED_IMAGE = 27, OP_TYPE_ARRAY = 28, OP_TYPE_RUNTIME_ARRAY = 29, OP_TYPE_STRUCT = 30,
+    OP_TYPE_POINTER = 32, OP_TYPE_FUNCTION = 33, OP_CONSTANT_TRUE = 41, OP_CONSTANT_FALSE = 42,
+    OP_CONSTANT = 43, OP_CONSTANT_COMPOSITE = 44, OP_CONSTANT_NULL = 46, OP_FUNCTION = 54,
+    OP_FUNCTION_PARAMETER = 55, OP_FUNCTION_END = 56, OP_FUNCTION_CALL = 57, OP_VARIABLE = 59, OP_LOAD = 61,
+    OP_STORE = 62, OP_ACCESS_CHAIN = 65, OP_ARRAY_LENGTH = 68, OP_DECORATE = 71, OP_MEMBER_DECORATE = 72,
+    OP_VECTOR_EXTRACT_DYNAMIC = 77, OP_VECTOR_SHUFFLE = 79, OP_COMPOSITE_CONSTRUCT = 80,
+    OP_COMPOSITE_EXTRACT = 81, OP_COPY = 83, OP_TRANSPOSE = 84, OP_SAMPLE_IMPLICIT = 87, OP_SAMPLE_EXPLICIT = 88,
+    OP_SAMPLE_DREF_IMPLICIT = 89, OP_SAMPLE_DREF_EXPLICIT = 90, OP_IMAGE_WRITE = 99, OP_IMAGE = 100,
+    OP_IMAGE_QUERY_SIZE_LOD = 103, OP_F_TO_U = 109, OP_F_TO_S = 110, OP_S_TO_F = 111, OP_U_TO_F = 112,
+    OP_U_CONVERT = 113, OP_S_CONVERT = 114, OP_F_CONVERT = 115, OP_BITCAST = 124, OP_S_NEGATE = 126,
+    OP_F_NEGATE = 127, OP_I_ADD = 128, OP_F_ADD = 129, OP_I_SUB = 130, OP_F_SUB = 131, OP_I_MUL = 132,
+    OP_F_MUL = 133, OP_U_DIV = 134, OP_S_DIV = 135, OP_F_DIV = 136, OP_U_MOD = 137, OP_S_REM = 138,
+    OP_VECTOR_TIMES_SCALAR = 142, OP_MATRIX_TIMES_SCALAR = 143, OP_VECTOR_TIMES_MATRIX = 144,
+    OP_MATRIX_TIMES_VECTOR = 145, OP_MATRIX_TIMES_MATRIX = 146, OP_DOT = 148, OP_ANY = 154, OP_ALL = 155,
+    OP_IS_NAN = 156, OP_IS_INF = 157, OP_LOGICAL_EQUAL = 164, OP_LOGICAL_NOT_EQUAL = 165, OP_LOGICAL_OR = 166,
+    OP_LOGICAL_AND = 167, OP_LOGICAL_NOT = 168, OP_SELECT = 169, OP_I_EQUAL = 170, OP_I_NOT_EQUAL = 171,
+    OP_U_GREATER = 172, OP_S_GREATER = 173, OP_U_GREATER_EQUAL = 174, OP_S_GREATER_EQUAL = 175,
+    OP_U_LESS = 176, OP_S_LESS = 177, OP_U_LESS_EQUAL = 178, OP_S_LESS_EQUAL = 179, OP_F_EQUAL = 180,
+    OP_F_NOT_EQUAL = 183, OP_F_LESS = 184, OP_F_GREATER = 186, OP_F_LESS_EQUAL = 188,
+    OP_F_GREATER_EQUAL = 190, OP_SHIFT_RIGHT_LOGICAL = 194, OP_SHIFT_RIGHT_ARITHMETIC = 195,
+    OP_SHIFT_LEFT = 196, OP_BITWISE_OR = 197, OP_BITWISE_XOR = 198, OP_BITWISE_AND = 199, OP_NOT = 200,
+    OP_DPDX = 207, OP_DPDY = 208, OP_CONTROL_BARRIER = 224, OP_ATOMIC_LOAD = 227, OP_ATOMIC_STORE = 228,
+    OP_ATOMIC_EXCHANGE = 229, OP_ATOMIC_COMPARE_EXCHANGE = 230, OP_ATOMIC_I_ADD = 234, OP_ATOMIC_S_MIN = 236,
+    OP_ATOMIC_U_MIN = 237, OP_ATOMIC_S_MAX = 238, OP_ATOMIC_U_MAX = 239, OP_ATOMIC_AND = 240,
+    OP_ATOMIC_OR = 241, OP_ATOMIC_XOR = 242, OP_PHI = 245, OP_LOOP_MERGE = 246, OP_SELECTION_MERGE = 247,
+    OP_LABEL = 248, OP_BRANCH = 249, OP_BRANCH_CONDITIONAL = 250, OP_SWITCH = 251, OP_KILL = 252,
+    OP_RETURN = 253, OP_RETURN_VALUE = 254, OP_UNREACHABLE = 255,
+};
+
+// Where memory is (a pointer's storage class).
+enum Class {
+    IN_TEXTURES = 0, IN_INPUT = 1, IN_OUTPUT = 3, IN_GROUP = 4, IN_PRIVATE = 6, IN_FUNCTION = 7, IN_PUSH = 9,
+    IN_BUFFER = 12,
+};
+
+enum Capability {
+    CAP_SHADER = 1, CAP_FLOAT64 = 10, CAP_INT64 = 11, CAP_IMAGE_QUERY = 50, CAP_IMAGE_WRITE_ANY_FORMAT = 56,
+    CAP_NON_UNIFORM = 5301, CAP_NON_UNIFORM_TEXTURES = 5307,
+};
+
+enum Decoration {
+    D_BLOCK = 2, D_COLUMNS = 5, D_ARRAY_STRIDE = 6, D_MATRIX_STRIDE = 7, D_BUILT_IN = 11, D_FLAT = 14,
+    D_NOT_WRITTEN = 24, D_NOT_READ = 25, D_LOCATION = 30, D_BINDING = 33, D_SET = 34, D_OFFSET = 35,
+    D_NON_UNIFORM = 5300,
+};
+
+enum BuiltIn {
+    B_POSITION = 0, B_POINT_SIZE = 1, B_FRAG_COORD = 15, B_GROUP_ID = 26, B_LOCAL_ID = 27, B_GLOBAL_ID = 28,
+    B_VERTEX_INDEX = 42, B_INSTANCE_INDEX = 43,
+};
+
+enum Kind { K_VOID, K_BOOL, K_INT, K_UINT, K_LONG, K_ULONG, K_FLOAT, K_DOUBLE, K_VECTOR, K_MATRIX, K_ARRAY, K_STRUCT };
+
+struct Ty {
+    Kind kind;
+    Ty *elem;                // a vector's scalar, a matrix's column, an array's item
+    unsigned count;          // a vector's items, a matrix's columns, an array's length
+    Ty *fields[..];          // a struct's
+    unsigned offsets[..];    // where each is in a buffer
+    str.Str key;             // which struct it is
+    Id id, stored;           // (0: not written yet)
+    unsigned size, align;    // in a buffer (std430)
+    bool same;               // the same type in a buffer
+};
+
+// A function being written.
+struct Fn {
+    Id id;
+    Words head, vars, body;
+    Id block;                // the block being written
+    bool dead;               // nothing comes here (after a return, a break)
+    Fn *before;              // the one being written around it
+};
+
+struct Module {
+    arena.Arena room;        // the types
+    Id next;
+    [unsigned]list.List caps;
+    Words extensions, entry, modes, names, marks, globals, functions;
+    [Ty *]list.List types;
+    [uint64_t, Id]map.Map *once;     // types and constants written: their words' hash
+    Words whole;                   // the constants made of parts
+    Words in_out;                  // the entry point's inputs and outputs
+    Id maths;                // GLSL.std.450's functions
+    Fn *fn;
+    bool named;              // names for people (print)
+};
+
+void start(Module *m) {
+    m.next = 1;
+    m.once = map.create_map();
+    cap(m, CAP_SHADER);
+    m.maths = new_id(m);
+}
+
+void free(Module *m) {
+    m.room.free_all();
+    m.caps.free();
+    m.extensions.free();
+    m.entry.free();
+    m.modes.free();
+    m.names.free();
+    m.marks.free();
+    m.globals.free();
+    m.functions.free();
+    m.types.free();
+    m.in_out.free();
+    m.whole.free();
+    if (m.once) m.once.free();
+}
+
+Id new_id(Module *m) {
+    return m.next++;
+}
+
+void cap(Module *m, unsigned c) {
+    for (size_t i = 0; i < m.caps.len; i++) {
+        if (m.caps[i] == c) return;
+    }
+    m.caps.push(c);
+}
+
+// An instruction into w.
+void put(Words *w, unsigned op, const unsigned args[..]) {
+    w.push((unsigned)(args.len + 1) << 16 | op);
+    for (size_t i = 0; i < args.len; i++) w.push(args[i]);
+}
+
+// One that ends with a string, or with a string and more words.
+void put_text(Words *w, unsigned op, const unsigned args[..], str.Str s, const unsigned more[..] = {}) {
+    size_t words = s.len / 4 + 1;
+    w.push((unsigned)(args.len + words + more.len + 1) << 16 | op);
+    for (size_t i = 0; i < args.len; i++) w.push(args[i]);
+    for (size_t i = 0; i < words; i++) {
+        unsigned x = 0;
+        for (size_t k = 0; k < 4 && i * 4 + k < s.len; k++) x |= (unsigned)(unsigned char)s[i * 4 + k] << 8 * k;
+        w.push(x);
+    }
+    for (size_t i = 0; i < more.len; i++) w.push(more[i]);
+}
+
+// A type or a constant (its result first, or after its type): the one
+// there already if it was written.
+static Id global_once(Module *m, unsigned op, Id type, const unsigned args[..]) {
+    uint64_t key = hash.bytes(args.ptr, args.len * sizeof(unsigned), (uint64_t)op << 32 | type);
+    Id *had = m.once.get_ptr(&key);
+    if (had) return *had;
+    Id id = new_id(m);
+    m.globals.push((unsigned)(args.len + (type ? 3 : 2)) << 16 | op);
+    if (type) m.globals.push(type);
+    m.globals.push(id);
+    for (size_t i = 0; i < args.len; i++) m.globals.push(args[i]);
+    m.once.insert(&key, &id);
+    return id;
+}
+
+Id type_once(Module *m, unsigned op, const unsigned args[..]) {
+    return global_once(m, op, 0, args);
+}
+
+Id constant_once(Module *m, unsigned op, Id type, const unsigned args[..]) {
+    return global_once(m, op, type, args);
+}
+
+void mark(Module *m, Id id, unsigned decoration, const unsigned args[..] = {}) {
+    unsigned w[8] = {id, decoration};
+    for (size_t i = 0; i < args.len; i++) w[2 + i] = args[i];
+    put(&m.marks, OP_DECORATE, w[0..2 + args.len]);
+}
+
+void mark_member(Module *m, Id id, unsigned k, unsigned decoration, const unsigned args[..] = {}) {
+    unsigned w[8] = {id, k, decoration};
+    for (size_t i = 0; i < args.len; i++) w[3 + i] = args[i];
+    put(&m.marks, OP_MEMBER_DECORATE, w[0..3 + args.len]);
+}
+
+void name(Module *m, Id id, str.Str s) {
+    if (m.named) put_text(&m.names, OP_NAME, {id}, s);
+}
+
+// --- types ---
+
+static unsigned round_up(unsigned x, unsigned a) {
+    return (x + a - 1) / a * a;
+}
+
+bool is_int(const Ty *t) {
+    return t.kind >= K_INT && t.kind <= K_ULONG;
+}
+
+bool is_float(const Ty *t) {
+    return t.kind == K_FLOAT || t.kind == K_DOUBLE;
+}
+
+bool is_signed(const Ty *t) {
+    return t.kind == K_INT || t.kind == K_LONG;
+}
+
+bool is_wide(const Ty *t) {
+    return t.kind == K_LONG || t.kind == K_ULONG || t.kind == K_DOUBLE;
+}
+
+bool is_scalar(const Ty *t) {
+    return t.kind >= K_BOOL && t.kind <= K_DOUBLE;
+}
+
+// The scalar a number type is made of (a matrix's float).
+Ty *scalar_of(Ty *t) {
+    while (t.kind == K_VECTOR || t.kind == K_MATRIX) t = t.elem;
+    return t;
+}
+
+static Ty *new_type(Module *m, Kind kind, Ty *elem, unsigned count) {
+    Ty *t = m.room.alloc(sizeof(Ty));
+    *t = (Ty){};
+    t.kind = kind;
+    t.elem = elem;
+    t.count = count;
+    m.types.push(t);
+    return t;
+}
+
+static Ty *find_type(Module *m, Kind kind, Ty *elem, unsigned count) {
+    for (size_t i = 0; i < m.types.len; i++) {
+        Ty *t = m.types[i];
+        if (t.kind == kind && t.elem == elem && t.count == count && kind != K_STRUCT) return t;
+    }
+    return NULL;
+}
+
+Ty *scalar(Module *m, Kind kind) {
+    Ty *t = find_type(m, kind, NULL, 0);
+    if (t) return t;
+    t = new_type(m, kind, NULL, 0);
+    switch (kind) {
+    case K_VOID: t.id = m.type_once(OP_TYPE_VOID, {}); break;
+    case K_BOOL: t.id = m.type_once(OP_TYPE_BOOL, {}); break;
+    case K_FLOAT: t.id = m.type_once(OP_TYPE_FLOAT, {32}); break;
+    case K_DOUBLE:
+        m.cap(CAP_FLOAT64);
+        t.id = m.type_once(OP_TYPE_FLOAT, {64});
+        break;
+    default:
+        if (is_wide(t)) m.cap(CAP_INT64);
+        t.id = m.type_once(OP_TYPE_INT, {is_wide(t) ? 64u : 32u, is_signed(t) ? 1u : 0u});
+        break;
+    }
+    t.size = t.align = is_wide(t) ? 8 : 4;
+    t.same = kind != K_BOOL;
+    return t;
+}
+
+Ty *vector(Module *m, Ty *elem, unsigned count) {
+    Ty *t = find_type(m, K_VECTOR, elem, count);
+    if (t) return t;
+    t = new_type(m, K_VECTOR, elem, count);
+    t.id = m.type_once(OP_TYPE_VECTOR, {elem.id, count});
+    t.size = elem.size * count;
+    t.align = elem.size * (count == 2 ? 2 : 4);
+    t.same = elem.same;
+    return t;
+}
+
+Ty *matrix(Module *m, Ty *column, unsigned count) {
+    Ty *t = find_type(m, K_MATRIX, column, count);
+    if (t) return t;
+    t = new_type(m, K_MATRIX, column, count);
+    t.id = m.type_once(OP_TYPE_MATRIX, {column.id, count});
+    t.align = column.align;
+    t.size = count * column.align;               // (a vec3 column: 16 apart)
+    t.same = true;
+    return t;
+}
+
+Ty *array(Module *m, Ty *elem, unsigned count) {
+    Ty *t = find_type(m, K_ARRAY, elem, count);
+    if (t) return t;
+    t = new_type(m, K_ARRAY, elem, count);
+    t.id = m.type_once(OP_TYPE_ARRAY, {elem.id, m.uint_id(count)});
+    t.align = elem.align;
+    t.size = count * round_up(elem.size, elem.align);
+    return t;
+}
+
+// The struct called key (NULL: not made yet).
+Ty *find_struct(Module *m, str.Str key) {
+    for (size_t i = 0; i < m.types.len; i++) {
+        if (m.types[i].kind == K_STRUCT && str.eq(m.types[i].key, key)) return m.types[i];
+    }
+    return NULL;
+}
+
+Ty *structure(Module *m, str.Str key, Ty *const fields[..], str.Str called = "") {
+    Ty *t = new_type(m, K_STRUCT, NULL, 0);
+    char *k = m.room.alloc(key.len + 1);
+    memcpy(k, key.ptr, key.len);
+    t.key = k[0..key.len];
+    Ty **f = m.room.alloc(fields.len * sizeof(Ty *));
+    unsigned *at = m.room.alloc(fields.len * sizeof(unsigned));
+    unsigned off = 0, align = 4;
+    for (size_t i = 0; i < fields.len; i++) {
+        f[i] = fields[i];
+        off = round_up(off, f[i].align);
+        at[i] = off;
+        off += f[i].size;
+        if (f[i].align > align) align = f[i].align;
+    }
+    t.fields = f[0..fields.len];
+    t.offsets = at[0..fields.len];
+    t.align = align;
+    t.size = round_up(off, align);
+    // (its own words each time: two structs alike are two types)
+    t.id = new_id(m);
+    m.globals.push((unsigned)(fields.len + 2) << 16 | OP_TYPE_STRUCT);
+    m.globals.push(t.id);
+    for (size_t i = 0; i < fields.len; i++) m.globals.push(f[i].id);
+    m.name(t.id, called);
+    return t;
+}
+
+// The matrix t is or is an array of (its columns' places are said by the
+// struct around it), or NULL.
+static Ty *matrix_in(Ty *t) {
+    while (t.kind == K_ARRAY) t = t.elem;
+    return t.kind == K_MATRIX ? t : NULL;
+}
+
+// Marks field k of struct id, of type t, at offset in a buffer.
+void mark_field(Module *m, Id id, unsigned k, Ty *t, unsigned offset) {
+    m.mark_member(id, k, D_OFFSET, {offset});
+    Ty *mat = matrix_in(t);
+    if (!mat) return;
+    m.mark_member(id, k, D_COLUMNS);
+    m.mark_member(id, k, D_MATRIX_STRIDE, {mat.align});
+}
+
+// t's type in a buffer.
+Id stored_id(Module *m, Ty *t) {
+    if (t.same) return t.id;
+    if (t.stored) return t.stored;
+    if (t.kind == K_BOOL) {
+        t.stored = m.scalar(K_UINT).id;
+    } else if (t.kind == K_VECTOR) {
+        t.stored = m.vector(m.scalar(K_UINT), t.count).id;
+    } else if (t.kind == K_ARRAY) {
+        Id elem = m.stored_id(t.elem), count = m.uint_id(t.count);
+        t.stored = new_id(m);
+        put(&m.globals, OP_TYPE_ARRAY, {t.stored, elem, count});
+        m.mark(t.stored, D_ARRAY_STRIDE, {round_up(t.elem.size, t.elem.align)});
+    } else {
+        for (size_t i = 0; i < t.fields.len; i++) m.stored_id(t.fields[i]);
+        t.stored = new_id(m);
+        m.globals.push((unsigned)(t.fields.len + 2) << 16 | OP_TYPE_STRUCT);
+        m.globals.push(t.stored);
+        for (size_t i = 0; i < t.fields.len; i++) m.globals.push(m.stored_id(t.fields[i]));
+        for (size_t i = 0; i < t.fields.len; i++) {
+            m.mark_field(t.stored, (unsigned)i, t.fields[i], t.offsets[i]);
+        }
+    }
+    return t.stored;
+}
+
+Id pointer_id(Module *m, unsigned class, Id to) {
+    return m.type_once(OP_TYPE_POINTER, {class, to});
+}
+
+// A constant index.
+Id uint_id(Module *m, unsigned v) {
+    return m.constant_once(OP_CONSTANT, m.scalar(K_UINT).id, {v});
+}
+
+// --- functions ---
+
+// An instruction with a result of type, into the function being written.
+Id op(Module *m, unsigned code, Id type, const unsigned args[..]) {
+    Id id = new_id(m);
+    Fn *f = m.fn;
+    if (f.dead) return id;
+    f.body.push((unsigned)(args.len + 3) << 16 | code);
+    f.body.push(type);
+    f.body.push(id);
+    for (size_t i = 0; i < args.len; i++) f.body.push(args[i]);
+    return id;
+}
+
+// One without a result.
+void act(Module *m, unsigned code, const unsigned args[..]) {
+    if (!m.fn.dead) put(&m.fn.body, code, args);
+}
+
+// Ends the block (its last instruction is code).
+void last(Module *m, unsigned code, const unsigned args[..]) {
+    m.act(code, args);
+    m.fn.dead = true;
+}
+
+// Starts block id.
+void label(Module *m, Id id) {
+    m.fn.dead = false;
+    m.fn.block = id;
+    put(&m.fn.body, OP_LABEL, {id});
+}
+
+// Starts a function with parameters of the types params (type ids; *ids:
+// theirs, filled in).
+void fn_begin(Module *m, Fn *f, Ty *ret, const unsigned params[..], unsigned ids[..] = {}) {
+    f.before = m.fn;
+    m.fn = f;
+    if (!f.id) f.id = new_id(m);
+    Words w = {};
+    defer w.free();
+    w.push(ret.id);
+    for (size_t i = 0; i < params.len; i++) w.push(params[i]);
+    Id type = m.type_once(OP_TYPE_FUNCTION, w);
+    put(&f.head, OP_FUNCTION, {ret.id, f.id, 0, type});
+    for (size_t i = 0; i < params.len; i++) {
+        ids[i] = new_id(m);
+        put(&f.head, OP_FUNCTION_PARAMETER, {params[i], ids[i]});
+    }
+    f.block = new_id(m);
+    put(&f.head, OP_LABEL, {f.block});           // (its variables go right after)
+}
+
+void fn_end(Module *m, Fn *f) {
+    m.functions.append(f.head);
+    m.functions.append(f.vars);
+    m.functions.append(f.body);
+    put(&m.functions, OP_FUNCTION_END, {});
+    m.fn = f.before;
+    f.head.free();
+    f.vars.free();
+    f.body.free();
+}
+
+// A variable of the module: of a pointer type, marked by the caller.
+Id global(Module *m, Id pointer, unsigned class, Id value = 0) {
+    Id id = new_id(m);
+    if (value) put(&m.globals, OP_VARIABLE, {pointer, id, class, value});
+    else put(&m.globals, OP_VARIABLE, {pointer, id, class});
+    if (class == IN_INPUT || class == IN_OUTPUT) m.in_out.push(id);
+    return id;
+}
+
+// An input or output that is one of the GPU's own (BuiltIn).
+Id built_in(Module *m, Ty *t, unsigned class, unsigned which) {
+    Id id = m.global(m.pointer_id(class, t.id), class);
+    m.mark(id, D_BUILT_IN, {which});
+    return id;
+}
+
+// The entry point, called main: model 0 a vertex shader, 4 a fragment
+// one, 5 a compute one.
+void entry_point(Module *m, unsigned model, Id main) {
+    put_text(&m.entry, OP_ENTRY_POINT, {model, main}, "main", m.in_out);
+    m.name(main, "main");
+}
+
+void extension(Module *m, str.Str s) {
+    put_text(&m.extensions, OP_EXTENSION, {}, s);
+}
+
+// The module's bytes.
+void finish(Module *m, str.Buf *out) {
+    Words w = {};
+    defer w.free();
+    unsigned head[5] = {0x07230203, 0x00010300, 0, m.next, 0};
+    w.append(head);
+    for (size_t i = 0; i < m.caps.len; i++) put(&w, OP_CAPABILITY, {m.caps[i]});
+    w.append(m.extensions);
+    put_text(&w, OP_EXT_INST_IMPORT, {m.maths}, "GLSL.std.450");
+    put(&w, OP_MEMORY_MODEL, {0, 1});
+    w.append(m.entry);
+    w.append(m.modes);
+    w.append(m.names);
+    w.append(m.marks);
+    w.append(m.globals);
+    w.append(m.functions);
+    out.clear();
+    for (size_t i = 0; i < w.len; i++) {
+        for (int k = 0; k < 4; k++) out.push((char)(w[i] >> 8 * k & 255));
+    }
+}

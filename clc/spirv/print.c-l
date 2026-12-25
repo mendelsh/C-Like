@@ -1,0 +1,411 @@
+// A module's bytes as text (clc -print-spirv), as spirv-dis writes it: a
+// line for each instruction, its result first. Types, constants and what
+// has a name in the code (OpName) are called by it, the rest are numbers.
+//
+//     %float = OpTypeFloat 32
+//     %float_2 = OpConstant %float 2
+//     ...
+//          %41 = OpLoad %float %40
+//          %42 = OpFMul %float %41 %float_2
+//                OpStore %44 %42
+#module spirv
+
+#import std/str
+#import std/list
+#import std/mem
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static {
+
+    // An instruction's words after its first: t its result's type, r its
+    // result, i an id, n a number, s a string, c a storage class, d a
+    // decoration and its numbers, m an execution model, p a capability, e
+    // an execution mode, l a flags word (only None here), o what a sample
+    // is given (Lod, Grad), D an image's shape, F its format, M the memory
+    // model, k a constant's words, w a switch's cases, x a function of
+    // GLSL.std.450; I, N: ids, numbers to the end.
+    struct Shape {
+        unsigned short op;
+        const char *name, *words;
+    };
+
+    const Shape shapes[] = {
+        {OP_NAME, "Name", "is"}, {OP_EXTENSION, "Extension", "s"}, {OP_EXT_INST_IMPORT, "ExtInstImport", "rs"},
+        {OP_EXT_INST, "ExtInst", "trixI"}, {OP_MEMORY_MODEL, "MemoryModel", "M"},
+        {OP_ENTRY_POINT, "EntryPoint", "misI"}, {OP_EXECUTION_MODE, "ExecutionMode", "ieN"},
+        {OP_CAPABILITY, "Capability", "p"}, {OP_TYPE_VOID, "TypeVoid", "r"}, {OP_TYPE_BOOL, "TypeBool", "r"},
+        {OP_TYPE_INT, "TypeInt", "rnn"}, {OP_TYPE_FLOAT, "TypeFloat", "rn"}, {OP_TYPE_VECTOR, "TypeVector", "rin"},
+        {OP_TYPE_MATRIX, "TypeMatrix", "rin"}, {OP_TYPE_IMAGE, "TypeImage", "riDnnnnF"},
+        {OP_TYPE_SAMPLED_IMAGE, "TypeSampledImage", "ri"}, {OP_TYPE_ARRAY, "TypeArray", "rii"},
+        {OP_TYPE_RUNTIME_ARRAY, "TypeRuntimeArray", "ri"}, {OP_TYPE_STRUCT, "TypeStruct", "rI"},
+        {OP_TYPE_POINTER, "TypePointer", "rci"}, {OP_TYPE_FUNCTION, "TypeFunction", "rI"},
+        {OP_CONSTANT_TRUE, "ConstantTrue", "tr"}, {OP_CONSTANT_FALSE, "ConstantFalse", "tr"},
+        {OP_CONSTANT, "Constant", "trk"}, {OP_CONSTANT_COMPOSITE, "ConstantComposite", "trI"},
+        {OP_CONSTANT_NULL, "ConstantNull", "tr"}, {OP_FUNCTION, "Function", "trli"},
+        {OP_FUNCTION_PARAMETER, "FunctionParameter", "tr"}, {OP_FUNCTION_END, "FunctionEnd", ""},
+        {OP_FUNCTION_CALL, "FunctionCall", "trI"}, {OP_VARIABLE, "Variable", "trcI"}, {OP_LOAD, "Load", "tri"},
+        {OP_STORE, "Store", "ii"}, {OP_ACCESS_CHAIN, "AccessChain", "trI"}, {OP_ARRAY_LENGTH, "ArrayLength", "trin"},
+        {OP_DECORATE, "Decorate", "id"}, {OP_MEMBER_DECORATE, "MemberDecorate", "ind"},
+        {OP_VECTOR_EXTRACT_DYNAMIC, "VectorExtractDynamic", "trii"}, {OP_VECTOR_SHUFFLE, "VectorShuffle", "triiN"},
+        {OP_COMPOSITE_CONSTRUCT, "CompositeConstruct", "trI"}, {OP_COMPOSITE_EXTRACT, "CompositeExtract", "triN"},
+        {OP_COPY, "CopyObject", "tri"}, {OP_TRANSPOSE, "Transpose", "tri"},
+        {OP_SAMPLE_IMPLICIT, "ImageSampleImplicitLod", "trii"},
+        {OP_SAMPLE_EXPLICIT, "ImageSampleExplicitLod", "triioI"},
+        {OP_SAMPLE_DREF_IMPLICIT, "ImageSampleDrefImplicitLod", "triii"},
+        {OP_SAMPLE_DREF_EXPLICIT, "ImageSampleDrefExplicitLod", "triiioI"}, {OP_IMAGE_WRITE, "ImageWrite", "iii"},
+        {OP_IMAGE, "Image", "tri"}, {OP_IMAGE_QUERY_SIZE_LOD, "ImageQuerySizeLod", "trii"},
+        {OP_F_TO_U, "ConvertFToU", "tri"}, {OP_F_TO_S, "ConvertFToS", "tri"}, {OP_S_TO_F, "ConvertSToF", "tri"},
+        {OP_U_TO_F, "ConvertUToF", "tri"}, {OP_U_CONVERT, "UConvert", "tri"}, {OP_S_CONVERT, "SConvert", "tri"},
+        {OP_F_CONVERT, "FConvert", "tri"}, {OP_BITCAST, "Bitcast", "tri"}, {OP_S_NEGATE, "SNegate", "tri"},
+        {OP_F_NEGATE, "FNegate", "tri"}, {OP_I_ADD, "IAdd", "trii"}, {OP_F_ADD, "FAdd", "trii"},
+        {OP_I_SUB, "ISub", "trii"}, {OP_F_SUB, "FSub", "trii"}, {OP_I_MUL, "IMul", "trii"},
+        {OP_F_MUL, "FMul", "trii"}, {OP_U_DIV, "UDiv", "trii"}, {OP_S_DIV, "SDiv", "trii"},
+        {OP_F_DIV, "FDiv", "trii"}, {OP_U_MOD, "UMod", "trii"}, {OP_S_REM, "SRem", "trii"},
+        {OP_VECTOR_TIMES_SCALAR, "VectorTimesScalar", "trii"}, {OP_MATRIX_TIMES_SCALAR, "MatrixTimesScalar", "trii"},
+        {OP_VECTOR_TIMES_MATRIX, "VectorTimesMatrix", "trii"}, {OP_MATRIX_TIMES_VECTOR, "MatrixTimesVector", "trii"},
+        {OP_MATRIX_TIMES_MATRIX, "MatrixTimesMatrix", "trii"}, {OP_DOT, "Dot", "trii"}, {OP_ANY, "Any", "tri"},
+        {OP_ALL, "All", "tri"}, {OP_IS_NAN, "IsNan", "tri"}, {OP_IS_INF, "IsInf", "tri"},
+        {OP_LOGICAL_EQUAL, "LogicalEqual", "trii"}, {OP_LOGICAL_NOT_EQUAL, "LogicalNotEqual", "trii"},
+        {OP_LOGICAL_OR, "LogicalOr", "trii"}, {OP_LOGICAL_AND, "LogicalAnd", "trii"},
+        {OP_LOGICAL_NOT, "LogicalNot", "tri"}, {OP_SELECT, "Select", "triii"}, {OP_I_EQUAL, "IEqual", "trii"},
+        {OP_I_NOT_EQUAL, "INotEqual", "trii"}, {OP_U_GREATER, "UGreaterThan", "trii"},
+        {OP_S_GREATER, "SGreaterThan", "trii"}, {OP_U_GREATER_EQUAL, "UGreaterThanEqual", "trii"},
+        {OP_S_GREATER_EQUAL, "SGreaterThanEqual", "trii"}, {OP_U_LESS, "ULessThan", "trii"},
+        {OP_S_LESS, "SLessThan", "trii"}, {OP_U_LESS_EQUAL, "ULessThanEqual", "trii"},
+        {OP_S_LESS_EQUAL, "SLessThanEqual", "trii"}, {OP_F_EQUAL, "FOrdEqual", "trii"},
+        {OP_F_NOT_EQUAL, "FUnordNotEqual", "trii"}, {OP_F_LESS, "FOrdLessThan", "trii"},
+        {OP_F_GREATER, "FOrdGreaterThan", "trii"}, {OP_F_LESS_EQUAL, "FOrdLessThanEqual", "trii"},
+        {OP_F_GREATER_EQUAL, "FOrdGreaterThanEqual", "trii"}, {OP_SHIFT_RIGHT_LOGICAL, "ShiftRightLogical", "trii"},
+        {OP_SHIFT_RIGHT_ARITHMETIC, "ShiftRightArithmetic", "trii"}, {OP_SHIFT_LEFT, "ShiftLeftLogical", "trii"},
+        {OP_BITWISE_OR, "BitwiseOr", "trii"}, {OP_BITWISE_XOR, "BitwiseXor", "trii"},
+        {OP_BITWISE_AND, "BitwiseAnd", "trii"}, {OP_NOT, "Not", "tri"}, {OP_DPDX, "DPdx", "tri"},
+        {OP_DPDY, "DPdy", "tri"}, {OP_CONTROL_BARRIER, "ControlBarrier", "iii"},
+        {OP_ATOMIC_LOAD, "AtomicLoad", "triii"}, {OP_ATOMIC_STORE, "AtomicStore", "iiii"},
+        {OP_ATOMIC_EXCHANGE, "AtomicExchange", "triiii"},
+        {OP_ATOMIC_COMPARE_EXCHANGE, "AtomicCompareExchange", "triiiiii"}, {OP_ATOMIC_I_ADD, "AtomicIAdd", "triiii"},
+        {OP_ATOMIC_S_MIN, "AtomicSMin", "triiii"}, {OP_ATOMIC_U_MIN, "AtomicUMin", "triiii"},
+        {OP_ATOMIC_S_MAX, "AtomicSMax", "triiii"}, {OP_ATOMIC_U_MAX, "AtomicUMax", "triiii"},
+        {OP_ATOMIC_AND, "AtomicAnd", "triiii"}, {OP_ATOMIC_OR, "AtomicOr", "triiii"},
+        {OP_ATOMIC_XOR, "AtomicXor", "triiii"}, {OP_PHI, "Phi", "trI"}, {OP_LOOP_MERGE, "LoopMerge", "iil"},
+        {OP_SELECTION_MERGE, "SelectionMerge", "il"}, {OP_LABEL, "Label", "r"}, {OP_BRANCH, "Branch", "i"},
+        {OP_BRANCH_CONDITIONAL, "BranchConditional", "iii"}, {OP_SWITCH, "Switch", "iiw"}, {OP_KILL, "Kill", ""},
+        {OP_RETURN, "Return", ""}, {OP_RETURN_VALUE, "ReturnValue", "i"}, {OP_UNREACHABLE, "Unreachable", ""},
+    };
+
+    // A number's name in a list of them.
+    struct Called {
+        unsigned value;
+        const char *name;
+    };
+
+    const Called classes[] = {
+        {IN_TEXTURES, "UniformConstant"}, {IN_INPUT, "Input"}, {IN_OUTPUT, "Output"}, {IN_GROUP, "Workgroup"},
+        {IN_PRIVATE, "Private"}, {IN_FUNCTION, "Function"}, {IN_PUSH, "PushConstant"}, {IN_BUFFER, "StorageBuffer"},
+    };
+    const Called capabilities[] = {
+        {CAP_SHADER, "Shader"}, {CAP_FLOAT64, "Float64"}, {CAP_INT64, "Int64"}, {CAP_IMAGE_QUERY, "ImageQuery"},
+        {CAP_IMAGE_WRITE_ANY_FORMAT, "StorageImageWriteWithoutFormat"}, {CAP_NON_UNIFORM, "ShaderNonUniform"},
+        {CAP_NON_UNIFORM_TEXTURES, "SampledImageArrayNonUniformIndexing"},
+    };
+    const Called decorations[] = {
+        {D_BLOCK, "Block"}, {D_COLUMNS, "ColMajor"}, {D_ARRAY_STRIDE, "ArrayStride"},
+        {D_MATRIX_STRIDE, "MatrixStride"}, {D_BUILT_IN, "BuiltIn"}, {D_FLAT, "Flat"}, {D_NOT_WRITTEN, "NonWritable"},
+        {D_NOT_READ, "NonReadable"}, {D_LOCATION, "Location"}, {D_BINDING, "Binding"}, {D_SET, "DescriptorSet"},
+        {D_OFFSET, "Offset"}, {D_NON_UNIFORM, "NonUniform"},
+    };
+    const Called built_ins[] = {
+        {B_POSITION, "Position"}, {B_POINT_SIZE, "PointSize"}, {B_FRAG_COORD, "FragCoord"},
+        {B_GROUP_ID, "WorkgroupId"}, {B_LOCAL_ID, "LocalInvocationId"}, {B_GLOBAL_ID, "GlobalInvocationId"},
+        {B_VERTEX_INDEX, "VertexIndex"}, {B_INSTANCE_INDEX, "InstanceIndex"},
+    };
+    const Called modes[] = {{7, "OriginUpperLeft"}, {12, "DepthReplacing"}, {17, "LocalSize"}};
+    const Called flags[] = {{0, "None"}};
+    const Called given[] = {{2, "Lod"}, {4, "Grad"}};
+    const Called shapes_of[] = {{1, "2D"}, {3, "Cube"}};
+    const Called formats[] = {{0, "Unknown"}};
+    const Called models[] = {{0, "Vertex"}, {4, "Fragment"}, {5, "GLCompute"}};
+    const Called maths[] = {
+        {M_TRUNC, "Trunc"}, {M_F_ABS, "FAbs"}, {M_S_ABS, "SAbs"}, {M_F_SIGN, "FSign"}, {M_S_SIGN, "SSign"},
+        {M_FLOOR, "Floor"}, {M_CEIL, "Ceil"}, {M_FRACT, "Fract"}, {M_SIN, "Sin"}, {M_COS, "Cos"}, {M_TAN, "Tan"},
+        {M_ASIN, "Asin"}, {M_ACOS, "Acos"}, {M_ATAN, "Atan"}, {M_SINH, "Sinh"}, {M_COSH, "Cosh"}, {M_TANH, "Tanh"},
+        {M_ATAN2, "Atan2"}, {M_EXP, "Exp"}, {M_LOG, "Log"}, {M_EXP2, "Exp2"}, {M_LOG2, "Log2"}, {M_SQRT, "Sqrt"},
+        {M_DETERMINANT, "Determinant"}, {M_INVERSE, "MatrixInverse"}, {M_F_MIN, "FMin"}, {M_U_MIN, "UMin"},
+        {M_S_MIN, "SMin"}, {M_F_MAX, "FMax"}, {M_U_MAX, "UMax"}, {M_S_MAX, "SMax"}, {M_F_CLAMP, "FClamp"},
+        {M_U_CLAMP, "UClamp"}, {M_S_CLAMP, "SClamp"}, {M_F_MIX, "FMix"}, {M_STEP, "Step"},
+        {M_SMOOTH_STEP, "SmoothStep"}, {M_FREXP, "FrexpStruct"}, {M_LDEXP, "Ldexp"},
+        {M_PACK_DOUBLE, "PackDouble2x32"}, {M_UNPACK_DOUBLE, "UnpackDouble2x32"}, {M_LENGTH, "Length"},
+        {M_DISTANCE, "Distance"}, {M_CROSS, "Cross"}, {M_NORMALIZE, "Normalize"}, {M_REFLECT, "Reflect"},
+        {M_REFRACT, "Refract"},
+    };
+
+    // A module being printed: its words, each id's name and its type's.
+    struct Printed {
+        unsigned w[..];
+        str.Buf names[..];
+        unsigned type_at[..];        // where the instruction that made an id is (0: none)
+        str.Buf *out;
+    };
+
+    const Shape *shape_of(unsigned op) {
+        for (size_t i = 0; i < shapes.len; i++) {
+            if (shapes[i].op == op) return &shapes[i];
+        }
+        return NULL;
+    }
+
+    void add_called(str.Buf *out, const Called list[..], unsigned v) {
+        for (size_t i = 0; i < list.len; i++) {
+            if (list[i].value == v) {
+                out.add(str.from_c(list[i].name));
+                return;
+            }
+        }
+        out.add_uint(v);
+    }
+
+    void add_id(Printed *p, str.Buf *out, unsigned id) {
+        out.push('%');
+        if (id < p.names.len && p.names[id].len) out.add(p.names[id]);
+        else out.add_uint(id);
+    }
+
+    // The string at words w: into out; how many words it takes.
+    size_t add_text(str.Buf *out, const unsigned w[..]) {
+        size_t n = 0;
+        for (; n < w.len; n++) {
+            for (int k = 0; k < 4; k++) {
+                char c = (char)(w[n] >> 8 * k & 255);
+                if (!c) return n + 1;
+                out.push(c);
+            }
+        }
+        return n;
+    }
+
+    // A constant's words as a number of its type (the type's own words: at).
+    void add_number(Printed *p, str.Buf *out, unsigned type, const unsigned w[..]) {
+        size_t at = type < p.type_at.len ? p.type_at[type] : 0;
+        unsigned op = at ? p.w[at] & 0xffff : 0;
+        uint64_t bits = w.len > 1 ? (uint64_t)w[1] << 32 | w[0] : w.len ? w[0] : 0;
+        if (op == OP_TYPE_FLOAT) {
+            unsigned low = (unsigned)bits;
+            double d = w.len > 1 ? [double]mem.load(&bits) : (double)[float]mem.load(&low);
+            int most = w.len > 1 ? 17 : 9;
+            char s[40];
+            if (d != d || d - d != 0) {          // (as the assembler has them)
+                const char *what = d != d ? "0x1.8p+" : d < 0 ? "-0x1p+" : "0x1p+";
+                snprintf(s, sizeof s, "%s%s", what, w.len > 1 ? "1024" : "128");
+            } else {
+                for (int digits = 1; digits <= most; digits++) {     // the shortest that is it
+                    snprintf(s, sizeof s, "%.*g", digits, d);
+                    if (w.len > 1 ? strtod(s, NULL) == d : strtof(s, NULL) == (float)d) break;
+                }
+            }
+            out.add(str.from_c(s));
+        } else if (op == OP_TYPE_INT && p.w[at + 3]) {
+            out.add_int(w.len > 1 ? (int64_t)bits : (int64_t)(int32_t)(uint32_t)bits);
+        } else {
+            out.add_uint(bits);
+        }
+    }
+
+    // Gives id a name (one of its own: with its number if it's taken; what
+    // an assembler takes: letters, digits, _).
+    void call(Printed *p, unsigned id, str.Str s) {
+        if (id >= p.names.len || p.names[id].len) return;
+        str.Buf b = {};
+        for (size_t i = 0; i < s.len; i++) {
+            char c = s[i];
+            bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+            if (c == '-') c = 'n';               // (a constant's: int_n1)
+            else if (!ok) c = '_';
+            b.push(c);
+        }
+        for (size_t i = 0; i < p.names.len; i++) {
+            if (!str.eq(p.names[i], b)) continue;
+            b.push('_');
+            b.add_uint(id);
+            break;
+        }
+        p.names[id] = b;
+    }
+
+    // Names for the types and the constants (OpName's are there already).
+    void call_type(Printed *p, const unsigned w[..], unsigned op) {
+        str.Buf b = {};
+        defer b.free();
+        unsigned id = w[0];
+        switch (op) {
+        case OP_TYPE_VOID: b.add("void"); break;
+        case OP_TYPE_BOOL: b.add("bool"); break;
+        case OP_TYPE_INT:
+            b.add(w[2] ? "int" : "uint");
+            if (w[1] != 32) b.add_uint(w[1]);
+            break;
+        case OP_TYPE_FLOAT: b.add(w[1] == 64 ? "double" : "float"); break;
+        case OP_TYPE_VECTOR:
+        case OP_TYPE_MATRIX:
+            b.add(op == OP_TYPE_VECTOR ? "v" : "mat");
+            b.add_uint(w[2]);
+            b.add(p.names[w[1]]);
+            break;
+        case OP_TYPE_POINTER:
+            b.add("ptr_");
+            add_called(&b, classes, w[1]);
+            b.push('_');
+            if (p.names[w[2]].len) b.add(p.names[w[2]]);
+            else b.add_uint(w[2]);
+            break;
+        case OP_CONSTANT_TRUE:
+        case OP_CONSTANT_FALSE:
+            id = w[1];
+            b.add(op == OP_CONSTANT_TRUE ? "true" : "false");
+            break;
+        case OP_CONSTANT:
+            id = w[1];
+            b.add(p.names[w[0]]);
+            b.push('_');
+            add_number(p, &b, w[0], w[2..]);
+            break;
+        default:
+            return;
+        }
+        call(p, id, b);
+    }
+
+    // One instruction, its words after the first in w.
+    void print_one(Printed *p, unsigned op, const unsigned w[..]) {
+        const Shape *s = shape_of(op);
+        str.Buf *out = p.out;
+        str.Str kinds = s ? str.from_c(s.words) : "N";
+        size_t result = kinds.len && kinds[0] == 'r' ? 0 : kinds.len > 1 && kinds[1] == 'r' ? 1 : str.NONE;
+        str.Buf left = {};
+        defer left.free();
+        if (result != str.NONE) {
+            add_id(p, &left, w[result]);
+            left.add(" = ");
+        }
+        for (size_t k = left.len; k < 15; k++) out.push(' ');
+        out.add(left);
+        out.add("Op");
+        if (s) out.add(str.from_c(s.name));
+        else out.add_uint(op);
+        size_t at = 0;
+        for (size_t k = 0; k < kinds.len && at < w.len; k++) {
+            char c = kinds[k];
+            if (c == 'r') {
+                at++;
+                continue;
+            }
+            out.push(' ');
+            switch (c) {
+            case 't':
+            case 'i': add_id(p, out, w[at++]); break;
+            case 'n': out.add_uint(w[at++]); break;
+            case 'c': add_called(out, classes, w[at++]); break;
+            case 'm': add_called(out, models, w[at++]); break;
+            case 'p': add_called(out, capabilities, w[at++]); break;
+            case 'x': add_called(out, maths, w[at++]); break;
+            case 'e': add_called(out, modes, w[at++]); break;
+            case 'l': add_called(out, flags, w[at++]); break;
+            case 'o': add_called(out, given, w[at++]); break;
+            case 'D': add_called(out, shapes_of, w[at++]); break;
+            case 'F': add_called(out, formats, w[at++]); break;
+            case 'M':
+                out.add("Logical GLSL450");
+                at += 2;
+                break;
+            case 's':
+                out.push('"');
+                at += add_text(out, w[at..]);
+                out.push('"');
+                break;
+            case 'k':
+                add_number(p, out, w[0], w[at..]);
+                at = w.len;
+                break;
+            case 'd': {
+                unsigned what = w[at++];
+                add_called(out, decorations, what);
+                for (; at < w.len; at++) {
+                    out.push(' ');
+                    if (what == D_BUILT_IN) add_called(out, built_ins, w[at]);
+                    else out.add_uint(w[at]);
+                }
+                break;
+            }
+            case 'w': {                          // a switch's cases: a number, its block
+                size_t type = w[0] < p.type_at.len ? p.type_at[w[0]] : 0;
+                size_t kind = type ? p.type_at[p.w[type + 1]] : 0;
+                size_t wide = kind && p.w[kind + 2] == 64 ? 2 : 1;
+                for (; at + wide < w.len; at += wide + 1) {
+                    add_number(p, out, type ? p.w[type + 1] : 0, w[at..at + wide]);
+                    out.push(' ');
+                    add_id(p, out, w[at + wide]);
+                    if (at + 2 * wide + 1 < w.len) out.push(' ');
+                }
+                at = w.len;
+                break;
+            }
+            default:                             // (I, N: to the end)
+                for (; at < w.len; at++) {
+                    if (c == 'I') add_id(p, out, w[at]);
+                    else out.add_uint(w[at]);
+                    if (at + 1 < w.len) out.push(' ');
+                }
+                break;
+            }
+        }
+        out.push('\n');
+    }
+
+}
+
+// The SPIR-V code (its bytes) as text into *out.
+void print(str.Str code, str.Buf *out) {
+    [unsigned]list.List w = {};
+    defer w.free();
+    for (size_t i = 0; i + 4 <= code.len; i += 4) {
+        unsigned x = 0;
+        for (size_t k = 0; k < 4; k++) x |= (unsigned)(unsigned char)code[i + k] << 8 * k;
+        w.push(x);
+    }
+    if (w.len < 5) return;
+    [str.Buf]list.List names = {};
+    [unsigned]list.List where = {};
+    defer {
+        for (size_t i = 0; i < names.len; i++) names[i].free();
+        names.free();
+        where.free();
+    }
+    names = names.resize(w[3]);
+    where = where.resize(w[3]);
+    Printed p = {w, names, where, out};
+    for (int pass = 0; pass < 3; pass++) {       // the names, the types', then all of it
+        for (size_t i = 5; i < w.len; ) {
+            unsigned op = w[i] & 0xffff, n = w[i] >> 16;
+            if (!n || i + n > w.len) return;
+            unsigned rest[..] = w.ptr[i + 1..i + n];
+            if (pass == 0) {
+                const Shape *s = shape_of(op);
+                str.Str kinds = s ? str.from_c(s.words) : "";
+                size_t r = kinds.len && kinds[0] == 'r' ? 0 : kinds.len > 1 && kinds[1] == 'r' ? 1 : str.NONE;
+                if (r < rest.len && rest[r] < where.len) where[rest[r]] = (unsigned)i;
+                if (op == OP_NAME) {
+                    str.Buf b = {};
+                    defer b.free();
+                    add_text(&b, rest[1..]);
+                    call(&p, rest[0], b);
+                }
+            } else if (pass == 1) {
+                call_type(&p, rest, op);
+            } else if (op != OP_NAME) {
+                if (op == OP_FUNCTION) out.push('\n');
+                print_one(&p, op, rest);
+            }
+            i += n;
+        }
+    }
+}

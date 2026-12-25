@@ -25,7 +25,8 @@ Corner corner(size_t i, float scale) {
     return c;
 }
 
-vec.vec4 paint(Corner c, gpu.Texture t) {
+vec.vec4 paint(Corner c, gpu.Texture t, gpu.Texture unused) {
+    (void)unused;
     return gpu.sample(t, c.uv);
 }
 
@@ -40,7 +41,7 @@ enum { W = 64, H = 64 };
 uint32_t cpu_pixel(int x, int y, gpu.Texture t, float scale) {
     Corner c = {};
     c.uv = (vec.vec2){(x + 0.5f) / W * scale, (y + 0.5f) / H * scale};
-    vec.vec4 v = paint(c, t);
+    vec.vec4 v = paint(c, t, t);
     uint32_t p = 0;
     for (int k = 0; k < 4; k++) {
         float f = v[k] * 255 + 0.5f;
@@ -73,7 +74,7 @@ int main() {
     modes[1].repeat = true;
     float scales[2] = {1, 2};
     for (int m = 0; m < 2; m++) {
-        bool ok = gpu.draw({W, H}, img, 6, corner, {gpu.INDEX, scales[m]}, paint, {gpu.CORNER, modes[m]});
+        bool ok = gpu.draw({W, H}, img, 6, corner, {gpu.INDEX, scales[m]}, paint, {gpu.CORNER, modes[m], t});
         int most = 0, off = 0;
         for (int y = 0; y < H; y++) {
             for (int x = 0; x < W; x++) {
@@ -108,7 +109,7 @@ int main() {
 
     // not there: dropped; a wrong size
     gpu.drop_texture(t);
-    ok = gpu.draw({W, H}, img, 6, corner, {gpu.INDEX, 1.0f}, paint, {gpu.CORNER, t});
+    ok = gpu.draw({W, H}, img, 6, corner, {gpu.INDEX, 1.0f}, paint, {gpu.CORNER, t, t});
     printf("dropped: %d (%s)\n", ok, gpu.why());
     gpu.Texture bad = gpu.texture(px, 5, 4);
     printf("wrong size: id %u (%s)\n", bad.id, gpu.why());

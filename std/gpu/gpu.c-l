@@ -18,7 +18,7 @@
 // item. clc checks the function and everything it calls for what the GPU
 // can't do: pointers, the heap, C's library (printf, malloc; std/math and
 // std/vec are fine), globals that aren't const, recursion, function
-// pointers, strings, goto. clc -print-glsl shows the GPU's code.
+// pointers, strings, goto. clc -print-spirv shows the GPU's code.
 //
 // 2D and 3D: gpu.run({w, h}, f, {gpu.X, gpu.Y, ...}) runs f for x = 0 ..
 // w-1 and y = 0 .. h-1 (gpu.INDEX is gpu.X); {w, h, d} adds gpu.Z.
@@ -274,7 +274,7 @@ struct Kernel {
     const char *name;            // the function's name
     int count;                   // how many Params (one per argument; a struct
                                  // value: one per field)
-    const char *const *spirv;    // its SPIR-V (made by glslc when clc ran), in
+    const char *const *spirv;    // its SPIR-V (clc's), in
                                  // strings of SPIRV_PIECE bytes (the last: the rest)
     size_t spirv_len;            // (bytes, all of them)
     const Param *params;         // count of them
@@ -374,7 +374,7 @@ bool max(void *a, ...);
 bool reduce(void *a, ...);
 
 // gpu.texture(px, w, h), gpu.sample(t, uv), gpu.drop_texture(t): in
-// texture.c-l (real functions; in GPU code clc writes gpu.sample as GLSL's).
+// texture.c-l (real functions; in GPU code clc writes the GPU's own).
 
 // gpu.add(&b, n, f, { ... }) (or b.add(n, f, { ... })): clc writes each as
 // add_launch(...) (above), so this never runs. (A body: b.add needs one.)

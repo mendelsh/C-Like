@@ -1,0 +1,479 @@
+// Values: numbers, bools, vectors, matrices, and what is done with them. A
+// scalar clc knows (a constant) is worked out here, so constant
+// expressions are constants there too (a switch's cases, a table).
+#module spirv
+
+#import std/str
+#import std/list
+#import std/mem
+
+struct Value {
+    Id id;
+    Ty *ty;
+    bool known;              // a scalar whose value is bits:
+    uint64_t bits;           // a float's as a double's, an integer's wrapped to its size and
+                             // widened, a bool's 0 or 1
+};
+
+enum Math {
+    M_TRUNC = 3, M_F_ABS = 4, M_S_ABS = 5, M_F_SIGN = 6, M_S_SIGN = 7, M_FLOOR = 8, M_CEIL = 9, M_FRACT = 10,
+    M_SIN = 13, M_COS = 14, M_TAN = 15, M_ASIN = 16, M_ACOS = 17, M_ATAN = 18, M_SINH = 19, M_COSH = 20,
+    M_TANH = 21, M_ATAN2 = 25, M_EXP = 27, M_LOG = 28, M_EXP2 = 29, M_LOG2 = 30, M_SQRT = 31,
+    M_DETERMINANT = 33, M_INVERSE = 34, M_F_MIN = 37, M_U_MIN = 38, M_S_MIN = 39, M_F_MAX = 40, M_U_MAX = 41,
+    M_S_MAX = 42, M_F_CLAMP = 43, M_U_CLAMP = 44, M_S_CLAMP = 45, M_F_MIX = 46, M_STEP = 48,
+    M_SMOOTH_STEP = 49, M_FREXP = 52, M_LDEXP = 53, M_PACK_DOUBLE = 59, M_UNPACK_DOUBLE = 65,
+    M_LENGTH = 66, M_DISTANCE = 67,
+    M_CROSS = 68, M_NORMALIZE = 69, M_REFLECT = 71, M_REFRACT = 72,
+};
+
+enum Arith { ADD, SUB, MUL, DIV, REM, AND, OR, XOR, SHL, SHR, LESS, GREATER, LESS_EQ, GREATER_EQ, SAME, DIFFERS };
+
+static {
+
+    double as_double(uint64_t bits) {
+        return mem.load(&bits);
+    }
+
+    uint64_t from_double(double v) {
+        return mem.load(&v);
+    }
+
+    // An integer wrapped to t's size.
+    uint64_t wrapped(const Ty *t, uint64_t v) {
+        if (t.kind == K_INT) return (uint64_t)(int64_t)(int32_t)(uint32_t)v;
+        if (t.kind == K_UINT) return (uint32_t)v;
+        return v;
+    }
+
+}
+
+// --- constants ---
+
+double number_of(Value v) {
+    if (is_float(v.ty)) return as_double(v.bits);
+    return is_signed(v.ty) ? (double)(int64_t)v.bits : (double)v.bits;
+}
+
+// A scalar of type t: an integer's or a bool's bits.
+Value constant(Module *m, Ty *t, uint64_t bits) {
+    Value v = {0, t, true, bits};
+    if (t.kind == K_BOOL) {
+        v.bits = bits != 0;
+        v.id = m.constant_once(v.bits ? OP_CONSTANT_TRUE : OP_CONSTANT_FALSE, t.id, {});
+        return v;
+    }
+    if (is_float(t)) return m.number(t, as_double(bits));
+    v.bits = wrapped(t, bits);
+    if (is_wide(t)) v.id = m.constant_once(OP_CONSTANT, t.id, {(unsigned)v.bits, (unsigned)(v.bits >> 32)});
+    else v.id = m.constant_once(OP_CONSTANT, t.id, {(unsigned)v.bits});
+    return v;
+}
+
+// A float or a double (or an integer, a bool, of value x).
+Value number(Module *m, Ty *t, double x) {
+    if (t.kind == K_BOOL) return m.constant(t, x != 0);
+    if (!is_float(t)) return m.constant(t, is_signed(t) || x < 0 ? (uint64_t)(int64_t)x : (uint64_t)x);
+    Value v = {0, t, true, 0};
+    if (t.kind == K_FLOAT) {
+        float f = (float)x;
+        v.bits = from_double((double)f);
+        unsigned w = mem.load(&f);
+        v.id = m.constant_once(OP_CONSTANT, t.id, {w});
+        return v;
+    }
+    v.bits = from_double(x);
+    v.id = m.constant_once(OP_CONSTANT, t.id, {(unsigned)v.bits, (unsigned)(v.bits >> 32)});
+    return v;
+}
+
+Value uint(Module *m, unsigned v) {
+    return m.constant(m.scalar(K_UINT), v);
+}
+
+Value int_value(Module *m, int v) {
+    return m.constant(m.scalar(K_INT), (uint64_t)(int64_t)v);
+}
+
+// t's zero (each field, each item).
+Value zero(Module *m, Ty *t) {
+    if (is_scalar(t)) return m.constant(t, 0);
+    return {whole(m, m.constant_once(OP_CONSTANT_NULL, t.id, {})), t};
+}
+
+// id, noted as a constant.
+static Id whole(Module *m, Id id) {
+    if (!m.is_constant({id})) m.whole.push(id);
+    return id;
+}
+
+// Is v written once for the whole module (a constant)?
+bool is_constant(const Module *m, Value v) {
+    if (v.known) return true;
+    // (constants' ids are in the globals: what a function makes is not)
+    for (size_t i = 0; i < m.whole.len; i++) {
+        if (m.whole[i] == v.id) return true;
+    }
+    return false;
+}
+
+// --- parts ---
+
+// A vector, a matrix, an array or a struct from its parts.
+Value make(Module *m, Ty *t, const Value parts[..]) {
+    Words w = {};
+    defer w.free();
+    bool all = true;
+    for (size_t i = 0; i < parts.len; i++) {
+        w.push(parts[i].id);
+        all = all && m.is_constant(parts[i]);
+    }
+    // (a constant's parts: one each, no vector for several)
+    size_t want = t.kind == K_STRUCT ? t.fields.len : t.count;
+    if (all && parts.len == want) {
+        return {whole(m, m.constant_once(OP_CONSTANT_COMPOSITE, t.id, w)), t};
+    }
+    return {m.op(OP_COMPOSITE_CONSTRUCT, t.id, w), t};
+}
+
+// v's k-th part.
+Value part(Module *m, Value v, unsigned k) {
+    Ty *t = v.ty.kind == K_STRUCT ? v.ty.fields[k] : v.ty.elem;
+    return {m.op(OP_COMPOSITE_EXTRACT, t.id, {v.id, k}), t};
+}
+
+// Scalar x in each of a vector's n items.
+Value splat(Module *m, Value x, unsigned n) {
+    Value parts[4] = {x, x, x, x};
+    return m.make(m.vector(x.ty, n), parts[0..n]);
+}
+
+// v's items picked (a swizzle: v.zyx).
+Value pick(Module *m, Value v, const unsigned char at[..]) {
+    if (at.len == 1) return m.part(v, at[0]);
+    unsigned w[6] = {v.id, v.id};
+    for (size_t i = 0; i < at.len; i++) w[2 + i] = at[i];
+    Ty *t = m.vector(v.ty.elem, (unsigned)at.len);
+    return {m.op(OP_VECTOR_SHUFFLE, t.id, w[0..2 + at.len]), t};
+}
+
+// GLSL.std.450's function which.
+Value math(Module *m, unsigned which, Ty *t, const Value args[..]) {
+    unsigned w[6] = {m.maths, which};
+    for (size_t i = 0; i < args.len; i++) w[2 + i] = args[i].id;
+    return {m.op(OP_EXT_INST, t.id, w[0..2 + args.len]), t};
+}
+
+// --- conversions ---
+
+static {
+
+    Value known_as(Module *m, Value v, Ty *to) {
+        if (is_float(to)) return m.number(to, number_of(v));
+        if (to.kind == K_BOOL) return m.constant(to, is_float(v.ty) ? as_double(v.bits) != 0 : v.bits != 0);
+        if (!is_float(v.ty)) return m.constant(to, v.bits);
+        double x = as_double(v.bits);
+        return m.constant(to, x < 0 ? (uint64_t)(int64_t)x : (uint64_t)x);
+    }
+
+    // t with the shape of like (a vector's: as many items).
+    Ty *shaped(Module *m, const Ty *like, Ty *t) {
+        return like.kind == K_VECTOR ? m.vector(t, like.count) : t;
+    }
+
+    // One number (or each of a vector's) from one kind to another.
+    Value convert_items(Module *m, Value v, Ty *to) {
+        Ty *a = scalar_of(v.ty), *b = to, *t = shaped(m, v.ty, to);
+        if (b.kind == K_BOOL) {
+            Value none = m.fill(v.ty, 0);
+            return {m.op(is_float(a) ? OP_F_NOT_EQUAL : OP_I_NOT_EQUAL, t.id, {v.id, none.id}), t};
+        }
+        if (a.kind == K_BOOL) {
+            return {m.op(OP_SELECT, t.id, {v.id, m.fill(t, 1).id, m.fill(t, 0).id}), t};
+        }
+        unsigned code;
+        if (is_float(a)) {
+            code = is_float(b) ? OP_F_CONVERT : is_signed(b) ? OP_F_TO_S : OP_F_TO_U;
+        } else if (is_float(b)) {
+            code = is_signed(a) ? OP_S_TO_F : OP_U_TO_F;
+        } else if (is_wide(a) == is_wide(b)) {
+            code = OP_BITCAST;
+        } else {                                 // (the size first, in a's sign, then the sign)
+            Ty *mid = m.scalar(is_wide(b) ? (is_signed(a) ? K_LONG : K_ULONG) : (is_signed(a) ? K_INT : K_UINT));
+            Ty *mt = shaped(m, v.ty, mid);
+            Value w = {m.op(is_signed(a) ? OP_S_CONVERT : OP_U_CONVERT, mt.id, {v.id}), mt};
+            return mid == b ? w : m.convert_items(w, b);
+        }
+        return {m.op(code, t.id, {v.id}), t};
+    }
+
+}
+
+// x in each item of t (a scalar, a vector).
+Value fill(Module *m, Ty *t, double x) {
+    if (t.kind == K_VECTOR) return m.splat(m.number(t.elem, x), t.count);
+    return m.number(t, x);
+}
+
+// v as a t: C's conversion of numbers (a vector's: each item). A type
+// without one: v as it is.
+Value convert(Module *m, Value v, Ty *to) {
+    if (v.ty == to) return v;
+    if (is_scalar(v.ty) && is_scalar(to)) {
+        return v.known ? known_as(m, v, to) : convert_items(m, v, to);
+    }
+    if (v.ty.kind == K_VECTOR && to.kind == K_VECTOR && v.ty.count == to.count) {
+        return convert_items(m, v, to.elem);
+    }
+    if (is_scalar(v.ty) && to.kind == K_VECTOR) return m.splat(m.convert(v, to.elem), to.count);
+    if (v.ty.kind == K_MATRIX && to.kind == K_MATRIX && v.ty.count == to.count) {
+        Value cols[4];
+        for (unsigned i = 0; i < to.count; i++) cols[i] = m.convert(m.part(v, i), to.elem);
+        return m.make(to, cols[0..to.count]);
+    }
+    return v;
+}
+
+// v as a condition.
+Value truth(Module *m, Value v) {
+    return m.convert(v, m.scalar(K_BOOL));
+}
+
+// The type a number of a and one of b meet in (C's: the wider, a float
+// before an integer; a bool as an int).
+Ty *common(Module *m, Ty *a, Ty *b) {
+    Kind k = a.kind > b.kind ? a.kind : b.kind;  // (Kind's order)
+    return m.scalar(k == K_BOOL ? K_INT : k);
+}
+
+// --- operators ---
+
+static {
+
+    // Two scalars clc knows. false: not worked out here (x / 0).
+    bool known_binary(Module *m, Arith op, Value a, Value b, Value *out) {
+        Ty *t = a.ty, *yes = m.scalar(K_BOOL);
+        if (is_float(t)) {
+            double x = as_double(a.bits), y = as_double(b.bits);
+            switch (op) {
+            case ADD: *out = m.number(t, x + y); return true;
+            case SUB: *out = m.number(t, x - y); return true;
+            case MUL: *out = m.number(t, x * y); return true;
+            case DIV: *out = m.number(t, x / y); return y != 0;
+            case LESS: *out = m.constant(yes, x < y); return true;
+            case GREATER: *out = m.constant(yes, x > y); return true;
+            case LESS_EQ: *out = m.constant(yes, x <= y); return true;
+            case GREATER_EQ: *out = m.constant(yes, x >= y); return true;
+            case SAME: *out = m.constant(yes, x == y); return true;
+            case DIFFERS: *out = m.constant(yes, x != y); return true;
+            default: return false;
+            }
+        }
+        uint64_t x = a.bits, y = b.bits;
+        int64_t sx = (int64_t)x, sy = (int64_t)y;
+        bool s = is_signed(t);
+        unsigned most = is_wide(t) ? 64 : 32;
+        switch (op) {
+        case ADD: *out = m.constant(t, x + y); return true;
+        case SUB: *out = m.constant(t, x - y); return true;
+        case MUL: *out = m.constant(t, x * y); return true;
+        case DIV:
+        case REM:
+            if (!y || (s && sy == -1)) return false;
+            if (op == DIV) *out = m.constant(t, s ? (uint64_t)(sx / sy) : x / y);
+            else *out = m.constant(t, s ? (uint64_t)(sx % sy) : x % y);
+            return true;
+        case AND: *out = m.constant(t, x & y); return true;
+        case OR: *out = m.constant(t, x | y); return true;
+        case XOR: *out = m.constant(t, x ^ y); return true;
+        case SHL:
+        case SHR:
+            if (y >= most) return false;
+            if (op == SHL) *out = m.constant(t, x << y);
+            else *out = m.constant(t, s ? (uint64_t)(sx >> y) : x >> y);
+            return true;
+        case LESS: *out = m.constant(yes, s ? sx < sy : x < y); return true;
+        case GREATER: *out = m.constant(yes, s ? sx > sy : x > y); return true;
+        case LESS_EQ: *out = m.constant(yes, s ? sx <= sy : x <= y); return true;
+        case GREATER_EQ: *out = m.constant(yes, s ? sx >= sy : x >= y); return true;
+        case SAME: *out = m.constant(yes, x == y); return true;
+        case DIFFERS: *out = m.constant(yes, x != y); return true;
+        }
+        return false;
+    }
+
+    // op's instruction for numbers of type t.
+    unsigned code_of(Arith op, const Ty *t) {
+        static const unsigned short codes[16][3] = {     // float, signed, unsigned
+            {OP_F_ADD, OP_I_ADD, OP_I_ADD}, {OP_F_SUB, OP_I_SUB, OP_I_SUB}, {OP_F_MUL, OP_I_MUL, OP_I_MUL},
+            {OP_F_DIV, OP_S_DIV, OP_U_DIV}, {0, OP_S_REM, OP_U_MOD},
+            {0, OP_BITWISE_AND, OP_BITWISE_AND}, {0, OP_BITWISE_OR, OP_BITWISE_OR},
+            {0, OP_BITWISE_XOR, OP_BITWISE_XOR}, {0, OP_SHIFT_LEFT, OP_SHIFT_LEFT},
+            {0, OP_SHIFT_RIGHT_ARITHMETIC, OP_SHIFT_RIGHT_LOGICAL}, {OP_F_LESS, OP_S_LESS, OP_U_LESS},
+            {OP_F_GREATER, OP_S_GREATER, OP_U_GREATER}, {OP_F_LESS_EQUAL, OP_S_LESS_EQUAL, OP_U_LESS_EQUAL},
+            {OP_F_GREATER_EQUAL, OP_S_GREATER_EQUAL, OP_U_GREATER_EQUAL}, {OP_F_EQUAL, OP_I_EQUAL, OP_I_EQUAL},
+            {OP_F_NOT_EQUAL, OP_I_NOT_EQUAL, OP_I_NOT_EQUAL},
+        };
+        return codes[op][is_float(t) ? 0 : is_signed(t) ? 1 : 2];
+    }
+
+    // op of two vectors of bools: & | ^ == != (0: none).
+    unsigned bool_code(Arith op) {
+        return op == AND ? OP_LOGICAL_AND : op == OR ? OP_LOGICAL_OR : op == XOR || op == DIFFERS ?
+               OP_LOGICAL_NOT_EQUAL : op == SAME ? OP_LOGICAL_EQUAL : 0;
+    }
+
+    // A matrix and a number, or two matrices item by item: column by column.
+    Value columns(Module *m, Arith op, Value a, Value b) {
+        Ty *t = a.ty.kind == K_MATRIX ? a.ty : b.ty;
+        Value cols[4];
+        for (unsigned i = 0; i < t.count; i++) {
+            cols[i] = m.binary(op, a.ty.kind == K_MATRIX ? m.part(a, i) : a,
+                               b.ty.kind == K_MATRIX ? m.part(b, i) : b);
+        }
+        return m.make(t, cols[0..t.count]);
+    }
+
+}
+
+bool compares(Arith op) {
+    return op >= LESS;
+}
+
+// a op b as C (and std/vec) does it: the two in their common type; a
+// scalar and a vector: each item with it; a comparison gives a bool (a
+// vector's: one each). Value.ty NULL: these have no op.
+Value binary(Module *m, Arith op, Value a, Value b) {
+    if (a.ty.kind == K_MATRIX || b.ty.kind == K_MATRIX) {
+        bool number = is_scalar(a.ty) || is_scalar(b.ty);
+        if (!number && a.ty != b.ty) return {};
+        if (op == MUL && number) {               // a matrix by a number
+            Value mat = a.ty.kind == K_MATRIX ? a : b, x = a.ty.kind == K_MATRIX ? b : a;
+            x = m.convert(x, scalar_of(mat.ty));
+            return {m.op(OP_MATRIX_TIMES_SCALAR, mat.ty.id, {mat.id, x.id}), mat.ty};
+        }
+        if (op > DIV) return {};
+        return columns(m, op, a, b);
+    }
+    unsigned n = a.ty.kind == K_VECTOR ? a.ty.count : 0, nb = b.ty.kind == K_VECTOR ? b.ty.count : 0;
+    if ((n && nb && n != nb) || (!n && !is_scalar(a.ty)) || (!nb && !is_scalar(b.ty))) return {};
+    if (nb) n = nb;
+    Ty *sa = scalar_of(a.ty), *sb = scalar_of(b.ty), *t;
+    if (n && sa.kind == K_BOOL && sb.kind == K_BOOL) {
+        unsigned code = bool_code(op);
+        Ty *vt = m.vector(sa, n);
+        if (!code) return {};
+        return {m.op(code, vt.id, {m.convert(a, vt).id, m.convert(b, vt).id}), vt};
+    }
+    if (op == SHL || op == SHR) {                // the left side's type; any count
+        t = m.common(sa, sa);
+        if (is_float(t) || is_float(sb)) return {};
+        a = m.convert(a, n ? m.vector(t, n) : t);
+        b = m.convert(b, n ? m.vector(t, n) : t);
+    } else {
+        // (a vector's own type over a number's: ivec3 * 2.5f works in ints)
+        t = n && a.ty.kind != b.ty.kind ? (a.ty.kind == K_VECTOR ? sa : sb) : m.common(sa, sb);
+        // a float vector by a number: one instruction for it
+        if (n && op == MUL && is_float(t) && a.ty.kind != b.ty.kind) {
+            Value v = a.ty.kind == K_VECTOR ? a : b, x = m.convert(a.ty.kind == K_VECTOR ? b : a, t);
+            return {m.op(OP_VECTOR_TIMES_SCALAR, v.ty.id, {v.id, x.id}), v.ty};
+        }
+        a = m.convert(a, n ? m.vector(t, n) : t);
+        b = m.convert(b, n ? m.vector(t, n) : t);
+    }
+    Value known;
+    if (a.known && b.known && known_binary(m, op, a, b, &known)) return known;
+    unsigned code = code_of(op, t);
+    if (!code) return {};
+    Ty *rt = compares(op) ? shaped(m, a.ty, m.scalar(K_BOOL)) : a.ty;
+    return {m.op(code, rt.id, {a.id, b.id}), rt};
+}
+
+Value negate(Module *m, Value v) {
+    if (v.ty.kind == K_MATRIX) {
+        Value cols[4];
+        for (unsigned i = 0; i < v.ty.count; i++) cols[i] = m.negate(m.part(v, i));
+        return m.make(v.ty, cols[0..v.ty.count]);
+    }
+    if (v.ty.kind == K_BOOL) v = m.convert(v, m.scalar(K_INT));
+    if (v.known) {
+        return is_float(v.ty) ? m.number(v.ty, -as_double(v.bits)) : m.constant(v.ty, 0 - v.bits);
+    }
+    return {m.op(is_float(scalar_of(v.ty)) ? OP_F_NEGATE : OP_S_NEGATE, v.ty.id, {v.id}), v.ty};
+}
+
+// ~v
+Value complement(Module *m, Value v) {
+    if (v.ty.kind == K_BOOL) v = m.convert(v, m.scalar(K_INT));
+    if (is_float(scalar_of(v.ty))) return {};
+    if (v.known) return m.constant(v.ty, ~v.bits);
+    return {m.op(OP_NOT, v.ty.id, {v.id}), v.ty};
+}
+
+// !v (a bool, or a vector of them: each)
+Value opposite(Module *m, Value v) {
+    if (v.ty.kind != K_VECTOR) v = m.truth(v);
+    if (v.known) return m.constant(v.ty, !v.bits);
+    return {m.op(OP_LOGICAL_NOT, v.ty.id, {v.id}), v.ty};
+}
+
+// a && b, a || b, both there already.
+Value both(Module *m, Value a, Value b) {
+    return {m.op(OP_LOGICAL_AND, m.scalar(K_BOOL).id, {m.truth(a).id, m.truth(b).id}), m.scalar(K_BOOL)};
+}
+
+Value either(Module *m, Value a, Value b) {
+    return {m.op(OP_LOGICAL_OR, m.scalar(K_BOOL).id, {m.truth(a).id, m.truth(b).id}), m.scalar(K_BOOL)};
+}
+
+// c ? a : b, both there already: scalars, or vectors (c one bool, or one
+// for each item).
+Value select(Module *m, Value c, Value a, Value b) {
+    if (c.known) return c.bits ? a : b;
+    if (a.ty.kind == K_VECTOR && c.ty.kind != K_VECTOR) c = m.splat(c, a.ty.count);
+    return {m.op(OP_SELECT, a.ty.id, {c.id, a.id, b.id}), a.ty};
+}
+
+// Are all (any) of a bool vector's items true?
+Value all_of(Module *m, Value v) {
+    if (v.ty.kind != K_VECTOR) return m.truth(v);
+    return {m.op(OP_ALL, m.scalar(K_BOOL).id, {v.id}), m.scalar(K_BOOL)};
+}
+
+Value any_of(Module *m, Value v) {
+    if (v.ty.kind != K_VECTOR) return m.truth(v);
+    return {m.op(OP_ANY, m.scalar(K_BOOL).id, {v.id}), m.scalar(K_BOOL)};
+}
+
+// Two vectors' dot product (two numbers': their product).
+Value dot(Module *m, Value a, Value b) {
+    if (a.ty.kind != K_VECTOR) return m.binary(MUL, a, b);
+    if (is_float(a.ty.elem) && a.ty == b.ty) return {m.op(OP_DOT, a.ty.elem.id, {a.id, b.id}), a.ty.elem};
+    Value p = m.binary(MUL, a, b), s = m.part(p, 0);
+    for (unsigned i = 1; i < p.ty.count; i++) s = m.binary(ADD, s, m.part(p, i));
+    return s;
+}
+
+// a @ b with a matrix in it: the matrix product. Value.ty NULL: their
+// sizes don't fit.
+Value product(Module *m, Value a, Value b) {
+    if (a.ty.kind == K_MATRIX && b.ty.kind == K_MATRIX) {
+        if (a.ty.count != b.ty.elem.count) return {};
+        Ty *t = m.matrix(a.ty.elem, b.ty.count);
+        return {m.op(OP_MATRIX_TIMES_MATRIX, t.id, {a.id, b.id}), t};
+    }
+    if (a.ty.kind == K_MATRIX && b.ty.kind == K_VECTOR) {
+        if (a.ty.count != b.ty.count) return {};
+        return {m.op(OP_MATRIX_TIMES_VECTOR, a.ty.elem.id, {a.id, b.id}), a.ty.elem};
+    }
+    if (a.ty.kind == K_VECTOR && b.ty.kind == K_MATRIX) {
+        if (a.ty.count != b.ty.elem.count) return {};
+        Ty *t = m.vector(a.ty.elem, b.ty.count);
+        return {m.op(OP_VECTOR_TIMES_MATRIX, t.id, {a.id, b.id}), t};
+    }
+    return {};
+}
+
+// The bits of a 32-bit number as another type of 32 bits.
+Value same_bits(Module *m, Value v, Ty *t) {
+    return {m.op(OP_BITCAST, t.id, {v.id}), t};
+}

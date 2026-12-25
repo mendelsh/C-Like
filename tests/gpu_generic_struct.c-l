@@ -1,5 +1,5 @@
 // needs: gpu
-// Generic structs on the GPU, each version its own GLSL struct, and the
+// Generic structs on the GPU, each version its own struct there, and the
 // fields that take no room left out there too (as in C): a [X, n]Vert slice
 // and value in a generic kernel (type.kind(X, ...) keeps only the branch
 // a version takes; uv.len a constant; an array of 0 not there), a plain
@@ -11,7 +11,7 @@
 #include <stdio.h>
 struct none {};
 struct Skin { float w; float k; };
-struct Plain { float x; none extra; };       // C and GLSL: { float x; }
+struct Plain { float x; none extra; };       // here and there: { float x; }
 void twice(size_t i, Plain v[..]) { v[i].x = v[i].x * 2; }
 [X = none, n = 0] struct Vert { float x; float uv[n]; X extra; };
 // one kernel for every version

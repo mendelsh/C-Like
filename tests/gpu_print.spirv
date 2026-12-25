@@ -1,0 +1,315 @@
+; gpu.run(..., sums, ...) at tests/gpu_print.c-l:35
+               OpCapability Shader
+          %1 = OpExtInstImport "GLSL.std.450"
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint GLCompute %main "main" %72
+               OpExecutionMode %main LocalSize 64 1 1
+               OpDecorate %10 ArrayStride 4
+               OpDecorate %11 Block
+               OpMemberDecorate %11 0 Offset 0
+               OpMemberDecorate %11 0 NonWritable
+               OpDecorate %a DescriptorSet 0
+               OpDecorate %a Binding 0
+               OpDecorate %14 ArrayStride 4
+               OpDecorate %15 Block
+               OpMemberDecorate %15 0 Offset 0
+               OpDecorate %out DescriptorSet 0
+               OpDecorate %out Binding 1
+               OpDecorate %19 Block
+               OpMemberDecorate %19 0 Offset 0
+               OpMemberDecorate %19 1 Offset 4
+               OpDecorate %72 BuiltIn GlobalInvocationId
+       %void = OpTypeVoid
+          %4 = OpTypeFunction %void
+       %uint = OpTypeInt 32 0
+     %v3uint = OpTypeVector %uint 3
+      %float = OpTypeFloat 32
+    %v4float = OpTypeVector %float 4
+         %10 = OpTypeRuntimeArray %float
+         %11 = OpTypeStruct %10
+%ptr_StorageBuffer_11 = OpTypePointer StorageBuffer %11
+          %a = OpVariable %ptr_StorageBuffer_11 StorageBuffer
+         %14 = OpTypeRuntimeArray %float
+         %15 = OpTypeStruct %14
+%ptr_StorageBuffer_15 = OpTypePointer StorageBuffer %15
+        %out = OpVariable %ptr_StorageBuffer_15 StorageBuffer
+        %int = OpTypeInt 32 1
+         %19 = OpTypeStruct %uint %int
+%ptr_PushConstant_19 = OpTypePointer PushConstant %19
+     %values = OpVariable %ptr_PushConstant_19 PushConstant
+         %23 = OpTypeFunction %void %uint %int
+%ptr_Function_uint = OpTypePointer Function %uint
+%ptr_Function_int = OpTypePointer Function %int
+%ptr_Function_float = OpTypePointer Function %float
+      %int_0 = OpConstant %int 0
+    %float_0 = OpConstant %float 0
+       %bool = OpTypeBool
+%ptr_StorageBuffer_float = OpTypePointer StorageBuffer %float
+         %50 = OpTypeFunction %float %float
+  %float_0_5 = OpConstant %float 0.5
+      %int_1 = OpConstant %int 1
+%ptr_Input_v3uint = OpTypePointer Input %v3uint
+         %72 = OpVariable %ptr_Input_v3uint Input
+%ptr_PushConstant_uint = OpTypePointer PushConstant %uint
+%ptr_PushConstant_int = OpTypePointer PushConstant %int
+
+       %half = OpFunction %float None %50
+         %51 = OpFunctionParameter %float
+         %52 = OpLabel
+          %x = OpVariable %ptr_Function_float Function
+               OpStore %x %51
+         %54 = OpLoad %float %x
+         %56 = OpFMul %float %54 %float_0_5
+               OpReturnValue %56
+               OpFunctionEnd
+
+       %sums = OpFunction %void None %23
+         %24 = OpFunctionParameter %uint
+         %25 = OpFunctionParameter %int
+         %26 = OpLabel
+          %i = OpVariable %ptr_Function_uint Function
+     %rounds = OpVariable %ptr_Function_int Function
+        %sum = OpVariable %ptr_Function_float Function
+          %k = OpVariable %ptr_Function_int Function
+               OpStore %i %24
+               OpStore %rounds %25
+               OpStore %sum %float_0
+               OpStore %k %int_0
+               OpBranch %36
+         %36 = OpLabel
+               OpLoopMerge %38 %37 None
+               OpBranch %39
+         %39 = OpLabel
+         %40 = OpLoad %int %k
+         %41 = OpLoad %int %rounds
+         %43 = OpSLessThan %bool %40 %41
+               OpBranchConditional %43 %44 %38
+         %44 = OpLabel
+         %45 = OpLoad %uint %i
+         %47 = OpAccessChain %ptr_StorageBuffer_float %a %int_0 %45
+         %48 = OpLoad %float %47
+         %57 = OpFunctionCall %float %half %48
+         %58 = OpLoad %int %k
+         %59 = OpConvertSToF %float %58
+         %60 = OpFAdd %float %57 %59
+         %61 = OpLoad %float %sum
+         %62 = OpFAdd %float %61 %60
+               OpStore %sum %62
+               OpBranch %37
+         %37 = OpLabel
+         %63 = OpLoad %int %k
+         %65 = OpIAdd %int %63 %int_1
+               OpStore %k %65
+               OpBranch %36
+         %38 = OpLabel
+         %66 = OpLoad %uint %i
+         %67 = OpLoad %float %sum
+         %68 = OpAccessChain %ptr_StorageBuffer_float %out %int_0 %66
+               OpStore %68 %67
+               OpReturn
+               OpFunctionEnd
+
+       %main = OpFunction %void None %4
+         %70 = OpLabel
+         %73 = OpLoad %v3uint %72
+         %74 = OpCompositeExtract %uint %73 0
+         %76 = OpAccessChain %ptr_PushConstant_uint %values %int_0
+         %77 = OpLoad %uint %76
+         %78 = OpUGreaterThanEqual %bool %74 %77
+               OpSelectionMerge %81 None
+               OpBranchConditional %78 %79 %80
+         %79 = OpLabel
+               OpReturn
+         %80 = OpLabel
+               OpBranch %81
+         %81 = OpLabel
+         %83 = OpAccessChain %ptr_PushConstant_int %values %int_1
+         %84 = OpLoad %int %83
+         %85 = OpFunctionCall %void %sums %74 %84
+               OpReturn
+               OpFunctionEnd
+
+; gpu.draw(..., corner, ...) at tests/gpu_print.c-l:43 (each corner)
+               OpCapability Shader
+          %1 = OpExtInstImport "GLSL.std.450"
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint Vertex %main "main" %uv %58 %63 %65
+               OpDecorate %11 ArrayStride 8
+               OpDecorate %12 Block
+               OpMemberDecorate %12 0 Offset 0
+               OpMemberDecorate %12 0 NonWritable
+               OpDecorate %pos DescriptorSet 0
+               OpDecorate %pos Binding 0
+               OpDecorate %15 Block
+               OpMemberDecorate %15 0 Offset 0
+               OpDecorate %uv Location 0
+               OpDecorate %58 BuiltIn VertexIndex
+               OpDecorate %63 BuiltIn Position
+               OpDecorate %65 BuiltIn PointSize
+       %void = OpTypeVoid
+          %4 = OpTypeFunction %void
+       %uint = OpTypeInt 32 0
+     %v3uint = OpTypeVector %uint 3
+      %float = OpTypeFloat 32
+    %v4float = OpTypeVector %float 4
+    %v2float = OpTypeVector %float 2
+         %11 = OpTypeRuntimeArray %v2float
+         %12 = OpTypeStruct %11
+%ptr_StorageBuffer_12 = OpTypePointer StorageBuffer %12
+        %pos = OpVariable %ptr_StorageBuffer_12 StorageBuffer
+         %15 = OpTypeStruct %uint
+%ptr_PushConstant_15 = OpTypePointer PushConstant %15
+     %values = OpVariable %ptr_PushConstant_15 PushConstant
+      %Point = OpTypeStruct %v4float %v2float
+         %20 = OpTypeFunction %Point %uint
+%ptr_Function_uint = OpTypePointer Function %uint
+        %int = OpTypeInt 32 1
+      %int_0 = OpConstant %int 0
+     %uint_0 = OpConstant %uint 0
+%ptr_StorageBuffer_float = OpTypePointer StorageBuffer %float
+     %uint_1 = OpConstant %uint 1
+    %float_0 = OpConstant %float 0
+      %int_1 = OpConstant %int 1
+    %float_1 = OpConstant %float 1
+  %float_0_5 = OpConstant %float 0.5
+%ptr_Output_v2float = OpTypePointer Output %v2float
+         %uv = OpVariable %ptr_Output_v2float Output
+%ptr_Input_int = OpTypePointer Input %int
+         %58 = OpVariable %ptr_Input_int Input
+%ptr_Output_v4float = OpTypePointer Output %v4float
+         %63 = OpVariable %ptr_Output_v4float Output
+%ptr_Output_float = OpTypePointer Output %float
+         %65 = OpVariable %ptr_Output_float Output
+
+     %corner = OpFunction %Point None %20
+         %21 = OpFunctionParameter %uint
+         %22 = OpLabel
+          %i = OpVariable %ptr_Function_uint Function
+               OpStore %i %21
+         %25 = OpLoad %uint %i
+         %30 = OpAccessChain %ptr_StorageBuffer_float %pos %int_0 %25 %uint_0
+         %31 = OpLoad %float %30
+         %32 = OpLoad %uint %i
+         %34 = OpAccessChain %ptr_StorageBuffer_float %pos %int_0 %32 %uint_1
+         %35 = OpLoad %float %34
+         %39 = OpCompositeConstruct %v4float %31 %35 %float_0 %float_1
+         %40 = OpLoad %uint %i
+         %41 = OpAccessChain %ptr_StorageBuffer_float %pos %int_0 %40 %uint_0
+         %42 = OpLoad %float %41
+         %44 = OpFMul %float %42 %float_0_5
+         %45 = OpFAdd %float %44 %float_0_5
+         %46 = OpLoad %uint %i
+         %47 = OpAccessChain %ptr_StorageBuffer_float %pos %int_0 %46 %uint_1
+         %48 = OpLoad %float %47
+         %49 = OpFMul %float %48 %float_0_5
+         %50 = OpFAdd %float %49 %float_0_5
+         %51 = OpCompositeConstruct %v2float %45 %50
+         %52 = OpCompositeConstruct %Point %39 %51
+               OpReturnValue %52
+               OpFunctionEnd
+
+       %main = OpFunction %void None %4
+         %56 = OpLabel
+         %59 = OpLoad %int %58
+         %60 = OpBitcast %uint %59
+         %61 = OpFunctionCall %Point %corner %60
+         %66 = OpCompositeExtract %v4float %61 0
+               OpStore %63 %66
+         %67 = OpCompositeExtract %v2float %61 1
+               OpStore %uv %67
+               OpStore %65 %float_1
+               OpReturn
+               OpFunctionEnd
+
+; gpu.draw(..., paint, ...) at tests/gpu_print.c-l:43 (each pixel)
+               OpCapability Shader
+          %1 = OpExtInstImport "GLSL.std.450"
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint Fragment %main "main" %uv %42 %55
+               OpExecutionMode %main OriginUpperLeft
+               OpDecorate %t DescriptorSet 0
+               OpDecorate %t Binding 1
+               OpDecorate %14 Block
+               OpMemberDecorate %14 0 Offset 0
+               OpMemberDecorate %14 1 Offset 4
+               OpDecorate %uv Location 0
+               OpDecorate %42 BuiltIn FragCoord
+               OpDecorate %55 Location 0
+       %void = OpTypeVoid
+          %4 = OpTypeFunction %void
+       %uint = OpTypeInt 32 0
+     %v3uint = OpTypeVector %uint 3
+      %float = OpTypeFloat 32
+    %v4float = OpTypeVector %float 4
+         %10 = OpTypeImage %float 2D 0 0 0 1 Unknown
+         %11 = OpTypeSampledImage %10
+%ptr_UniformConstant_11 = OpTypePointer UniformConstant %11
+          %t = OpVariable %ptr_UniformConstant_11 UniformConstant
+         %14 = OpTypeStruct %uint %float
+%ptr_PushConstant_14 = OpTypePointer PushConstant %14
+     %values = OpVariable %ptr_PushConstant_14 PushConstant
+    %v2float = OpTypeVector %float 2
+      %Point = OpTypeStruct %v4float %v2float
+         %20 = OpTypeFunction %v4float %Point %float
+%ptr_Function_Point = OpTypePointer Function %Point
+%ptr_Function_float = OpTypePointer Function %float
+        %int = OpTypeInt 32 1
+      %int_1 = OpConstant %int 1
+%ptr_Function_v2float = OpTypePointer Function %v2float
+%ptr_Input_v2float = OpTypePointer Input %v2float
+         %uv = OpVariable %ptr_Input_v2float Input
+%ptr_Input_v4float = OpTypePointer Input %v4float
+         %42 = OpVariable %ptr_Input_v4float Input
+%ptr_PushConstant_float = OpTypePointer PushConstant %float
+%ptr_Output_v4float = OpTypePointer Output %v4float
+         %55 = OpVariable %ptr_Output_v4float Output
+     %uint_0 = OpConstant %uint 0
+      %int_0 = OpConstant %int 0
+%ptr_PushConstant_uint = OpTypePointer PushConstant %uint
+       %bool = OpTypeBool
+         %66 = OpConstantNull %v4float
+
+      %paint = OpFunction %v4float None %20
+         %21 = OpFunctionParameter %Point
+         %22 = OpFunctionParameter %float
+         %23 = OpLabel
+          %p = OpVariable %ptr_Function_Point Function
+      %light = OpVariable %ptr_Function_float Function
+               OpStore %p %21
+               OpStore %light %22
+         %28 = OpLoad %11 %t
+         %32 = OpAccessChain %ptr_Function_v2float %p %int_1
+         %33 = OpLoad %v2float %32
+         %34 = OpImageSampleImplicitLod %v4float %28 %33
+         %35 = OpLoad %float %light
+         %36 = OpVectorTimesScalar %v4float %34 %35
+               OpReturnValue %36
+               OpFunctionEnd
+
+       %main = OpFunction %void None %4
+         %40 = OpLabel
+         %43 = OpLoad %v4float %42
+         %44 = OpCompositeExtract %float %43 0
+         %45 = OpConvertFToU %uint %44
+         %46 = OpCompositeExtract %float %43 1
+         %47 = OpConvertFToU %uint %46
+         %48 = OpLoad %v2float %uv
+         %49 = OpCompositeConstruct %Point %43 %48
+         %51 = OpAccessChain %ptr_PushConstant_float %values %int_1
+         %52 = OpLoad %float %51
+         %53 = OpFunctionCall %v4float %paint %49 %52
+               OpStore %55 %53
+         %59 = OpAccessChain %ptr_PushConstant_uint %values %int_0
+         %60 = OpLoad %uint %59
+         %62 = OpIEqual %bool %60 %uint_0
+               OpSelectionMerge %65 None
+               OpBranchConditional %62 %63 %64
+         %63 = OpLabel
+               OpStore %55 %66
+               OpBranch %65
+         %64 = OpLabel
+               OpBranch %65
+         %65 = OpLabel
+               OpReturn
+               OpFunctionEnd
+

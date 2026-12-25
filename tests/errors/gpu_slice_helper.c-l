@@ -1,5 +1,5 @@
 // A local array given as a slice needs its size written as a number on
-// the GPU (GLSL's array parameters have one): here it is n, a variable.
+// the GPU (nothing there has a size of its own): here it is n, a variable.
 #import std/gpu
 float first(const float s[..]) { return s[0]; }
 void k(size_t i, float a[..], int n) {

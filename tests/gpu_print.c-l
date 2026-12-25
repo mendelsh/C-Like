@@ -1,0 +1,46 @@
+// needs: gpu
+// clc -print-spirv (gpu_print.spirv): the GPU's code for a gpu.run with a
+// loop and a helper, and for a gpu.draw's two functions with a texture. The
+// names are the program's own. Run too.
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+
+struct Point {
+    gpu.Place at;
+    vec.vec2 uv;
+};
+
+float half(float x) {
+    return x * 0.5f;
+}
+
+void sums(size_t i, const float a[..], float out[..], int rounds) {
+    float sum = 0;
+    for (int k = 0; k < rounds; k++) sum += half(a[i]) + (float)k;
+    out[i] = sum;
+}
+
+Point corner(size_t i, const vec.vec2 pos[..]) {
+    return (Point){{pos[i].x, pos[i].y, 0, 1}, {pos[i].x * 0.5f + 0.5f, pos[i].y * 0.5f + 0.5f}};
+}
+
+vec.vec4 paint(Point p, gpu.Texture t, float light) {
+    return gpu.sample(t, p.uv) * light;
+}
+
+int main(void) {
+    defer gpu.close();
+    float a[4] = {1, 2, 3, 4}, out[4];
+    if (!gpu.run(4, sums, {gpu.INDEX, a, out, 3})) return 1;
+    for (int i = 0; i < 4; i++) printf("%g ", out[i]);
+    printf("\n");
+
+    uint32_t white[1] = {0xffffffffu}, img[4];
+    gpu.Texture t = gpu.texture(white, 1, 1);
+    defer gpu.drop_texture(t);
+    vec.vec2 all[3] = {{-1, -1}, {3, -1}, {-1, 3}};
+    if (!gpu.draw({2, 2}, img, 3, corner, {gpu.INDEX, all}, paint, {gpu.CORNER, t, 0.2f})) return 1;
+    printf("%08x\n", img[3]);
+    return 0;
+}

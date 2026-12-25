@@ -1,5 +1,5 @@
 // needs: gpu
-// gpu.ddx / gpu.ddy in a pixel function (GLSL's dFdx, dFdy): uv changing by
+// gpu.ddx / gpu.ddy in a pixel function: uv changing by
 // 1/8 a pixel, across and down; 0 the other way; on the CPU 0.
 #import std/gpu
 #import std/vec

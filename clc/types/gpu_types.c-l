@@ -1,0 +1,456 @@
+// What the GPU has of c-like's types, and what clc keeps of a function
+// given to it: how its arguments get there (GpuArg, for std/gpu), which
+// types a generic has now, a draw's two functions. For gpu.c-l (the calls,
+// their checks) and gpu_code.c-l (the code).
+#module types
+
+#import std/str
+#import std/list
+#import text
+#import ast
+#import program
+#import spirv
+#include <stdlib.h>
+#include <string.h>
+
+// A kernel's values (a uint n first, then the values at their
+// offsets): push constants, or past PUSH_MOST bytes a read-only buffer at
+// binding (std/gpu copies them there, its last binding but the texture a
+// run writes). The members' offsets are the same either way (std430).
+#define PUSH_MOST 128
+#define VALUES_MOST ((size_t)64 << 10)
+
+static {
+
+    // What std/gpu's launch needs to know of a kernel's argument (its
+    // Param): kind 0 gpu.INDEX, 1 a slice, 2 a const slice, 3 a value at
+    // offset in the push constants, with conv (1: an integer to its low 4
+    // bytes, 2: bool to 4 bytes, 3: a matrix of cols vec3 columns).
+    struct GpuArg {
+        int kind;
+        size_t offset;
+        int conv;
+        size_t cols;
+        size_t arg;                      // which of the kernel's parameters
+        char path[96];                   // a struct value's field: ".a.b" ("": all of it)
+        // a slice of structs (conv 5): its fields, leaves[leaf_first ..
+        // leaf_first + leaf_count - 1], and an item's size there (std430)
+        size_t leaf_first, leaf_count, gpu_size;
+    };
+
+    // One field of a slice's struct item (a number, a vector, a matrix: not
+    // a struct or an array, which are their items): its path in C (".a.w[2]"),
+    // its place there (std430), how it is copied (Param.conv).
+    struct GpuLeaf {
+        char path[96];
+        size_t gpu;
+        int conv;
+        size_t cols;
+    };
+
+    // A generic function being written for the GPU: its definition (in
+    // file) and the types of its type names, for this copy.
+    struct GpuGeneric {
+        program.File *file;
+        ast.Node *def;
+        Type *types[MAX_TYPE_PARAMS];
+        size_t count;
+    };
+
+    // The copy being written now (none: def NULL). A callee's is set while
+    // it is written (in the middle of its caller), then the caller's again.
+    GpuGeneric gpu_generic;
+
+    // t with the generic's type names given their types (T -> float).
+    Type *gpu_type(const Type *t) {
+        if (!gpu_generic.def || !t || !uses_param(gpu_generic.file, gpu_generic.def, t)) return (Type *)t;
+        Type *s2 = substitute(gpu_generic.file, gpu_generic.def, gpu_generic.types[0..gpu_generic.count], t);
+        return s2 ? s2 : (Type *)t;
+    }
+
+    // n's type, the generic's type names given theirs.
+    Type *gpu_type_of(Typer *t, ast.Node *n) {
+        return gpu_type(expr_type(t, n));
+    }
+
+    // A gpu.draw's function being written (gpu_code; NULL: gpu.run's).
+    struct GpuDraw {
+        int stage;                       // 1 the corner function (a vertex shader), 2 the
+                                         // pixel one (a fragment shader)
+        size_t binding;                  // its first buffer's binding (the corner's first)
+        size_t push;                     // its first push constant byte
+        Type *corner;                    // the corner function's type: a gpu.Place, or a
+                                         // struct with one
+        program.File *file;              // (where, for errors)
+        size_t tok;
+        size_t bindings;                 // set: the binding after its own
+        int outs;                        // the pixel function's colors: 0 one (a vec4); 2 .. 4 a
+        Type *ret;                       // struct's fields (gpu.targets: MRT), ret that struct
+        size_t values_at;                // not 0: its values are in a buffer, at this binding + 1
+    };                                   // (more than PUSH_MOST bytes for the two functions)
+
+    // Is t std/gpu's Place (a typedef of it, ...)?
+    bool gpu_place(const Type *t) {
+        for (int s = 0; t && s < 16; s++) {
+            if (t.kind == TY_BASE && t.def_file && t.def_file.in_std && str.eq(t.def_file.module, "gpu") &&
+                t.def_tok != NO_TOKEN && str.eq(t.def_file.tokens[t.def_tok].text, "Place")) {
+                return true;
+            }
+            if (!is_typedef_name(t)) return false;
+            t = typedef_of(t);
+        }
+        return false;
+    }
+
+    // Is t std/gpu's Shadow (a typedef of Texture: a depth target compared),
+    // or a typedef of it?
+    bool gpu_is_shadow(const Type *t) {
+        for (int s = 0; t && s < 16; s++) {
+            if (t.kind == TY_BASE && t.def_file && t.def_file.in_std && str.eq(t.def_file.module, "gpu") &&
+                t.def_tok != NO_TOKEN && str.eq(t.def_file.tokens[t.def_tok].text, "Shadow")) {
+                return true;
+            }
+            if (!is_typedef_name(t)) return false;
+            t = typedef_of(t);
+        }
+        return false;
+    }
+
+    // Is t std/gpu's Cube (a typedef of Texture: a cube), or a typedef of it?
+    bool gpu_is_cube(const Type *t) {
+        for (int s = 0; t && s < 16; s++) {
+            if (t.kind == TY_BASE && t.def_file && t.def_file.in_std && str.eq(t.def_file.module, "gpu") &&
+                t.def_tok != NO_TOKEN && str.eq(t.def_file.tokens[t.def_tok].text, "Cube")) {
+                return true;
+            }
+            if (!is_typedef_name(t)) return false;
+            t = typedef_of(t);
+        }
+        return false;
+    }
+
+    // Is t std/gpu's Targets (gpu.targets(a, b, ...): a draw into several)?
+    bool gpu_is_targets(const Type *t) {
+        return gpu_is_gpu(t, "Targets");
+    }
+
+    // Is t std/gpu's type called name?
+    bool gpu_is_gpu(const Type *t, const char *name) {
+        Type *r = real(t);
+        return r && r.def_file && r.def_file.in_std && str.eq(r.def_file.module, "gpu") &&
+               r.def_tok != NO_TOKEN && str.eq(r.def_file.tokens[r.def_tok].text, str.from_c(name));
+    }
+
+    // Is t std/gpu's Texture (given, not copied)?
+    bool gpu_is_texture(const Type *t) {
+        Type *r = real(t);
+        return r && r.kind == TY_BASE && r.def_file && r.def_file.in_std &&
+               str.eq(r.def_file.module, "gpu") && r.def_tok != NO_TOKEN &&
+               str.eq(r.def_file.tokens[r.def_tok].text, "Texture");
+    }
+
+    // An integer type that has 64 bits here (size_t, long on most, long
+    // long): 32 on the GPU.
+    bool gpu_wide(const Type *t) {
+        Base base = arith_base(t);
+        return gpu_size_type(t) != 0 || (is_integer(base) && base_size(base) == 8);
+    }
+
+    // size_t (1, unsigned) or ptrdiff_t (2, signed) and the like in t's
+    // typedef chain: 32-bit on the GPU; else 0.
+    int gpu_size_type(const Type *t) {
+        for (int step = 0; t && step < 16; step++) {
+            if (t.kind != TY_BASE) return 0;
+            str.Str nm = {};
+            if (t.text) nm = str.from_c(t.text);
+            else if (t.base == T_NAMED && t.file && t.name != NO_TOKEN) nm = t.file.tokens[t.name].text;
+            if (str.eq(nm, "size_t") || str.eq(nm, "uintptr_t")) return 1;
+            if (str.eq(nm, "ptrdiff_t") || str.eq(nm, "intptr_t") || str.eq(nm, "ssize_t")) return 2;
+            t = typedef_step(t);
+        }
+        return 0;
+    }
+
+    // int64_t (2, signed), uint64_t (1) and the like, long long: 64-bit on
+    // the GPU too; else 0. (long is 32-bit there,
+    // like size_t: int64_t is found by its name, before its typedef's long.)
+    int gpu_int64(const Type *t) {
+        static const char *const names[] = {
+            "int64_t", "uint64_t", "int_least64_t", "uint_least64_t", "int_fast64_t",
+            "uint_fast64_t", "intmax_t", "uintmax_t", NULL,
+        };
+        if (gpu_size_type(t)) return 0;          // (size_t is long long on Windows: 32-bit there)
+        for (int step = 0; t && step < 16; step++) {
+            if (t.kind != TY_BASE) break;
+            str.Str nm = {};
+            if (t.text) nm = str.from_c(t.text);
+            else if (t.base == T_NAMED && t.file && t.name != NO_TOKEN) nm = t.file.tokens[t.name].text;
+            for (size_t k = 0; names[k]; k++) {
+                if (str.eq(nm, str.from_c(names[k]))) return names[k][0] == 'u' ? 1 : 2;
+            }
+            if (t.base == T_LLONG) return 2;
+            if (t.base == T_ULLONG) return 1;
+            t = typedef_step(t);
+        }
+        return 0;
+    }
+
+    // An 8- or 16-bit integer type (char, short, int8_t, uint16_t, ...): 1
+    // signed 8, 2 unsigned 8, 3 signed 16, 4 unsigned 16; else 0. There it
+    // is an int (C works in int anyway), cut to its size where it is
+    // stored, packed in a slice.
+    int gpu_narrow(const Type *t) {
+        if (!t || gpu_size_type(t)) return 0;
+        Base b = arith_base(t);
+        switch (b) {
+        case T_CHAR: return base_signed(T_CHAR) ? 1 : 2;
+        case T_SCHAR: return 1;
+        case T_UCHAR: return 2;
+        case T_SHORT: return 3;
+        case T_USHORT: return 4;
+        default: return 0;
+        }
+    }
+
+    // Is t (through typedefs) a struct: a plain one or a generic's version
+    // ([Skin, 2]Vert), not std/vec's vectors and matrices?
+    bool gpu_is_struct(const Type *t) {
+        Type *r = real(t);
+        if (!r) return false;
+        if (r.kind == TY_GENERIC) {
+            if (vec_generic(r) || mat_generic(r)) return false;
+        } else if (r.kind != TY_BASE || r.base != T_NAMED) {
+            return false;
+        }
+        program.File *sf;
+        size_t open, close;
+        if (!struct_body(r, &sf, &open, &close)) return false;
+        return text.is_name(&sf.tokens[open - 1], "struct") ||
+               (open >= 2 && text.is_name(&sf.tokens[open - 2], "struct"));
+    }
+
+    // Struct r's k-th field that has room (*name, *type): the ones that
+    // take none (an empty struct, a pointer to one, an array of 0) aren't
+    // on the GPU, as they aren't in C. false past the last.
+    bool gpu_field(const Type *r, size_t k, str.Str *name, Type **type) {
+        str.Str nm;
+        for (size_t i = 0, n = 0; field_name_at(r, i, &nm); i++) {
+            Type *ft = field_type(r, nm);
+            if (takes_no_room(ft)) continue;
+            if (n++ == k) {
+                *name = nm;
+                *type = ft;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Is n (an INDEX) an item of a field that takes no room ([.., 0]Vert's
+    // uv[j]: an array of 0, not in the GPU's struct)?
+    bool gpu_no_room_item(Typer *t, ast.Node *n) {
+        while (n.kind == ast.PAREN && n.kids.len == 1) n = n.kids[0];
+        if (n.kind != ast.INDEX || n.kids[0].kind != ast.MEMBER) return false;
+        return is_zero_array(gpu_type_of(t, n.kids[0]));
+    }
+
+    // A number type's kind there, or K_VOID (not a number).
+    spirv.Kind gpu_kind(const Type *t) {
+        if (gpu_narrow(t)) return spirv.K_INT;
+        int s = gpu_size_type(t);
+        if (s) return s == 1 ? spirv.K_UINT : spirv.K_INT;
+        int w = gpu_int64(t);
+        if (w) return w == 1 ? spirv.K_ULONG : spirv.K_LONG;
+        switch (arith_base(t)) {
+        case T_DOUBLE: return spirv.K_DOUBLE;
+        case T_BOOL: return spirv.K_BOOL;
+        case T_INT:
+        case T_LONG: return spirv.K_INT;
+        case T_UINT:
+        case T_ULONG: return spirv.K_UINT;
+        case T_FLOAT: return spirv.K_FLOAT;
+        default: return spirv.K_VOID;
+        }
+    }
+
+    // A std/vec vector or matrix type: how many items it has (a matrix: its
+    // columns have), their kind there, its columns (0: a vector). 0: t is
+    // neither, or one the GPU doesn't have.
+    unsigned gpu_vec(const Type *t, spirv.Kind *kind, unsigned *cols) {
+        Type *v = vec_generic(t), *m = mat_generic(t);
+        size_t n, c, r;
+        if (v && v.args.len == 2 && value_count(v.args[0], &n) && n >= 2 && n <= 4) {
+            *kind = gpu_kind(v.args[1]);
+            *cols = 0;
+            return *kind == spirv.K_VOID ? 0 : (unsigned)n;
+        }
+        if (m && m.args.len == 3 && value_count(m.args[0], &c) && value_count(m.args[1], &r) &&
+            c >= 2 && c <= 4 && r >= 2 && r <= 4) {
+            *kind = gpu_kind(m.args[2]);
+            *cols = (unsigned)c;
+            return *kind == spirv.K_FLOAT || *kind == spirv.K_DOUBLE ? (unsigned)r : 0;
+        }
+        return 0;
+    }
+
+    // Is t a vec4 (a color)?
+    bool gpu_vec4(const Type *t) {
+        spirv.Kind kind;
+        unsigned cols;
+        return gpu_vec(t, &kind, &cols) == 4 && !cols && kind == spirv.K_FLOAT;
+    }
+
+    // Is t double (or a vector / matrix of doubles)?
+    bool gpu_dbl_type(const Type *t) {
+        if (!t) return false;
+        Type *v = vec_generic(t), *m = mat_generic(t);
+        if (v && v.args.len == 2) t = v.args[1];
+        else if (m && m.args.len == 3) t = m.args[2];
+        return arith_base(t) == T_DOUBLE;
+    }
+
+    // Is n double on the GPU? (Number literals take the type of what they
+    // are used with there: f * 0.5 is float, d * 0.5 double.)
+    bool gpu_is_double(Typer *t, ast.Node *n) {
+        while (n.kind == ast.PAREN && n.kids.len == 1) n = n.kids[0];
+        switch (n.kind) {
+        case ast.NUMBER:
+            return false;
+        case ast.BINARY: {
+            str.Str op = t.toks[n.op].text;
+            if (str.eq(op, "<") || str.eq(op, ">") || str.eq(op, "<=") || str.eq(op, ">=") ||
+                str.eq(op, "==") || str.eq(op, "!=") || str.eq(op, "&&") || str.eq(op, "||")) {
+                return false;
+            }
+            if (op.len && op[op.len - 1] == '=') return gpu_dbl_type(gpu_type_of(t, n.kids[0]));
+            if (str.eq(op, ",")) return gpu_is_double(t, n.kids[1]);
+            return gpu_is_double(t, n.kids[0]) || gpu_is_double(t, n.kids[1]);
+        }
+        case ast.TERNARY:
+            return gpu_is_double(t, n.kids[1]) || gpu_is_double(t, n.kids[2]);
+        case ast.UNARY:
+            if (text.is_punct(&t.toks[n.op], "!")) return false;
+            return n.kids.len && gpu_is_double(t, n.kids[0]);
+        default:
+            return gpu_dbl_type(gpu_type_of(t, n));
+        }
+    }
+
+    // A swizzle of one item (x, y, z, w; r, g, b, a): its number, else -1.
+    int gpu_component(str.Str f) {
+        if (f.len != 1) return -1;
+        switch (f[0]) {
+        case 'x': case 'r': return 0;
+        case 'y': case 'g': return 1;
+        case 'z': case 'b': return 2;
+        case 'w': case 'a': return 3;
+        default: return -1;
+        }
+    }
+
+    // A character literal's value ('a', '\n', '\x41', '\101'; the first
+    // byte of others).
+    long gpu_char_value(str.Str s) {
+        size_t i = 0;
+        while (i < s.len && s[i] != '\'') i++;       // (u8'a', L'a': after the ')
+        i++;
+        if (i >= s.len) return 0;
+        if (s[i] != '\\') return (long)(unsigned char)s[i];
+        i++;
+        if (i >= s.len) return 0;
+        char e = s[i];
+        switch (e) {
+        case 'n': return 10;
+        case 't': return 9;
+        case 'r': return 13;
+        case 'a': return 7;
+        case 'b': return 8;
+        case 'f': return 12;
+        case 'v': return 11;
+        case 'x': {
+            long v = 0;
+            for (i++; i < s.len && s[i] != '\''; i++) {
+                char d = s[i];
+                v = v * 16 + (d >= '0' && d <= '9' ? d - '0' : (d | 32) - 'a' + 10);
+            }
+            return (long)(signed char)v;
+        }
+        default:
+            if (e >= '0' && e <= '7') {
+                long v = 0;
+                for (; i < s.len && s[i] >= '0' && s[i] <= '7'; i++) v = v * 8 + (s[i] - '0');
+                return (long)(signed char)v;
+            }
+            return (long)(unsigned char)e;   // \\ \' \" \?
+        }
+    }
+
+    // An array type's size when written as one number ([5]), else 0.
+    size_t gpu_array_n(const Type *t) {
+        Type *r = real(t);
+        if (r && r.kind == TY_ARRAY && r.size_value && r.size_value.kind == TY_VALUE) {
+            str.Buf b = {};                      // a generic's version: its value
+            defer b.free();
+            value_text(r.size_value, false, &b);
+            b.push('\0');
+            return (size_t)strtoull(b.ptr, NULL, 0);
+        }
+        if (!r || r.kind != TY_ARRAY || !r.file || r.end != r.first + 3) return 0;
+        const text.Token *k = &r.file.tokens[r.first + 1];
+        return k.kind == text.NUMBER ? (size_t)strtoull(k.text.ptr, NULL, 0) : 0;
+    }
+
+    size_t gpu_round(size_t x, size_t a) {
+        return a ? (x + a - 1) / a * a : x;
+    }
+
+    // A generic call's types from its arguments, as clc's work_out but with
+    // the arguments' types there (T given its type): each parameter's
+    // pattern matched with its argument's type, then plain numbers' own
+    // types for what is left.
+    bool gpu_work_out(Typer *t, program.File *owner, ast.Node *def, ast.Node *args[..], Type **types) {
+        ast.Node *func = def.kids[0];
+        size_t count = def.names.len;
+        bool have[MAX_TYPE_PARAMS] = {};
+        if (count > MAX_TYPE_PARAMS) return false;
+        for (int pass = 0; pass < 2; pass++) {
+            for (size_t j = 0; j < args.len && j < func.names.len; j++) {
+                Type *pat = param_type(owner, func, func.names[j]);
+                if (!uses_param(owner, def, pat)) continue;
+                ast.Node *arg = args[j];
+                while (arg.kind == ast.PAREN && arg.kids.len == 1) arg = arg.kids[0];
+                bool number = arg.kind == ast.NUMBER;
+                if ((int)number != pass) continue;   // real ones first
+                Type *a = gpu_type_of(t, arg);
+                if (!a || unknown(a)) continue;
+                Type *rp = real(pat);
+                if (pat.kind != TY_SLICE && !(rp && rp.kind == TY_SLICE)) a = decay(a);
+                Binding found[2 * MAX_TYPE_PARAMS];
+                size_t nfound = 0;
+                if (!match_type(owner, def, pat, a, found, &nfound)) return false;
+                for (size_t m = 0; m < nfound; m++) {
+                    int k = found[m].k;
+                    if (k < 0 || (size_t)k >= count || have[k]) continue;
+                    types[k] = without_top_const(found[m].type);
+                    have[k] = true;
+                }
+            }
+        }
+        for (size_t k = 0; k < count; k++) {
+            if (!have[k]) return false;
+        }
+        return true;
+    }
+
+    // A callee's parameter's type: with the callee's types (a generic's),
+    // else the caller's (a plain function's types have no T).
+    Type *gpu_callee_pt(GpuGeneric *gb, program.File *m, ast.Node *func, size_t p) {
+        Type *pt = param_type(m, func, p);
+        if (gb && gb.def && uses_param(gb.file, gb.def, pt)) {
+            Type *s2 = substitute(gb.file, gb.def, gb.types[0..gb.count], pt);
+            return s2 ? s2 : pt;
+        }
+        return gpu_type(pt);
+    }
+
+}

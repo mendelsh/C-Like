@@ -14,7 +14,7 @@ clc -checks foo.c-l      # bounds checks (slices, vectors) with file:line
 ```
 
 Other options: `-emit-h` (a module as a `.h` for C), `-M dir` (where `#import`
-looks), `-print-glsl` (each `gpu.run`'s function as GLSL), `-O2`, `-g`, `-Wall`,
+looks), `-print-spirv` (the GPU's code), `-O2`, `-g`, `-Wall`,
 `-DX=1`, `-lm`, ... (`clc` alone lists them). Plain and `-run` builds compile
 each module apart and keep it (`~/.cache/clc/obj`): a rebuild reads and
 compiles only what changed (nothing changed: it only links, 0.1 s). `-release` compiles the program as one C unit, so the C compiler
@@ -47,8 +47,8 @@ build\clc -run examples\hello.c-l
 
 (One of the two compile lines; `set CC` names the compiler clc then uses:
 `cl`, `gcc` or `clang`.) Keep `build/` in this folder: clc finds `std/` beside
-it. Programs with GPU code also need `glslc` to build (Ubuntu: `sudo apt
-install glslc`; Windows: the Vulkan SDK) and Vulkan to run.
+it. Programs with GPU code need nothing more to build, and Vulkan (it comes
+with the graphics driver) to run.
 
 **New here? Read [docs/start.md](docs/start.md) first**:
 the language in one page, then [docs/language.md](docs/language.md) (every

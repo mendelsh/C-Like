@@ -1,6 +1,6 @@
 // needs: gpu
 // Functions the kernel calls with its slices: clc writes a copy of each
-// per set of buffers it gets (GLSL can't pass a buffer). Checked against
+// per set of buffers it gets (the GPU can't pass a buffer). Checked against
 // the CPU.
 #import std/gpu
 #import std/vec

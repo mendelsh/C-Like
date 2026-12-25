@@ -80,7 +80,7 @@ int main(void) {
     vec.vec3 u = vec.normalize_len((vec.vec3){3, 0, 4}, &len);
     printf("normalize 0: %g %g %g; normalize_len %.4f %.4f %.4f, %g; length_sq %g distance_sq %g\n", z.x, z.y,
            z.z, u.x, u.y, u.z, len, vec.length_sq(p), vec.distance_sq(p, (vec.vec3){1, 2, 5}));
-    // mix: GLSL's (1 - t) a + t b, exactly b at 1
+    // mix: (1 - t) a + t b, exactly b at 1
     vec.vec3 big = {1e8f, 0, 0}, small = {0.1f, 0, 0};
     printf("mix at 1: %g (b %g)\n", vec.mix(big, small, 1.0f).x, small.x);
     return 0;

@@ -1,7 +1,7 @@
 // needs: gpu
 // Parts of vec3 and mat3 slices' items set in place (a[i].y, a[i].at[k],
 // a[i].zx, m[i].col[c], m[i].col[c].x, m[i].col[c].yz, ++, ^^=, a bool's
-// ^=), and m.col[c] / v.at[k] read (GLSL's m[c], v[k]). Checked against the
+// ^=), and m.col[c] / v.at[k] read. Checked against the
 // CPU.
 #import std/gpu
 #import std/vec

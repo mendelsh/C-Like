@@ -1,2 +1,2 @@
-tests/errors/gpu_slice_helper.c-l:8:18: error: can't run on the GPU: a slice the GPU can't follow here (one of gpu.run's, an array of a size written as a number, or a part of one, is)
+tests/errors/gpu_slice_helper.c-l:6:11: error: can't run on the GPU: an array whose size clc can't see here (on the GPU: a number, or a constant's name)
 tests/errors/gpu_slice_helper.c-l:12:5: note: on the GPU because of this gpu.run: k

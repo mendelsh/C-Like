@@ -1,7 +1,6 @@
 // needs: gpu
-// The GLSL clc writes for gpu.run kernels (tests/gpu_glsl.glsl: clc
-// -print-glsl), and each kernel run on the GPU, checked against the same
-// function on the CPU.
+// What c-like's statements and expressions become on the GPU: each kernel
+// is checked against the same function on the CPU.
 #import std/gpu
 #import std/math
 #import std/vec
@@ -47,7 +46,8 @@ void ints(int i, const int in[..], int out[..]) {
 }
 
 // a size_t loop, a local array, a const array, .len
-void blur(size_t i, const float in[..], float out[..]) {
+void blur(size_t i, const float in[..], float out[..], const float unused[..]) {
+    (void)unused;
     float sum = 0;
     float taps[3] = {0, 0, 0};
     for (size_t k = 0; k < 3; k++) {
@@ -122,8 +122,8 @@ int main() {
     says("ints", ran, same);
 
     float a[4] = {1, 2, 3, 4}, g_b[4], c_b[4];
-    ran = gpu.run(4, blur, {gpu.INDEX, a, g_b});
-    for (size_t i = 0; i < 4; i++) blur(i, a, c_b);
+    ran = gpu.run(4, blur, {gpu.INDEX, a, g_b, a});
+    for (size_t i = 0; i < 4; i++) blur(i, a, c_b, a);
     says("blur", ran, near_n(g_b, c_b));
 
     vec.vec3 normal[2] = {{0, 0, 1}, {1, 0, 0}};
