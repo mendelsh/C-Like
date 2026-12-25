@@ -1,4 +1,4 @@
-// gpu.run(n, f, { ... }) (std/gpu; plan.c-l, DECIDED: GPU compute): f
+// gpu.run(n, f, { ... }) (std/gpu): f
 // runs on the GPU once per item, gpu.INDEX in its { } standing for the
 // item's index; gpu.run({w, h}, f, {gpu.X, gpu.Y, ...}) and {w, h, d}
 // with gpu.Z run over 2D / 3D. Here: the call is checked, f and everything
@@ -2137,7 +2137,7 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
     c.into = into_kind;
     gpu_check_once(&c, m, item, fname);
     if (c.failed) return true;
-    // the GLSL (step 2b: made into SPIR-V)
+    // the GLSL (made into SPIR-V)
     [int]list.List axis = {};
     [GpuArg]list.List args = {};
     size_t push_size = 0;

@@ -1,5 +1,5 @@
 // needs: window
-// gpu.mark / gpu.times (step 309): a frame's sections timed on the GPU.
+// gpu.mark / gpu.times: a frame's sections timed on the GPU.
 // Each frame: "heavy" (a texture drawn with a long loop a pixel), "light"
 // (a small triangle into the window), then no section (a draw not timed),
 // then "heavy" again (the same section: a second stretch). Read back later

@@ -12,12 +12,12 @@
 // Each copy starts with a #line, so C errors in it point at the defer
 // line; a #line after the copies goes back to the right line.
 //
-// goto L: the defers of the blocks it leaves, innermost first (step 81).
+// goto L: the defers of the blocks it leaves, innermost first.
 // It may not cross a defer in a block it doesn't leave: jumping over one
 // (its copies would run code that never ran), into a block past one, or
 // back over one (it would have to run twice): an error. goto *p: an error.
 //
-// case: after a defer in the same switch block (step 81): coming in at
+// case: after a defer in the same switch block: coming in at
 // that case skips the defer, so it gets a flag, set where it is (declared
 // before the switch: a declaration inside it isn't run), and its copies
 // run only if the flag is set.

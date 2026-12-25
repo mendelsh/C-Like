@@ -2067,7 +2067,7 @@ bool emit_header(program.Program *prog, program.File *files[..], str.Buf *out, b
         }
     }
     // its C (into body first: the helpers for <<< and ^^ its inline
-    // copies use go before it, step 75)
+    // copies use go before it)
     str.Buf body = {};
     defer body.free();
     bool rot = false, pow_before = pow_used;

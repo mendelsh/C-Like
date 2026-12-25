@@ -18,9 +18,8 @@ looks), `-print-glsl` (each `gpu.run`'s function as GLSL), `-O2`, `-g`, `-Wall`,
 each module apart and keep it (`~/.cache/clc/obj`): a rebuild reads and
 compiles only what changed (nothing changed: it only links, 0.1 s). `-release` compiles the program as one C unit, so the C compiler
 inlines across modules (clc itself runs ~20% faster that way).
-The full design, with every decision and why, is in `plan.c-l`.
 
-**New here (a person or an AI)? Read [docs/start.md](docs/start.md) first**:
+**New here? Read [docs/start.md](docs/start.md) first**:
 the language in one page, then [docs/language.md](docs/language.md) (every
 feature, gotchas), [docs/std.md](docs/std.md) (the library) and
 [docs/app.md](docs/app.md) (layout, building, a complete program). Every

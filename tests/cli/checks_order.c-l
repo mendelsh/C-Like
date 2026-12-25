@@ -1,5 +1,5 @@
 // clc -checks: s[i] checks i against s as it is after i is worked out
-// (step 76), with every C compiler: s[--s.len] is outside the slice.
+//, with every C compiler: s[--s.len] is outside the slice.
 #include <stdio.h>
 
 int main(int argc, char **argv) {

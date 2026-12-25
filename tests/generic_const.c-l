@@ -1,4 +1,4 @@
-// const in generic types (step 78): T behind a pointer or slice keeps
+// const in generic types: T behind a pointer or slice keeps
 // const (T *a with const int *: T is const int, a is const int *a); T
 // used directly leaves its own const out (T s = 0 can change, a T result
 // isn't const int).

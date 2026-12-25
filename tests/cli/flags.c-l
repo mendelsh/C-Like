@@ -1,4 +1,4 @@
-// clc's command line (steps 27, 28): tests/runner builds this with
+// clc's command line: tests/runner builds this with
 //   CLC_PATH=tests/cli/lib2 clc -o build/tests/cli/prog -O0 -lm
 //       -DGREETING='"hi"' -Wall -M tests/cli/lib flags.c-l
 // pow with a value only known at run time needs -lm to link; shared is

@@ -1,5 +1,5 @@
 // needs: window
-// std/window's typed text and key repeat on X11 (step 300): key events
+// std/window's typed text and key repeat on X11: key events
 // sent to the window (XSendEvent), their modifiers in their state. Typed
 // letters come in win.text, Shift's capitals too; with Ctrl held, none;
 // Enter is a key, no text. A key held repeats as a release and a press at

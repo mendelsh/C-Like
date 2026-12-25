@@ -1,5 +1,5 @@
 // strict
-// std/mesh (step 326). Cache order: a 64 x 64 grid's triangles shuffled
+// std/mesh. Cache order: a 64 x 64 grid's triangles shuffled
 // (each cache miss a vertex fetched again): optimize_cache brings its ACMR
 // down near the grid's best, the same triangles (each as it was). Fetch
 // order: the vertices numbered as first used, the triangles the same

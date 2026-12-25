@@ -1,5 +1,5 @@
 // bool, true, false, <stdint.h> and <stddef.h> names need no #include
-// (step 23, like C23's bool).
+// (like C23's bool).
 #include <stdio.h>
 
 struct item { uint8_t tag; int32_t value; };

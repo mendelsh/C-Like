@@ -195,17 +195,17 @@ static {
         "#endif\n"
         "/* ---- end of c-like helpers ---- */\n";
 
-    // Written at the top of the C output when the program uses ^^ (step
-    // 66; tested as C first: gcc and clang, -Wall -Wextra -pedantic).
+    // Written at the top of the C output when the program uses ^^
+    // (tested as C first: gcc and clang, -Wall -Wextra -pedantic).
     // cl_pow(x, y) picks the helper for x's type (promoted) and y's kind
     // with _Generic: x and y are evaluated once. Integers: by squaring in
     // the unsigned type (wraps: no undefined behavior), a power 0..4
     // written out (a constant power inlines to x * x * x). Floating: the
     // exact answer where a fast exact way is known (a float to -4 .. 4,
     // in double, rounded once: tested on all 2^32 floats; a double to
-    // -4 .. 4: with FMA within 0.5 + 3e-15 ulp (step 68), else exact,
-    // proven (step 67), cl_pow_x_*; more rows of the choice table, step
-    // 71: 5 .. 12 and -5 .. -8 (FMA), 0.5, -0.5, 1.5, 0.25; a long double
+    // -4 .. 4: with FMA within 0.5 + 3e-15 ulp, else exact,
+    // proven, cl_pow_x_*; more rows of the choice table:
+    // 5 .. 12 and -5 .. -8 (FMA), 0.5, -0.5, 1.5, 0.25; a long double
     // to -1 .. 2),
     // else the C library's pow. With -checks
     // (CL_POW_CHECKED_) the helpers get the file and line, and a result
@@ -253,8 +253,8 @@ static {
         "#define CL_POW_LDEXP_(x, k) ldexp(x, k)\n"
         "#endif\n"
         "/* A double to the power 3, 4, -2, -3, -4. With FMA: a fast way, within\n"
-        "   0.5 + 3 10^-15 ulp of the true value (step 68). Without: correctly\n"
-        "   rounded (the true value rounded once), proven (step 67). Exact products:\n"
+        "   0.5 + 3 10^-15 ulp of the true value. Without: correctly\n"
+        "   rounded (the true value rounded once), proven. Exact products:\n"
         "   by FMA where the target has it, else Dekker's (plain * and +: the C\n"
         "   compiler can't fuse them, as there is no FMA). Needs plain double\n"
         "   arithmetic: not with x87's 80 bits (FLT_EVAL_METHOD != 0) or\n"
@@ -363,7 +363,7 @@ static {
         "    if (!inside) return cl_pow_x_far_(x, n);                        /* 0, inf, nan, far out */\n"
         "    double e, p = cl_pow_x_mul_(x, x, &e);\n"
         "#ifdef CL_POW_X_FMA_\n"
-        "    /* With FMA: the fast way (step 68). x^2 = p + e exactly, so x^3 =\n"
+        "    /* With FMA: the fast way. x^2 = p + e exactly, so x^3 =\n"
         "       p x + e x and x^4 = p^2 + 2pe + e^2; one rounding of e x (or 2pe),\n"
         "       e^2 left out, then one rounding: within 0.5 + 2^-53 ulp (x^3), 0.5\n"
         "       + 1.5 2^-52 ulp (x^4) of the true value; the nearest double but\n"
@@ -433,7 +433,7 @@ static {
         "    if (!inside) return cl_pow_x_far_(x, -n);\n"
         "    double e, p = cl_pow_x_mul_(x, x, &e), a, b, c;\n"
         "#ifdef CL_POW_X_FMA_\n"
-        "    /* With FMA: the fast way (step 68). X = x^n = a + t (+ less than\n"
+        "    /* With FMA: the fast way. X = x^n = a + t (+ less than\n"
         "       2^-104 X); q = 1 / a rounded, r = 1 - a q exactly, one Newton\n"
         "       step y = q + q (r - q t): within 0.5 + 1.5 2^-51 ulp (x^-2), 0.5 +\n"
         "       3.5 2^-51 (x^-3), 0.5 + 6 2^-51 (x^-4) of the true value; the\n"
@@ -474,7 +474,7 @@ static {
         "    return k == 1 ? cl_pow_x_toward_(y, rdir) : cl_pow_x_down_slow_(x, n, y, rho, rdir, lim);\n"
         "#endif\n"
         "}\n"
-        "/* The choice table (step 71), more rows: */\n"
+        "/* The choice table, more rows: */\n"
         "/* a whole power 5 .. 12 or -5 .. -8, with FMA: square-and-multiply in\n"
         "   double-double (h + l), rounded once; about 0.5 ulp (each step leaves\n"
         "   less than 2^-100). Measured faster than pow only there (1.1-2x); and\n"
@@ -636,7 +636,7 @@ static {
         "    case -3: return (float)(1.0 / (d * d * d));\n"
         "    case -4: { double s = d * d; return (float)(1.0 / (s * s)); }\n"
         "    }\n"
-        "    if (n >= -64 && n <= 64) {           /* (step 72) square-and-multiply in double: */\n"
+        "    if (n >= -64 && n <= 64) {           /* square-and-multiply in double: */\n"
         "        double r = 1, b = d;                /* within 0.5 + 2^-24 ulp, the nearest float */\n"
         "        unsigned m = (unsigned)(n < 0 ? -n : n);   /* in every test; 3.8-8.4 ns (powf 7-25) */\n"
         "        while (m) {\n"
@@ -690,7 +690,7 @@ static {
         "        return P(x, y); }\n"
         "/* a float to 0.5: sqrtf (exact); 0.25, 1.5, -0.5: in double, rounded\n"
         "   once (the nearest float in every test; double's 29 more bits leave\n"
-        "   less than 2^-24 ulp). 0, -0, inf, nan, x < 0: powf. (step 72) */\n"
+        "   less than 2^-24 ulp). 0, -0, inf, nan, x < 0: powf. */\n"
         "static inline CL_POW_INLINE_ float cl_pow_f_half_(float x) {\n"
         "    return x > 0 && x <= FLT_MAX ? CL_POW_SQRTF_(x) : CL_POWF_(x, 0.5f);\n"
         "}\n"

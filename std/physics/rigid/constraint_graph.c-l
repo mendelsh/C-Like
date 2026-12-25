@@ -14,7 +14,7 @@
 // skips bodies without the dynamic flag (a store to a kinematic body
 // would race, even writing back the same value).
 //
-// In c-like names (step 264).
+// In c-like names.
 #module rigid
 
 #import c

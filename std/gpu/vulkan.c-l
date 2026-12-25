@@ -16,7 +16,7 @@ static {
     // --- Vulkan: the part gpu.run uses, with vulkan_core.h's layouts
     // (checked against the header when they change: each struct's sizeof
     // and fields' offsetof as _Static_asserts, with vulkan_core.h; all of
-    // vulkan.c-l's and vulkan_draw.c-l's matched at step 145) ---
+    // vulkan.c-l's and vulkan_draw.c-l's match) ---
 
     typedef uint32_t VkFlags;
     typedef uint32_t VkBool32;

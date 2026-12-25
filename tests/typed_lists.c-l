@@ -1,4 +1,4 @@
-// { ... } typed from where it goes (step 83): an argument gets its
+// { ... } typed from where it goes: an argument gets its
 // parameter's type (a slice, a struct, an array parameter, a generic's
 // version, a receiver call), x = { ... } gets x's type.
 #include <stdio.h>

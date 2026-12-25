@@ -1,7 +1,7 @@
-// std/ui's text editing and drag and drop (step 306), driven by input made
+// std/ui's text editing and drag and drop, driven by input made
 // here: in a field, Shift+Left selects, Ctrl+C copies the selection, typing
 // replaces it, Ctrl+A and Backspace empty it, a mouse drag selects, an
-// emoji and its U+FE0F are one letter to Left and Backspace (step 308); in
+// emoji and its U+FE0F are one letter to Left and Backspace; in
 // a text area, Enter starts a line, Up goes to the line above (at the same
 // place), Down back; a button dragged onto a field gives its value (a
 // uint64_t, of the field's kind; not another kind's), and isn't clicked.

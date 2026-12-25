@@ -1,4 +1,4 @@
-// std/ui's docking and tabs (step 305), driven by input made here: a
+// std/ui's docking and tabs, driven by input made here: a
 // panel dragged by its title into the empty dock space fills it; another
 // let go on the right side of that place splits it (the new one right);
 // a third let go in the middle of a place joins it as a tab (chosen;

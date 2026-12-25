@@ -1,5 +1,5 @@
 // gpu.Draw's culling, depth bias and clamp, index list and instances
-// (step 296):
+//:
 //   - .cull = gpu.CULL_BACK: a triangle counterclockwise as drawn (y up)
 //     is its front and drawn; clockwise skipped; CULL_FRONT the other way
 //   - .depth_bias, .slope_bias: a plane drawn twice at one depth keeps the

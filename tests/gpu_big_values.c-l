@@ -1,5 +1,5 @@
 // needs: gpu
-// Values past 128 bytes (step 328, the renderer's W13): a run's or a
+// Values past 128 bytes: a run's or a
 // draw's values that don't fit Vulkan's push constants go in a buffer
 // (the batch's, read-only), the same in GPU code. A gpu.run with three
 // matrices; a gpu.draw whose two functions' values together pass 128; a

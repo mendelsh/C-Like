@@ -851,7 +851,7 @@ static {
     }
 
     // { ... } where a value of type t goes (an argument, x = { ... }): a C
-    // compound literal of it (step 83): (struct point){ ... }; a slice:
+    // compound literal of it: (struct point){ ... }; a slice:
     // (slice__int){ (int[]){1, 2}, 2 }; a pointer (an array parameter is
     // one): (int[]){ ... }. Slice fields inside: as in a declaration.
     void typed_list(Typer *w, ast.Node *items, Type *t) {

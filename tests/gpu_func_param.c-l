@@ -1,6 +1,6 @@
 // needs: gpu
-// A function as a generic's parameter in GPU code (step 327: the engine's
-// G7). [S]lit: a pixel function whose surface is S (a function fixed when
+// A function as a generic's parameter in GPU code.
+// [S]lit: a pixel function whose surface is S (a function fixed when
 // clc compiles, each version its own): a red and a green surface, the
 // same lighting. [F]apply: a gpu.run's function calling F, two versions.
 // [F]outer calling [F]inner: the function passed on. On the CPU the same

@@ -1,5 +1,5 @@
 // needs: window
-// std/window's clipboard and dropped files on X11 (step 301). A window's
+// std/window's clipboard and dropped files on X11. A window's
 // copy pastes back in itself; another window (its own X11 connection)
 // pastes it, the first one answering in its next() (run in a thread
 // here), and the other way round; UTF-8 kept. Files dropped by an XDnD

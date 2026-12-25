@@ -1,4 +1,4 @@
-// A module with everything a .h shows (clc -print-h, step 18c).
+// A module with everything a .h shows (clc -print-h).
 #module hmod
 
 #include <stdint.h>

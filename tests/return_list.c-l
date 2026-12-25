@@ -1,4 +1,4 @@
-// return { ... }: the type is the function's return type (step 20).
+// return { ... }: the type is the function's return type.
 #include <stdio.h>
 
 struct point { int x, y; };

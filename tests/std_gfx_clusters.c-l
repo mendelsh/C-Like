@@ -1,5 +1,5 @@
 // needs: gpu
-// Clustered lights (step 325): 300 small point lights over a ground with
+// Clustered lights: 300 small point lights over a ground with
 // boxes on it, drawn by pbr.shade (every pixel every light) and by
 // pbr.shade_clustered (each pixel its cell's): the same picture (within a
 // step of rounding: the lights added in another order); a light behind the

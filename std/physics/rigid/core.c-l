@@ -1,8 +1,8 @@
 // std/physics/rigid: Box3D's core code (from its src/core.c, Erin Catto, MIT:
 // LICENSE), in c-like: the same steps in the same order
 // (tests/std_physics_rigid_determinism: the same bits). One module: the
-// folder std/physics/rigid; see rigid.c-l. In c-like names (step 264:
-// SOURCE.md).
+// folder std/physics/rigid; see rigid.c-l. In c-like names
+// (SOURCE.md).
 #module rigid
 
 #import c
@@ -270,7 +270,7 @@ uint32_t hash(uint32_t hash, const uint8_t *data, int count);
 // The CPU's SIMD (SSE2, NEON or plain C): std/simd chooses it, and rigid
 // reads its choice (#if defined(simd.SSE2), simd.NEON, simd.SCALAR).
 // Box3D's 8-wide AVX2 build isn't std's yet: the 4-wide solver only
-// (SOURCE.md; plan.c-l: AVX2).
+// (SOURCE.md).
 
 // Define compiler
 #if defined( __clang__ )

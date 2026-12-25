@@ -1,4 +1,4 @@
-// A C error inside a generic's copy (step 80): the C compiler names the
+// A C error inside a generic's copy: the C compiler names the
 // generic's line; clc adds a note with the use that made the copy (line
 // 12). The test runner looks only for that note.
 #include <stdio.h>

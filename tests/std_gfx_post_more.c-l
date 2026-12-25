@@ -1,5 +1,5 @@
 // needs: gpu
-// std/gfx/post's exposure, FXAA and upscale (step 323). Auto exposure: a
+// std/gfx/post's exposure, FXAA and upscale. Auto exposure: a
 // bright scene (4) and a dark one (0.05), each adapted to: finished about
 // as bright as each other (without it, far apart); from the bright one to
 // the dark one a second (speed 1.5: 1 - e^-1.5 of the way, in log2):

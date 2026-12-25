@@ -24,7 +24,7 @@
 // The list is a slice, { ptr, len }: 16 bytes, so it goes into registers
 // when passed, and len stays in a register in a loop of pushes. cap is in
 // the list's memory, just before ptr[0]. (Measured against 5 other ways:
-// the fastest push, see plan.c-l step 44.) {0} would be a slice of one
+// the fastest push.) {0} would be a slice of one
 // item (0), like any slice: an empty list is {}. Free it with l.free(), never
 // with C's free(l.ptr). A slice taken from it (or a copy of it) is no
 // good after the list grows or shrinks.

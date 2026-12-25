@@ -15,8 +15,8 @@
 # The work, each run:
 #   files  every .c-l file of tests/, std/, clc/ and cl/, one clc each
 #          (start-up included: what using clc feels like)
-#   big    one file made of the old clc's sources (17000 lines: how fast clc
-#          goes through a lot of code; not for c)
+#   big    one file: clc's own C (bootstrap/clc.c: how fast clc goes through
+#          a lot of code; not for c)
 #
 # Run it from the project root, on a computer that is plugged in and not
 # busy (on battery the CPU is slower, and all numbers with it).
@@ -40,12 +40,7 @@ esac
 
 FILES=$(find tests std clc cl -name '*.c-l' -not -path 'tests/errors/*' | sort)
 BIG="$WORK/big.c-l"
-if [ ! -f "$BIG" ]; then
-    : > "$BIG"
-    for f in old/src/*.c-l; do
-        grep -v '^#include "' "$f" >> "$BIG"
-    done
-fi
+cp bootstrap/clc.c "$BIG"
 
 now_ns() { date +%s%N; }
 

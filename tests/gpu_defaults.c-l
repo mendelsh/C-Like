@@ -1,5 +1,5 @@
 // needs: gpu
-// Default values of a function's parameters in GPU code (step 348): a call
+// Default values of a function's parameters in GPU code: a call
 // leaving them out gets them, as on the CPU: numbers, a constant global, an
 // enum's, a struct's and a vector's { }, a helper's result, in a generic.
 #import std/gpu

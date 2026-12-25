@@ -516,7 +516,7 @@ static {
         str.Buf log = path_of("%s/log", work.ptr);
         str.Buf got = path_of("%s/got", work.ptr);
         [str.Buf]list.List srcs = {};
-        srcs.push(path_of("%s/main.c", work.ptr));    // (static { } fixed: step 77)
+        srcs.push(path_of("%s/main.c", work.ptr));    // (static { } fixed)
         [proc.Entry]list.List entries = {};
         proc.list_dir(work.ptr, &entries);
         bool ok = true;
@@ -821,7 +821,7 @@ static {
     }
 
     // A C compiler's error inside a generic's copy gets clc's note with
-    // the use that made the copy (step 80; the compiler's own words
+    // the use that made the copy (the compiler's own words
     // differ, so only the note is looked for).
     bool generic_note_case(Job *j) {
         const char *log = WORK "/checks/generic_note.log";

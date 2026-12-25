@@ -1,4 +1,4 @@
-// std/ui for a game's menu (step 350), driven by keys alone (u.keyboard;
+// std/ui for a game's menu, driven by keys alone (u.keyboard;
 // ui.Input made here: no window), drawn into a picture: Up and Down go
 // through a page's widgets and round its ends, Enter clicks, Left and
 // Right move a slider (or go along a row), a combo box and a menu with a

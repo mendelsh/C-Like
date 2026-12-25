@@ -44,3 +44,6 @@ tests/**
 
 # lands made by examples/terrain (46 MB)
 *.land
+
+# notes kept on this computer only
+/plan.c-l

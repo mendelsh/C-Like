@@ -1,6 +1,6 @@
 // needs: window
 // A texture dropped while a window's frame that draws with it is still
-// being drawn (step 351): that frame shows it, and it's freed after; a new
+// being drawn: that frame shows it, and it's freed after; a new
 // one takes its place in the next. gpu.mipmap between a draw and its show:
 // the frame has the picture. (In Xvfb: the runner's.)
 #import std/window

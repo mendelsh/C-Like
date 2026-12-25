@@ -1,6 +1,6 @@
 // needs: gpu
 // strict
-// Picking (step 324): two cubes with ids 5 and 9, a nearer one (3) in front
+// Picking: two cubes with ids 5 and 9, a nearer one (3) in front
 // of part of the 9: picked on the 5 gives 5, where the 3 hides the 9 gives
 // 3, on nothing gives 0; not before its draws are sent (gfx.picked never
 // waits), then without waiting. gpu.read itself: a 4 x 2 part of a

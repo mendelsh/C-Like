@@ -1,4 +1,4 @@
-// std/gfx's bounds and frustums (step 316): a cube's bounds, moved (turned
+// std/gfx's bounds and frustums: a cube's bounds, moved (turned
 // 45 degrees, scaled, moved); a camera's frustum: spheres in it, past each
 // side, beyond its far plane, behind it, just over its top edge and just
 // past it (its top plane where the fov says); a box the sphere test lets

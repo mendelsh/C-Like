@@ -1,5 +1,5 @@
-// static { } items whose head starts with another module's type (step
-// 77): the "static" clc writes before them is a lead, apart from the
+// static { } items whose head starts with another module's type:
+// the "static" clc writes before them is a lead, apart from the
 // type's own text, so the types still read it (they read it as a C name
 // before: false "T is str.Buf from l but str.Buf from make()", a function
 // with a slice parameter left out of the C, a global with no type).

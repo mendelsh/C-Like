@@ -1,4 +1,4 @@
-// A generic module (step 25): #generic Type makes every function and
+// A generic module: #generic Type makes every function and
 // struct that uses Type (or List, which uses it) generic. Inside, plain
 // List means [Type]List.
 #module list

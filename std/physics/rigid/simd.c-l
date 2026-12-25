@@ -3,7 +3,7 @@
 // LICENSE), in c-like on std/simd (its 4-float and 3D-vector operations;
 // the same bits): boxes loaded into SIMD registers, overlap and union
 // tests, a ray or a triangle against a box. One module: the folder
-// std/physics/rigid; see rigid.c-l. (The triangle tests go with collision: plan.c-l.)
+// std/physics/rigid; see rigid.c-l.
 #module rigid
 
 #import c
@@ -20,7 +20,7 @@
 
 
 // The wide solver's width: 4 (SSE2, NEON, plain C). 8 (AVX2) is Box3D's
-// other build of the wide files (plan.c-l: AVX2).
+// other build of the wide files (contact_solver_wide8.c-l).
 #define SIMD_WIDTH 4
 
 // an 8-wide (AVX2) build too, chosen at run time where the CPU has AVX2

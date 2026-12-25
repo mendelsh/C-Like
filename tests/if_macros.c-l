@@ -1,4 +1,4 @@
-// A macro defined only inside #if branches, used outside them (step 82):
+// A macro defined only inside #if branches, used outside them:
 // clc writes the choice at the use, each #define's expansion under its
 // branch's condition, so c-like works in every branch and the C stays
 // right on every platform. (expand: more than C: c-like in the bodies)

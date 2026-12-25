@@ -1,5 +1,5 @@
-// A typedef of another module's type keeps that type's functions (step
-// 26b): w.twice() finds num.twice, w.add() finds word.add.
+// A typedef of another module's type keeps that type's functions:
+// w.twice() finds num.twice, w.add() finds word.add.
 #module word
 #import num
 typedef num.t w;

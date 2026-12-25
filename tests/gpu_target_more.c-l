@@ -1,4 +1,4 @@
-// More of gpu.target and gpu.Draw (step 297):
+// More of gpu.target and gpu.Draw:
 //   - gpu.DEPTH: a target that keeps a depth alone (a shadow map): read as
 //     gpu.sample(t, uv).x, or through a gpu.Shadow parameter as
 //     gpu.shadow(map, uv, z): 1 lit, 0 behind something nearer, 2 x 2

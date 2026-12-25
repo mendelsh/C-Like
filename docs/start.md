@@ -7,8 +7,7 @@ of hand-rolled C.
 
 Docs: this page → [language.md](language.md) (every feature, with
 examples) → [std.md](std.md) (the library) → [app.md](app.md) (layout,
-build, a complete program). `README.md` is the short syntax sheet;
-`plan.c-l` is the design log (why each decision; not needed to write code).
+build, a complete program). `README.md` is the short syntax sheet.
 
 ## Get clc
 

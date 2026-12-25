@@ -1,4 +1,4 @@
-// c-like inside macros (step 35): clc expands them, so the code they make
+// c-like inside macros: clc expands them, so the code they make
 // is c-like code. expand: more than C
 #include <stdio.h>
 #include <stdlib.h>

@@ -243,7 +243,7 @@ void static_blocks(program.Program *prog, program.File *f) {
             continue;
         }
         // (a lead, not part of the token's text: a type like str.Buf
-        // there must stay one the types can read, step 77). std's private
+        // there must stay one the types can read). std's private
         // functions are there for whoever needs them: many programs don't
         // call some (std/math's max_ld), and clang warns of an unused
         // static function, so they are marked as maybe unused. Their

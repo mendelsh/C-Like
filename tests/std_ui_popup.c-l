@@ -1,4 +1,4 @@
-// std/ui's pop-ups (step 304), driven by input made here: a menu bar's
+// std/ui's pop-ups, driven by input made here: a menu bar's
 // menu opens on a click, another by hovering while one's open, closes on
 // a click outside or Esc; a submenu opens by hovering its row, its item
 // chosen closes them all; a check item turns over; a menu over a panel's

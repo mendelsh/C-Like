@@ -1,4 +1,4 @@
-// gpu.draw(gpu.targets(a, b, c), ...) (step 313): one draw writing three
+// gpu.draw(gpu.targets(a, b, c), ...): one draw writing three
 // targets at once (MRT): a color (RGBA), a normal (HALF: past 0 .. 1) and an
 // id (FLOAT, from a float field), the pixel function giving a struct of
 // them. A square drawn, a nearer one over half of it, a farther one after

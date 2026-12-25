@@ -1,5 +1,5 @@
 // needs: gpu
-// std/gfx/light's shadow atlas (step 321) with pbr's lights: a box on the
+// std/gfx/light's shadow atlas with pbr's lights: a box on the
 // ground, lit by a point light in front of it (6 tiles), then by a spot
 // from its side (1 tile): each one's shadow on the ground where the
 // light's rays past the box put it, dark; the ground beside it lit. The

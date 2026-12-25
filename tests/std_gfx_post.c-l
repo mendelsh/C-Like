@@ -1,5 +1,5 @@
 // needs: gpu
-// Tone maps and bloom (step 322). The tone maps on the CPU: PBR Neutral
+// Tone maps and bloom. The tone maps on the CPU: PBR Neutral
 // keeps a base color of 0.5 as 0.46 (its 0.04 offset), each one keeps
 // 0 .. 1 however bright, AgX rises with the light (flat past 16: its top)
 // and keeps a grey grey. Bloom: a bright square in the dark (an HDR

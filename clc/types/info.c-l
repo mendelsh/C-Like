@@ -949,7 +949,7 @@ bool uses_param(program.File *g, ast.Node *def, const Type *t) {
 // A T used directly (a variable, a value parameter, a return type, an
 // array's items) leaves out its own const: with T = const int (from a
 // const int * argument), T s is int s, so it can change; behind a pointer
-// or a slice it stays: T *a is const int *a (step 78).
+// or a slice it stays: T *a is const int *a.
 Type *substitute(program.File *g, ast.Node *def, Type *args[..], const Type *t) {
     return substitute_at(g, def, args, t, true);
 }

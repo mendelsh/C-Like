@@ -1,11 +1,11 @@
 // needs: gpu
-// std/gfx/light's cascades (step 320): a camera looking along the ground
+// std/gfx/light's cascades: a camera looking along the ground
 // out to 60, 3 cascades; their cuts growing, each part of the view inside
 // its sphere; a near box's shadow and a far one's (40 away: a later
 // cascade) where the sun puts them, darker than the ground beside them;
 // past the shadows' distance, lit; the spheres moved by whole texels of
 // their maps (the camera moved a little: none moves by less); each fades
-// into the next, and the last into no shadow (step 348).
+// into the next, and the last into no shadow.
 #import std/gfx
 #import std/gfx/light
 #import std/gpu

@@ -1,4 +1,4 @@
-// A { } list sets a slice field from an array (step 74): in order, by
+// A { } list sets a slice field from an array: in order, by
 // .name =, in an array of structs, in a compound literal, in a global.
 #include <stdio.h>
 

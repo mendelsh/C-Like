@@ -4,8 +4,8 @@
 // none: 730 lines). No windows.h either (std/thread uses kernel32 without
 // it): its near, far, min and max macros no longer reach a -release
 // program's one C file. Its semaphores and threads, and Box3D's scheduler
-// on them, are std/thread's Semaphore and Pool (step 261). One module: the folder std/physics/rigid; see
-// rigid.c-l. In c-like names (step 264).
+// on them, are std/thread's Semaphore and Pool. One module: the folder std/physics/rigid; see
+// rigid.c-l. In c-like names.
 #module rigid
 
 #import c

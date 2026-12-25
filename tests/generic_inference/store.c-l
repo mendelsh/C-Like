@@ -1,5 +1,5 @@
 // A module with a generic function and a plain one of the same name, told
-// apart by the first argument (step 295).
+// apart by the first argument.
 #module store
 #import std/list
 

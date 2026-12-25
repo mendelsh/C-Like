@@ -678,7 +678,7 @@ static {
             // a use in another file (a module's macro, defined more than
             // once): the #define still on at the end of its file, as C has
             // it there (not one in an #if branch or a function: those are
-            // C's; an #undef last: none, step 79)
+            // C's; an #undef last: none)
             for (size_t d = 0; d < e.defs.len; d++) {
                 const Macro *m = &e.defs[d];
                 if (m.file == f || !m.file || m.regional || m.in_function) continue;
@@ -728,7 +728,7 @@ static {
     // puts(s) (calls++, puts(s))): clc's expansion still has its name, and
     // the C compiler, which sees the #define, would expand that once more.
     // So the inner name is written (puts): C expands a function-like
-    // macro's name only right before a ( (step 79). Through an object-like
+    // macro's name only right before a (. Through an object-like
     // macro there is no such way: those stay the C compiler's.
     void decide(Table *tab) {
         for (size_t i = 0; i < tab.items.len; i++) {
@@ -1289,7 +1289,7 @@ static {
             XTok p;
             size_t pos = t.index != NO_TOKEN ? t.index : s.tab.at;
             const Macro *m = e.usable ? def_for(e, s.tab.at_file, pos) : NULL;
-            if (!m && e.usable && if_choices(s, e, t, pos)) continue;   // (step 82)
+            if (!m && e.usable && if_choices(s, e, t, pos)) continue;   //
             if (!m) {                                    // the C compiler's
                 if (e.raw_args && peek_tok(s, &p) && is_p(&p, "(")) s.raw_next = true;
                 return true;

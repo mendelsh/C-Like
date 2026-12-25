@@ -6,7 +6,7 @@
 // NumLock off are KEY_KP_*; a side's Shift (Ctrl, Alt) also KEY_SHIFT
 // while either is held. The mouse wheel (buttons 4, 5: away, toward): its
 // steps since the last next() in win.wheel. (In Xvfb: the runner's.)
-// A button pressed and let go between two next()s (step 350): in
+// A button pressed and let go between two next()s: in
 // win.clicked once, not held; and ui.input has it held that frame.
 // win.cursor(CURSOR_NONE): the pointer over the window has nothing drawn
 // (XFixes says what's shown), the mouse not locked; then a shape again.

@@ -1,4 +1,4 @@
-// A function-like macro that names itself (step 79): clc expands it (so
+// A function-like macro that names itself: clc expands it (so
 // c-like works in its body) and writes the inner name as (puts), which
 // the C compiler, seeing the #define, doesn't expand again. (expand: more than C:
 // c-like in a macro body)

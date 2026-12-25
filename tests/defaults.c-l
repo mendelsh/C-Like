@@ -1,4 +1,4 @@
-// Default parameter values: parsed and kept, not written to C (step 19a);
+// Default parameter values: parsed and kept, not written to C;
 // calls get the missing values (19b): scale(1) is scale(1, 2, LIMIT / 10).
 #include <stdio.h>
 

@@ -1,4 +1,4 @@
-// # lines that stay where they are written (step 18a fix): #pragma,
+// # lines that stay where they are written: #pragma,
 // #undef, and a #define of a name defined before. Code still sorts
 // inside the parts between them.
 #include <stdio.h>

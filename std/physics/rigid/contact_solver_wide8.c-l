@@ -3,8 +3,8 @@
 // contact_solver_wide.inl twice, at 4 and at 8 lanes): std/simd8 for
 // std/simd, its names with an 8 (_w4: _w8), each function marked for
 // AVX2 (__attribute__((target("avx2")))), 32-aligned. Used where the CPU has AVX2 (world.simd_width 8: asked
-// at run time). Erin Catto, MIT: LICENSE. Don't edit: change
-// contact_solver_wide.c-l and make it again (plan.c-l, step 270).
+// at run time). Erin Catto, MIT: LICENSE. A change in
+// contact_solver_wide.c-l is made here too.
 // (expand: more than C: rigid's macros name collision's, TOI_RIGID_SEPARATION's collision.X.)
 #module rigid
 

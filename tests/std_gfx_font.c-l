@@ -1,4 +1,4 @@
-// std/truetype and std/gfx/font (step 302): a font's measures (Liberation
+// std/truetype and std/gfx/font: a font's measures (Liberation
 // Sans, tests/fonts: SIL OFL), a letter's picture; text drawn with a Face
 // into a picture: each letter's pixels the CPU's own rendering of it
 // (white over black: red = coverage, within 1), at its pen place (kerned:

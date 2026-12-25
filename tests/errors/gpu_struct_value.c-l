@@ -1,5 +1,5 @@
 // Values for every item: Vulkan's push constants up to 128 bytes, past
-// that a buffer (step 328); 64 KB at most (slices have no such limit).
+// that a buffer; 64 KB at most (slices have no such limit).
 #import std/gpu
 #import std/vec
 struct many { vec.mat4 m[32]; };

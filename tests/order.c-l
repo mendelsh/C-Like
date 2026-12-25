@@ -1,4 +1,4 @@
-// The C order (step 18a): code can use what is written further down.
+// The C order: code can use what is written further down.
 #include <stdio.h>
 
 // a struct that holds a later struct by value, and one with a later enum

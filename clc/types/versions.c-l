@@ -58,7 +58,7 @@ struct Instance {
     size_t first_item;     // the top-level item that first uses it
     program.File *use_file;   // where it was first asked for: a call the
     size_t use_tok;           // program wrote (for the C compiler's errors
-                              // in its copy, step 80); NULL: not known
+                              // in its copy); NULL: not known
     [MapEntry]list.List map;   // rewrites only in this version's copy (a
                            // call of another generic in the body:
                            // max__int here, max__double in another)

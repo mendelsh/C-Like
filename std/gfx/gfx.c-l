@@ -1,5 +1,5 @@
-// std/gfx: 3D drawing on std/gpu, the parts every program needs (the plan:
-// DECIDED, std/gfx). Not an engine: the loop is the program's own.
+// std/gfx: 3D drawing on std/gpu, the parts every program
+// needs. Not an engine: the loop is the program's own.
 //
 //     #import std/gfx
 //     #import std/window

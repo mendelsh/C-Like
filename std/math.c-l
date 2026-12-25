@@ -1,7 +1,7 @@
 // std/math: abs, max and min for every number type, as fast as the
 // machine allows: each is one or a few instructions with no branch (a
 // branch on a coin toss, like the sign of random numbers, costs more
-// than the work; step 69 measured it).
+// than the work).
 //
 //     #import std/math
 //
@@ -67,7 +67,7 @@ static {
     ABS_SIGNED(int, i) ABS_SIGNED(long, l) ABS_SIGNED(long long, ll)
     ABS_UNSIGNED(unsigned, u) ABS_UNSIGNED(unsigned long, ul) ABS_UNSIGNED(unsigned long long, ull)
     // (written out: a macro defined in an #if is expanded only in its
-    // branch, step 64, so the #if is inside)
+    // branch, so the #if is inside)
     inline float abs_f(float x) {
 #if defined(__GNUC__) || defined(__clang__)
         return __builtin_fabsf(x);

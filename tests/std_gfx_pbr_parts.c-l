@@ -1,5 +1,5 @@
 // needs: gpu
-// std/gfx/pbr's pieces (step 317): on the CPU, each against its formula
+// std/gfx/pbr's pieces: on the CPU, each against its formula
 // (ggx head on: 1 / (pi a2); fresnel: f0 head on, white at grazing; smith;
 // a point's light 1 / d², none past its range; a spot's dark outside its
 // cone; one light's direct light from the front and none from behind). On

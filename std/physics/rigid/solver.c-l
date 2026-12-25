@@ -11,7 +11,7 @@
 // the world's workers: the main thread hands out blocks of work, stage by
 // stage, color by color (a color's constraints share no dynamic body).
 // Box3D's profiling zones (Tracy: nothing unless BOX3D_PROFILE) aren't
-// here. In c-like names (step 264).
+// here. In c-like names.
 // (expand: more than C: rigid's macros name collision's, MAX_ROTATION's collision.X.)
 #module rigid
 

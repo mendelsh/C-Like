@@ -1,6 +1,6 @@
 // needs: gpu
 // strict
-// Reverse-Z (step 332): a gfx.Target's reverse_z (its depth 1 near, 0
+// Reverse-Z: a gfx.Target's reverse_z (its depth 1 near, 0
 // far, a GREATER test, cleared to 0; the camera's projection
 // vec.perspective_reversed), with the camera's far INFINITY (1e30: no far
 // plane). Two big planes 900 and 900.5 below the camera (near 0.01), the

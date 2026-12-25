@@ -7,7 +7,7 @@
 // set (what the solver steps), the disabled set, the static set, and a
 // sleeping set for each island asleep. Waking and sleeping move them
 // between sets (each move a remove-swap: the one moved into the gap has
-// its index fixed). In c-like names (step 264).
+// its index fixed). In c-like names.
 #module rigid
 
 #import c

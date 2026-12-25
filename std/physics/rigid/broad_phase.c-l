@@ -1,8 +1,8 @@
 // std/physics/rigid: Box3D's broad phase code (from its src/broad_phase.c, Erin Catto, MIT:
 // LICENSE), in c-like: the same steps in the same order
 // (tests/std_physics_rigid_determinism: the same bits). One module: the
-// folder std/physics/rigid; see rigid.c-l. In c-like names (step 264:
-// SOURCE.md).
+// folder std/physics/rigid; see rigid.c-l. In c-like names
+// (SOURCE.md).
 // (expand: more than C: rigid's macros name collision's, CHILD_MASK's collision.X.)
 #module rigid
 

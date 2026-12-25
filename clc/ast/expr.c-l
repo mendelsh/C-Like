@@ -523,7 +523,7 @@ static {
                         if (!arg) return NULL;
                     } else if (punct(p, j, "{")) {
                         // f(n, {1, 2, 3}): a value of the parameter's type
-                        // (types: list_args, step 83)
+                        // (types: list_args)
                         arg = parse_init_list(p, &j);
                         if (!arg) return NULL;
                     } else {
@@ -699,11 +699,11 @@ static {
     // A value (parse_unary), with # lines before it and #else choices for
     // it: 3 #else 4 #endif is another choice for the same operand (C reads
     // one of them): a CHOICES node with each one (each gets c-like's
-    // rewrites; the # lines between are copied as written, step 82). Also
+    // rewrites; the # lines between are copied as written). Also
     // a cast's or * & ++ --'s operand: (void)M(x) with M a macro defined in
     // an #if (its use is #if ... its text #else M(x) #endif).
     Node *parse_operand(Parser *p, size_t *pos) {
-        skip_lines(p, pos);                          // (# lines before a value: step 82)
+        skip_lines(p, pos);                          // (# lines before a value)
         Node *base = parse_unary(p, pos);
         if (!base) return NULL;
         Node *choices = NULL;
@@ -779,7 +779,7 @@ static {
                 // a = b = c is a = (b = c): assignment goes right to left.
                 // The others go left to right: a - b - c is (a - b) - c.
                 Prec next = prec == PREC_ASSIGN ? PREC_ASSIGN : (Prec)(prec + 1);
-                // x = {1, 2}: a value of x's type (step 83)
+                // x = {1, 2}: a value of x's type
                 Node *right = punct(p, op, "=") && punct(p, *pos, "{") ? parse_init_list(p, pos)
                                                                      : parse_binary(p, pos, next);
                 if (!right) return NULL;

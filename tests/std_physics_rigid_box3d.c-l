@@ -5,7 +5,7 @@
 // events; and a scene edited as it runs (impulses, a body's type changed,
 // disabled and enabled, destroyed; shapes destroyed, changed, refiltered;
 // joints destroyed; an explosion). Hashed as tests/std_physics_rigid_determinism does: this .out was
-// made with Box3D unchanged (step 241's tree), and the port to c-like must
+// made with Box3D unchanged, and the port to c-like must
 // keep its bits. No libm in the scenes (sin, cos: not the same bits
 // everywhere): heights and placings from integer patterns and
 // std/random.

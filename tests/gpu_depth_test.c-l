@@ -1,4 +1,4 @@
-// gpu.Draw.depth_test (step 312): which pixel stays. Two overlapping
+// gpu.Draw.depth_test: which pixel stays. Two overlapping
 // squares, a far and a near one, drawn in both orders: LESS (the default)
 // keeps the smaller z, GREATER (reverse-Z) the larger (its depth cleared to
 // 0: else nothing would pass). A depth prepass, then EQUAL with

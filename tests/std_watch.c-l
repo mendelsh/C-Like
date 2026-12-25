@@ -1,4 +1,4 @@
-// std/watch (step 299): a folder watched by the system's notices and
+// std/watch: a folder watched by the system's notices and
 // by polling: a file made and written, one renamed, one deleted, a folder
 // made with a file in it (and one written in it after), each reported once
 // it's done, with its path under the folder; nothing when nothing changed.

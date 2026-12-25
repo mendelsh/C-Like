@@ -1,4 +1,4 @@
-// std/truetype's color letters and std/gfx/font's fallbacks (step 308),
+// std/truetype's color letters and std/gfx/font's fallbacks,
 // with tests/fonts/color-test.ttf (made by make_color_test.py there): a
 // heart in COLR layers (a red square, a white one over it), a face as a
 // CBDT picture (yellow over blue). truetype draws each in its colors;

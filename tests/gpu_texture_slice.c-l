@@ -1,10 +1,10 @@
-// A gpu.Texture slice indexed in GPU code (step 315): four textures of
+// A gpu.Texture slice indexed in GPU code: four textures of
 // different sizes and colors in one slice. One draw of four copies, each
 // reading texs[its copy] (an index that differs within the draw); one quad
 // whose pixels pick their texture by column (one that differs pixel to
 // pixel); texs.len and texs[i].w in GPU code; an index past the end read
-// as the last; a gpu.run reading them; the slice given to helpers (step
-// 353: layers blended in a loop, only those that show, by gpu.sample_grad). What can't be: an empty slice, more
+// as the last; a gpu.run reading them; the slice given to helpers
+// (layers blended in a loop, only those that show, by gpu.sample_grad). What can't be: an empty slice, more
 // than 256, a draw reading a target it draws into through its slice.
 #import std/gpu
 #import std/vec

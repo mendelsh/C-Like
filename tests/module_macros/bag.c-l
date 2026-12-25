@@ -1,4 +1,4 @@
-// Macros in a module (step 24): module names like functions and types.
+// Macros in a module: module names like functions and types.
 #module bag
 
 #define CAP 4                         // public: bag.CAP outside
@@ -27,6 +27,6 @@ int first(t *b) { return AT(b, 0); }
 const char *hello(void) { return "hi from " WHO "!"; }   // between strings
 
 #define STEP 1                        // defined again below: another file
-int step_early(void) { return STEP; }  // sees the last one (step 79)
+int step_early(void) { return STEP; }  // sees the last one
 #undef STEP
 #define STEP 5

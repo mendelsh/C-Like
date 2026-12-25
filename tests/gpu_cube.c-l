@@ -1,4 +1,4 @@
-// Cubes and target levels (step 310): a cube's six faces drawn each its
+// Cubes and target levels: a cube's six faces drawn each its
 // color (level 0, and level 1 another), read by gpu.sample_dir_level along
 // each axis at 0 and 1, and through c.level(1); a face drawn with its (u, v) as
 // color, read along a slanted direction: where (u, v) are on a face. A

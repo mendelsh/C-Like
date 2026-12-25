@@ -1,4 +1,4 @@
-// std/math (step 69): abs, max, min for every number type.
+// std/math: abs, max, min for every number type.
 #include <stdio.h>
 #include <limits.h>
 #import std/math

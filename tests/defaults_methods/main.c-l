@@ -1,4 +1,4 @@
-// Default values for receivers, $ operators and generics (step 19c).
+// Default values for receivers, $ operators and generics.
 #include <stdio.h>
 #import bits
 #import list

@@ -1,4 +1,4 @@
-// std/ui (step 303), driven by input made here (ui.Input: no window) and
+// std/ui, driven by input made here (ui.Input: no window) and
 // drawn into a picture: a panel's widgets each do what they say: a button
 // is clicked when let go on it (not when pressed, nor let go elsewhere); a
 // slider follows the mouse while held; a check box turns over; a field
@@ -7,8 +7,8 @@
 // moves by its title, resizes by its corner, scrolls by the wheel; two
 // panels: a click brings the back one to the front, and only the front
 // one's widgets under the mouse react. Its picture: the panel's color
-// inside it, the scene's outside, its title's text drawn. The look (step
-// 307): ui.rgb, a corner rounded away, the light theme.
+// inside it, the scene's outside, its title's text drawn. The look:
+// ui.rgb, a corner rounded away, the light theme.
 #import std/ui
 #import std/gfx
 #import std/gfx/font
@@ -170,7 +170,7 @@ int main(void) {
            b.z > p.z ? "yes" : "NO");
     image.save_bmp("build/std_ui.bmp", px, W, H);
 
-    // the look (step 307): colors from the usual hex; a floating panel's
+    // the look: colors from the usual hex; a floating panel's
     // corner rounded away (the scene there), its inside its color; the
     // light theme's panels light
     printf("ui.rgb(0x3a7bd5): %#x\n", ui.rgb(0x3a7bd5));

@@ -7,7 +7,7 @@
 // in none). Islands are only for sleep: one sleeps as a whole. Linking
 // merges two (the bigger kept); unlinking only counts a removed
 // constraint, and the island is split later (union-find), when it would
-// sleep. In c-like names (step 264).
+// sleep. In c-like names.
 #module rigid
 
 #import c

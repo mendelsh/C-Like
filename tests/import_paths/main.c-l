@@ -1,4 +1,4 @@
-// #import paths (step 28): sub-folders, the project root (this folder),
+// #import paths: sub-folders, the project root (this folder),
 // and two modules named list in different folders.
 #include <stdio.h>
 

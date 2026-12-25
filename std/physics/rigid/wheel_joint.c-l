@@ -1,8 +1,8 @@
 // std/physics/rigid: Box3D's wheel joints (from its src/wheel_joint.c, Erin Catto, MIT:
 // LICENSE), in c-like: the same steps in the same order
 // (tests/std_physics_rigid_determinism: the same bits). One module: the
-// folder std/physics/rigid; see rigid.c-l. In c-like names (step 264:
-// SOURCE.md).
+// folder std/physics/rigid; see rigid.c-l. In c-like names
+// (SOURCE.md).
 #module rigid
 
 #import c

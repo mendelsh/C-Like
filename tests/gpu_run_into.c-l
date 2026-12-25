@@ -1,4 +1,4 @@
-// gpu.run(t, f, {gpu.X, gpu.Y, ...}) (step 311): f once per pixel of a
+// gpu.run(t, f, {gpu.X, gpu.Y, ...}): f once per pixel of a
 // target, its value that pixel's, on the GPU. A gradient into an RGBA
 // target; a float into a FLOAT one; each pixel its 8 x 8 group's average
 // (the group's memory, gpu.wait_group); a level from the one before; a

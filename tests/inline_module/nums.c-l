@@ -1,4 +1,4 @@
-// inline functions in a module (step 21): written as static inline in the
+// inline functions in a module: written as static inline in the
 // one C file, so C makes a copy where one is needed and this links at
 // -O0.
 #module nums

@@ -1,4 +1,4 @@
-// Indirect draws (step 314): a draw's counts from GPU memory. Six squares
+// Indirect draws: a draw's counts from GPU memory. Six squares
 // in a row (6 corners each); a gpu.run fills their gpu.DrawArgs in a stored
 // slice (the odd ones culled: instances 0; first_instance its number, its
 // color by gpu.INSTANCE), one gpu.draw with .indirect draws them: the even

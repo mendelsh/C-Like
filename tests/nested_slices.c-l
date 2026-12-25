@@ -1,5 +1,5 @@
 // A nested function's slice parameters take what a top-level function's
-// take (found in an app: ~/c-like-issues/third-person-controller.md): an
+// take: an
 // array, a string literal, a std list, a part a[1..3], an array of a std
 // type (vec.vec3); a { } argument for a struct parameter; with a default
 // value after it; nested in a nested function; inside a generic (T's

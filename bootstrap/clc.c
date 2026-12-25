@@ -245,7 +245,7 @@ static CL_UNUSED_ void cl_module_std_heap_free(cl_module_std_heap_Heap *h, void 
 // The list is a slice, { ptr, len }: 16 bytes, so it goes into registers
 // when passed, and len stays in a register in a loop of pushes. cap is in
 // the list's memory, just before ptr[0]. (Measured against 5 other ways:
-// the fastest push, see plan.c-l step 44.) {0} would be a slice of one
+// the fastest push.) {0} would be a slice of one
 // item (0), like any slice: an empty list is {}. Free it with l.free(), never
 // with C's free(l.ptr). A slice taken from it (or a copy of it) is no
 // good after the list grows or shrinks.
@@ -2908,7 +2908,7 @@ enum cl_module_ast_Kind {
     cl_module_ast_STRING,         // "a" "b"  (strings next to each other are one node)
     cl_module_ast_CHAR,           // 'a'
     cl_module_ast_PAREN,          // ( x )  kid: x
-    cl_module_ast_CHOICES,        // a #if b #else c #endif: one value, C picks (step 82)
+    cl_module_ast_CHOICES,        // a #if b #else c #endif: one value, C picks
                     // kids: each choice (the # lines between: as written)
     cl_module_ast_UNARY,          // op x   (- ! ~ * & ++ -- $name)  kid: x
     cl_module_ast_POSTFIX,        // x op   (++ --)  kid: x
@@ -3985,7 +3985,7 @@ static CL_UNUSED_ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str 
                         if (!arg) return NULL;
                     } else if (cl_module_ast_punct(p, j, slice_of__const_char("{", sizeof("{") - 1, 0, SIZE_MAX))) {
                         // f(n, {1, 2, 3}): a value of the parameter's type
-                        // (types: list_args, step 83)
+                        // (types: list_args)
                         arg = cl_module_ast_parse_init_list(p, &j);
                         if (!arg) return NULL;
                     } else {
@@ -4158,11 +4158,11 @@ static CL_UNUSED_ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str 
     // A value (parse_unary), with # lines before it and #else choices for
     // it: 3 #else 4 #endif is another choice for the same operand (C reads
     // one of them): a CHOICES node with each one (each gets c-like's
-    // rewrites; the # lines between are copied as written, step 82). Also
+    // rewrites; the # lines between are copied as written). Also
     // a cast's or * & ++ --'s operand: (void)M(x) with M a macro defined in
     // an #if (its use is #if ... its text #else M(x) #endif).
     static cl_module_ast_Node *cl_module_ast_parse_operand(cl_module_ast_Parser *p, size_t *pos) {
-        cl_module_ast_skip_lines(p, pos);                          // (# lines before a value: step 82)
+        cl_module_ast_skip_lines(p, pos);                          // (# lines before a value)
         cl_module_ast_Node *base = cl_module_ast_parse_unary(p, pos);
         if (!base) return NULL;
         cl_module_ast_Node *choices = NULL;
@@ -4238,7 +4238,7 @@ static CL_UNUSED_ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str 
                 // a = b = c is a = (b = c): assignment goes right to left.
                 // The others go left to right: a - b - c is (a - b) - c.
                 cl_module_ast_Prec next = prec == cl_module_ast_PREC_ASSIGN ? cl_module_ast_PREC_ASSIGN : (cl_module_ast_Prec)(prec + 1);
-                // x = {1, 2}: a value of x's type (step 83)
+                // x = {1, 2}: a value of x's type
                 cl_module_ast_Node *right = cl_module_ast_punct(p, op, slice_of__const_char("=", sizeof("=") - 1, 0, SIZE_MAX)) && cl_module_ast_punct(p, *pos, slice_of__const_char("{", sizeof("{") - 1, 0, SIZE_MAX)) ? cl_module_ast_parse_init_list(p, pos)
                                                                      : cl_module_ast_parse_binary(p, pos, next);
                 if (!right) return NULL;
@@ -17275,7 +17275,7 @@ void cl_module_names_static_blocks(cl_module_program_Program *prog, cl_module_pr
             continue;
         }
         // (a lead, not part of the token's text: a type like str.Buf
-        // there must stay one the types can read, step 77). std's private
+        // there must stay one the types can read). std's private
         // functions are there for whoever needs them: many programs don't
         // call some (std/math's max_ld), and clang warns of an unused
         // static function, so they are marked as maybe unused. Their
@@ -17535,7 +17535,7 @@ void cl_module_names_static_blocks(cl_module_program_Program *prog, cl_module_pr
 #line 3706 "clc/types/glsl.c-l"
 #define cl_module_types_PUSH_HEAD "layout(push_constant) uniform P {\n"
 #line 1 "clc/types/gpu.c-l"
-// gpu.run(n, f, { ... }) (std/gpu; plan.c-l, DECIDED: GPU compute): f
+// gpu.run(n, f, { ... }) (std/gpu): f
 // runs on the GPU once per item, gpu.INDEX in its { } standing for the
 // item's index; gpu.run({w, h}, f, {gpu.X, gpu.Y, ...}) and {w, h, d}
 // with gpu.Z run over 2D / 3D. Here: the call is checked, f and everything
@@ -19038,7 +19038,7 @@ struct cl_module_types_Instance {
     size_t first_item;     // the top-level item that first uses it
     cl_module_program_File *use_file;   // where it was first asked for: a call the
     size_t use_tok;           // program wrote (for the C compiler's errors
-                              // in its copy, step 80); NULL: not known
+                              // in its copy); NULL: not known
     cl_module_std_list_List__cl_module_types_MapEntry__0__cl_module_std_heap_Heap map;   // rewrites only in this version's copy (a
                            // call of another generic in the body:
                            // max__int here, max__double in another)
@@ -23017,8 +23017,8 @@ static CL_UNUSED_ inline cl_module_std_map_Slot__cl_module_std_str_Str__cl_modul
     // argument type a: T * with int * gives T = int, [T]pair * with
     // [int]pair * gives T = int, T[..] with int[..] (or an array of int)
     // gives T = int. Adds what it finds to b. false if a doesn't fit p.
-    // under: p is behind a pointer, array, slice or a generic's types
-    // (step 78): there T is exactly what a has (T *a with const int *: T is
+    // under: p is behind a pointer, array, slice or a generic's types:
+    // there T is exactly what a has (T *a with const int *: T is
     // const int, or the copy couldn't take it); a value (T x) leaves out
     // only its own const (const int: int; const char *: const char *).
     static bool cl_module_types_match_type(cl_module_program_File *g, cl_module_ast_Node *def, cl_module_types_Type *p, cl_module_types_Type *a, cl_module_types_Binding *b, size_t *n) {
@@ -34858,7 +34858,7 @@ return cl_24926735146765970685_ret; }
           cl_module_types_gl_bind = old_bind;
 #line 2139 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
-    // the GLSL (step 2b: made into SPIR-V)
+    // the GLSL (made into SPIR-V)
     cl_module_std_list_List__int__0__cl_module_std_heap_Heap axis = { 0, 0 };
     cl_module_std_list_List__cl_module_types_GpuArg__0__cl_module_std_heap_Heap args = { 0, 0 };
     size_t push_size = 0;
@@ -37238,7 +37238,7 @@ static CL_UNUSED_ // t with def's type names replaced by args: T -> int, T * -> 
 // A T used directly (a variable, a value parameter, a return type, an
 // array's items) leaves out its own const: with T = const int (from a
 // const int * argument), T s is int s, so it can change; behind a pointer
-// or a slice it stays: T *a is const int *a (step 78).
+// or a slice it stays: T *a is const int *a.
 cl_module_types_Type *cl_module_types_substitute(cl_module_program_File *g, cl_module_ast_Node *def, slice__cl_module_types_Type_p args, const cl_module_types_Type *t) {
     return cl_module_types_substitute_at(g, def, args, t, true);
 }
@@ -40083,7 +40083,7 @@ return cl_24926735146765970685_ret; }
     }
 #line 853 "clc/types/rewrites.c-l"
     // { ... } where a value of type t goes (an argument, x = { ... }): a C
-    // compound literal of it (step 83): (struct point){ ... }; a slice:
+    // compound literal of it: (struct point){ ... }; a slice:
     // (slice__int){ (int[]){1, 2}, 2 }; a pointer (an array parameter is
     // one): (int[]){ ... }. Slice fields inside: as in a declaration.
     static void cl_module_types_typed_list(cl_module_types_Typer *w, cl_module_ast_Node *items, cl_module_types_Type *t) {
@@ -45770,7 +45770,7 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_macro_Branch__0__cl_module_
             // a use in another file (a module's macro, defined more than
             // once): the #define still on at the end of its file, as C has
             // it there (not one in an #if branch or a function: those are
-            // C's; an #undef last: none, step 79)
+            // C's; an #undef last: none)
             for (size_t d = 0; d < e->defs.len; d++) {
                 const cl_module_macro_Macro *m = &e->defs.ptr[d];
                 if (m->file == f || !m->file || m->regional || m->in_function) continue;
@@ -45820,7 +45820,7 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_macro_Branch__0__cl_module_
     // puts(s) (calls++, puts(s))): clc's expansion still has its name, and
     // the C compiler, which sees the #define, would expand that once more.
     // So the inner name is written (puts): C expands a function-like
-    // macro's name only right before a ( (step 79). Through an object-like
+    // macro's name only right before a (. Through an object-like
     // macro there is no such way: those stay the C compiler's.
     static void cl_module_macro_decide(cl_module_macro_Table *tab) {
         for (size_t i = 0; i < tab->items.len; i++) {
@@ -46398,7 +46398,7 @@ return cl_24926735146765970685_ret; }
             cl_module_macro_XTok p;
             size_t pos = t->index != SIZE_MAX ? t->index : s->tab->at;
             const cl_module_macro_Macro *m = e->usable ? cl_module_macro_def_for(e, s->tab->at_file, pos) : NULL;
-            if (!m && e->usable && cl_module_macro_if_choices(s, e, t, pos)) continue;   // (step 82)
+            if (!m && e->usable && cl_module_macro_if_choices(s, e, t, pos)) continue;   //
             if (!m) {                                    // the C compiler's
                 if (e->raw_args && cl_module_macro_peek_tok(s, &p) && cl_module_macro_is_p(&p, slice_of__const_char("(", sizeof("(") - 1, 0, SIZE_MAX))) s->raw_next = true;
                 return true;
@@ -49916,12 +49916,12 @@ return; }
 // Each copy starts with a #line, so C errors in it point at the defer
 // line; a #line after the copies goes back to the right line.
 //
-// goto L: the defers of the blocks it leaves, innermost first (step 81).
+// goto L: the defers of the blocks it leaves, innermost first.
 // It may not cross a defer in a block it doesn't leave: jumping over one
 // (its copies would run code that never ran), into a block past one, or
 // back over one (it would have to run twice): an error. goto *p: an error.
 //
-// case: after a defer in the same switch block (step 81): coming in at
+// case: after a defer in the same switch block: coming in at
 // that case skips the defer, so it gets a flag, set where it is (declared
 // before the switch: a declaration inside it isn't run), and its copies
 // run only if the flag is set.
@@ -51366,17 +51366,17 @@ static int cl_module_emit_flag_count;
         "#endif\n"
         "/* ---- end of c-like helpers ---- */\n";
 #line 198 "clc/emit/emit.c-l"
-    // Written at the top of the C output when the program uses ^^ (step
-    // 66; tested as C first: gcc and clang, -Wall -Wextra -pedantic).
+    // Written at the top of the C output when the program uses ^^
+    // (tested as C first: gcc and clang, -Wall -Wextra -pedantic).
     // cl_pow(x, y) picks the helper for x's type (promoted) and y's kind
     // with _Generic: x and y are evaluated once. Integers: by squaring in
     // the unsigned type (wraps: no undefined behavior), a power 0..4
     // written out (a constant power inlines to x * x * x). Floating: the
     // exact answer where a fast exact way is known (a float to -4 .. 4,
     // in double, rounded once: tested on all 2^32 floats; a double to
-    // -4 .. 4: with FMA within 0.5 + 3e-15 ulp (step 68), else exact,
-    // proven (step 67), cl_pow_x_*; more rows of the choice table, step
-    // 71: 5 .. 12 and -5 .. -8 (FMA), 0.5, -0.5, 1.5, 0.25; a long double
+    // -4 .. 4: with FMA within 0.5 + 3e-15 ulp, else exact,
+    // proven, cl_pow_x_*; more rows of the choice table:
+    // 5 .. 12 and -5 .. -8 (FMA), 0.5, -0.5, 1.5, 0.25; a long double
     // to -1 .. 2),
     // else the C library's pow. With -checks
     // (CL_POW_CHECKED_) the helpers get the file and line, and a result
@@ -51424,8 +51424,8 @@ static int cl_module_emit_flag_count;
         "#define CL_POW_LDEXP_(x, k) ldexp(x, k)\n"
         "#endif\n"
         "/* A double to the power 3, 4, -2, -3, -4. With FMA: a fast way, within\n"
-        "   0.5 + 3 10^-15 ulp of the true value (step 68). Without: correctly\n"
-        "   rounded (the true value rounded once), proven (step 67). Exact products:\n"
+        "   0.5 + 3 10^-15 ulp of the true value. Without: correctly\n"
+        "   rounded (the true value rounded once), proven. Exact products:\n"
         "   by FMA where the target has it, else Dekker's (plain * and +: the C\n"
         "   compiler can't fuse them, as there is no FMA). Needs plain double\n"
         "   arithmetic: not with x87's 80 bits (FLT_EVAL_METHOD != 0) or\n"
@@ -51534,7 +51534,7 @@ static int cl_module_emit_flag_count;
         "    if (!inside) return cl_pow_x_far_(x, n);                        /* 0, inf, nan, far out */\n"
         "    double e, p = cl_pow_x_mul_(x, x, &e);\n"
         "#ifdef CL_POW_X_FMA_\n"
-        "    /* With FMA: the fast way (step 68). x^2 = p + e exactly, so x^3 =\n"
+        "    /* With FMA: the fast way. x^2 = p + e exactly, so x^3 =\n"
         "       p x + e x and x^4 = p^2 + 2pe + e^2; one rounding of e x (or 2pe),\n"
         "       e^2 left out, then one rounding: within 0.5 + 2^-53 ulp (x^3), 0.5\n"
         "       + 1.5 2^-52 ulp (x^4) of the true value; the nearest double but\n"
@@ -51604,7 +51604,7 @@ static int cl_module_emit_flag_count;
         "    if (!inside) return cl_pow_x_far_(x, -n);\n"
         "    double e, p = cl_pow_x_mul_(x, x, &e), a, b, c;\n"
         "#ifdef CL_POW_X_FMA_\n"
-        "    /* With FMA: the fast way (step 68). X = x^n = a + t (+ less than\n"
+        "    /* With FMA: the fast way. X = x^n = a + t (+ less than\n"
         "       2^-104 X); q = 1 / a rounded, r = 1 - a q exactly, one Newton\n"
         "       step y = q + q (r - q t): within 0.5 + 1.5 2^-51 ulp (x^-2), 0.5 +\n"
         "       3.5 2^-51 (x^-3), 0.5 + 6 2^-51 (x^-4) of the true value; the\n"
@@ -51645,7 +51645,7 @@ static int cl_module_emit_flag_count;
         "    return k == 1 ? cl_pow_x_toward_(y, rdir) : cl_pow_x_down_slow_(x, n, y, rho, rdir, lim);\n"
         "#endif\n"
         "}\n"
-        "/* The choice table (step 71), more rows: */\n"
+        "/* The choice table, more rows: */\n"
         "/* a whole power 5 .. 12 or -5 .. -8, with FMA: square-and-multiply in\n"
         "   double-double (h + l), rounded once; about 0.5 ulp (each step leaves\n"
         "   less than 2^-100). Measured faster than pow only there (1.1-2x); and\n"
@@ -51807,7 +51807,7 @@ static int cl_module_emit_flag_count;
         "    case -3: return (float)(1.0 / (d * d * d));\n"
         "    case -4: { double s = d * d; return (float)(1.0 / (s * s)); }\n"
         "    }\n"
-        "    if (n >= -64 && n <= 64) {           /* (step 72) square-and-multiply in double: */\n"
+        "    if (n >= -64 && n <= 64) {           /* square-and-multiply in double: */\n"
         "        double r = 1, b = d;                /* within 0.5 + 2^-24 ulp, the nearest float */\n"
         "        unsigned m = (unsigned)(n < 0 ? -n : n);   /* in every test; 3.8-8.4 ns (powf 7-25) */\n"
         "        while (m) {\n"
@@ -51861,7 +51861,7 @@ static int cl_module_emit_flag_count;
         "        return P(x, y); }\n"
         "/* a float to 0.5: sqrtf (exact); 0.25, 1.5, -0.5: in double, rounded\n"
         "   once (the nearest float in every test; double's 29 more bits leave\n"
-        "   less than 2^-24 ulp). 0, -0, inf, nan, x < 0: powf. (step 72) */\n"
+        "   less than 2^-24 ulp). 0, -0, inf, nan, x < 0: powf. */\n"
         "static inline CL_POW_INLINE_ float cl_pow_f_half_(float x) {\n"
         "    return x > 0 && x <= FLT_MAX ? CL_POW_SQRTF_(x) : CL_POWF_(x, 0.5f);\n"
         "}\n"
@@ -57119,7 +57119,7 @@ _Bool cl_module_emit_emit_header(cl_module_program_Program *prog, slice__cl_modu
         }
     }
     // its C (into body first: the helpers for <<< and ^^ its inline
-    // copies use go before it, step 75)
+    // copies use go before it)
     cl_module_std_str_Buf body = { 0, 0 };
 
     bool rot = false, pow_before = cl_module_emit_pow_used;
@@ -57680,7 +57680,7 @@ void cl_module_emit_put_used(slice__const_cl_module_emit_UnitText texts, _Bool l
 // std/math: abs, max and min for every number type, as fast as the
 // machine allows: each is one or a few instructions with no branch (a
 // branch on a coin toss, like the sign of random numbers, costs more
-// than the work; step 69 measured it).
+// than the work).
 //
 //     #import std/math
 //
@@ -58057,7 +58057,7 @@ void cl_module_std_math_abs_max_min_need_numbers(void);
                                                               static CL_UNUSED_ inline unsigned long long cl_module_std_math_abs_ull(unsigned long long x) { return x; }
 #line 69 "std/math.c-l"
     // (written out: a macro defined in an #if is expanded only in its
-    // branch, step 64, so the #if is inside)
+    // branch, so the #if is inside)
     static CL_UNUSED_ inline float cl_module_std_math_abs_f(float x) {
 #if defined(__GNUC__) || defined(__clang__)
         return __builtin_fabsf(x);
@@ -60867,7 +60867,7 @@ return cl_24926735146765970685_ret; }
                 if (!cl_module_platform_facts()->msvc_lib && !cl_module_std_str_contains(slice_const__char(r->cflags), slice_of__const_char(" -lm", sizeof(" -lm") - 1, 0, SIZE_MAX))) cmd = cl_module_std_str_add(cmd, slice_of__const_char(" -lm", sizeof(" -lm") - 1, 0, SIZE_MAX));
             }
             // its messages through a file: an error inside a generic's copy
-            // gets a note with the use that made the copy (step 80)
+            // gets a note with the use that made the copy
             bool gnu = !cl_module_platform_facts()->msvc && cl_module_std_str_contains(slice_const__char(cl_module_platform_facts()->macros), slice_of__const_char("#define __GNUC__ ", sizeof("#define __GNUC__ ") - 1, 0, SIZE_MAX));
             if (gnu && cl_module_os_errors_on_terminal()) cmd = cl_module_std_str_add(cmd, slice_of__const_char(" -fdiagnostics-color=always", sizeof(" -fdiagnostics-color=always") - 1, 0, SIZE_MAX));
             cl_module_std_str_Buf messages = { 0, 0 };

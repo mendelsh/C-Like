@@ -1,4 +1,4 @@
-// Generics' types worked out in more places (step 294):
+// Generics' types worked out in more places:
 //   - a ?: whose arms are a generic's T, or T and a number; -T and +T;
 //     arms of one type spelled two ways ([T]vec3, [3, T]vec)
 //   - a #generic module's own function given to a generic by its plain
@@ -7,7 +7,7 @@
 //     (m.get_ptr() with M a [int, int]map.Map)
 //   - a call in a { } list: its result goes into its field (or item), so
 //     map.create_map()'s K and V come from the field's type
-// And (step 295):
+// And:
 //   - a generic and a plain function of one name in a module (free([T]Grid
 //     *), free(Tree *)): the plain one for its own type, the generic one
 //     for the rest, as receivers and as plain calls

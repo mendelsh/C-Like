@@ -1,5 +1,5 @@
 // std/vec: vectors and matrices for graphics and math, the same types
-// shaders have (the plan: DECIDED, Vectors and matrices).
+// shaders have.
 //
 //     #import std/vec
 //
@@ -109,7 +109,7 @@ static {
     // code for each i from 0 to count - 1: written out for up to 4 (gcc
     // -O2 keeps small vectors and matrices in registers then; through a
     // loop over .at[] it didn't: vec4 math took 35 ns where plain floats
-    // took 21, mat4 @ vec4 26 ns, -O3 1.6; step 331), a loop past that.
+    // took 21, mat4 @ vec4 26 ns, -O3 1.6), a loop past that.
     // count is the version's, a constant: the C compiler keeps one branch.
     // (i is its number only where the code runs, 0 in the copies a smaller
     // count leaves out: clang -Wall warns of [3] on a 3-item array even there)

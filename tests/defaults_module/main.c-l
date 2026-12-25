@@ -1,4 +1,4 @@
-// Default values from modules (step 19b): vec.make() gets the module's
+// Default values from modules: vec.make() gets the module's
 // own default, written with its C names (private ones too).
 #include <stdio.h>
 #include <stdlib.h>

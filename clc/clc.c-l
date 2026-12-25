@@ -1634,7 +1634,7 @@ int compile(Run *r, int argc, char **argv) {
                 if (!platform.facts().msvc_lib && !str.contains(r.cflags, " -lm")) cmd.add(" -lm");
             }
             // its messages through a file: an error inside a generic's copy
-            // gets a note with the use that made the copy (step 80)
+            // gets a note with the use that made the copy
             bool gnu = !platform.facts().msvc && str.contains(platform.facts().macros, "#define __GNUC__ ");
             if (gnu && os.errors_on_terminal()) cmd.add(" -fdiagnostics-color=always");
             str.Buf messages = {};

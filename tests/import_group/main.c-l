@@ -1,4 +1,4 @@
-// #import ( ... ): several modules, one per line (step 22b).
+// #import ( ... ): several modules, one per line.
 #include <stdio.h>
 
 #import (

@@ -1,5 +1,5 @@
 // needs: gpu
-// Image-based light (step 318): .hdr files (written, read back; a
+// Image-based light: .hdr files (written, read back; a
 // run-length row made by hand); gpu.texture_floats (values past 1 kept); a
 // panorama of a blue sky over brown ground made an environment: its
 // diffuse light (spherical harmonics) up the sky's, sideways their mean,

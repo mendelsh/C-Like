@@ -1,6 +1,6 @@
 // needs: gpu
-// Textures made, changed and dropped while the GPU draws with them (step
-// 351): nothing waits, and every draw sees the pixels it was given: 200
+// Textures made, changed and dropped while the GPU draws with them:
+// nothing waits, and every draw sees the pixels it was given: 200
 // rounds, each a texture made (plain, mipmapped, with levels, updated,
 // compressed), drawn with, dropped right after the draw is recorded, its
 // place taken by the next. Their pixels aren't kept here: gpu.sample on

@@ -1,6 +1,6 @@
 // needs: gpu
-// A gpu.run and a gpu.draw in an #if branch the C compiler skips (step
-// 349): what their functions can't do on the GPU is no error there. The
+// A gpu.run and a gpu.draw in an #if branch the C compiler skips:
+// what their functions can't do on the GPU is no error there. The
 // same function's use in the branch taken is still made.
 #import std/gpu
 #import std/vec

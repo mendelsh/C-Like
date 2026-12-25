@@ -1,4 +1,4 @@
-// defer with goto and with case (step 81): a goto runs the defers of the
+// defer with goto and with case: a goto runs the defers of the
 // blocks it leaves; a case after a defer in a switch runs it only if it
 // was reached.
 #include <stdio.h>

@@ -18,7 +18,7 @@
 // shape's origin in world space (the solver never needs a static body's
 // transform: world space vectors, with precision); collision.ManifoldPoint's
 // point, in world space, helps debugging; and they're easy to call
-// directly. In c-like names (step 264).
+// directly. In c-like names.
 #module rigid
 
 #import c
