@@ -17,6 +17,7 @@
 #import std/file
 #import std/fixed
 #import std/frame
+#import std/gamepad
 #import std/gfx
 #import std/gfx/font
 #import std/gfx/light

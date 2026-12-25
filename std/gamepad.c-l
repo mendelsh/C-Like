@@ -1,0 +1,478 @@
+// std/gamepad: gamepads (an Xbox controller, a DualShock or DualSense, a
+// Switch Pro, most others): their sticks, triggers and buttons, by where
+// they are on it, whatever its maker calls them; rumble; plugged in and
+// out at any time. No window needed.
+//
+//     #import std/gamepad
+//
+//     gamepad.Pads *pads = gamepad.open();          // NULL: no memory
+//     defer pads.close();
+//     while (win.next()) {
+//         pads.next();                              // each frame, once
+//         gamepad.Pad *p = pads.first();            // NULL: none is plugged in
+//         if (p) {
+//             go = side * p.left.x + ahead * p.left.y;          // -1 .. 1; up, right: +
+//             turn += p.right.x * 3 * dt;
+//             gas = p.right_trigger;                            // 0 .. 1
+//             if (p.pressed(gamepad.A)) jump();                 // went down since the last next
+//             if (p.held(gamepad.LB)) aim();
+//             if (landed) p.rumble(0.6f, 0.2f, 0.15f);          // strong motor, weak one, seconds
+//         }
+//     }
+//
+// Two players: pads.pad[0], pads.pad[1], ... (each .connected or not; a
+// pad keeps its place until it's unplugged, the next one plugged in takes
+// the first that's free).
+//
+// The buttons' names are an Xbox pad's, for their places: A the lowest of
+// the four (a PlayStation's cross; a Switch's B), B the right one, X the
+// left one, Y the top one; LB, RB over the triggers; LT, RT the triggers
+// as buttons (more than half way); LS, RS the sticks pressed; BACK (View,
+// Share, -), START (Menu, Options, +), GUIDE (the logo; not on Windows);
+// UP, DOWN, LEFT, RIGHT the cross.
+//
+// A stick at rest isn't quite at 0: what's within pads.dead (0.15) of its
+// middle is 0, and from there it goes smoothly up to 1.
+//
+// Linux: the kernel's own event devices (/dev/input, which the desktop's
+// user may read for gamepads). Windows: XInput, so Xbox pads and those
+// that act as one (four at most; a PlayStation pad there needs Steam or
+// the like in between). Elsewhere none is ever connected.
+#module gamepad
+
+#import std/math
+#import std/mem
+#import std/time
+#import std/vec
+#import c
+#include <stdio.h>
+#include <string.h>
+#if defined(__linux__)
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/input.h>
+#include <sys/inotify.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
+#endif
+
+enum { MAX_PADS = 8 };
+
+/// Buttons, as bits (p.buttons, p.clicked; p.held, p.pressed).
+enum Button {
+    A = 1, B = 2, X = 4, Y = 8,
+    LB = 16, RB = 32, LT = 64, RT = 128,
+    BACK = 256, START = 512, GUIDE = 1024,
+    LS = 2048, RS = 4096,
+    UP = 8192, DOWN = 16384, LEFT = 32768, RIGHT = 65536,
+};
+
+/// A gamepad (all 0 while it isn't connected).
+struct Pad {
+    bool connected;
+    char name[80];
+    vec.vec2 left, right;        // the sticks: x right +, y up +, at most 1 long
+    float left_trigger, right_trigger;   // 0 .. 1
+    int buttons;                 // held now
+    int clicked;                 // went down since the last next (also let go again since)
+    // its own
+    vec.vec2 raw_left, raw_right;        // as the pad says, no rest cut away
+    Evdev dev;                   // (Linux)
+    int fd, effect;
+    char path[32];
+    uint64_t stop_at;            // (Windows: its motors stop then; 0: they are)
+};
+
+/// What a Linux device says it has (EVIOCGBIT, EVIOCGABS); public, with
+/// gamepad.events and gamepad.xinput, so that this can be tested without
+/// a pad.
+struct Evdev {
+    uint16_t vendor;
+    uint8_t keys[96];            // a bit for each key it has
+    uint64_t axes;               // a bit for each axis,
+    int[64] lo, hi;              // its range
+};
+
+/// All gamepads (gamepad.open).
+struct Pads {
+    Pad pad[MAX_PADS];
+    float dead;                  // how far from its middle a stick is still at rest (0.15)
+    // its own
+    int watch;                   // (Linux: /dev/input's changes)
+    uint64_t looked;             // (Windows: when the empty places were last asked for)
+};
+
+static {
+
+    // Linux's codes (linux/input-event-codes.h), here for every system.
+    enum {
+        KEY = 1, ABS = 3,
+        BTN_SOUTH_ = 0x130, BTN_EAST_, BTN_C_, BTN_NORTH_, BTN_WEST_, BTN_Z_, BTN_TL_, BTN_TR_, BTN_TL2_, BTN_TR2_,
+        BTN_SELECT_, BTN_START_, BTN_MODE_, BTN_THUMBL_, BTN_THUMBR_,
+        BTN_UP_ = 0x220, BTN_DOWN_, BTN_LEFT_, BTN_RIGHT_,
+        AX_X = 0, AX_Y, AX_Z, AX_RX, AX_RY, AX_RZ, AX_GAS = 9, AX_BRAKE, AX_HAT_X = 16, AX_HAT_Y,
+        SONY = 0x054c, NINTENDO = 0x057e, VALVE = 0x28de,
+    };
+
+    bool has_key(const Evdev *d, int code) {
+        return d.keys[code / 8] >> (code % 8) & 1;
+    }
+
+    bool has_axis(const Evdev *d, int code) {
+        return d.axes >> code & 1;
+    }
+
+    void set(Pad *p, int button, bool down) {
+        if (down && !(p.buttons & button)) p.clicked |= button;
+        p.buttons = down ? p.buttons | button : p.buttons & ~button;
+    }
+
+    void set_trigger(Pad *p, bool right, float v) {
+        v = v < 0.03f ? 0 : math.min(v, 1.0f);
+        if (right) p.right_trigger = v;
+        else p.left_trigger = v;
+        set(p, right ? RT : LT, v > 0.5f);
+    }
+
+    // A stick without its rest.
+    vec.vec2 cut(vec.vec2 raw, float dead) {
+        float far = vec.length(raw);
+        if (far <= dead) return (vec.vec2){0, 0};
+        return raw * (math.min((far - dead) / (0.97f - dead), 1.0f) / far);
+    }
+
+    // Unplugged: nothing is held any more.
+    void gone(Pad *p) {
+        *p = (Pad){.fd = -1, .effect = -1};
+    }
+
+    #if defined(__linux__)
+
+    // The pad's state asked for whole (plugged in; or events were lost).
+    void ask_all(Pad *p) {
+        uint8_t down[96] = {};
+        if (ioctl(p.fd, EVIOCGKEY(sizeof down), down) >= 0) {
+            for (int code = BTN_SOUTH_; code <= BTN_RIGHT_; code++) {
+                if (has_key(&p.dev, code)) p.events(KEY, code, down[code / 8] >> (code % 8) & 1);
+            }
+        }
+        for (int code = 0; code < 64; code++) {
+            struct input_absinfo a = {};
+            if (has_axis(&p.dev, code) && ioctl(p.fd, EVIOCGABS(code), &a) >= 0) p.events(ABS, code, a.value);
+        }
+    }
+
+    // The device at path into a free place, if it's a gamepad.
+    void try_open(Pads *ps, const char *path) {
+        Pad *p = NULL;
+        for (int k = MAX_PADS - 1; k >= 0; k--) {
+            if (!ps.pad[k].connected) p = &ps.pad[k];
+            else if (!strcmp(ps.pad[k].path, path)) return;
+        }
+        if (!p) return;
+        int fd = c.open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0) fd = c.open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);    // (no rumble then)
+        if (fd < 0) return;                      // (a keyboard: not the user's to read)
+        Evdev d = {};
+        struct input_id id = {};
+        if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof d.keys), d.keys) < 0 || !has_key(&d, BTN_SOUTH_) ||
+            ioctl(fd, EVIOCGBIT(EV_ABS, sizeof d.axes), &d.axes) < 0 || !has_axis(&d, AX_X) || !has_axis(&d, AX_Y)) {
+            c.close(fd);
+            return;
+        }
+        if (ioctl(fd, EVIOCGID, &id) >= 0) d.vendor = id.vendor;
+        for (int code = 0; code < 64; code++) {
+            struct input_absinfo a = {};
+            if (!has_axis(&d, code) || ioctl(fd, EVIOCGABS(code), &a) < 0) continue;
+            d.lo[code] = a.minimum;
+            d.hi[code] = a.maximum;
+        }
+        gone(p);
+        p.connected = true;
+        p.fd = fd;
+        p.dev = d;
+        snprintf(p.path, sizeof p.path, "%s", path);
+        if (ioctl(fd, EVIOCGNAME(sizeof p.name - 1), p.name) < 0) snprintf(p.name, sizeof p.name, "gamepad");
+        ask_all(p);
+        p.clicked = 0;                           // (held as it's plugged in: not a press)
+    }
+
+    void look_for(Pads *ps) {
+        DIR *dir = opendir("/dev/input");
+        if (!dir) return;
+        for (struct dirent *e = readdir(dir); e; e = readdir(dir)) {
+            char path[32];
+            if (strncmp(e.d_name, "event", 5) || strlen(e.d_name) > 12) continue;
+            snprintf(path, sizeof path, "/dev/input/%.12s", e.d_name);
+            try_open(ps, path);
+        }
+        closedir(dir);
+    }
+
+    void read_all(Pads *ps) {
+        // something plugged in (or its rights given, a moment later)?
+        char changes[4096];
+        bool any = false;
+        while (ps.watch >= 0 && c.read(ps.watch, changes, sizeof changes) > 0) any = true;
+        if (any) look_for(ps);
+        for (int k = 0; k < MAX_PADS; k++) {
+            Pad *p = &ps.pad[k];
+            if (!p.connected || p.fd < 0) continue;
+            struct input_event ev[32];
+            while (true) {
+                ssize_t n = c.read(p.fd, ev, sizeof ev);
+                if (n < 0 && errno == EINTR) continue;
+                if (n < 0 && errno != EAGAIN) {  // (ENODEV: unplugged)
+                    c.close(p.fd);
+                    gone(p);
+                }
+                if (n <= 0) break;
+                for (size_t i = 0; i < (size_t)n / sizeof ev[0]; i++) {
+                    if (ev[i].type == EV_SYN && ev[i].code == SYN_DROPPED) ask_all(p);
+                    else p.events(ev[i].type, ev[i].code, ev[i].value);
+                }
+            }
+        }
+    }
+
+    #elif defined(_WIN32) && defined(_WIN64)
+
+    extern void *c.__imp_LoadLibraryA;           // (c.: C's own names, not the module's)
+    extern void *c.__imp_GetProcAddress;
+
+    struct XState {
+        uint32_t packet;
+        uint16_t buttons;
+        uint8_t left_trigger, right_trigger;
+        int16_t lx, ly, rx, ry;
+    };
+    struct XMotors {
+        uint16_t strong, weak;
+    };
+    uint32_t (*x_state)(uint32_t, XState *);
+    uint32_t (*x_motors)(uint32_t, XMotors *);
+
+    void load_xinput(void) {
+        if (x_state) return;
+        void *(*load)(const char *) = (void *(*)(const char *))c.__imp_LoadLibraryA;
+        void *(*get)(void *, const char *) = (void *(*)(void *, const char *))c.__imp_GetProcAddress;
+        void *dll = load("xinput1_4.dll");
+        if (!dll) dll = load("xinput9_1_0.dll");
+        if (!dll) return;
+        x_state = (uint32_t (*)(uint32_t, XState *))get(dll, "XInputGetState");
+        x_motors = (uint32_t (*)(uint32_t, XMotors *))get(dll, "XInputSetState");
+    }
+
+    void read_all(Pads *ps) {
+        // (asking for one that isn't there is slow: the empty places once a second)
+        uint64_t now = time.now_ns();
+        bool all = !ps.looked || now - ps.looked > 1000000000u;
+        if (all) ps.looked = now;
+        for (uint32_t k = 0; x_state && k < 4; k++) {
+            Pad *p = &ps.pad[k];
+            if (!p.connected && !all) continue;
+            XState s = {};
+            if (x_state(k, &s)) {                // (ERROR_DEVICE_NOT_CONNECTED)
+                if (p.connected) gone(p);
+                continue;
+            }
+            bool before = p.connected;
+            p.connected = true;
+            if (!before) snprintf(p.name, sizeof p.name, "XInput gamepad %u", (unsigned)k + 1);
+            p.xinput(s.buttons, s.left_trigger, s.right_trigger, s.lx, s.ly, s.rx, s.ry);
+            if (!before) p.clicked = 0;
+            if (p.stop_at && now >= p.stop_at) p.rumble(0, 0, 0);
+        }
+    }
+
+    #else
+
+    void read_all(Pads *ps) {
+        (void)ps;
+    }
+
+    #endif
+
+}
+
+/// One event of a Linux device (EV_KEY 1, EV_ABS 3) into p (p.dev: what
+/// the device has).
+void events(Pad *p, int type, int code, int value) {
+    const Evdev *d = &p.dev;
+    if (type == KEY) {
+        // X and Y: most drivers give X the code called north, Y west (as
+        // Xbox pads' always did); these makers' give them by their places
+        bool placed = d.vendor == SONY || d.vendor == NINTENDO || d.vendor == VALVE;
+        int button = 0;
+        switch (code) {
+        case BTN_SOUTH_: button = A; break;
+        case BTN_EAST_: button = B; break;
+        case BTN_NORTH_: button = placed ? Y : X; break;
+        case BTN_WEST_: button = placed ? X : Y; break;
+        case BTN_TL_: button = LB; break;
+        case BTN_TR_: button = RB; break;
+        case BTN_SELECT_: button = BACK; break;
+        case BTN_START_: button = START; break;
+        case BTN_MODE_: button = GUIDE; break;
+        case BTN_THUMBL_: button = LS; break;
+        case BTN_THUMBR_: button = RS; break;
+        case BTN_UP_: button = UP; break;
+        case BTN_DOWN_: button = DOWN; break;
+        case BTN_LEFT_: button = LEFT; break;
+        case BTN_RIGHT_: button = RIGHT; break;
+        case BTN_TL2_:                           // (triggers that are only buttons)
+        case BTN_TR2_:
+            if (!has_axis(d, AX_BRAKE) && !(has_axis(d, AX_Z) && has_axis(d, AX_RX))) set_trigger(p, code == BTN_TR2_, value ? 1 : 0);
+            return;
+        default: return;
+        }
+        set(p, button, value != 0);
+        return;
+    }
+    if (type != ABS || code < 0 || code >= 64 || !has_axis(d, code) || d.hi[code] <= d.lo[code]) return;
+    if (code == AX_HAT_X) {
+        set(p, LEFT, value < 0);
+        set(p, RIGHT, value > 0);
+        return;
+    }
+    if (code == AX_HAT_Y) {
+        set(p, UP, value < 0);
+        set(p, DOWN, value > 0);
+        return;
+    }
+    float t = (float)(value - d.lo[code]) / (float)(d.hi[code] - d.lo[code]), v = 2 * t - 1;
+    // (pads without RX: the right stick is Z and RZ, the triggers GAS and BRAKE)
+    bool z_stick = !has_axis(d, AX_RX);
+    switch (code) {
+    case AX_X: p.raw_left.x = v; break;
+    case AX_Y: p.raw_left.y = -v; break;
+    case AX_RX: p.raw_right.x = v; break;
+    case AX_RY: p.raw_right.y = -v; break;
+    case AX_Z:
+        if (z_stick) p.raw_right.x = v;
+        else set_trigger(p, false, t);
+        break;
+    case AX_RZ:
+        if (z_stick) p.raw_right.y = -v;
+        else set_trigger(p, true, t);
+        break;
+    case AX_BRAKE: set_trigger(p, false, t); break;
+    case AX_GAS: set_trigger(p, true, t); break;
+    default: break;
+    }
+}
+
+/// Windows' XInput state (XINPUT_GAMEPAD's fields) into p.
+void xinput(Pad *p, int buttons, int left_trigger, int right_trigger, int lx, int ly, int rx, int ry) {
+    static const int of[16] = {UP, DOWN, LEFT, RIGHT, START, BACK, LS, RS, LB, RB, 0, 0, A, B, X, Y};
+    for (int k = 0; k < 16; k++) {
+        if (of[k]) set(p, of[k], buttons >> k & 1);
+    }
+    set_trigger(p, false, (float)left_trigger / 255);
+    set_trigger(p, true, (float)right_trigger / 255);
+    p.raw_left = (vec.vec2){math.max((float)lx / 32767, -1.0f), math.max((float)ly / 32767, -1.0f)};
+    p.raw_right = (vec.vec2){math.max((float)rx / 32767, -1.0f), math.max((float)ry / 32767, -1.0f)};
+}
+
+/// The gamepads there are, looked for now and at each next. NULL: no memory.
+Pads *open(void) {
+    Pads *ps = mem.zero(1);
+    if (!ps) return NULL;
+    ps.dead = 0.15f;
+    ps.watch = -1;
+    for (int k = 0; k < MAX_PADS; k++) gone(&ps.pad[k]);
+    #if defined(__linux__)
+    ps.watch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    if (ps.watch >= 0) inotify_add_watch(ps.watch, "/dev/input", IN_CREATE | IN_ATTRIB);
+    look_for(ps);
+    #elif defined(_WIN32) && defined(_WIN64)
+    load_xinput();
+    #endif
+    ps.next();
+    return ps;
+}
+
+void close(Pads *ps) {
+    if (!ps) return;
+    for (int k = 0; k < MAX_PADS; k++) {
+        if (ps.pad[k].connected) ps.pad[k].rumble(0, 0, 0);
+    }
+    #if defined(__linux__)
+    for (int k = 0; k < MAX_PADS; k++) {
+        if (ps.pad[k].fd >= 0) c.close(ps.pad[k].fd);
+    }
+    if (ps.watch >= 0) c.close(ps.watch);
+    #endif
+    mem.free(ps);
+}
+
+/// Once a frame: what the pads did since the last one; pads plugged in or
+/// out. Never waits.
+void next(Pads *ps) {
+    for (int k = 0; k < MAX_PADS; k++) ps.pad[k].clicked = 0;
+    read_all(ps);
+    ps.settle();
+}
+
+/// The sticks from what the pads said, their rest cut away (next does it).
+void settle(Pads *ps) {
+    for (int k = 0; k < MAX_PADS; k++) {
+        Pad *p = &ps.pad[k];
+        if (!p.connected) continue;
+        p.left = cut(p.raw_left, ps.dead);
+        p.right = cut(p.raw_right, ps.dead);
+    }
+}
+
+/// The first pad connected (one player's), or NULL.
+Pad *first(Pads *ps) {
+    for (int k = 0; k < MAX_PADS; k++) {
+        if (ps.pad[k].connected) return &ps.pad[k];
+    }
+    return NULL;
+}
+
+/// Is button (gamepad.A, ...; any of A | B) held?
+bool held(const Pad *p, int button) {
+    return (p.buttons & button) != 0;
+}
+
+/// Did it go down since the last next?
+bool pressed(const Pad *p, int button) {
+    return (p.clicked & button) != 0;
+}
+
+/// Its motors (0 .. 1 each: the heavy one, the light one) for seconds (at
+/// most 30); 0, 0: stop. false if it has none.
+bool rumble(Pad *p, float strong, float weak, float seconds) {
+    if (!p.connected) return false;
+    strong = math.min(math.max(strong, 0.0f), 1.0f);
+    weak = math.min(math.max(weak, 0.0f), 1.0f);
+    seconds = math.min(math.max(seconds, 0.0f), 30.0f);
+    #if defined(__linux__)
+    if (p.fd < 0) return false;
+    if (strong == 0 && weak == 0 && p.effect < 0) return true;
+    struct ff_effect e = {};
+    e.type = FF_RUMBLE;
+    e.id = (int16_t)p.effect;                    // (-1: a new one; the same from then on)
+    e.replay.length = (uint16_t)(seconds * 1000);
+    e.u.rumble.strong_magnitude = (uint16_t)(strong * 65535);
+    e.u.rumble.weak_magnitude = (uint16_t)(weak * 65535);
+    if (ioctl(p.fd, EVIOCSFF, &e) < 0) return false;
+    p.effect = e.id;
+    struct input_event play = {};
+    play.type = EV_FF;
+    play.code = (uint16_t)e.id;
+    play.value = strong > 0 || weak > 0;
+    return c.write(p.fd, &play, sizeof play) == (ssize_t)sizeof play;
+    #elif defined(_WIN32) && defined(_WIN64)
+    // (its place in Pads is its number: the name ends with it)
+    uint32_t k = (uint32_t)(p.name[strlen(p.name) - 1] - '1');
+    XMotors m = {(uint16_t)(strong * 65535), (uint16_t)(weak * 65535)};
+    p.stop_at = strong > 0 || weak > 0 ? time.now_ns() + (uint64_t)(seconds * 1e9f) : 0;
+    return x_motors && k < 4 && x_motors(k, &m) == 0;
+    #else
+    return false;
+    #endif
+}

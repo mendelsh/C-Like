@@ -8,10 +8,12 @@
 // The mouse looks around; W, A, S, D move (Shift: faster); F flies or
 // walks; Space throws a ball; the left button raises the ground looked at,
 // the right one lowers it, C cuts a hole in it, Z undoes the last of those
-// (nothing is written to the file); Esc ends. The land is made the first time
+// (nothing is written to the file); Esc ends. A gamepad: its sticks walk
+// and look, RB faster, A throws, Y flies. The land is made the first time
 // (some seconds) and kept in terrain_example.land; near where it starts it
 // has a hole to throw balls through.
 #import std/file
+#import std/gamepad
 #import std/gfx
 #import std/gfx/light
 #import std/gfx/terrain
@@ -249,6 +251,8 @@ int main(int argc, char **argv) {
     at.y = m.height(at.x, at.z) + 1.7f;
     woods.see(at);
     woods.finish();                                      // (all there before the first frame)
+    gamepad.Pads *pads = gamepad.open();
+    defer pads.close();
     float turn = 0.4f, tilt = -0.2f, fall = 0;
     bool fly = false, brushing = false;
     [land.Stroke *]list.List strokes = {};               // to undo
@@ -280,13 +284,19 @@ int main(int argc, char **argv) {
 
         turn += (float)win.mouse_dx * 0.003f;
         tilt = math.min(math.max(tilt - (float)win.mouse_dy * 0.003f, -1.5f), 1.5f);
+        // (a gamepad: its sticks walk and look, A throws, Y flies)
+        if (pads) pads.next();
+        gamepad.Pad *pad = pads ? pads.first() : NULL, none = {};
+        if (!pad) pad = &none;
+        turn += pad.right.x * 2.5f * dt;
+        tilt = math.min(math.max(tilt + pad.right.y * 2 * dt, -1.5f), 1.5f);
         vec.vec3 ahead = {math.sin(turn) * math.cos(tilt), math.sin(tilt), -math.cos(turn) * math.cos(tilt)};
         vec.vec3 side = {math.cos(turn), 0, math.sin(turn)};
-        vec.vec3 go = ahead * (float)(win.key('W') - win.key('S')) + side * (float)(win.key('D') - win.key('A'));
-        if (win.pressed('F')) fly = !fly;
+        vec.vec3 go = ahead * ((float)(win.key('W') - win.key('S')) + pad.left.y) + side * ((float)(win.key('D') - win.key('A')) + pad.left.x);
+        if (win.pressed('F') || pad.pressed(gamepad.Y)) fly = !fly;
         if (!fly) go.y = 0;
-        float speed = (fly ? 40.0f : 5.0f) * (win.key(window.KEY_SHIFT) ? 5 : 1);
-        if (vec.length(go) > 0) at = at + vec.normalize(go) * (speed * dt);
+        float speed = (fly ? 40.0f : 5.0f) * (win.key(window.KEY_SHIFT) || pad.held(gamepad.LS | gamepad.RB) ? 5 : 1);
+        at = at + go * (speed * dt / math.max(vec.length(go), 1.0f));       // (a stick half way: half as fast)
         at.x = math.min(math.max(at.x, 2.0f), SIDE - 2.0f);
         at.z = math.min(math.max(at.z, 2.0f), SIDE - 2.0f);
         float floor = m.height(at.x, at.z) + 1.7f;
@@ -301,7 +311,7 @@ int main(int argc, char **argv) {
                 fall = 0;
             }
         }
-        if (win.pressed(window.KEY_SPACE)) {
+        if (win.pressed(window.KEY_SPACE) || pad.pressed(gamepad.A)) {
             rigid.Solid s = rigid.solid(rigid.ball(0.4f), at + ahead, 3);
             s.vel = ahead * 18;
             balls.push(world.add(s));

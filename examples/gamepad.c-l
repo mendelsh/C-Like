@@ -1,0 +1,45 @@
+// examples/gamepad: what the gamepads plugged in say, as it changes; A
+// rumbles the heavy motor, B the light one; START ends.
+//
+//     clc -run gamepad.c-l              (clc -run gamepad.c-l 5: ends after 5 s)
+#import std/gamepad
+#import std/thread
+#import std/time
+#include <stdio.h>
+#include <stdlib.h>
+
+int main(int argc, char **argv) {
+    double end = argc > 1 ? atof(argv[1]) : 0;          // (seconds; 0: until START)
+    gamepad.Pads *pads = gamepad.open();
+    if (!pads) return 1;
+    defer pads.close();
+    if (!pads.first()) printf("no gamepad yet: plug one in\n");
+    static const char *names[17] = {"A", "B", "X", "Y", "LB", "RB", "LT", "RT", "BACK", "START", "GUIDE", "LS", "RS", "UP",
+                                    "DOWN", "LEFT", "RIGHT"};
+    bool[gamepad.MAX_PADS] there = {};
+    uint64_t t0 = time.now_ns();
+    while (end == 0 || time.since(t0) < end) {
+        pads.next();
+        for (int k = 0; k < gamepad.MAX_PADS; k++) {
+            gamepad.Pad *p = &pads.pad[k];
+            if (p.connected != there[k]) printf("\n%d: %s\n", k, p.connected ? p.name : "unplugged");
+            there[k] = p.connected;
+            if (!p.connected) continue;
+            printf("\r%d: left %5.2f %5.2f  right %5.2f %5.2f  triggers %.2f %.2f ", k, (double)p.left.x, (double)p.left.y,
+                   (double)p.right.x, (double)p.right.y, (double)p.left_trigger, (double)p.right_trigger);
+            for (int b = 0; b < 17; b++) {
+                if (p.held(1 << b)) printf(" %s", names[b]);
+            }
+            printf("\033[K");                    // (the rest of the line gone)
+            if (p.pressed(gamepad.A)) p.rumble(0.8f, 0, 0.3f);
+            if (p.pressed(gamepad.B)) p.rumble(0, 0.8f, 0.3f);
+            if (p.pressed(gamepad.START)) {
+                printf("\n");
+                return 0;
+            }
+        }
+        fflush(stdout);
+        thread.sleep(1 / 60.0f);
+    }
+    return 0;
+}

@@ -1,0 +1,124 @@
+// std/gamepad: what the system tells of a pad into sticks, triggers and
+// buttons by their places: an Xbox pad's events on Linux (X and Y by the
+// old codes, triggers as axes), a PlayStation's (by place; 8-bit sticks),
+// a Bluetooth one's (the right stick on Z and RZ, GAS and BRAKE), a Switch
+// one's (triggers only buttons); Windows' XInput; a quick tap; a stick's
+// rest. (No pad is needed; those plugged in don't matter.)
+#import std/gamepad
+#import std/vec
+#include <stdio.h>
+
+void has(gamepad.Pad *p, int code) { p.dev.keys[code / 8] |= (uint8_t)(1 << (code % 8)); }
+
+void axis(gamepad.Pad *p, int code, int lo, int hi) {
+    p.dev.axes |= 1ull << code;
+    p.dev.lo[code] = lo;
+    p.dev.hi[code] = hi;
+}
+
+// The buttons down, by name.
+void show(const char *what, gamepad.Pad *p) {
+    static const char *names[17] = {"A", "B", "X", "Y", "LB", "RB", "LT", "RT", "BACK", "START", "GUIDE", "LS", "RS", "UP",
+                                    "DOWN", "LEFT", "RIGHT"};
+    printf("%s: left %.2f %.2f, right %.2f %.2f, triggers %.2f %.2f,", what, (double)p.raw_left.x, (double)p.raw_left.y,
+           (double)p.raw_right.x, (double)p.raw_right.y, (double)p.left_trigger, (double)p.right_trigger);
+    for (int k = 0; k < 17; k++) {
+        if (p.held(1 << k)) printf(" %s", names[k]);
+    }
+    printf("\n");
+}
+
+int main(void) {
+    gamepad.Pads *pads = gamepad.open();
+    if (!pads) return 1;
+    defer pads.close();
+    for (int k = 0; k < 3; k++) pads.next();
+    gamepad.Pad *none = &pads.pad[gamepad.MAX_PADS - 1];
+    printf("a place without a pad: held %d, rumble %d\n", none.held(~0), none.rumble(1, 1, 1));
+
+    gamepad.Pad p = {.dev = {.vendor = 0x045e}};     // (the kernel's xpad)
+    for (int code = 0x130; code <= 0x13e; code++) has(&p, code);
+    for (int code = 0; code < 2; code++) axis(&p, code, -32768, 32767);
+    for (int code = 3; code < 5; code++) axis(&p, code, -32768, 32767);
+    axis(&p, 2, 0, 1023);
+    axis(&p, 5, 0, 1023);
+    axis(&p, 16, -1, 1);
+    axis(&p, 17, -1, 1);
+    p.events(3, 0, 32767);
+    p.events(3, 1, -32768);              // (up)
+    p.events(3, 3, -32768);
+    p.events(3, 4, 32767);               // (down)
+    p.events(3, 2, 200);
+    p.events(3, 5, 1023);
+    p.events(3, 16, -1);
+    p.events(3, 17, 1);
+    p.events(1, 0x133, 1);               // (its X)
+    show("Xbox", &p);
+    p.events(3, 16, 0);
+    p.events(3, 17, 0);
+    p.events(3, 5, 0);
+    p.events(1, 0x133, 0);
+    p.events(1, 0x134, 1);
+    p.events(1, 0x13c, 1);
+    show("Xbox", &p);
+    p.clicked = 0;
+    p.events(1, 0x130, 1);
+    p.events(1, 0x130, 0);
+    p.events(1, 0x2ff, 1);               // (no such button)
+    p.events(3, 40, 5);                  // (nor axis)
+    printf("a quick tap: held %d, pressed %d; Y held, not pressed again %d\n", p.held(gamepad.A), p.pressed(gamepad.A),
+           p.held(gamepad.Y) && !p.pressed(gamepad.Y));
+
+    p = (gamepad.Pad){.dev = {.vendor = 0x054c}};    // (hid-playstation)
+    for (int code = 0x130; code <= 0x13e; code++) has(&p, code);
+    for (int code = 0; code < 6; code++) axis(&p, code, 0, 255);
+    p.events(3, 0, 0);
+    p.events(3, 1, 255);
+    p.events(3, 2, 255);
+    p.events(1, 0x138, 1);               // (L2 as a button too)
+    p.events(1, 0x133, 1);               // (triangle)
+    show("PlayStation", &p);
+
+    p = (gamepad.Pad){.dev = {.vendor = 0x045e}};    // (by Bluetooth: a plain HID gamepad)
+    for (int code = 0x130; code <= 0x13e; code++) has(&p, code);
+    axis(&p, 0, 0, 65535);
+    axis(&p, 1, 0, 65535);
+    axis(&p, 2, 0, 65535);
+    axis(&p, 5, 0, 65535);
+    axis(&p, 9, 0, 1023);
+    axis(&p, 10, 0, 1023);
+    p.events(3, 2, 65535);
+    p.events(3, 5, 0);
+    p.events(3, 9, 1023);
+    p.events(3, 10, 512);
+    show("Bluetooth", &p);
+
+    p = (gamepad.Pad){.dev = {.vendor = 0x057e}};    // (hid-nintendo)
+    for (int code = 0x130; code <= 0x13e; code++) has(&p, code);
+    for (int code = 0x220; code <= 0x223; code++) has(&p, code);
+    axis(&p, 0, -32767, 32767);
+    axis(&p, 1, -32767, 32767);
+    axis(&p, 3, -32767, 32767);
+    axis(&p, 4, -32767, 32767);
+    p.events(1, 0x139, 1);               // (ZR)
+    p.events(1, 0x130, 1);               // (its B, the lowest)
+    p.events(1, 0x220, 1);
+    show("Switch", &p);
+
+    p = (gamepad.Pad){};
+    p.xinput(0x1000 | 0x4000 | 1 | 0x10 | 0x200, 255, 10, -32768, 32767, 0, -16384);
+    show("XInput", &p);
+
+    // the sticks' rest
+    pads.pad[7] = (gamepad.Pad){.connected = true, .fd = -1, .effect = -1};
+    gamepad.Pad *q = &pads.pad[7];
+    float at[6][2] = {{0.1f, 0.1f}, {0.16f, 0}, {0.56f, 0}, {1, 0}, {1, 1}, {0, -0.98f}};
+    for (int k = 0; k < 6; k++) {
+        q.raw_left = (vec.vec2){at[k][0], at[k][1]};
+        q.connected = true;
+        pads.settle();
+        printf("%.2f %.2f: %.2f %.2f\n", (double)at[k][0], (double)at[k][1], (double)q.left.x, (double)q.left.y);
+    }
+    q.connected = false;
+    return 0;
+}
