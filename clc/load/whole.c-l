@@ -73,7 +73,7 @@ bool whole_known(str.Str key, [str.Buf]list.List *objects) {
         own.free();
     }
     while (rest.len && str.next(&rest, "\n", &line)) {
-        if (str.eq(line, "end")) return true;
+        if (str.eq(line, "end")) return os.used(path);
         size_t sp = str.find_char(line, ' ');
         if (sp == str.NONE) return false;
         str.Str what = line[0..sp], arg = line[sp + 1..];
@@ -100,7 +100,7 @@ bool whole_known(str.Str key, [str.Buf]list.List *objects) {
             str.Buf o = {};
             object_path(arg, &o);
             objects.push(o);
-            if (!os.is_file(o)) return false;
+            if (!os.used(o)) return false;
         } else {
             return false;
         }

@@ -718,9 +718,44 @@ static {
             add_indented(&j.out, log, 0);
             ok = false;
         }
+        if (ok && !cache_size(j)) ok = false;
         if (ok && glslc_here && !cache_gpu(j)) ok = false;
         if (ok) addf(&j.out, "ok   cache (modules kept between builds)\n");
         j.result = ok ? R_PASS : R_FAIL;
+    }
+
+    // The cache kept to a size (4 MB here): the oldest objects go, not
+    // those a build uses; a stopped build's leavings too.
+    bool cache_size(Job *j) {
+        const char *dir = WORK "/cache/objects/obj/", *log = WORK "/cache/log";
+        str.Buf mb = {};
+        defer mb.free();
+        for (int k = 0; k < 1000000; k++) mb.push('x');
+        static const char *const names[] = { "old1.o", "old2.o", "old3.o", "old4.o", "old5.o", "new.o", "left.1.c", "kept" };
+        static const int hours[] = { 90, 80, 70, 60, 50, 0, 30, 2 };
+        static const bool stays[] = { false, false, false, false, true, true, false, true };
+        for (size_t i = 0; i < names.len; i++) {
+            str.Buf path = path_of("%s", dir);
+            defer path.free();
+            path.add(str.from_c(names[i]));
+            write_text(str.c(&path), i < 6 ? mb[0..] : "x");
+            proc.set_age(str.c(&path), hours[i]);
+        }
+        cache_file("main.c-l", "count.next(1)", "count.next(7)");
+        char *env[] = { (char *)"CLC_CACHE=" WORK "/cache/objects", (char *)"CLC_CACHE_MB=4" };
+        bool ok = run_clc(env, log, log, "-O1", "-o", WORK "/cache/prog", WORK "/cache/main.c-l", NULL) == 0;
+        if (!ok) add_indented(&j.out, log, 0);
+        for (size_t i = 0; i < names.len; i++) {
+            str.Buf path = path_of("%s", dir);
+            defer path.free();
+            path.add(str.from_c(names[i]));
+            FILE *f = fopen(str.c(&path), "rb");
+            if (f) fclose(f);
+            if ((f != NULL) == stays[i]) continue;
+            addf(&j.out, "FAIL cache: its size: %s %s\n", names[i], f ? "is still there" : "is gone");
+            ok = false;
+        }
+        return ok;
     }
 
     // A module's functions first used in GPU code by another program: clc

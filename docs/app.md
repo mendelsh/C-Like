@@ -64,6 +64,7 @@ objects a plain build (`-O2`) made, where there are some.
 |---|---|
 | `CLC_TIMES=1` | the time of each step, and each module: known (from its record), its object's key, compiled |
 | `CLC_KEEP_C=1` | keeps each module's C (in the cache's `obj/`) |
+| `CLC_CACHE_MB=500` | the most the objects may take (else 2048): past it those not used for the longest go, till a quarter is free (looked at once an hour) |
 | `CLC_WHOLE=1` | reads every body (no records) |
 | `CLC_SPLIT=0` | one unit (as `-release` does, at your `-O`), its C next to the program |
 

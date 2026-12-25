@@ -151,6 +151,7 @@ static {
         if (!path.len) return NULL;
         char src[..] = file.read_all(path);
         if (!src.ptr) return NULL;
+        os.used(path);
         defer mem.free(src.ptr);
         Record *r = mem.zero_bytes(sizeof(Record));
         str.Str rest = src, line;
@@ -353,7 +354,7 @@ bool known_object(program.File *head, str.Str context, str.Buf *out) {
     for (size_t i = 0; r && i < r.objects.len; i++) {
         if (!str.eq(r.objects[i].context, context)) continue;
         object_path(r.objects[i].name, out);
-        return os.is_file(*out);
+        return os.used(*out);
     }
     return false;
 }

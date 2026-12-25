@@ -14,6 +14,7 @@
 #import std/hash
 #import std/file
 #import std/mem
+#import std/sort
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,8 +25,10 @@
 #include <direct.h>
 #include <process.h>
 #include <io.h>
+#include <sys/utime.h>
 #else
 #include <dirent.h>
+#include <utime.h>
 #include <unistd.h>
 #include <sys/wait.h>
 #endif
@@ -36,6 +39,15 @@
 static {
 
     #define PATH_LEN 4096
+    #define HOUR 3600LL
+
+    // A file of the cache (keep_size): name: its path's place in a list.
+    struct Old {
+        long long time, size;
+        size_t name;
+    };
+
+    bool longer(const Old *a, const Old *b) { return a.time < b.time; }
 
     // s with a '\0' after it, in buf (false if it doesn't fit)
     bool c_path(str.Str s, char *buf, size_t size) {
@@ -307,6 +319,67 @@ bool stamp(str.Str path, long long *time, long long *size) {
     return true;
 }
 
+// Is there a file at path, in clc's cache? If so it's wanted again: its
+// time is now (at most once an hour), so keep_size leaves it.
+bool used(str.Str path) {
+    long long t, size;
+    char p[PATH_LEN];
+    if (!is_file(path) || !stamp(path, &t, &size) || !c_path(path, p, sizeof p)) return false;
+    if ((long long)time(NULL) - t > HOUR) {
+#if defined(_WIN32)
+        _utime(p, NULL);
+#else
+        utime(p, NULL);
+#endif
+    }
+    return true;
+}
+
+// The files of folder dir (clc's cache) kept to most bytes: past it, those
+// not used for the longest go, till a quarter is free; never one used in
+// the last two hours (a build now may be about to link it). What stopped
+// builds left (.c, .messages) goes after a day. Looks at most once an hour
+// (the time of dir's file "kept").
+void keep_size(str.Str dir, long long most) {
+    str.Buf mark = {};
+    [Old]list.List files = {};
+    [str.Buf]list.List names = {};
+    defer {
+        mark.free();
+        for (size_t i = 0; i < names.len; i++) names[i].free();
+        names.free();
+        files.free();
+    }
+    mark.add(dir);
+    mark.add("/kept");
+    long long now = (long long)time(NULL), t, size, sum = 0;
+    if (stamp(mark, &t, &size) && now - t < HOUR && t <= now) return;
+    FILE *f = fopen(str.c(&mark), "wb");
+    if (!f) return;
+    fclose(f);
+    if (!list_names(dir, "", &names, 1)) return;
+    for (size_t i = 0; i < names.len; i++) {
+        str.Buf path = {};
+        path.add(dir);
+        path.push('/');
+        path.add(names[i]);
+        names[i].free();
+        names[i] = path;
+        if (!stamp(path, &t, &size)) continue;
+        if ((str.ends_with(path, ".c") || str.ends_with(path, ".messages")) && now - t > 24 * HOUR) {
+            remove(str.c(&names[i]));
+            continue;
+        }
+        sum += size;
+        files.push((Old){t, size, i});
+    }
+    if (sum <= most) return;
+    [Old, longer]sort.sort(files[0..]);
+    for (size_t i = 0; i < files.len && sum > most / 4 * 3 && now - files[i].time > 2 * HOUR; i++) {
+        if (remove(str.c(&names[files[i].name])) == 0) sum -= files[i].size;
+    }
+}
+
 // Makes the folder at path (its parent must be there). true if it is
 // there now.
 bool make_dir(str.Str path) {
@@ -433,6 +506,22 @@ bool exe_path(const char *argv0, str.Buf *out) {
 bool folder_files(str.Str dir, str.Str ending, [str.Buf]list.List *out, int kind = 1) {
     note('l', dir);
     size_t first = out.len;
+    if (!list_names(dir, ending, out, kind)) return false;
+    // by their bytes (like strcmp): insertion sort, a folder is small
+    for (size_t i = first + 1; i < out.len; i++) {
+        str.Buf x = (*out)[i];
+        size_t j = i;
+        while (j > first && str.cmp((*out)[j - 1], x) > 0) {
+            (*out)[j] = (*out)[j - 1];
+            j--;
+        }
+        (*out)[j] = x;
+    }
+    return true;
+}
+
+// folder_files, in any order (a large folder: not sorted).
+static bool list_names(str.Str dir, str.Str ending, [str.Buf]list.List *out, int kind) {
     char p[PATH_LEN];
     if (!c_path(dir, p, sizeof p - 4)) return false;
 #if defined(_WIN32)
@@ -451,16 +540,6 @@ bool folder_files(str.Str dir, str.Str ending, [str.Buf]list.List *out, int kind
     while ((e = readdir(d)) != NULL) add_if_file(dir, str.from_c(e.d_name), ending, kind, out);
     closedir(d);
 #endif
-    // by their bytes (like strcmp): insertion sort, a folder is small
-    for (size_t i = first + 1; i < out.len; i++) {
-        str.Buf x = (*out)[i];
-        size_t j = i;
-        while (j > first && str.cmp((*out)[j - 1], x) > 0) {
-            (*out)[j] = (*out)[j - 1];
-            j--;
-        }
-        (*out)[j] = x;
-    }
     return true;
 }
 

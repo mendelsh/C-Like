@@ -21,6 +21,8 @@
 #include <windows.h>
 #include <process.h>
 #include <direct.h>
+#include <time.h>
+#include <sys/utime.h>
 #else
 #include <errno.h>
 #include <fcntl.h>
@@ -28,6 +30,7 @@
 #include <pthread.h>
 #include <dirent.h>
 #include <time.h>
+#include <utime.h>
 #include <unistd.h>
 #include <sys/wait.h>
 #include <sys/resource.h>
@@ -415,6 +418,17 @@ bool list_dir(const char *dir, [Entry]list.List *out) {
 void free_entries([Entry]list.List *entries) {
     for (size_t i = 0; i < entries.len; i++) (*entries)[i].name.free();
     entries.free();
+}
+
+// The file at path as if last changed hours ago.
+void set_age(const char *path, int hours) {
+#if defined(_WIN32)
+    struct _utimbuf t = {time(NULL) - hours * 3600, time(NULL) - hours * 3600};
+    _utime(path, &t);
+#else
+    struct utimbuf t = {time(NULL) - hours * 3600, time(NULL) - hours * 3600};
+    utime(path, &t);
+#endif
 }
 
 // Makes folder path and the ones above it it needs. true if it is there.

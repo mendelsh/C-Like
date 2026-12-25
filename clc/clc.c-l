@@ -820,25 +820,11 @@ void without_libs(str.Str s, str.Buf *out) {
     }
 }
 
-// The object cache kept small: past 300 objects, the ones made over 30
-// days ago are deleted (one still used is compiled again, once).
-void prune_objects(str.Str dir, str.Str ext) {
-    [str.Buf]list.List files = {};
-    defer {
-        for (size_t i = 0; i < files.len; i++) files[i].free();
-        files.free();
-    }
-    if (!os.folder_files(dir, ext, &files) || files.len <= 300) return;
-    long long now = (long long)time(NULL);
-    for (size_t i = 0; i < files.len; i++) {
-        str.Buf path = {};
-        defer path.free();
-        path.add(dir);
-        path.push('/');
-        path.add(files[i]);
-        long long t, size;
-        if (os.stamp(path, &t, &size) && now - t > 30LL * 24 * 3600) remove(str.c(&path));
-    }
+// How large the objects' cache may get, in bytes: CLC_CACHE_MB, or 2 GB.
+long long cache_most(void) {
+    const char *mb = getenv("CLC_CACHE_MB");
+    long long n = mb ? atoll(mb) : 0;
+    return (n > 0 ? n : 2048) * 1000000;
 }
 
 // Each file in folder dir and its folders (8 deep at most): its path,
@@ -1108,7 +1094,7 @@ int build_units(Run *r, str.Str program_path) {
             j.obj.add(dir);
             j.obj.push('/');
             j.obj.add(j.name);
-            j.cached = os.is_file(j.obj);
+            j.cached = os.used(j.obj);
             j.context.clear();
             j.context.add(str.from_c(k ? context_too : context));
             j.flags_key.clear();
@@ -1185,11 +1171,7 @@ int build_units(Run *r, str.Str program_path) {
         load.write_record(jobs[k].head, jobs[k].flags_key, jobs[k].context, jobs[k].name, jobs[k].dirs[0..],
                           jobs[k].own_c[0..]);
     }
-    if (compiled) {
-        prune_objects(dir, str.from_c(ext));
-        prune_objects(dir, ".mod");
-        prune_objects(dir, ".prog");
-    }
+    if (compiled && cached) os.keep_size(dir, cache_most());
     step_done("compiled, records");
     [str.Buf]list.List objects = {};
     defer objects.free();                        // (the paths: the jobs')
