@@ -1,0 +1,164 @@
+// std/gfx/terrain's grass: each blade's root on the ground (its triangle,
+// all over a hilly land, also where it was just raised), on its layer
+// only, none in a hole, on a cliff or past reach, thinner far away, as
+// tall as asked; the same places each draw; and a layer's texture far
+// away: read larger (its spots still there), a pattern as it is (gray).
+#import std/gfx
+#import std/gfx/terrain
+#import std/gpu
+#import std/land
+#import std/math
+#import std/mem
+#import std/vec
+#include <stdio.h>
+
+enum { W = 256, H = 256, SIDE = 384 };
+
+float hill(float x, float z) { return 20 + 5 * math.sin(x * 0.06f) * math.cos(z * 0.05f) + (x > 200 ? (x - 200) * 3 : 0); }
+
+// A blade's pixel: its place (x, z: whole and the rest, in 16 bits each),
+// how far up the blade it is.
+struct Seen {
+    vec.vec4 at;
+    float y, up;
+};
+
+Seen where(gfx.Corner c) {
+    Seen s = {};
+    s.at = (vec.vec4){math.floor(c.world.x), c.world.x - math.floor(c.world.x), math.floor(c.world.z), c.world.z - math.floor(c.world.z)};
+    s.y = c.world.y;
+    s.up = 1 + c.uv.y;
+    return s;
+}
+
+vec.vec4 bright(gfx.Corner c, gpu.Texture map, const gpu.Texture looks[..], const terrain.Layer layers[..]) {
+    terrain.Blend b = terrain.blend(c, map, looks, layers);
+    return (vec.vec4){b.color.x, 0, 0, 1};
+}
+
+void copy4(size_t i, gpu.Texture a, gpu.Texture y, gpu.Texture up, vec.vec4 out[..]) {
+    vec.vec2 uv = {((float)((uint32_t)i % 384) + 0.5f) / 384, ((float)((uint32_t)i / 384) + 0.5f) / 384};
+    vec.vec4 p = gpu.sample_level(a, uv, 0);
+    out[i] = (vec.vec4){p.x + p.y, gpu.sample_level(y, uv, 0).x, p.z + p.w, gpu.sample_level(up, uv, 0).x};
+}
+
+void copy1(size_t i, gpu.Texture t, vec.vec4 out[..]) {
+    vec.vec2 uv = {((float)((uint32_t)i % 384) + 0.5f) / 384, ((float)((uint32_t)i / 384) + 0.5f) / 384};
+    out[i] = gpu.sample_level(t, uv, 0);
+}
+
+static vec.vec4 px[SIDE * SIDE], again[SIDE * SIDE];
+
+void look(terrain.Terrain *t, const gfx.Camera *cam, gpu.Texture to[3], terrain.Grass g, vec.vec4 out[..]) {
+    t.finish(cam);
+    if (!terrain.prepare_grass(gfx.texture(to[0]), t, cam, g)) printf("%s\n", terrain.why());
+    terrain.PreparedGrass *p = &terrain.prepared_grass;
+    for (size_t k = 0; k < out.len; k++) out[k] = (vec.vec4){0, 0, 0, 0};
+    if (!p.corners) return;
+    gpu.Draw how = p.how;
+    how.keep = false;
+    how.clear = 0;
+    if (!gpu.draw(gpu.targets(to[0], to[1], to[2]), p.corners, terrain.grass_corner,
+                  {gpu.INDEX, gpu.INSTANCE, p.mats, p.tufts, p.map, p.eye, p.from, p.form, p.grass}, where, {gpu.CORNER}, how) ||
+        !gpu.run(SIDE * SIDE, copy4, {gpu.INDEX, to[0], to[1], to[2], out})) printf("%s\n", gpu.why());
+}
+
+// The pixels of it: how many, how many aren't as they should be.
+void check(const char *what, land.Map *m, vec.vec3 eye, float reach, float tall) {
+    int n = 0, off = 0, wrong = 0, high = 0, roots = 0, far = 0, near = 0;
+    for (int k = 0; k < SIDE * SIDE; k++) {
+        vec.vec4 p = px[k];
+        if (p.w < 0.5f) continue;
+        n++;
+        float up = p.y - m.height(p.x, p.z), away = vec.length((vec.vec3){p.x, p.y, p.z} - eye);
+        high += up > tall * 2.2f || up < -tall;         // (on a slope, more over what's under its tip)
+        off += away > reach + tall * 2;
+        far += away > reach * 0.6f;
+        near += away < reach * 0.6f;
+        if (p.w - 1 > 0.05f) continue;           // (at its root)
+        roots++;
+        off += math.abs(up) > 0.08f;
+        bool fine = false;                       // (a blade is wide: its root's cell may be the next)
+        for (int c = 0; c < 9 && !fine; c++) {
+            float x = p.x + (float)(c % 3 - 1) * 0.06f, z = p.z + (float)(c / 3 - 1) * 0.06f;
+            fine = land.share(m.mix_at(x, z), 1) > 0 && m.normal(x, z).y > 0.45f;
+        }
+        wrong += !fine;
+    }
+    printf("%s: %s, roots %s; %d off, %d where none should be, %d too high; near %s\n", what, n > 5000 ? "much" : n > 0 ? "little" : "none",
+           roots > 200 ? "many" : "few", off, wrong, high, near > 0 && far > 0 ? "and far" : "or far only");
+}
+
+int main(void) {
+    defer gpu.close();
+    size_t n = (W + 1) * (H + 1);
+    float *hs = mem.alloc(n);
+    uint32_t *ms = mem.alloc(n);
+    defer mem.free(hs);
+    defer mem.free(ms);
+    for (int z = 0; z <= H; z++) {
+        for (int x = 0; x <= W; x++) {
+            hs[z * (W + 1) + x] = hill((float)x, (float)z);
+            bool hole = x >= 120 && x < 130 && z >= 112 && z < 118;
+            ms[z * (W + 1) + x] = hole ? land.HOLE : x / 16 % 2 ? land.mix({0, 1}) : z < 100 ? land.mix({1, 1}) : land.mix({1});
+        }
+    }
+    if (!land.save("build/std_grass.land", {.w = W, .h = H, .cell = 1, .lo = 0, .hi = 250}, hs[0..n], ms[0..n])) printf("%s\n", land.why());
+    defer remove("build/std_grass.land");
+    land.Map *m = land.open("build/std_grass.land");
+    if (!m) return 1;
+    defer m.close();
+    m.at = (vec.vec3){-30, 2, 40};
+    terrain.Terrain *t = terrain.open(m);
+    if (!t) {
+        printf("%s\n", terrain.why());
+        return 1;
+    }
+    defer t.close();
+    gpu.Texture to[3] = {gpu.target(SIDE, SIDE, gpu.HALF), gpu.target(SIDE, SIDE, gpu.FLOAT), gpu.target(SIDE, SIDE, gpu.FLOAT)};
+    for (int k = 0; k < 3; k++) to[k].nearest = true;
+    gfx.Camera cam = {.pos = {90, 38, 130}, .target = {93, 20, 165}, .near = 0.1f, .far = 500};
+    terrain.Grass g = {.layer = 1, .thick = 60, .tall = 0.5f, .reach = 60};
+    look(t, &cam, to, g, px[0..SIDE * SIDE]);
+    check("grass", m, cam.pos, 60, 0.5f);
+    look(t, &cam, to, g, again[0..SIDE * SIDE]);
+    int same = 0;
+    for (int k = 0; k < SIDE * SIDE; k++) same += px[k] == again[k];
+    printf("drawn again: %d pixels different\n", SIDE * SIDE - same);
+    m.raise({95, 0, 155}, 15, 6);
+    look(t, &cam, to, g, px[0..SIDE * SIDE]);
+    check("raised", m, cam.pos, 60, 0.5f);
+    cam.pos = (vec.vec3){150, 60, 150};
+    cam.target = (vec.vec3){200, 60, 151};               // (the cliff)
+    look(t, &cam, to, g, px[0..SIDE * SIDE]);
+    check("at a cliff", m, cam.pos, 60, 0.5f);
+    g.layer = 5;
+    look(t, &cam, to, g, px[0..SIDE * SIDE]);
+    check("a layer that isn't there", m, cam.pos, 60, 0.5f);
+
+    // a texture of spots, some 1 / 6 pixel wide from here
+    static uint32_t spots[64 * 64];
+    for (int k = 0; k < 64 * 64; k++) spots[k] = (k % 64 / 16 + k / 64 / 16) % 2 ? 0xffffffffu : 0xff000000u;
+    gpu.Texture looks[2] = {gpu.mipmap(gpu.texture(spots, 64, 64)), gpu.mipmap(gpu.texture(spots, 64, 64))};
+    looks[0].repeat = looks[1].repeat = true;
+    cam.pos = (vec.vec3){60, 400, 160};
+    cam.target = (vec.vec3){60.1f, 0, 160};
+    cam.far = 1000;
+    gfx.Target into = gfx.texture(to[0]);
+    for (int kind = 0; kind < 2; kind++) {
+        terrain.Layer layers[2] = {{.size = 1, .pattern = kind == 1}, {.size = 1, .pattern = kind == 1}};
+        gfx.clear(into, 0);
+        t.finish(&cam);
+        if (!terrain.draw_with(into, t, &cam, bright, t.map, looks, layers)) printf("%s\n", gpu.why());
+        gpu.run(SIDE * SIDE, copy1, {gpu.INDEX, to[0], px});
+        float lo = 1, hi = 0;
+        for (int z = 180; z < 204; z++) {
+            for (int x = 180; x < 204; x++) {
+                lo = math.min(lo, px[z * SIDE + x].x);
+                hi = math.max(hi, px[z * SIDE + x].x);
+            }
+        }
+        printf("%s: %s\n", kind ? "a pattern, far" : "spots, far", hi - lo > 0.6f ? "seen" : hi - lo < 0.2f ? "gray" : "BETWEEN");
+    }
+    return 0;
+}

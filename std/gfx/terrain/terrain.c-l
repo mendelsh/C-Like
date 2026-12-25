@@ -83,6 +83,8 @@ struct Layer {
     float bumps;                 // its normal texture's strength (0: 1)
     bool upright;                // on steep ground its texture runs up it, not stretched down (rock:
                                  // read from three sides, up to three times the reads)
+    bool pattern;                // its texture repeats exactly (paving, a field's rows). Else it's
+                                 // read larger the farther away it is: its repeats don't show
 };
 
 /// The layers at a pixel, blended (terrain.blend).
@@ -668,36 +670,52 @@ void cut(gfx.Corner c, gpu.Texture map) {
 
 static {
 
+    // Texture k at at (dx, dy: its derivatives). Not a pattern: read twice
+    // as large, four times, ... the farther it is, so that it's never less
+    // than some 130 pixels wide on the screen (or its repeats would show as
+    // a weave); two sizes blended where one gives way to the next.
+    vec.vec4 read_look(const gpu.Texture looks[..], size_t k, vec.vec2 at, vec.vec2 dx, vec.vec2 dy, bool pattern) {
+        float step = math.min(vec.length(dx), vec.length(dy)) * 128;      // (of it a pixel, the finer way)
+        if (pattern || step <= 0.75f) return gpu.sample_grad(looks[k], at, dx, dy);
+        float n = math.log2(step) + 1, i = math.floor(n), f = math.min(math.max((n - i) * 2 - 1, 0.0f), 1.0f);
+        i = math.max(i, 0.0f);
+        float one = math.exp2(-i), two = one * 0.5f;
+        vec.vec2 aside = {i * 0.37f, i * 0.61f}, then = {(i + 1) * 0.37f, (i + 1) * 0.61f};
+        vec.vec4 v = gpu.sample_grad(looks[k], at * one + aside, dx * one, dy * one);
+        if (f <= 0) return v;
+        return v * (1 - f) + gpu.sample_grad(looks[k], at * two + then, dx * two, dy * two) * f;
+    }
+
     // A layer's color or normal where the ground faces n: from above, or
     // (upright) from the sides it faces, blended.
-    vec.vec4 look_at(const gpu.Texture looks[..], size_t k, vec.vec3 at, vec.vec3 dx, vec.vec3 dy, vec.vec3 w) {
+    vec.vec4 look_at(const gpu.Texture looks[..], size_t k, vec.vec3 at, vec.vec3 dx, vec.vec3 dy, vec.vec3 w, bool pattern) {
         vec.vec4 sum = {0, 0, 0, 0};
         if (w.y > 0) {
-            sum = sum + gpu.sample_grad(looks[k], (vec.vec2){at.x, at.z}, (vec.vec2){dx.x, dx.z}, (vec.vec2){dy.x, dy.z}) * w.y;
+            sum = sum + read_look(looks, k, (vec.vec2){at.x, at.z}, (vec.vec2){dx.x, dx.z}, (vec.vec2){dy.x, dy.z}, pattern) * w.y;
         }
         if (w.x > 0) {
-            sum = sum + gpu.sample_grad(looks[k], (vec.vec2){at.z, -at.y}, (vec.vec2){dx.z, -dx.y}, (vec.vec2){dy.z, -dy.y}) * w.x;
+            sum = sum + read_look(looks, k, (vec.vec2){at.z, -at.y}, (vec.vec2){dx.z, -dx.y}, (vec.vec2){dy.z, -dy.y}, pattern) * w.x;
         }
         if (w.z > 0) {
-            sum = sum + gpu.sample_grad(looks[k], (vec.vec2){at.x, -at.y}, (vec.vec2){dx.x, -dx.y}, (vec.vec2){dy.x, -dy.y}) * w.z;
+            sum = sum + read_look(looks, k, (vec.vec2){at.x, -at.y}, (vec.vec2){dx.x, -dx.y}, (vec.vec2){dy.x, -dy.y}, pattern) * w.z;
         }
         return sum;
     }
 
     // As look_at, of a normal texture (its green up the texture): how far
     // it leans the ground's normal, in the world.
-    vec.vec3 bump_at(const gpu.Texture looks[..], size_t k, vec.vec3 at, vec.vec3 dx, vec.vec3 dy, vec.vec3 w) {
+    vec.vec3 bump_at(const gpu.Texture looks[..], size_t k, vec.vec3 at, vec.vec3 dx, vec.vec3 dy, vec.vec3 w, bool pattern) {
         vec.vec3 sum = {0, 0, 0};
         if (w.y > 0) {
-            vec.vec4 t = gpu.sample_grad(looks[k], (vec.vec2){at.x, at.z}, (vec.vec2){dx.x, dx.z}, (vec.vec2){dy.x, dy.z});
+            vec.vec4 t = read_look(looks, k, (vec.vec2){at.x, at.z}, (vec.vec2){dx.x, dx.z}, (vec.vec2){dy.x, dy.z}, pattern);
             sum = sum + (vec.vec3){t.x * 2 - 1, 0, 1 - t.y * 2} * w.y;
         }
         if (w.x > 0) {
-            vec.vec4 t = gpu.sample_grad(looks[k], (vec.vec2){at.z, -at.y}, (vec.vec2){dx.z, -dx.y}, (vec.vec2){dy.z, -dy.y});
+            vec.vec4 t = read_look(looks, k, (vec.vec2){at.z, -at.y}, (vec.vec2){dx.z, -dx.y}, (vec.vec2){dy.z, -dy.y}, pattern);
             sum = sum + (vec.vec3){0, t.y * 2 - 1, t.x * 2 - 1} * w.x;
         }
         if (w.z > 0) {
-            vec.vec4 t = gpu.sample_grad(looks[k], (vec.vec2){at.x, -at.y}, (vec.vec2){dx.x, -dx.y}, (vec.vec2){dy.x, -dy.y});
+            vec.vec4 t = read_look(looks, k, (vec.vec2){at.x, -at.y}, (vec.vec2){dx.x, -dx.y}, (vec.vec2){dy.x, -dy.y}, pattern);
             sum = sum + (vec.vec3){t.x * 2 - 1, t.y * 2 - 1, 0} * w.z;
         }
         return sum;
@@ -743,12 +761,12 @@ Blend blend(gfx.Corner c, gpu.Texture map, const gpu.Texture looks[..], const La
         Layer l = layers[k];
         float times = 1 / (l.size > 0 ? l.size : 1.0f);
         vec.vec3 sides = l.upright ? steep : (vec.vec3){0, 1, 0};
-        vec.vec4 v = look_at(looks, bumpy ? 2 * k : k, c.world * times, dx * times, dy * times, sides);
+        vec.vec4 v = look_at(looks, bumpy ? 2 * k : k, c.world * times, dx * times, dy * times, sides, l.pattern);
         color = color + (vec.vec3){v.x, v.y, v.z} * w;
         rough += (l.roughness > 0 ? l.roughness : 0.9f) * w;
         if (bumpy) {
             float strong = (l.bumps > 0 ? l.bumps : 1.0f) * w;
-            bump = bump + bump_at(looks, 2 * k + 1, c.world * times, dx * times, dy * times, sides) * strong;
+            bump = bump + bump_at(looks, 2 * k + 1, c.world * times, dx * times, dy * times, sides, l.pattern) * strong;
         }
     }
     Blend out = {};

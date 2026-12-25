@@ -1,0 +1,234 @@
+// std/gfx/terrain: grass on a land (one module: the folder). Made by the
+// GPU at each draw from the ground's patches there: nothing is kept or
+// loaded for it, and it follows the ground, its layers (as thick as its
+// layer's share), its holes, and what's changed of them.
+//
+//     terrain.Grass g = {.time = seconds, .wind = {0.4f, 0.1f}};     // (zeros: the defaults)
+//     terrain.draw_grass(screen, t, &cam, g, light.shadowed_cascades, suns, cam.pos, look,
+//                        cs.map, cs.to_map, cs.spheres);              // (after t.look)
+//
+// The paint function is a mesh's: c.color a blade's color there, c.normal
+// mostly the ground's, c.uv: across it, and 0 at its root .. 1 at its tip.
+// Several kinds (flowers, reeds on another layer): a draw for each.
+//
+// Thick near the camera, thinner away from it (its blades wider), none at
+// reach; blades shrink away one by one, so nothing jumps.
+#module terrain
+
+#import std/gfx
+#import std/gpu
+#import std/land
+#import std/list
+#import std/math
+#import std/mem
+#import std/vec
+
+/// Every field's zero is its default.
+struct Grass {
+    int layer;                   // the land's layer it grows on (0: the first)
+    float thick;                 // blades a square metre, near (0: 40)
+    float tall, wide;            // a blade's, about (0: 0.45, 0.025)
+    float reach;                 // how far there's grass (0: 50)
+    vec.vec3 low, top;           // its color at the root and the tip (both 0: a green)
+    vec.vec2 wind;               // the way it's blown (x, z), 1: a strong wind
+    float time;                  // seconds, for the wind
+    float steep;                 // none where the ground's normal's y is less (0: 0.7)
+    float seed;                  // another kind's own places
+};
+
+/// What the GPU gets: 8 x 8 cells, a blade in each.
+struct Tuft {
+    float x, z;                  // its first cell in the land
+    float left, top;             // ... in the map
+    float layer;                 // which blade of its cells'
+};
+
+/// What terrain.draw_grass gives its corner function (made by
+/// prepare_grass).
+struct PreparedGrass {
+    size_t corners;
+    vec.mat4 one;
+    const vec.mat4 mats[..];
+    const Tuft tufts[..];
+    gpu.Texture map;
+    vec.vec3 eye;
+    vec.vec4 from, form;
+    Grass grass;
+    gpu.Draw how;
+};
+
+PreparedGrass prepared_grass;
+
+static {
+
+    enum { TUFT = 8, BLADES = TUFT * TUFT, BLADE_POINTS = 7, BLADE_CORNERS = 15 };
+
+    uint32_t blade_index[BLADES * BLADE_CORNERS];
+    bool blade_index_made;
+    [Tuft]list.List tufts_sent;                  // (a texture's draw: read at the call)
+
+    void make_blades(void) {
+        static const uint32_t one[BLADE_CORNERS] = {0, 1, 2, 2, 1, 3, 2, 3, 4, 4, 3, 5, 4, 5, 6};
+        for (uint32_t b = 0; b < BLADES; b++) {
+            for (uint32_t k = 0; k < BLADE_CORNERS; k++) blade_index[b * BLADE_CORNERS + k] = b * BLADE_POINTS + one[k];
+        }
+        blade_index_made = true;
+    }
+
+    // The part of the blades that's there at a distance (0 .. 1).
+    float still(float away, float reach) {
+        float t = 1 - (away / reach - 0.15f) / 0.85f;
+        t = math.min(math.max(t, 0.0f), 1.0f);
+        return t * t;
+    }
+
+    // A number from 0 to 1 for a cell and a blade, the same each time.
+    float chance(uint32_t x, uint32_t z, uint32_t n) {
+        uint32_t h = x * 374761393u + z * 668265263u + n * 2246822519u;
+        h = (h ^ (h >> 13)) * 1274126177u;
+        h = (h ^ (h >> 15)) * 2654435761u;
+        return (float)((h ^ (h >> 16)) & 0xffff) / 65536;
+    }
+
+}
+
+/// terrain.draw_grass's corner function. form: the heights' range, blades a
+/// cell, 0, 0.
+gfx.Corner grass_corner(size_t i, uint32_t copy, const vec.mat4 mats[..], const Tuft tufts[..], gpu.Texture map,
+                        vec.vec3 eye, vec.vec4 from, vec.vec4 form, Grass g) {
+    Tuft t = tufts[copy];
+    uint32_t blade = (uint32_t)i / 7, v = (uint32_t)i % 7, bx = blade % 8, bz = blade / 8;
+    float cx = t.x + (float)bx, cz = t.z + (float)bz, px = t.left + (float)bx, pz = t.top + (float)bz;
+    uint32_t ux = (uint32_t)cx, uz = (uint32_t)cz, n = ((uint32_t)t.layer + (uint32_t)g.seed * 64) * 8;
+    gfx.Corner c = {};
+    c.at = (vec.vec4){2, 2, 2, 1};               // (not there: out of the picture)
+    // how much of its layer is there?
+    vec.vec4 b = bytes_at(map, px + 65, pz);
+    float two = g.layer / 2 == 0 ? b.x : g.layer / 2 == 1 ? b.y : g.layer / 2 == 2 ? b.z : b.w;
+    float hi = math.floor(math.floor(two + 0.5f) / 16), share = g.layer % 2 == 1 ? hi : math.floor(two + 0.5f) - 16 * hi;
+    if (share <= 15 * chance(ux, uz, n)) return c;
+    // the ground at its root: the triangle's
+    float fx = chance(ux, uz, n + 1), fz = chance(ux, uz, n + 2);
+    vec.vec4 p = point_at(map, px + 1, pz), q = point_at(map, px, pz + 1), r;
+    float y;
+    if (fx + fz <= 1) {
+        r = point_at(map, px, pz);
+        y = r.w + (p.w - r.w) * fx + (q.w - r.w) * fz;
+    } else {
+        r = point_at(map, px + 1, pz + 1);
+        y = r.w + (q.w - r.w) * (1 - fx) + (p.w - r.w) * (1 - fz);
+    }
+    vec.vec3 up = vec.normalize((vec.vec3){p.x + q.x + r.x, p.y + q.y + r.y, p.z + q.z + r.z});
+    if (up.y < g.steep) return c;
+    vec.vec3 root = {from.x + (cx + fx) * from.w, from.y + y * form.x, from.z + (cz + fz) * from.w};
+    // thinner away from the camera: the last of its blades shrinks first
+    float keep = still(vec.length(root - eye), g.reach), rank = (t.layer + chance(ux, uz, n + 3)) / form.y;
+    float grown = math.min((keep * 1.15f - rank) / 0.15f, 1.0f);
+    if (grown <= 0) return c;
+    float tall = g.tall * (0.55f + 0.9f * chance(ux, uz, n + 4)) * grown;
+    float wide = g.wide * math.min(1 / math.sqrt(math.max(keep, 0.01f)), 4.0f);
+    float turn = 6.2831853f * chance(ux, uz, n + 5);
+    vec.vec3 side = {math.cos(turn), 0, math.sin(turn)}, front = {-side.z, 0, side.x};
+    // its point: pairs at 0, 0.4, 0.75 of it, then its tip
+    uint32_t row = v / 2;
+    float at = row == 0 ? 0.0f : row == 1 ? 0.4f : row == 2 ? 0.75f : 1.0f;
+    float across = row == 3 ? 0.0f : v % 2 == 0 ? -0.5f : 0.5f;
+    // bent by itself, and by the wind: waves going its way
+    float blow = vec.length(g.wind);
+    vec.vec3 lean = front * (tall * (0.15f + 0.45f * chance(ux, uz, n + 6)));
+    if (blow > 0) {
+        float along = (root.x * g.wind.x + root.z * g.wind.y) / blow, wave = along * 0.35f - g.time * (1.5f + blow);
+        float push = 0.55f + 0.3f * math.sin(wave) + 0.15f * math.sin(wave * 2.7f + 6 * chance(ux, uz, n + 7));
+        lean = lean + (vec.vec3){g.wind.x, 0, g.wind.y} * (push * tall);
+    }
+    vec.vec3 off = lean * (at * at);
+    float down = math.min((off @ off) / math.max(tall, 0.001f) * 0.5f, tall * at * 0.8f);    // (as long as it was)
+    vec.vec3 world = root + off + side * (across * wide * (1 - at * 0.6f));
+    world.y = world.y + tall * at - down;
+    float shade = 0.75f + 0.5f * chance(ux, uz, n + 4);
+    vec.vec3 color = (g.low * (1 - at) + g.top * at) * shade;
+    c.world = world;
+    c.normal = vec.normalize(up + front * (0.35f * (chance(ux, uz, n + 7) - 0.5f)));
+    c.uv = (vec.vec2){across + 0.5f, at};
+    c.color = (vec.vec4){color.x, color.y, color.z, 1};
+    c.at = mats[0] @ (vec.vec4){world.x, world.y, world.z, 1};
+    return c;
+}
+
+/// Gets prepared_grass ready (corners 0: none in sight). false
+/// (terrain.why()) if it can't.
+bool prepare_grass(gfx.Target into, Terrain *t, const gfx.Camera *cam, Grass g) {
+    PreparedGrass *p = &prepared_grass;
+    *p = (PreparedGrass){};
+    if (g.thick <= 0) g.thick = 40;
+    if (g.tall <= 0) g.tall = 0.45f;
+    if (g.wide <= 0) g.wide = 0.025f;
+    if (g.reach <= 0) g.reach = 50;
+    if (g.steep <= 0) g.steep = 0.7f;
+    if (vec.length(g.low) + vec.length(g.top) == 0) {
+        g.low = (vec.vec3){0.1f, 0.2f, 0.06f};
+        g.top = (vec.vec3){0.32f, 0.5f, 0.16f};
+    }
+    if (g.layer < 0 || g.layer >= land.LAYERS) return fail("draw_grass: a layer, 0 to 7");
+    if (!blade_index_made) make_blades();
+    const land.Map *m = t.land;
+    float a_cell = g.thick * m.cell * m.cell, wide = m.cell * TUFT;
+    gfx.Frustum f = cam.frustum(gfx.aspect(into));
+    tufts_sent.clear();
+    for (size_t k = 0; k < t.pieces.len; k++) {
+        const Piece *q = &t.pieces[k];
+        // (finest patches only: detail times their width is far more than grass reaches)
+        if (q.node.cell != 1 || away_from(cam.pos, q.lo, q.hi) >= g.reach) continue;
+        for (int b = 0; b < (HALF / TUFT) * (HALF / TUFT); b++) {
+            float x = (float)(b % (HALF / TUFT) * TUFT), z = (float)(b / (HALF / TUFT) * TUFT);
+            vec.vec3 lo = {q.lo.x + x * m.cell, q.lo.y, q.lo.z + z * m.cell}, hi = {lo.x + wide, q.hi.y + 2 * g.tall, lo.z + wide};
+            float away = away_from(cam.pos, lo, hi);
+            if (away >= g.reach || !gfx.sees_box(f, lo - (vec.vec3){g.tall, 0, g.tall}, hi + (vec.vec3){g.tall, 0, g.tall})) continue;
+            int layers = (int)math.ceil(math.min(still(away, g.reach) * 1.15f, 1.0f) * a_cell);
+            Tuft one = {.x = q.node.x + q.node.across + x, .z = q.node.z + q.node.down + z,
+                        .left = q.node.left + q.node.across + x, .top = q.node.top + q.node.down + z};
+            for (int l = 0; l < layers; l++) {
+                one.layer = (float)l;
+                tufts_sent.push(one);
+            }
+        }
+    }
+    size_t n = tufts_sent.len;
+    if (!n) return true;
+    vec.mat4 *mat = &p.one;
+    const Tuft *all = tufts_sent.ptr;
+    if (into.win) {                              // (read when its frame is shown)
+        mat = gfx.frame_bytes(into.win, sizeof(vec.mat4) + n * sizeof(Tuft));
+        if (!mat) return fail("no memory");
+        Tuft *own = (Tuft *)(mat + 1);
+        mem.copy(own, tufts_sent.ptr, n);
+        all = own;
+    }
+    *mat = cam.projection(gfx.aspect(into), into.reverse_z) @ cam.view();
+    p.corners = BLADES * BLADE_CORNERS;
+    p.mats = mat[0..1];
+    p.tufts = all[0..n];
+    p.map = t.map;
+    p.eye = t.eye;
+    p.from = (vec.vec4){m.at.x, m.at.y + m.lo, m.at.z, m.cell};
+    p.form = (vec.vec4){m.hi - m.lo, a_cell, 0, 0};
+    p.grass = g;
+    p.how = (gpu.Draw){.keep = true, .depth = true};
+    p.how.depth_test = into.reverse_z ? gpu.GREATER : gpu.LESS;
+    p.how.area = into.area;
+    p.how.index = blade_index[0..BLADES * BLADE_CORNERS];
+    p.how.instances = (uint32_t)n;
+    return true;
+}
+
+/// Grass g on land t (a pointer) drawn into into as cam sees it, shaded by
+/// paint, as gfx.draw_mesh_with (light.shade, light.shadowed_cascades, one's
+/// own). After t.look. false if it can't (terrain.why(), gpu.why()).
+#define draw_grass(into, t, cam, g, paint, ...)                                              \
+    (prepare_grass((into), (t), (cam), (g)) &&                                                \
+     (!prepared_grass.corners ||                                                              \
+      gpu.draw(gfx.canvas(into), prepared_grass.corners, grass_corner,                        \
+               {gpu.INDEX, gpu.INSTANCE, prepared_grass.mats, prepared_grass.tufts,           \
+                prepared_grass.map, prepared_grass.eye, prepared_grass.from,                  \
+                prepared_grass.form, prepared_grass.grass},                                   \
+               paint, {gpu.CORNER, __VA_ARGS__}, prepared_grass.how)))

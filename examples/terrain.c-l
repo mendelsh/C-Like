@@ -1,5 +1,5 @@
 // examples/terrain: a land of 2 x 2 km (std/land, std/gfx/terrain,
-// std/physics/ground) with trees (std/pieces: only those around are there;
+// std/physics/ground) with grass and trees (std/pieces: only those around are there;
 // far away a piece's trees are one simple mesh): walked on, flown over,
 // dug in and raised, balls thrown on it.
 //
@@ -378,6 +378,11 @@ int main(int argc, char **argv) {
             gfx.draw_mesh_with(screen, &ball, &cam, place, light.shadowed_cascades, suns, cam.pos, ball_look, cs.map,
                                cs.to_map, cs.spheres);
         }
+        // (the first layer's: grass; blown by the wind)
+        terrain.Grass grass = {.thick = 60, .low = {0.13f, 0.24f, 0.08f}, .top = {0.36f, 0.55f, 0.2f}, .wind = {0.35f, 0.2f},
+                               .time = (float)now};
+        terrain.draw_grass(screen, t, &cam, grass, light.shadowed_cascades, suns, cam.pos, tree_look, cs.map, cs.to_map,
+                           cs.spheres);
         for (size_t k = 0; k < woods.visible.len; k++) {
             Trees *w = woods.visible[k].data;
             if (!w.pos.len || !gfx.sees_box(sight, w.bounds.lo, w.bounds.hi)) continue;
