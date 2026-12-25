@@ -1,0 +1,124 @@
+// std/dialog: each kind asked for and closed before it's answered (Windows:
+// its own dialogs). Not on Windows: with a zenity and a kdialog of the
+// test's own (scripts that say what they were given): what each is asked,
+// one path, several, one with a space, a cancel, neither program there.
+#if !defined(_WIN32)
+#define _GNU_SOURCE
+#endif
+#import std/dialog
+#import std/file
+#import std/str
+#import std/thread
+#include <stdio.h>
+#include <stdlib.h>
+#if !defined(_WIN32)
+#include <sys/stat.h>
+#endif
+
+bool wait_for(dialog.Dialog *d, float seconds) {
+    for (float t = 0; t < seconds; t += 0.01f) {
+        if (d.done()) return true;
+        thread.sleep(0.01);
+    }
+    return d.done();
+}
+
+int wrong;
+
+#if !defined(_WIN32)
+
+void script(const char *path, const char text[..]) {
+    file.write_all(str.from_c(path), text);
+    chmod(path, 0755);
+}
+
+void expect(const char *what, dialog.Dialog *d, const char asked[..], const char paths[..]) {
+    if (!d || !wait_for(d, 10)) {
+        printf("%s: %s\n", what, d ? "never answered" : dialog.why());
+        wrong++;
+        return;
+    }
+    str.Buf got = {};
+    for (size_t i = 0; i < d.paths.len; i++) {
+        if (i) got.push('|');
+        got.add(d.paths[i]);
+    }
+    char args[..] = file.read_all("build/std_dialog/asked");
+    if (!str.eq(got, paths) || !str.eq(args, asked)) {
+        printf("%s: \"%.*s\", asked:\n%.*s\n", what, (int)got.len, got.ptr, (int)args.len, args.ptr);
+        wrong++;
+    }
+    free(args.ptr);
+    got.free();
+    d.close();
+}
+
+void answers(void) {
+    const char *say = "#!/bin/sh\nfor a in \"$0\" \"$@\"; do echo \"$a\"; done | sed 's|.*/||' > build/std_dialog/asked\n";
+    char text[600];
+    dialog.Kind kinds[2] = {{"Pictures", "*.png *.jpg"}, {"All files", "*"}};
+    snprintf(text, sizeof text, "%secho /tmp/a b.png\n", say);
+    script("build/std_dialog/zenity", str.from_c(text));
+    expect("one", dialog.open({.title = "Open it", .kinds = kinds}),
+           "zenity\n--file-selection\n--separator=\n\n--title=Open it\n--file-filter=Pictures | *.png *.jpg\n--file-filter=All files | *\n",
+           "/tmp/a b.png");
+    expect("save", dialog.save({.folder = "maps", .name = "one.map"}),
+           "zenity\n--file-selection\n--separator=\n\none.map\n--save\n--confirm-overwrite\n", "/tmp/a b.png");
+    expect("a folder to begin in", dialog.open({.folder = "/x/y"}),
+           "zenity\n--file-selection\n--separator=\n\n*\n", "/tmp/a b.png");
+    snprintf(text, sizeof text, "%sprintf '/a\\n/b c\\n/d\\n'\n", say);
+    script("build/std_dialog/zenity", str.from_c(text));
+    expect("several", dialog.open({.many = true}), "zenity\n--file-selection\n--separator=\n\n--multiple\n", "/a|/b c|/d");
+    snprintf(text, sizeof text, "%sexit 1\n", say);
+    script("build/std_dialog/zenity", str.from_c(text));
+    expect("cancelled", dialog.folder(), "zenity\n--file-selection\n--separator=\n\n--directory\n", "");
+    // KDE's
+    snprintf(text, sizeof text, "%secho /k\n", say);
+    script("build/std_dialog/kdialog", str.from_c(text));
+    setenv("XDG_CURRENT_DESKTOP", "KDE", 1);
+    expect("KDE", dialog.open({.title = "T", .many = true, .kinds = kinds}),
+           "kdialog\n--title\nT\n--multiple\n--separate-output\n--getopenfilename\n.\n*.png *.jpg|Pictures\n*|All files\n", "/k");
+    expect("KDE folder", dialog.folder({.folder = "/home"}), "kdialog\n--getexistingdirectory\n\n", "/k");
+    unsetenv("XDG_CURRENT_DESKTOP");
+    // only the other one there
+    remove("build/std_dialog/zenity");
+    setenv("PATH", "build/std_dialog", 1);
+    script("build/std_dialog/kdialog", "#!/bin/sh\necho /other\n");
+    dialog.Dialog *d = dialog.open();
+    if (!d || !wait_for(d, 10) || d.paths.len != 1 || !str.eq(d.paths[0], "/other")) wrong++;
+    d.close();
+    remove("build/std_dialog/kdialog");
+    d = dialog.open();
+    if (d || !str.starts_with(str.from_c(dialog.why()), "no file dialog here: neither")) wrong++;
+}
+
+#endif
+
+int main(void) {
+#if !defined(_WIN32)
+    mkdir("build/std_dialog", 0755);
+    char path[8000];
+    const char *was = getenv("PATH");
+    snprintf(path, sizeof path, "build/std_dialog:%s", was ? was : "");
+    setenv("PATH", path, 1);
+    unsetenv("XDG_CURRENT_DESKTOP");
+    script("build/std_dialog/zenity", "#!/bin/sh\nexec sleep 100\n");
+#endif
+    int shown = 0;
+    for (int k = 0; k < 3; k++) {
+        dialog.Dialog *d = k == 0 ? dialog.open({.title = "test"}) : k == 1 ? dialog.save({.name = "x"}) : dialog.folder();
+        if (!d) {
+            printf("%s\n", dialog.why());
+            continue;
+        }
+        shown += !wait_for(d, 1);
+        d.close();
+    }
+    for (int i = 0; i < 500 && dialog.gone(); i++) thread.sleep(0.01);
+    printf("shown, not answered: %d of 3; closed, still there: %d\n", shown, dialog.gone());
+#if !defined(_WIN32)
+    answers();
+#endif
+    printf("answers: %d wrong\n", wrong);
+    return 0;
+}

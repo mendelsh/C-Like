@@ -1,0 +1,561 @@
+// std/dialog: the system's own dialogs for files: one to open, where to
+// save, a folder. The program goes on meanwhile (its window is drawn, a
+// game runs): ask each frame if it's answered.
+//
+//     #import std/dialog
+//
+//     dialog.Dialog *asked = NULL;
+//     ...
+//     if (win.pressed('O') && !asked) {
+//         const dialog.Kind kinds[2] = {{"Pictures", "*.png *.jpg"}, {"All files", "*"}};
+//         asked = dialog.open({.title = "Open a picture", .kinds = kinds, .win = win});
+//         if (!asked) printf("%s\n", dialog.why());
+//     }
+//     if (asked && asked.done()) {
+//         for (size_t i = 0; i < asked.paths.len; i++) load(asked.paths[i]);   // (none: cancelled)
+//         asked.close();
+//         asked = NULL;
+//     }
+//
+//     dialog.open({.many = true})          one file, or several
+//     dialog.save({.name = "level.map"})   where to save (it asked if the file is there already)
+//     dialog.folder({})                    a folder
+//
+// Every setting may be left out. Paths are whole ones, UTF-8. save gives
+// the path as typed: put your ending to it if it has none (then look
+// yourself if that file is there). d.close() before it's answered takes
+// the dialog away. A tool with no window: while (!d.done())
+// thread.sleep(0.02).
+//
+// How: Windows (64-bit): its file dialog (IFileDialog), in a thread of its
+// own. Linux, the BSDs: the program zenity (GNOME's; Ubuntu, Mint, Fedora
+// have it) or kdialog (KDE's), started beside this one. Neither there:
+// NULL, dialog.why() says so (std/ui can draw one). macOS: not yet. zenity
+// 4 doesn't show save's .name unless such a file is there, and begins with
+// no kind chosen.
+#module dialog
+
+#define _GNU_SOURCE
+
+#import std/atomic
+#import std/list
+#import std/mem
+#import std/str
+#import std/thread
+#import std/window
+#import c
+#include <stdio.h>
+#include <string.h>
+#if !defined(_WIN32)
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <spawn.h>
+#include <stdlib.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
+/// A kind of files to choose from: {"Pictures", "*.png *.jpg"}.
+struct Kind {
+    const char name[..], files[..];
+};
+
+/// How a dialog is (all may be left out).
+struct Settings {
+    const char title[..];
+    const char folder[..];       // where it begins
+    const char name[..];         // save: the name it offers
+    const Kind kinds[..];        // the first is chosen at first (none: all files)
+    bool many;                   // open: several may be chosen
+    window.Window *win;          // it's in front of this one
+};
+
+/// One that's on the screen (d.done(), d.paths, d.close()).
+struct Dialog {
+    [str.Buf]list.List paths;    // what was chosen, once done (none: cancelled)
+    bool answered;
+#if defined(_WIN32)
+    int what;
+    unsigned options;
+    uint16_t *title, *name, *start, *kinds;      // (UTF-16, '\0' after each)
+    size_t kind_count;
+    void *owner;
+    thread.Thread t;
+    int over, cancel;            // (std/atomic)
+    Dialog *next;                // (going's)
+#else
+    int pid, from;               // the program, what it prints (a pipe)
+    str.Buf said;
+#endif
+};
+
+static {
+
+    enum What { OPEN, SAVE, FOLDER };
+
+    char why_text[200];
+
+    void fail(const char *text) { snprintf(why_text, sizeof why_text, "%s", text); }
+
+    void put_path(Dialog *d, const char path[..]) {
+        str.Buf p = {};
+        p.add(path);
+        if (path.len) d.paths.push(p);
+    }
+
+    #if !defined(_WIN32)
+
+    extern char **c.environ;
+
+    void add_arg([str.Buf]list.List *args, const char a[..], const char b[..], const char more[..] = "") {
+        str.Buf s = {};
+        s.add(a);
+        s.add(b);
+        s.add(more);
+        args.push(s);
+    }
+
+    // folder/name, to begin at ("" for neither).
+    void begin_at(const Settings *s, int what, str.Buf *out) {
+        out.add(s.folder);
+        if (s.folder.len && !str.ends_with(s.folder, "/")) out.push('/');
+        if (what == SAVE) out.add(s.name);
+    }
+
+    // zenity's arguments, or kdialog's.
+    void make_args(const Settings *s, int what, bool kde, [str.Buf]list.List *args) {
+        str.Buf at = {}, kinds = {};
+        defer at.free();
+        defer kinds.free();
+        begin_at(s, what, &at);
+        void *a, *b;
+        unsigned long id = 0;
+        char xid[32] = "";
+        if (s.win && s.win.native(&a, &b, &id) == 1) snprintf(xid, sizeof xid, "%lu", id);
+        if (!kde) {
+            add_arg(args, "zenity", "");
+            add_arg(args, "--file-selection", "");
+            add_arg(args, "--separator=\n", "");
+            if (s.title.len) add_arg(args, "--title=", s.title);
+            // (a folder alone would be selected, not opened: with a name that isn't there)
+            if (at.len) add_arg(args, "--filename=", at[0..], what != FOLDER && at[at.len - 1] == '/' ? "*" : "");
+            if (what == SAVE) {
+                add_arg(args, "--save", "");
+                add_arg(args, "--confirm-overwrite", "");        // (zenity 3; 4 always asks)
+            }
+            if (what == FOLDER) add_arg(args, "--directory", "");
+            if (what == OPEN && s.many) add_arg(args, "--multiple", "");
+            if (xid[0]) add_arg(args, "--attach=", str.from_c(xid));
+            for (size_t i = 0; what != FOLDER && i < s.kinds.len; i++) {
+                kinds.clear();
+                kinds.add(s.kinds[i].name);
+                kinds.add(" | ");
+                kinds.add(s.kinds[i].files);
+                add_arg(args, "--file-filter=", kinds);
+            }
+            return;
+        }
+        add_arg(args, "kdialog", "");
+        if (s.title.len) {
+            add_arg(args, "--title", "");
+            add_arg(args, s.title, "");
+        }
+        if (xid[0]) {
+            add_arg(args, "--attach", "");
+            add_arg(args, str.from_c(xid), "");
+        }
+        if (what == OPEN && s.many) {
+            add_arg(args, "--multiple", "");
+            add_arg(args, "--separate-output", "");
+        }
+        add_arg(args, what == OPEN ? "--getopenfilename" : what == SAVE ? "--getsavefilename" : "--getexistingdirectory", "");
+        add_arg(args, at.len ? at[0..] : ".", "");
+        for (size_t i = 0; what != FOLDER && i < s.kinds.len; i++) {
+            if (i) kinds.push('\n');
+            kinds.add(s.kinds[i].files);
+            kinds.push('|');
+            kinds.add(s.kinds[i].name);
+        }
+        if (kinds.len) add_arg(args, kinds, "");
+    }
+
+    // Starts it, what it prints into a pipe. false: it isn't here.
+    bool start_program(Dialog *d, [str.Buf]list.List *args) {
+        char *argv[80];
+        size_t n = 0;
+        for (size_t i = 0; i < args.len && n < 79; i++) argv[n++] = (char *)(*args)[i].c();
+        argv[n] = NULL;
+        int ends[2];
+        if (pipe(ends) != 0) return false;
+        fcntl(ends[0], F_SETFD, FD_CLOEXEC);
+        fcntl(ends[1], F_SETFD, FD_CLOEXEC);
+        fcntl(ends[0], F_SETFL, O_NONBLOCK);
+        posix_spawn_file_actions_t acts;
+        posix_spawn_file_actions_init(&acts);
+        posix_spawn_file_actions_addopen(&acts, 0, "/dev/null", O_RDONLY, 0);
+        posix_spawn_file_actions_adddup2(&acts, ends[1], 1);
+        posix_spawn_file_actions_addopen(&acts, 2, "/dev/null", O_WRONLY, 0);
+        pid_t pid = 0;
+        int bad = posix_spawnp(&pid, argv[0], &acts, NULL, argv, c.environ);
+        posix_spawn_file_actions_destroy(&acts);
+        c.close(ends[1]);
+        if (bad) {
+            c.close(ends[0]);
+            return false;
+        }
+        d.pid = (int)pid;
+        d.from = ends[0];
+        return true;
+    }
+
+    Dialog *ask(const Settings *s, int what) {
+        const char *desk = getenv("XDG_CURRENT_DESKTOP");
+        bool kde = desk && strstr(desk, "KDE");
+        Dialog *d = mem.zero(1);
+        if (!d) {
+            fail("no memory");
+            return NULL;
+        }
+        for (int k = 0; k < 2; k++) {
+            [str.Buf]list.List args = {};
+            make_args(s, what, kde != (k == 1), &args);
+            bool ok = start_program(d, &args);
+            for (size_t i = 0; i < args.len; i++) args[i].free();
+            args.free();
+            if (ok) return d;
+        }
+        mem.free(d);
+        fail("no file dialog here: neither zenity nor kdialog is installed");
+        return NULL;
+    }
+
+    // Its program waited for (it ended, or was told to): its exit status.
+    int wait_program(Dialog *d) {
+        int status = 0;
+        while (waitpid(d.pid, &status, 0) < 0 && errno == EINTR) {}
+        c.close(d.from);
+        d.pid = 0;
+        return status;
+    }
+
+    #elif defined(_WIN64)
+
+    // (Its interfaces by hand: no windows.h.) A COM object: its functions
+    // first, each called with the object.
+    struct Com {
+        void **fn;
+    };
+    struct Guid {
+        uint32_t a;
+        uint16_t b, c;
+        uint8_t d[8];
+    };
+
+    const Guid OPEN_DIALOG = {0xDC1C5A9Cu, 0xE88A, 0x4DDE, {0xA5, 0xA1, 0x60, 0xF8, 0x2A, 0x20, 0xAE, 0xF7}};
+    const Guid SAVE_DIALOG = {0xC0B4E2F3u, 0xBA21, 0x4773, {0x8D, 0xBA, 0x33, 0x5E, 0xC9, 0x46, 0xEB, 0x8B}};
+    const Guid OPEN_FACE = {0xD57C7288u, 0xD4AD, 0x4768, {0xBE, 0x02, 0x9D, 0x96, 0x95, 0x32, 0xD9, 0x60}};
+    const Guid SAVE_FACE = {0x84BCCD23u, 0x5FDE, 0x4CDB, {0xAE, 0xA4, 0xAF, 0x64, 0xB8, 0x3D, 0x78, 0xAB}};
+    const Guid ITEM_FACE = {0x43826D1Eu, 0xE718, 0x42EE, {0xBC, 0x55, 0xA1, 0xE2, 0x61, 0xC3, 0x7B, 0xFE}};
+
+    const Guid WINDOW_FACE = {0x00000114u, 0, 0, {0xC0, 0, 0, 0, 0, 0, 0, 0x46}};       // (IOleWindow)
+
+    // The places of their functions (shobjidl.h's order).
+    enum { ASK = 0, RELEASE = 2, SHOW = 3, GET_WINDOW = 3, SET_KINDS = 4, SET_OPTIONS = 9, GET_OPTIONS = 10, SET_FOLDER = 12, SET_NAME = 15,
+           SET_TITLE = 17, GET_RESULT = 20, GET_RESULTS = 27,
+           ITEM_NAME = 5, ITEMS_COUNT = 7, ITEMS_AT = 8 };
+    enum { ASK_OVERWRITE = 0x2, NO_CHANGE_DIR = 0x8, PICK_FOLDERS = 0x20, FILES_ONLY = 0x40, MANY = 0x200,
+           PATH_THERE = 0x800, FILE_THERE = 0x1000 };
+    #define FILE_PATH 0x80058000u
+
+    extern void *c.__imp_LoadLibraryA;           // (c.: C's own names, not the module's)
+    extern void *c.__imp_GetProcAddress;
+
+    int32_t (*co_init)(void *, uint32_t);
+    void (*co_end)(void);
+    int32_t (*co_create)(const Guid *, void *, uint32_t, const Guid *, Com **);
+    void (*co_free)(void *);
+    int32_t (*item_from)(const uint16_t *, void *, const Guid *, Com **);
+    uintptr_t (*set_timer)(void *, uintptr_t, uint32_t, void (*)(void *, uint32_t, uintptr_t, uint32_t));
+    int32_t (*kill_timer)(void *, uintptr_t);
+    int32_t (*post_message)(void *, uint32_t, uintptr_t, intptr_t);
+    int (*to_wide)(uint32_t, uint32_t, const char *, int, uint16_t *, int);
+    int (*from_wide)(uint32_t, uint32_t, const uint16_t *, int, char *, int, const char *, int *);
+
+    bool load_all(void) {
+        if (from_wide) return true;
+        void *(*load)(const char *) = (void *(*)(const char *))c.__imp_LoadLibraryA;
+        void *(*get)(void *, const char *) = (void *(*)(void *, const char *))c.__imp_GetProcAddress;
+        void *ole = load("ole32.dll"), *shell = load("shell32.dll"), *user = load("user32.dll"), *kernel = load("kernel32.dll");
+        if (!ole || !shell || !user || !kernel) return false;
+        co_init = (int32_t (*)(void *, uint32_t))get(ole, "CoInitializeEx");
+        co_end = (void (*)(void))get(ole, "CoUninitialize");
+        co_create = (int32_t (*)(const Guid *, void *, uint32_t, const Guid *, Com **))get(ole, "CoCreateInstance");
+        co_free = (void (*)(void *))get(ole, "CoTaskMemFree");
+        item_from = (int32_t (*)(const uint16_t *, void *, const Guid *, Com **))get(shell, "SHCreateItemFromParsingName");
+        set_timer = (uintptr_t (*)(void *, uintptr_t, uint32_t, void (*)(void *, uint32_t, uintptr_t, uint32_t)))get(user, "SetTimer");
+        kill_timer = (int32_t (*)(void *, uintptr_t))get(user, "KillTimer");
+        post_message = (int32_t (*)(void *, uint32_t, uintptr_t, intptr_t))get(user, "PostMessageW");
+        to_wide = (int (*)(uint32_t, uint32_t, const char *, int, uint16_t *, int))get(kernel, "MultiByteToWideChar");
+        if (!co_init || !co_end || !co_create || !co_free || !item_from || !set_timer || !kill_timer || !post_message || !to_wide) return false;
+        from_wide = (int (*)(uint32_t, uint32_t, const uint16_t *, int, char *, int, const char *, int *))get(kernel, "WideCharToMultiByte");
+        return from_wide != NULL;
+    }
+
+    // s in UTF-16, two '\0' after it (NULL: "", or no memory).
+    uint16_t *wide(const char s[..]) {
+        if (!s.len) return NULL;
+        int n = to_wide(65001, 0, s.ptr, (int)s.len, NULL, 0);
+        uint16_t *w = n > 0 ? [uint16_t]mem.zero((size_t)n + 2) : NULL;
+        if (w) to_wide(65001, 0, s.ptr, (int)s.len, w, n);
+        return w;
+    }
+
+    void release(Com *o) {
+        if (o) ((uint32_t (*)(Com *))o.fn[RELEASE])(o);
+    }
+
+    // The path of item (released) to d's.
+    void take_item(Dialog *d, Com *item) {
+        uint16_t *w = NULL;
+        if (((int32_t (*)(Com *, uint32_t, uint16_t **))item.fn[ITEM_NAME])(item, FILE_PATH, &w) >= 0 && w) {
+            int n = from_wide(65001, 0, w, -1, NULL, 0, NULL, NULL);
+            char *u = n > 1 ? [char]mem.alloc((size_t)n) : NULL;
+            if (u && from_wide(65001, 0, w, -1, u, n, NULL, NULL) == n) put_path(d, u[0..(size_t)n - 1]);
+            mem.free(u);
+            co_free(w);
+        }
+        release(item);
+    }
+
+    // The dialog of this thread; a timer of its own looks if it's to go:
+    // then its Cancel is pressed (IFileDialog's Close, from a timer, says
+    // OK and leaves it there).
+    thread_local Com *shown;
+    thread_local Dialog *shown_of;
+
+    void look(void *none, uint32_t message, uintptr_t id, uint32_t time) {
+        (void)none;
+        (void)message;
+        (void)id;
+        (void)time;
+        if (!shown || !atomic.load(&shown_of.cancel)) return;
+        Com *window = NULL;
+        void *hwnd = NULL;
+        if (((int32_t (*)(Com *, const Guid *, Com **))shown.fn[ASK])(shown, &WINDOW_FACE, &window) < 0 || !window) return;
+        if (((int32_t (*)(Com *, void **))window.fn[GET_WINDOW])(window, &hwnd) >= 0 && hwnd) {
+            post_message(hwnd, 0x111, 2, 0);     // (WM_COMMAND, IDCANCEL)
+        }
+        release(window);
+    }
+
+    void run_dialog(Dialog *d) {
+        bool com = co_init(NULL, 2 | 4) >= 0;    // (an apartment of its own, no OLE1)
+        Com *f = NULL;
+        int32_t made = co_create(d.what == SAVE ? &SAVE_DIALOG : &OPEN_DIALOG, NULL, 1, d.what == SAVE ? &SAVE_FACE : &OPEN_FACE, &f);
+        if (made >= 0 && f) {
+            typedef int32_t (*Text)(Com *, const uint16_t *);
+            uint32_t options = 0;
+            ((int32_t (*)(Com *, uint32_t *))f.fn[GET_OPTIONS])(f, &options);
+            ((int32_t (*)(Com *, uint32_t))f.fn[SET_OPTIONS])(f, options | d.options);
+            if (d.title) ((Text)f.fn[SET_TITLE])(f, d.title);
+            if (d.name) ((Text)f.fn[SET_NAME])(f, d.name);
+            if (d.kind_count) {
+                const uint16_t *specs[64];       // (name, files, name, ...: COMDLG_FILTERSPEC's)
+                const uint16_t *w = d.kinds;
+                for (size_t i = 0; i < 2 * d.kind_count; i++) {
+                    specs[i] = w;
+                    while (*w) w++;
+                    w++;
+                }
+                ((int32_t (*)(Com *, uint32_t, const uint16_t **))f.fn[SET_KINDS])(f, (uint32_t)d.kind_count, specs);
+            }
+            Com *start = NULL;
+            if (d.start && item_from(d.start, NULL, &ITEM_FACE, &start) >= 0 && start) {
+                ((int32_t (*)(Com *, Com *))f.fn[SET_FOLDER])(f, start);
+                release(start);
+            }
+            shown = f;
+            shown_of = d;
+            uintptr_t timer = set_timer(NULL, 0, 30, look);
+            bool ok = !atomic.load(&d.cancel) && ((int32_t (*)(Com *, void *))f.fn[SHOW])(f, d.owner) >= 0;
+            kill_timer(NULL, timer);
+            shown = NULL;
+            Com *all = NULL, *one = NULL;
+            if (ok && d.what != OPEN && ((int32_t (*)(Com *, Com **))f.fn[GET_RESULT])(f, &one) >= 0 && one) {
+                take_item(d, one);
+            } else if (ok && d.what == OPEN && ((int32_t (*)(Com *, Com **))f.fn[GET_RESULTS])(f, &all) >= 0 && all) {
+                uint32_t n = 0;
+                ((int32_t (*)(Com *, uint32_t *))all.fn[ITEMS_COUNT])(all, &n);
+                for (uint32_t i = 0; i < n; i++) {
+                    one = NULL;
+                    if (((int32_t (*)(Com *, uint32_t, Com **))all.fn[ITEMS_AT])(all, i, &one) >= 0 && one) take_item(d, one);
+                }
+                release(all);
+            }
+            release(f);
+        }
+        if (com) co_end();
+        atomic.store(&d.over, 1);
+    }
+
+    void free_all(Dialog *d) {
+        d.t.join();
+        for (size_t i = 0; i < d.paths.len; i++) d.paths[i].free();
+        d.paths.free();
+        mem.free(d.title);
+        mem.free(d.name);
+        mem.free(d.start);
+        mem.free(d.kinds);
+        mem.free(d);
+    }
+
+    Dialog *ask(const Settings *s, int what) {
+        gone();
+        if (!load_all()) {
+            fail("no file dialog here");
+            return NULL;
+        }
+        Dialog *d = mem.zero(1);
+        if (!d) {
+            fail("no memory");
+            return NULL;
+        }
+        d.what = what;
+        d.options = NO_CHANGE_DIR | FILES_ONLY | PATH_THERE;
+        if (what == OPEN) d.options |= FILE_THERE | (s.many ? MANY : 0);
+        if (what == SAVE) d.options |= ASK_OVERWRITE;
+        if (what == FOLDER) d.options |= PICK_FOLDERS;
+        d.title = wide(s.title);
+        if (what == SAVE) d.name = wide(s.name);
+        str.Buf start = {}, kinds = {};
+        defer start.free();
+        defer kinds.free();
+        for (size_t i = 0; i < s.folder.len; i++) start.push((char)(s.folder[i] == '/' ? '\\' : s.folder[i]));
+        d.start = wide(start);
+        for (size_t i = 0; what != FOLDER && i < s.kinds.len && i < 32; i++) {
+            kinds.add(s.kinds[i].name);
+            kinds.push('\0');
+            for (size_t k = 0; k < s.kinds[i].files.len; k++) {
+                kinds.push((char)(s.kinds[i].files[k] == ' ' ? ';' : s.kinds[i].files[k]));
+            }
+            kinds.push('\0');
+            d.kind_count = i + 1;
+        }
+        d.kinds = wide(kinds);
+        if (!d.kinds) d.kind_count = 0;
+        void *a, *b = NULL;
+        unsigned long id;
+        if (s.win && s.win.native(&a, &b, &id) == 2) d.owner = b;
+        d.t = thread.start(run_dialog, d);
+        if (!d.t.ok) {
+            fail(thread.why());
+            mem.free(d.title);
+            mem.free(d.name);
+            mem.free(d.start);
+            mem.free(d.kinds);
+            mem.free(d);
+            return NULL;
+        }
+        return d;
+    }
+
+    #else
+
+    Dialog *ask(const Settings *s, int what) {
+        (void)s;
+        (void)what;
+        fail("no file dialog here (32-bit Windows)");
+        return NULL;
+    }
+
+    #endif
+
+}
+
+#if defined(_WIN64)
+// Those closed before they were answered, till their threads end (not
+// waited for: the dialog may need its window's thread to go).
+static Dialog *going;
+#endif
+
+/// How many closed ones are still on their way off the screen (Windows: a
+/// moment; elsewhere 0).
+int gone(void) {
+    int n = 0;
+#if defined(_WIN64)
+    for (Dialog **at = &going; *at;) {
+        Dialog *d = *at;
+        if (atomic.load(&d.over)) {
+            *at = d.next;
+            free_all(d);
+        } else {
+            at = &d.next;
+            n++;
+        }
+    }
+#endif
+    return n;
+}
+
+/// Asks for a file to open (.many: or several). NULL: dialog.why().
+Dialog *open(Settings s = {}) { return ask(&s, OPEN); }
+
+/// Asks where to save.
+Dialog *save(Settings s = {}) { return ask(&s, SAVE); }
+
+/// Asks for a folder.
+Dialog *folder(Settings s = {}) { return ask(&s, FOLDER); }
+
+/// Is it answered? (Never waits.) Then d.paths has what was chosen; none:
+/// it was cancelled.
+bool done(Dialog *d) {
+    if (d.answered) return true;
+#if defined(_WIN64)
+    d.answered = atomic.load(&d.over) != 0;
+#elif !defined(_WIN32)
+    char part[4096];
+    while (true) {
+        ssize_t n = read(d.from, part, sizeof part);
+        if (n > 0) {
+            d.said.add(part[0..(size_t)n]);
+            continue;
+        }
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return false;
+        break;                                   // (it ended)
+    }
+    int status = wait_program(d);
+    if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+        str.Str rest = d.said, line;
+        while (rest.len && str.next(&rest, "\n", &line)) put_path(d, line);
+    }
+    d.answered = true;
+#endif
+    return d.answered;
+}
+
+/// The dialog and its paths freed; taken off the screen, if it wasn't
+/// answered. (NULL: nothing.)
+void close(Dialog *d) {
+    if (!d) return;
+#if defined(_WIN64)
+    atomic.store(&d.cancel, 1);
+    d.next = going;
+    going = d;
+    gone();
+#elif !defined(_WIN32)
+    if (d.pid) {
+        kill(d.pid, SIGTERM);
+        wait_program(d);
+    }
+    d.said.free();
+    for (size_t i = 0; i < d.paths.len; i++) d.paths[i].free();
+    d.paths.free();
+    mem.free(d);
+#endif
+}
+
+/// Why open, save or folder gave NULL.
+const char *why(void) { return why_text; }

@@ -13,6 +13,7 @@
 #import std/crypto/mldsa
 #import std/crypto/mlkem
 #import std/crypto/x25519
+#import std/dialog
 #import std/field
 #import std/file
 #import std/fixed
