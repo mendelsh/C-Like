@@ -1008,6 +1008,7 @@ found at its time too). Loops closed by `t.join`.
 | `int s = t.ball(i, center, radius, friction, restitution)` | a ball on link `i` (its frame; radius 0: a point) the walls stop; `t.box(i, half, ...)`: a box's 8 corners; `t.contact_push(s)`, `t.touching(s)` |
 | `t.join(a, pa, b, pb)` | closes a loop: point `pa` on link `a` held at `pb` on link `b` (each its link's frame; `b` -1: the world), as a ball joint would (four-bar linkages, parallel robots); the state starts on it, and stays (positions and speeds put back on it each step) |
 | `t.accelerations(q, qd, qdd)`, `t.inverse(q, qd, qdd, tau)`, `t.mass_matrix(q, h)` | ABA, RNEA, CRBA |
+| `t.push_at(y, i, point, force, tau)` | a force on link `i` at a point in the world, added to the joints' forces `tau` |
 | `t.energy(y)`, `t.momentum(y, &lin, &ang)`, `t.place(y, i)` | kept quantities; a link's frame in the world |
 
 ```c
@@ -1711,8 +1712,8 @@ verified libraries has one.
 ## GPU, window, graphics
 
 These need Vulkan to run and `glslc` to build (the Vulkan SDK on Windows).
-They are covered in [README.md's GPU section](../README.md#gpu-compute-on-vulkan)
-and by whole programs in `examples/` (`make examples`): `triangle` (the
+**[gpu.md](gpu.md) is the guide to them, step by step**; the table below is
+the full list. See also the whole programs in `examples/` (`make examples`): `triangle` (the
 smallest draw), `texture`, `cube`, `window` (a lit cube in a window),
 `model` / `pbr` (glTF files), `nbody` (compute), `curtain` (cloth,
 std/physics/soft).

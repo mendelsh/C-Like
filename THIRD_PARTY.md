@@ -28,6 +28,7 @@ These ask for nothing:
 | `truetype`, `gfx/font`, `ui` (the fonts) | [stb_truetype](https://github.com/nothings/stb), Sean Barrett | public domain (or MIT) |
 | `random` | xoshiro256** and splitmix64, David Blackman and Sebastiano Vigna | public domain (CC0) |
 | `gfx/pbr` (its ACES tone map) | Krzysztof Narkowicz's fit | public domain (CC0) |
+| `gfx/pbr` (`env_brdf`) | Brian Karis' fit, [Physically Based Shading on Mobile](https://www.unrealengine.com/en-US/blog/physically-based-shading-on-mobile) | free to use, no credit needed (Epic Games) |
 
 Only for the tests, in no program: the Liberation Sans font (`tests/fonts/`,
 SIL Open Font License) and the test vectors of mlkem-native and mldsa-native.
