@@ -54,6 +54,8 @@
 struct Window {
     uint32_t w, h;               // its inside's size now, in pixels
     int mouse_x, mouse_y;        // the mouse, in pixels from the inside's top left
+    bool mouse_inside;           // it's over the window (else mouse_x, mouse_y are the last place
+                                 // known; while a button pressed in it is held: where it is, outside too)
     int mouse_dx, mouse_dy;      // how far it moved since the last next() (+: right, down)
     int buttons;                 // held: 1 left, 2 right, 4 middle
     int clicked;                 // those that went down since the last next() (also one let
@@ -191,6 +193,7 @@ static {
         void *hwnd;                  // Win32: its window, the program's instance
         void *hinstance;
         bool mouse_known;            // mouse_x, mouse_y are where it is (a move from there: dx, dy)
+        bool tracked;                // Win32: asked to say when the mouse leaves
         bool away;                   // another window has the keyboard
         bool held_mouse;             // locked: the mouse is held in it now (X11: grabbed; Win32: clipped)
         unsigned long blank;         // X11: a cursor with nothing shown (0: none yet)
@@ -234,6 +237,7 @@ static {
         s.mouse_known = true;
         win.mouse_x = x;
         win.mouse_y = y;
+        win.mouse_inside = x >= 0 && y >= 0 && x < (int)win.w && y < (int)win.h;
     }
 
     void key_set(Sys *s, int at, bool down) {
@@ -372,7 +376,10 @@ bool next(Window *win) {
         s.drops.push(str.from_c(s.drop_names.ptr + at));
     }
     win.dropped = s.drops[0..s.drops.len];
-    if (win.mouse_locked) sys_center(win, s);
+    if (win.mouse_locked) {
+        sys_center(win, s);
+        win.mouse_inside = true;
+    }
     return !win.closing;
 }
 

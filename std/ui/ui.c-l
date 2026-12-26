@@ -77,6 +77,7 @@
 // input system makes its own).
 struct Input {
     float mouse_x, mouse_y;      // in the target's pixels
+    bool mouse_away;             // it's not over the window: on no widget (but one held stays held)
     int buttons;                 // held: 1 left, 2 right, 4 middle
     float wheel;                 // its steps this frame (+: away)
     char text[128];              // typed (UTF-8)
@@ -247,6 +248,7 @@ struct Scaled {
 struct Note {
     char text[160];
     float left, age;             // seconds to go, since it came
+    uint64_t name;               // (0: none given)
 };
 
 // The GUI (ui.make).
@@ -644,7 +646,9 @@ uint32_t rgb(uint32_t hex, float alpha = 1) {
 }
 
 // A GUI drawn with face (std/gfx/font; the program's: it outlives the Ui).
-// Its sizes come from the face's line height.
+// Its sizes come from the face's line height. It keeps face's address: a
+// face in the same struct as the Ui moves with that struct (one returned
+// by value, copied); then u.face = &m.face again where it stays.
 Ui make(font.Face *face) {
     Ui u = {};
     u.face = face;
@@ -729,6 +733,7 @@ Input input(window.Window *win, const gamepad.Pad *pad = NULL) {
     if (!win) return in;
     in.mouse_x = (float)win.mouse_x;
     in.mouse_y = (float)win.mouse_y;
+    in.mouse_away = !win.mouse_inside;
     in.buttons = win.buttons | win.clicked;      // (a tap shorter than a frame: held for this one)
     in.wheel = win.wheel;
     memcpy(in.text, win.text, sizeof in.text);
@@ -773,6 +778,7 @@ void begin(Ui *u, gfx.Target t, Input in, float dt = 0) {
     u.k = u.scale > 0 ? u.scale : 1;
     u.w = (float)(t.win ? (int)t.win.w : t.w) / u.k;
     u.h = (float)(t.win ? (int)t.win.h : t.h) / u.k;
+    if (in.mouse_away && !in.buttons && !u.in.buttons) in.mouse_x = in.mouse_y = -1e6f;
     in.mouse_x /= u.k;
     in.mouse_y /= u.k;
     go(u, &in);

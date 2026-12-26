@@ -1,0 +1,6 @@
+out: 1; in: 1, at 50 40; out again: 1
+held: 1, out with it: 1, where it is: 300 250; let go there: held 0, inside 0
+locked: 1
+on a widget: over 1, wants the mouse 1
+gone from a widget: over 0, wants the mouse 0
+on a widget: over 1, wants the mouse 1

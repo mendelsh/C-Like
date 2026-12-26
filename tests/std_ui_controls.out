@@ -1,6 +1,7 @@
 its place: 20 20, 200 x 50, "Card"
 under the mouse: over 1, chosen 1, hot 1
-pressed: held 1; let go: clicked 1, did 1
+pressed: held 1; the mouse out of the window: held 1; let go: clicked 1, did 1
+not held: over 0, hot 0, wants the mouse 0
 at a place of its own: 1
 by a key: chosen 1, clicked 2
 on to the next: chosen 0, MOVED 1
@@ -32,6 +33,7 @@ Enter: 2 (it starts on no), under it still 0; Esc: 2, BACK 1, for the program 0
 Esc with none open: for the program 1
 the keys back where they were: 1
 notes: one there 1, two larger 1; the first gone: 1 left; both: 0, 0
+by name: 2, the first "Video saved"; its seconds over: "Saved"
 waiting: wants the keys: 1; jump is Enter now, changed 1
 the next key isn't its: Enter
 Esc: Enter still, for the program 0

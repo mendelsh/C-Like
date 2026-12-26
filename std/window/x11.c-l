@@ -171,6 +171,8 @@ static {
     #define X_BUTTON_PRESS 4
     #define X_BUTTON_RELEASE 5
     #define X_MOTION 6
+    #define X_ENTER 7
+    #define X_LEAVE 8
     #define X_FOCUS_IN 9
     #define X_FOCUS_OUT 10
     #define X_MAP 19
@@ -182,8 +184,8 @@ static {
     // Sys.atoms: the clipboard's, drag and drop's (XDnD 5), and properties
     enum { A_CLIPBOARD, A_UTF8, A_TARGETS, A_PASTE, A_DND_AWARE, A_DND_ENTER, A_DND_POSITION, A_DND_STATUS,
            A_DND_LEAVE, A_DND_DROP, A_DND_FINISHED, A_DND_SELECTION, A_DND_COPY, A_URI_LIST, A_DROP, A_PROTOCOLS };
-    #define X_INPUT_MASK (0x1L | 0x2L | 0x4L | 0x8L | 0x40L | 0x20000L | 0x200000L)
-    // fields: (Key, Button, Motion events) time, x, y, keycode / button;
+    #define X_INPUT_MASK (0x1L | 0x2L | 0x4L | 0x8L | 0x10L | 0x20L | 0x40L | 0x20000L | 0x200000L)
+    // fields: (Key, Button, Motion, Enter, Leave events) time, x, y, keycode / button;
     // (Configure) width, height; (ClientMessage) data.l[0]
     #define X_TIME 56
     #define X_X 64
@@ -857,8 +859,10 @@ static {
                     win.clicked |= bit;
                 } else win.buttons &= ~bit;
                 mouse_at(win, s, ev_int(&e, X_X), ev_int(&e, X_Y));
-            } else if (type == X_MOTION) {
+            } else if (type == X_MOTION || type == X_ENTER) {
                 mouse_at(win, s, ev_int(&e, X_X), ev_int(&e, X_Y));
+            } else if (type == X_LEAVE) {
+                win.mouse_inside = false;
             } else if (type == X_CONFIGURE) {
                 int w = ev_int(&e, X_WIDTH), h = ev_int(&e, X_HEIGHT);
                 if (w >= 0 && h >= 0) {
@@ -889,6 +893,7 @@ static {
                     xl.Flush(s.dpy);
                 } else if (kind == s.atoms[A_DND_LEAVE]) {
                     s.drag_source = 0;
+                    win.mouse_inside = false;
                 } else if (kind == s.atoms[A_DND_DROP]) {   // (the files: asked for as a list)
                     s.drag_source = (unsigned long)d[0];
                     xl.ConvertSelection(s.dpy, s.atoms[A_DND_SELECTION], s.atoms[A_URI_LIST], s.atoms[A_DROP],

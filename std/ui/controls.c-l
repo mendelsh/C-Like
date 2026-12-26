@@ -11,6 +11,7 @@
 //     u.key("Shift", "run");                      // a key's cap and what it does
 //     u.bind("Jump", &jump_key);                  // clicked, it waits for the key to use
 //     u.note("Screenshot saved");                 // for 3 seconds, in a corner
+//     u.note("Video saved", 3, "video");          // in place of the note named "video"
 //
 //     bool quitting = false;                      // a question, over all the rest till it's answered
 //     if (u.entry("Quit")) quitting = true;
@@ -369,16 +370,20 @@ bool bind_pad(Ui *u, const char text[..], int *button, const char waiting[..] = 
 
 // text shown for seconds over everything, at u.notes_side, the newest
 // nearest the edge. Called whenever it happens, in a frame or between two.
-// (The same one while it's still there: shown for longer.)
-void note(Ui *u, const char text[..], float seconds = 3) {
-    str.Str t = text;
-    Note n = {.left = seconds};
+// (The same one while it's still there: shown for longer.) name: it takes
+// the place of the note of that name, if there's one: "Saving...", then
+// "Saved".
+void note(Ui *u, const char text[..], float seconds = 3, const char name[..] = "") {
+    str.Str t = text, by = name;
+    Note n = {.left = seconds, .name = by.len ? hash_of(by, 0x6e6f7465ull) | 1 : 0};
     size_t len = t.len < sizeof n.text - 1 ? t.len : sizeof n.text - 1;
     while (len < t.len && len && ((unsigned char)t[len] & 0xc0) == 0x80) len--;  // (a whole letter)
     memcpy(n.text, t.ptr, len);
     for (size_t i = 0; i < u.notes.len; i++) {
-        if (strcmp(u.notes[i].text, n.text) != 0) continue;
-        u.notes[i].left = seconds;
+        Note *old = &u.notes[i];
+        if (n.name ? old.name != n.name : strcmp(old.text, n.text) != 0) continue;
+        memcpy(old.text, n.text, sizeof n.text);
+        old.left = seconds;
         return;
     }
     if (u.notes.len >= 8) u.notes.remove(0);

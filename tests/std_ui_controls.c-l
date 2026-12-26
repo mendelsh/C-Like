@@ -67,8 +67,15 @@ void test_own(void) {
     printf("under the mouse: over %d, chosen %d, hot %g\n", card.over, card.chosen, (double)card.hot);
     own(at(100, 40, 1));
     printf("pressed: held %d; ", card.held);
+    ui.Input off = at(100, 40, 1);
+    off.mouse_away = true;
+    own(off);
+    printf("the mouse out of the window: held %d; ", card.held);
     own(at(100, 40));
     printf("let go: clicked %d, did %d\n", cards, u.did & ui.CLICKED ? 1 : 0);
+    off.buttons = 0;
+    own(off);
+    printf("not held: over %d, hot %g, wants the mouse %d\n", card.over, (double)card.hot, u.wants_mouse);
     own(at(30, 310, 1));
     own(at(30, 310));
     printf("at a place of its own: %d\n", cards);
@@ -419,6 +426,15 @@ void test_notes(void) {
     printf("the first gone: %zu left; ", u.notes.len);
     for (int i = 0; i < 50; i++) pass(0.1f);
     printf("both: %zu, %d\n", u.notes.len, lit());
+    u.note("Saving...", 60, "video");
+    u.note("Saved", 60);
+    pass(0.05f);
+    u.note("Video saved", 1, "video");
+    pass(0.05f);
+    printf("by name: %zu, the first \"%s\"", u.notes.len, u.notes[0].text);
+    for (int i = 0; i < 12; i++) pass(0.1f);
+    printf("; its seconds over: \"%s\"\n", u.notes[0].text);
+    u.notes.clear();
 }
 
 void test_bind(void) {

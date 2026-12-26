@@ -126,6 +126,10 @@ static {
     typedef int (*GetClientRect_f)(void *, Rect *);
     typedef int (*ClipCursor_f)(const Rect *);
     typedef int (*SetCursorPos_f)(int, int);
+    typedef void *(*SetCapture_f)(void *);
+    typedef int (*ReleaseCapture_f)(void);
+    struct Track { uint32_t size, flags; void *hwnd; uint32_t hover; };      // (TRACKMOUSEEVENT)
+    typedef int (*TrackMouseEvent_f)(Track *);
     typedef void *(*SetCursor_f)(void *);
     typedef unsigned (*GetDpiForWindow_f)(void *);
     typedef int (*WideCharToMultiByte_f)(unsigned, uint32_t, const uint16_t *, int, char *, int, const char *, int *);
@@ -182,6 +186,9 @@ static {
         GetClientRect_f GetClientRect;
         ClipCursor_f ClipCursor;
         SetCursorPos_f SetCursorPos;
+        SetCapture_f SetCapture;
+        ReleaseCapture_f ReleaseCapture;
+        TrackMouseEvent_f TrackMouseEvent;
         SetCursor_f SetCursor;
         GetDpiForWindow_f GetDpiForWindow;       // (may be NULL: before Windows 10 1607)
         WideCharToMultiByte_f WideCharToMultiByte;
@@ -226,6 +233,8 @@ static {
     #define WM_SYSKEYDOWN 0x0104
     #define WM_SYSKEYUP 0x0105
     #define WM_MOUSEMOVE 0x0200
+    #define WM_MOUSELEAVE 0x02A3
+    #define TME_LEAVE 0x0002u
     #define WM_LBUTTONDOWN 0x0201
     #define WM_LBUTTONUP 0x0202
     #define WM_RBUTTONDOWN 0x0204
@@ -311,6 +320,9 @@ static {
         W32(u32, GetClientRect);
         W32(u32, ClipCursor);
         W32(u32, SetCursorPos);
+        W32(u32, SetCapture);
+        W32(u32, ReleaseCapture);
+        W32(u32, TrackMouseEvent);
         W32(u32, SetCursor);
         p0 = w32_fn(u32, "GetDpiForWindow");
         w32.GetDpiForWindow = mem.load(&p0);
@@ -485,6 +497,14 @@ static {
             return 0;
         case WM_MOUSEMOVE:
             mouse_at(win, s, x, y);
+            if (win.mouse_inside && !s.tracked) {        // (each time it comes in: say when it leaves)
+                Track t = {.size = sizeof(Track), .flags = TME_LEAVE, .hwnd = hwnd};
+                s.tracked = w32.TrackMouseEvent(&t) != 0;
+            }
+            return 0;
+        case WM_MOUSELEAVE:
+            s.tracked = false;
+            win.mouse_inside = false;
             return 0;
         case WM_LBUTTONDOWN:
         case WM_LBUTTONUP:
@@ -495,9 +515,13 @@ static {
             int bit = msg <= WM_LBUTTONUP ? 1 : msg <= WM_RBUTTONUP ? 2 : 4;
             bool down = msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN;
             if (down) {
+                if (!win.buttons) w32.SetCapture(hwnd);      // (its moves and letting go, outside too)
                 win.buttons |= bit;
                 win.clicked |= bit;
-            } else win.buttons &= ~bit;
+            } else {
+                win.buttons &= ~bit;
+                if (!win.buttons) w32.ReleaseCapture();
+            }
             mouse_at(win, s, x, y);
             return 0;
         }
@@ -506,6 +530,7 @@ static {
             return 0;
         case WM_KILLFOCUS:                       // (its keys' releases go elsewhere)
             mem.set_zero(s.held, KEYS);
+            if (win.buttons) w32.ReleaseCapture();
             win.buttons = 0;
             s.away = true;
             if (s.held_mouse) {                  // (the mouse is the other window's)

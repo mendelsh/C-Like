@@ -1,0 +1,109 @@
+// needs: window
+// win.mouse_inside, with a real pointer moved in Xvfb (XWarpPointer, XTest):
+// over the window, out of it, in again; out with a button held (its moves
+// still come, from outside) and let go there; locked: inside. std/ui: a
+// button lit under the mouse isn't once the mouse is out.
+#define _DEFAULT_SOURCE
+#import std/gfx
+#import std/gfx/font
+#import std/truetype
+#import std/ui
+#import std/window
+#include <dlfcn.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+
+typedef int (*Warp_f)(void *, unsigned long, unsigned long, int, int, unsigned, unsigned, int, int);
+typedef int (*Sync_f)(void *, int);
+typedef int (*FakeButton_f)(void *, unsigned, int, unsigned long);
+
+Warp_f warp;
+Sync_f x_sync;
+FakeButton_f button;
+void *dpy;
+unsigned long xwin;
+
+// The pointer to x, y from win's corner; up to a second for it to be (or not be) inside.
+bool to(window.Window *win, int x, int y, bool inside) {
+    warp(dpy, 0, xwin, 0, 0, 0, 0, x, y);
+    x_sync(dpy, 0);
+    for (int i = 0; i < 200; i++) {
+        win.next();
+        if (win.mouse_inside == inside) return true;
+        usleep(5000);
+    }
+    return false;
+}
+
+int main(void) {
+    defer gfx.close();
+    void *x11 = dlopen("libX11.so.6", RTLD_NOW), *xtst = dlopen("libXtst.so.6", RTLD_NOW);
+    void *a = x11 ? dlsym(x11, "XWarpPointer") : NULL, *b = x11 ? dlsym(x11, "XSync") : NULL;
+    void *c = xtst ? dlsym(xtst, "XTestFakeButtonEvent") : NULL;
+    if (!a || !b || !c) {
+        printf("no libX11, libXtst\n");
+        return 1;
+    }
+    memcpy(&warp, &a, sizeof a);
+    memcpy(&x_sync, &b, sizeof b);
+    memcpy(&button, &c, sizeof c);
+    window.Window *win = window.open("window_inside", 200, 100);
+    if (!win) {
+        printf("no window: %s\n", window.why());
+        return 1;
+    }
+    defer win.close();
+    void *unused;
+    window.native(win, &dpy, &unused, &xwin);
+    usleep(100000);
+    win.next();
+    printf("out: %d; ", to(win, 400, 300, false));
+    bool in = to(win, 50, 40, true);
+    printf("in: %d, at %d %d; ", in, win.mouse_x, win.mouse_y);
+    printf("out again: %d\n", to(win, 400, 300, false));
+
+    to(win, 50, 40, true);
+    button(dpy, 1, 1, 0);
+    for (int i = 0; i < 200 && !win.buttons; i++) {
+        win.next();
+        usleep(5000);
+    }
+    bool out = to(win, 300, 250, false);
+    printf("held: %d, out with it: %d, where it is: %d %d; ", win.buttons, out, win.mouse_x, win.mouse_y);
+    button(dpy, 1, 0, 0);
+    for (int i = 0; i < 200 && win.buttons; i++) {
+        win.next();
+        usleep(5000);
+    }
+    printf("let go there: held %d, inside %d\n", win.buttons, win.mouse_inside);
+    to(win, 50, 40, true);
+    win.lock_mouse(true);
+    win.next();
+    printf("locked: %d\n", win.mouse_inside);
+    win.lock_mouse(false);
+
+    truetype.Font *tt = truetype.load("tests/fonts/LiberationSans-Regular.ttf");
+    if (!tt) return 1;
+    defer tt.free();
+    font.Face face = font.face(tt, 16);
+    defer face.free();
+    ui.Ui u = ui.make(&face);
+    defer u.free();
+    static uint32_t px[200 * 100];
+    gfx.Target pic = gfx.picture(200, 100, px);
+    for (int k = 0; k < 3; k++) {
+        to(win, k == 1 ? 400 : 50, k == 1 ? 300 : 10, k != 1);
+        ui.Spot s = {};
+        for (int i = 0; i < 2; i++) {
+            u.begin(pic, ui.input(win));
+            if (u.area("all", 0, 0, 200)) {
+                s = u.widget("One", 40);
+                u.panel_end();
+            }
+            u.end();
+        }
+        printf("%s a widget: over %d, wants the mouse %d\n", k == 1 ? "gone from" : "on", s.over, u.wants_mouse);
+    }
+    return 0;
+}

@@ -1770,6 +1770,7 @@ To draw in it, see [gpu.md](gpu.md#draw-in-a-window).
 | mouse | |
 |---|---|
 | `win.mouse_x`, `win.mouse_y` | where it is |
+| `win.mouse_inside` | it's over the window (for a pointer of your own: draw it only then) |
 | `win.mouse_dx`, `win.mouse_dy` | how far it moved |
 | `win.wheel` | the wheel's steps |
 | `win.buttons` | the buttons held (`& 1`: left) |
@@ -1946,6 +1947,7 @@ to change, and questions.
 | `u.key("Shift", "run")` | a key's cap, and what it does |
 | `u.bind("Jump", &key)`, `u.bind_pad("Jump", &button)` | click, then press the new key or button |
 | `u.note("Saved", 3)` | a note in the corner for 3 seconds; `u.notes_side`: which corner |
+| `u.note("Video saved", 3, "video")` | in place of the note named `"video"`, if it's still there |
 | `u.ask(&open, question, yes, no)` | a question over everything: `ui.YES`, `ui.NO`, or 0 while it waits |
 | `if (u.modal(name, &open)) { ...; u.modal_end(); }` | a box over everything with your own widgets in it |
 | `u.off = true` | what comes next can't be used, until `u.off = false` |
