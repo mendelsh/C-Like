@@ -119,6 +119,10 @@ static {
         Type *types[26];
         size_t count;
         bool rotate;                     // has a <<< / >>> helper call
+        size_t twice[24];                // tokens of a default value written twice: the
+        size_t twice_count;              // { and } of a vector's {1, 2, 3} (default_braces)
+        size_t named[12], named_at[12];  // its .x = tokens (the .), each written [0] =
+        size_t named_count;
     };
 
     void tt_add(TText *t, str.Str s) {
@@ -251,6 +255,15 @@ static {
                 type = version_as_type(g, typed, gdef, types);
             }
             const char *r = t < g.replace.len ? g.replace[t] : NULL;
+            size_t name = 0;
+            while (name < out.named_count && out.named[name] != t) name++;
+            if (name < out.named_count) {        // .x = 1  ->  [0] = 1
+                char ix[8];
+                snprintf(ix, sizeof ix, "[%zu]", out.named_at[name]);
+                tt_add(out, str.from_c(ix));
+                t++;
+                continue;
+            }
             if (!type && r && !*r) continue;
             if (t > d.first && toks[t].text.ptr > toks[t - 1].text.ptr + toks[t - 1].text.len) {
                 tt_add(out, " ");
@@ -262,7 +275,46 @@ static {
                 tt_add(out, str.from_c(r));
             } else {
                 out.text.add(toks[t].text);
+                for (size_t k = 0; k < out.twice_count; k++) {
+                    if (out.twice[k] == t) out.text.add(toks[t].text);
+                }
             }
+        }
+    }
+
+    // The vectors in default value items, a { } for a t: {1, 2, 3} is
+    // {{1, 2, 3}} in C (as vec_list_braces).
+    void default_braces(program.File *g, ast.Node *items, Type *t, TText *out) {
+        if (!t || unknown(t) || !vec_loaded()) return;
+        size_t rows, at[4];
+        Type *elem;
+        if (vec_generic(t)) {
+            if (!vec_type(t, &rows, &elem) || out.twice_count + 2 > 24) return;
+            for (size_t k = 0; k < items.kids.len; k++) {
+                ast.Node *kid = items.kids[k];
+                if (kid.kind == ast.INIT_LIST) return;
+                if (kid.kind == ast.DESIGNATED && !vec_item_named(g.tokens, kid, rows, at)) return;
+            }
+            if (!items.kids.len) return;
+            out.twice[out.twice_count++] = items.first;
+            out.twice[out.twice_count++] = items.last;
+            for (size_t k = 0; k < items.kids.len && out.named_count < 12; k++) {
+                ast.Node *kid = items.kids[k];
+                if (kid.kind != ast.DESIGNATED || !text.is_punct(&g.tokens[kid.first], ".")) continue;
+                vec_item_named(g.tokens, kid, rows, at);
+                out.named[out.named_count] = kid.first;
+                out.named_at[out.named_count++] = at[0];
+            }
+            return;
+        }
+        Type *rt = real(t);
+        if (!rt || is_slice(t) || mat_generic(t)) return;
+        for (size_t k = 0; k < items.kids.len; k++) {
+            ast.Node *item = items.kids[k];
+            if (item.kind == ast.DESIGNATED) return;
+            str.Str field;
+            Type *it = rt.kind == TY_ARRAY ? rt.elem : field_name_at(rt, k, &field) ? field_type(rt, field) : NULL;
+            if (item.kind == ast.INIT_LIST) default_braces(g, item, it, out);
         }
     }
 
@@ -305,6 +357,7 @@ static {
                 tt_add(out, "(");
                 tt_type(out, pt);
                 tt_add(out, ")");
+                default_braces(g, dv, pt, out);
             }
             default_text(g, d.defaults[k], gdef, gtypes, out);
         }
@@ -739,6 +792,14 @@ static {
         wrap_typed(w, items.first, &open, NULL);
     }
 
+    // Is item (.x = 1, or [0] = 1), in a { } for a vector with count items,
+    // one of them? A .x's place into at[0].
+    bool vec_item_named(text.Token toks[..], ast.Node *item, size_t count, size_t at[4]) {
+        size_t d = item.first;
+        if (text.is_punct(&toks[d], "[")) return text.match(toks, d) == item.op - 1;
+        return item.op == d + 2 && swizzle_of(toks[d + 1].text, count, at) == 1;
+    }
+
     // vec3 v = {1, 2, 3} is {{1, 2, 3}} in C (the items are in its at[]:
     // C's -Wall warns of missing braces otherwise); mat2 m = {1, 2, 3, 4}
     // is {{{{1, 2}}, {{3, 4}}}} (column by column), mat2 m = {a, b} (two
@@ -750,8 +811,25 @@ static {
         if (!v && !m) return false;
         size_t count = items.kids.len;
         if (count == 0) return true;                 // {}: all 0
+        bool named = false, plain = true;            // {.x = 1, .z = 3}: {{[0] = 1, [2] = 3}}
+        size_t rows, cols, at[4];
+        Type *elem;
         for (size_t k = 0; k < count; k++) {
-            if (items.kids[k].kind == ast.DESIGNATED) return true;
+            ast.Node *kid = items.kids[k];
+            if (kid.kind != ast.DESIGNATED) continue;
+            named = true;
+            plain = plain && v && vec_type(v, &rows, &elem) && vec_item_named(w.toks, kid, rows, at);
+        }
+        if (named && !plain) return true;
+        for (size_t k = 0; named && k < count; k++) {
+            ast.Node *kid = items.kids[k];
+            if (kid.kind != ast.DESIGNATED || !text.is_punct(&w.toks[kid.first], ".")) continue;
+            vec_type(v, &rows, &elem);
+            vec_item_named(w.toks, kid, rows, at);
+            char ix[8];
+            snprintf(ix, sizeof ix, "[%zu]", at[0]);
+            tw_set(w, kid.first, "");
+            tw_set(w, kid.first + 1, str.from_c(ix));
         }
         if (count == 1 && items.kids[0].kind == ast.INIT_LIST) return true;   // {{...}}
         if (v) {
@@ -773,8 +851,6 @@ static {
             }
             return true;
         }
-        size_t rows, cols;                           // numbers: column by column
-        Type *elem;
         if (!vec_type(col, &rows, &elem) || !value_count(m.args[0], &cols) || rows == 0 ||
             count % rows != 0 || count > rows * cols) {
             return true;                             // (left to C)
@@ -1246,6 +1322,16 @@ static {
         w.out.add(line[0..(size_t)len]);
     }
 
+    // (point)p with p a point: p.
+    void struct_cast(Typer *w, ast.Node *n) {
+        Type *t = bound_type(w.f, written(w.f, n.kids[0].first, n.kids[0].last + 1)), *rt = real(t);
+        if (!rt || depth(t) || (rt.kind != TY_GENERIC && rt.kind != TY_SLICE &&
+                                (rt.kind != TY_BASE || (rt.tag != TAG_STRUCT && rt.tag != TAG_UNION)))) {
+            return;
+        }
+        if (same_c(without_top_const(t), without_top_const(expr_type(w, n.kids[1])))) n.flags |= ast.NO_CAST;
+    }
+
     void type_visit(Typer *w, ast.Node *n) {
         bool value = w.print && is_value(n);
         if (value) {
@@ -1370,6 +1456,10 @@ static {
             }
             if (!w.print) swizzle_rewrite(w, n);     // v.x, v.zyx (std/vec)
             room_member(w, n);                       // h.alloc: maybe no room
+            return;
+        case ast.CAST:
+            visit_kids(w, n, 0);
+            if (!w.print && !w.in_generic) struct_cast(w, n);
             return;
         case ast.COMPOUND:                           // (struct box){ ... }
             visit_kids(w, n, 0);
@@ -1610,6 +1700,26 @@ static {
         return NULL;
     }
 
+}
+
+// The default values a receiver call on a generic's T (file o, the
+// function's name at token tok) leaves out: ", 5" into *out. nargs: its
+// arguments, the receiver one of them. false on an error (said).
+bool defaults_on_t(program.File *o, size_t tok, Target *to, size_t nargs, str.Buf *out) {
+    program.File *g = to.file;
+    ast.Node *d = to.func;
+    if (!d.defaults.len && d.kind == ast.FUNC && !to.gdef) {      // (on its prototype)
+        d = defaults_in(g, g.tokens[d.name].text, &g);
+    }
+    if (!d || !d.defaults.len) return true;
+    Typer w = {};
+    w.f = o;
+    w.toks = o.tokens;
+    TText t = {};
+    defer t.text.free();
+    if (!defaults_text(&w, d, g, to.gdef, to.types, nargs, tok, &t)) return false;
+    generic_text(t.text, t.types[0..t.count], out);
+    return true;
 }
 
 // Version i of f (a generic function's): its body typed with its types,

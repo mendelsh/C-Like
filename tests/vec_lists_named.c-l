@@ -1,0 +1,24 @@
+// std/vec: { } with items by name, {.x = 1, .z = 3}, and vectors in default
+// values (no warning of missing braces).
+// strict
+#import std/vec
+#include <stdio.h>
+struct Look { vec.vec4 color; float width; vec.vec2[2] pts; };
+Look look(int k, Look l = {{1, 2, 3, 4}, 5, {{1, 2}, {3, 4}}}) { l.width *= k; return l; }
+[T] T sum3([T]vec.vec3 v = {1, 2, 3}) { return v.x + v.y + v.z; }
+vec.vec3 dir(vec.vec3 d = {.y = 1}) { return d; }
+vec.vec3 up(void) { return {.z = 1}; }
+struct Cam { vec.vec3 at, look; };
+[T] T third(T x) { [T]vec.vec3 v = {.z = x}; return v.z; }
+int main(void) {
+    Look l = look(2);
+    printf("%g %g %g\n", l.color.w, l.width, l.pts[1].y);
+    printf("%g %g %g\n", [float]sum3(), dir().y, up().z);
+    Cam c = {.at = {.x = 1, .z = 2}, .look = {.b = 5}};
+    vec.vec2[3] ps = {{.y = 1}, {[0] = 4}, {.x = 1, 2}};
+    static const vec.vec4 k = {.w = 1};
+    vec.vec4 z = {.at = {1, 2, 3, 4}};
+    c.at = {.y = 9, .z = c.at.z};
+    printf("%g %g %g %g %g %g %g %g %g\n", c.at.y, c.at.z, c.look.z, ps[0].y, ps[1].x, ps[2].y, k.w, z.w, third(2.5));
+    return 0;
+}

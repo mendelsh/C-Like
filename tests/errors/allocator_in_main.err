@@ -1,0 +1,1 @@
+tests/errors/allocator_in_main.c-l:13:50: error: struct Count * has no alloc(), which this calls: a file without #module gives its types no functions; put the type and its functions in a module

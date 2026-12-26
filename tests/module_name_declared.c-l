@@ -1,0 +1,15 @@
+// Variables named like std modules that aren't imported (ids, queue), the
+// second name of a declaration: their members, not the module's.
+// strict
+#import std/list
+#include <stdio.h>
+typedef [unsigned]list.List Words;
+int main(void) {
+    Words in = {}, ids = {};
+    ids.push(3u); in.push(4u);
+    printf("%zu %u\n", ids.len, in[0]);
+    ids.free(); in.free();
+    [int]list.List p = {}, q = {};
+    q.push(1); p.push(2); printf("%zu\n", q.len); q.free(); p.free();
+    return 0;
+}

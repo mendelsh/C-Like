@@ -540,9 +540,7 @@ bool make_c(Run *r, program.File *root, str.Buf *c) {
         }
         if (emit.wrote_unused_mark() || r.prog.unused_lead) {   // static copies of inline
                                                  // functions, std's private ones
-            c.add("#if defined(__GNUC__) || defined(__clang__)\n"
-                  "#define CL_UNUSED_ __attribute__((unused))\n"
-                  "#else\n#define CL_UNUSED_\n#endif\n");
+            c.add(emit.UNUSED_MARK);
         }
         if (uses_rotate) emit.helpers(c);
         if (emit.wrote_pow() || r.prog.uses_pow) emit.power_helpers(c, r.prog.checks);
@@ -684,9 +682,7 @@ bool make_unit(Run *r, program.File *unit, str.Buf *c, str.Buf *key) {
             c.add("#include <stdio.h>\n#include <stdlib.h>\n");
             emit.check_helpers(c);
         }
-        c.add("#if defined(__GNUC__) || defined(__clang__)\n"
-              "#define CL_UNUSED_ __attribute__((unused))\n"
-              "#else\n#define CL_UNUSED_\n#endif\n");
+        c.add(emit.UNUSED_MARK);
         if (uses_rotate) emit.helpers(c);
         if (emit.wrote_pow() || unit_uses_pow(r, unit, &need)) emit.power_helpers(c, r.prog.checks);
         key.add(*c);
@@ -748,8 +744,8 @@ bool split_unit(Run *r, program.File *f) {
 
 // j's split_cmd from its cmd: gcc reads the C and stops before the code
 // (x.o.lto); a link of that alone makes the code, in parts, as a usual
-// object; the names gcc gave to what the parts share (f.lto_priv.0: the
-// same in another split unit) are made the object's own.
+// object; the names gcc gave to what the parts share (f.lto_priv.0,
+// f.isra.0: the same in another split unit) are made the object's own.
 void add_split(UnitJob *j) {
     int parts = thread.cpus();
     parts = parts < 2 ? 2 : parts > 8 ? 8 : parts;
@@ -774,7 +770,8 @@ void add_split(UnitJob *j) {
     os.quote(b, j.tmp_obj);
     b.push(' ');
     os.quote(b, lto);
-    b.add(" 2>/dev/null && objcopy --wildcard --localize-symbol='*.lto_priv.*' ");
+    b.add(" 2>/dev/null && objcopy --wildcard --localize-symbol='*.lto_priv.*' "
+          "--localize-symbol='*.isra.*' --localize-symbol='*.constprop.*' --localize-symbol='*.part.*' ");
     os.quote(b, j.tmp_obj);
     b.add(" 2>/dev/null; made=$?; rm -f ");
     os.quote(b, lto);
@@ -1085,7 +1082,8 @@ int build_units(Run *r, str.Str program_path) {
         // its key: the compiler, the flags, the C
         char hex[40];
         for (int k = two ? 1 : 0; k >= 0 && !j.cached; k--) {
-            const str.Str of[3] = {k ? flags_too : flags, j.c_key, own};
+            // ("split 2": how add_split makes it; another number when that changes)
+            const str.Str of[4] = {k ? flags_too : flags, j.c_key, own, split_unit(r, j.head) ? "split 2" : ""};
             hash_texts(platform.facts().key, of[0..], hex);
             j.name.clear();
             j.name.add(str.from_c(hex));

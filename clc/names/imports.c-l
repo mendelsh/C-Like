@@ -283,6 +283,18 @@ static {
         return str.ends_with(t, "_t") && (str.starts_with(t, "int") || str.starts_with(t, "uint"));
     }
 
+    // The token after the [ ... ] at token at (at if none is there), at
+    // most k.
+    size_t past_brackets(const program.File *f, size_t at, size_t k) {
+        if (at >= k || !text.is_punct(&f.tokens[at], "[")) return at;
+        int depth = 0;
+        for (; at < k; at++) {
+            if (text.is_punct(&f.tokens[at], "[")) depth++;
+            else if (text.is_punct(&f.tokens[at], "]") && --depth == 0) return at + 1;
+        }
+        return k;
+    }
+
     // Is token k, after a ',' (vec4 a, c;), a later name of a declaration?
     // Its statement starts with a type and a name.
     bool declares_more(const program.File *f, size_t k) {
@@ -318,9 +330,11 @@ static {
                           text.is_name(&f.tokens[at], "struct"))) {
             at++;
         }
+        at = past_brackets(f, at, k);                // [int]list.List a, b;
         if (at >= k || f.tokens[at].kind != text.NAME || decl_keyword(f.tokens[at].text)) return false;
         at++;
         while (at + 1 < k && text.is_punct(&f.tokens[at], ".") && f.tokens[at + 1].kind == text.NAME) at += 2;
+        at = past_brackets(f, at, k);                // int[2] a, b;
         while (at < k && text.is_punct(&f.tokens[at], "*")) at++;
         return at < k && f.tokens[at].kind == text.NAME;
     }
@@ -450,7 +464,8 @@ static {
     // Does f declare a variable or parameter x anywhere?
     bool declared_in(const program.File *f, str.Str x) {
         for (size_t k = 1; k + 1 < f.tokens.len; k++) {
-            if (f.tokens[k].kind == text.NAME && str.eq(f.tokens[k].text, x) && declares(f, k)) return true;
+            if (f.tokens[k].kind != text.NAME || !str.eq(f.tokens[k].text, x)) continue;
+            if (declares(f, k) || declares_more(f, k)) return true;
         }
         return false;
     }

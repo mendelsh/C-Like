@@ -1,0 +1,19 @@
+// An allocator has to be in a module: a program's own file has no
+// receiver functions.
+#import std/list
+#include <stdio.h>
+#include <stdlib.h>
+struct Count { int n; };
+int live;
+void *alloc(Count *c, size_t n) { (void)c; live++; return malloc(n); }
+void *grow(Count *c, void *p, size_t old, size_t n) { (void)c; (void)old; live += !p; return realloc(p, n); }
+void free(Count *c, void *p, size_t n) { (void)c; (void)n; if (p) live--; }
+int main(void) {
+    Count c = {};
+    [int, ALLOC = Count]list.List l = list.with(&c);
+    l.push(1);
+    printf("%d %d\n", l[0], live);
+    l.free();
+    printf("%d\n", live);
+    return 0;
+}

@@ -1,0 +1,20 @@
+// c ? x : '_' with x a char is an int by C's rule; where a generic's T is
+// known to be char, it is one (also a short, a uint8_t, one inside another).
+// strict
+#import std/list
+#include <stdio.h>
+
+[T] T bigger(T a, T b) { return a > b ? a : b; }
+
+uint8_t three(uint8_t a, uint8_t b, bool c) { return bigger(c ? a : b, a); }
+short nest(short a, bool c) { return bigger(a, (c ? (c ? a : 5) : -1)); }
+
+int main(void) {
+    [char]list.List b = {};
+    defer b.free();
+    char x = 'a';
+    for (int c = 0; c < 2; c++) b.push(c ? x : '_');
+    b.push(x == 'a' ? '1' : x);
+    printf("%.*s %d %d %d\n", (int)b.len, b.ptr, three(1, 2, false), nest(7, true), nest(-3, false));
+    return 0;
+}

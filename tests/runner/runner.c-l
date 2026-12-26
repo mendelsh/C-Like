@@ -605,6 +605,23 @@ static {
 
     // clc's command line: -o (the program goes there; no C is written next
     // to it or the .c-l file) and flags for the C compiler (-lm, -D, -Wall)
+    // clc -emit-h of a std module: its .h alone is enough for a C file.
+    bool std_header_case(Job *j) {
+        const char *log = WORK "/cli/log_h", *c = WORK "/cli/use_mem.c";
+        bool ok = run_clc(no_env, log, log, "-emit-h", "-o", WORK "/cli/mem.h", "std/mem.c-l", NULL) == 0;
+        FILE *f = ok ? fopen(c, "w") : NULL;
+        if (f) {
+            fprintf(f, "#include \"mem.h\"\nint main(void) { return 0; }\n");
+            fclose(f);
+            char *srcs[] = { (char *)c };
+            ok = cc_build(true, WORK "/cli/use_mem", srcs, log);
+        }
+        if (ok && f) return true;
+        addf(&j.out, "FAIL cli: the .h of std/mem doesn't build in C\n");
+        add_indented(&j.out, log, 0);
+        return false;
+    }
+
     void do_cli(Job *j) {
         proc.make_dirs(WORK "/cli");
         const char *log = WORK "/cli/log", *got = WORK "/cli/got";
@@ -615,7 +632,7 @@ static {
                      !proc.is_file(WORK "/cli/prog.c") && !proc.is_file("tests/cli/flags.c");
         if (built) {
             run_prog(got, got, WORK "/cli/prog", "a", NULL);
-            if (check(j, "output", "tests/cli/flags.out", got)) {
+            if (check(j, "output", "tests/cli/flags.out", got) && std_header_case(j)) {
                 addf(&j.out, "ok   cli (-o, -lm, -D, -M, CLC_PATH)\n");
                 j.result = R_PASS;
             } else {

@@ -1,0 +1,22 @@
+// A vector's { } with items by name in GPU code; a struct cast to its own
+// type.
+// needs: gpu
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+struct Q { float x; vec.vec3 n; };
+void kern(size_t i, float out[..], float k) {
+    vec.vec3 v = {.y = k, .z = 2};
+    vec.vec4 c = (vec.vec4){.x = 1, 5};
+    Q q = {.x = 1, .n = {.z = 3}};
+    Q p = (Q)q;
+    vec.vec2 e = {[1] = 7};
+    out[i] = v.x + v.y * 10 + v.z * 100 + c.y * 1000 + p.n.z * 10000 + e.y * 100000;
+}
+int main(void) {
+    float[4] out = {};
+    if (!gpu.run(4, kern, {gpu.X, out, 3})) { printf("%s\n", gpu.why()); return 1; }
+    printf("%.0f\n", out[2]);
+    gpu.close();
+    return 0;
+}

@@ -1,0 +1,6 @@
+// The same #define twice in a module: its types still come before its
+// functions.
+// strict
+#import sec
+#include <stdio.h>
+int main(void) { sec.B b = {{1}, 2}; printf("%d %d\n", sec.f(b.a), sec.g(b)); return 0; }

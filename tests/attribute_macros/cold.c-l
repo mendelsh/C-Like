@@ -1,0 +1,12 @@
+#module cold
+#generic K
+#if defined(_MSC_VER)
+#define COLD __declspec(noinline)
+#else
+#define COLD __attribute__((cold, noinline))
+#endif
+struct Slot { K k; };
+struct Map { Slot s; };
+COLD Slot *find(Map *m, const K *k) { (void)k; return &m.s; }
+COLD void set(Map *m, K k) { Slot *s = find(m, &k); s.k = k; }
+K get(Map *m) { return m.s.k; }

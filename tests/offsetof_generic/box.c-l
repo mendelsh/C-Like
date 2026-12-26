@@ -1,0 +1,5 @@
+#module box
+#generic T
+struct Slot { char a; T v; };
+struct Box { T v; int n; };
+size_t where(Box *b) { (void)b; return offsetof(Slot, v); }

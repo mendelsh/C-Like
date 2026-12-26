@@ -224,6 +224,10 @@ static {
         return punct(p, j, ",") || punct(p, j, ")");
     }
 
+    bool offset_of(const text.Token *t) {
+        return text.is_name(t, "offsetof") || text.is_name(t, "__builtin_offsetof");
+    }
+
     // Is the argument at i a block of statements, { x++; }, given to a
     // macro? (A { } with a ; anywhere in it: a list, { 1, 2 }, has none.)
     bool block_arg(Parser *p, size_t i) {
@@ -508,11 +512,12 @@ static {
                 outer = new_node(p, CALL, n.first, i);
                 add_kid(p, outer, n);
                 size_t j = i + 1;
+                bool of_type = n.kind == NAME && offset_of(&p.toks[n.first]);   // offsetof(T, x): a type first
 
                 skip_lines(p, &j);
                 while (!punct(p, j, ")")) {
                     Node *arg;
-                    if (arg_is_type(p, j)) {
+                    if (arg_is_type(p, j) || (of_type && outer.kids.len == 1 && kind_at(p, j) == text.NAME)) {
                         size_t stop = find_stop(p, j, ",", ")");
                         if (stop == NO_TOKEN) return NULL;
                         arg = new_node(p, TYPE, j, stop - 1);

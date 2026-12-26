@@ -1,0 +1,30 @@
+// A macro that is only attributes (each #if branch its own) before a type:
+// clc sees the type after it, in generics too.
+// strict
+#include <stdio.h>
+#import cold
+#if defined(_MSC_VER)
+#define FORCE __forceinline
+#define COLD __declspec(noinline)
+#else
+#define FORCE inline __attribute__((always_inline))
+#define COLD __attribute__((cold, noinline))
+#endif
+#define NOTHING
+#define KEEP COLD NOTHING
+struct P { int x; };
+static FORCE int first(const P *p) { return p.x; }
+COLD P twice(P p) { return {p.x * 2}; }
+KEEP int[..] tail(int s[..]) { return s[1..]; }
+[T] KEEP T plus(T a, T b = 2) { return a + b; }
+int main(void) {
+    P p = {4};
+    p = twice(p);
+    p.x += twice(p).x;
+    [int]cold.Map m = {};
+    m.set(7);
+    int a[3] = {1, 2, 3};
+    int COLD_x = 1;
+    printf("%d %d %d %d %d\n", first(&p), m.get(), tail(a)[1], plus(5), COLD_x);
+    return 0;
+}

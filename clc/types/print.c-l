@@ -101,6 +101,7 @@ static {
         text.Token toks[..] = t.file.tokens;
         for (size_t i = t.first; i < t.end; i++) {
             size_t after = skip_attr(toks, i, t.end);
+            if (after == i && is_attr_macro(t.file, toks, i, t.end)) after = i + 1;   // COLD
             if (after != i) {
                 if (b.len) b.push(' ');
                 add_tokens(b, t.file, i, after, flags);
@@ -192,6 +193,10 @@ static {
             defer elem.free();
             print_type(c ? slice_named_elem(t.elem) : t.elem, "", sub, &elem);
             if (c && slice_generic("slice")) {
+                if ((flags & TY_QUALS) && t.quals) {     // (const T with T = int[..])
+                    add_quals(b, t.quals);
+                    b.push(' ');
+                }
                 add_slice_name(elem, b);
             } else {
                 b.add(elem);
@@ -311,6 +316,7 @@ static {
             print_type(slice_named_elem(t.elem), "", TY_C, &elem);
             const Type *base = leaf_of(t);
             if (full && base.file) add_storage_words(b, base, flags);
+            add_quals(b, t.quals);                       // (const T with T = int[..])
             if (slice_generic("slice")) {
                 str.Buf name = {};
                 defer name.free();

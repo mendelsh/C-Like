@@ -815,15 +815,25 @@ static {
             defer cname.free();
             Type *pt;
             bool gives_back = false;
-            if (!xv || !receiver_target(xv, name, &cname, &pt, &gives_back, f, v0.first_item)) {
+            Target to = {};
+            if (!xv || !receiver_target(xv, name, &cname, &pt, &gives_back, &to, f, v0.first_item)) {
                 str.Buf ts = {};
                 defer ts.free();
                 type_text(xv, &ts);
-                char msg[300];
-                snprintf(msg, sizeof msg, "in version %s: %.*s() is not a function of the "
-                         "module of %.*s (a generic one isn't done here)", v0.name,
-                         (int)name.len, name.ptr, (int)ts.len, ts.ptr);
-                gen_error(o, callee.name, str.from_c(msg));
+                char msg[400];
+                Type *u = xv ? under(xv) : NULL;
+                bool in_module = !u || !u.def_file || u.def_file.module.len;
+                if (in_module) {
+                    snprintf(msg, sizeof msg, "in version %s: %.*s() is not a function of the "
+                             "module of %.*s", v0.name, (int)name.len, name.ptr, (int)ts.len, ts.ptr);
+                } else {
+                    snprintf(msg, sizeof msg, "%.*s has no %.*s(), which this calls: a file without "
+                             "#module gives its types no functions; put the type and its functions "
+                             "in a module", (int)ts.len, ts.ptr, (int)name.len, name.ptr);
+                }
+                bool at_use = !in_module && o.in_std && v0.use_file && v0.use_tok < v0.use_file.tokens.len;
+                if (at_use) gen_error(v0.use_file, v0.use_tok, str.from_c(msg));
+                else gen_error(o, callee.name, str.from_c(msg));
                 return false;
             }
             int diff = depth(pt) - depth(xv);
@@ -860,6 +870,14 @@ static {
             map_token(v, callee.op, "");                        // .
             map_token(v, callee.name, "");                      // grow
             map_token(v, callee.last + 1, call.kids.len > 1 ? ", " : "");   // (
+            str.Buf last = {};                                  // the default values left out
+            defer last.free();
+            if (!defaults_on_t(o, callee.name, &to, call.kids.len, &last)) return false;
+            if (last.len) {
+                v = &gen_of(f).instances[i];
+                add_token_so_far(o, v, call.last, &last);
+                map_token(v, call.last, last);
+            }
         }
         return true;
     }

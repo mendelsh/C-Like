@@ -1023,6 +1023,47 @@ static {
         return m.make(ty, parts);
     }
 
+    bool has_designated(ast.Node *items) {
+        for (size_t k = 0; k < items.kids.len; k++) {
+            if (items.kids[k].kind == ast.DESIGNATED) return true;
+        }
+        return false;
+    }
+
+    // A vector's { } with items by name: {.x = 1, .z = 3} (the rest 0).
+    spirv.Value gc_vec_named(GpuCode *g, Typer *t, ast.Node *items, spirv.Ty *ty) {
+        spirv.Module *m = &g.m;
+        spirv.Ty *one = spirv.scalar_of(ty);
+        spirv.Value all[16];
+        for (unsigned i = 0; i < ty.count; i++) all[i] = m.zero(one);
+        size_t next = 0;
+        for (size_t k = 0; k < items.kids.len; k++) {
+            ast.Node *it = items.kids[k];
+            if (it.kind == ast.DESIGNATED) {
+                size_t at[4], d = it.first;
+                next = str.NONE;
+                if (text.is_punct(&t.toks[d], "[") && it.op == d + 3 && t.toks[d + 1].kind == text.NUMBER) {
+                    next = (size_t)strtoull(t.toks[d + 1].text.ptr, NULL, 0);
+                } else if (vec_item_named(t.toks, it, ty.count, at) && text.is_punct(&t.toks[d], ".")) {
+                    next = at[0];
+                }
+                it = it.kids[0];
+            }
+            if (next >= ty.count) {
+                gc_error(g, t.f, items.kids[k].first, "not an item of this vector");
+                return gc_bad(g);
+            }
+            spirv.Value v = gc_expr(g, t, it);
+            if (g.c.failed) return v;
+            if (!spirv.is_scalar(v.ty)) {
+                gc_error(g, t.f, it.first, "a vector's item has to be a number");
+                return gc_bad(g);
+            }
+            all[next++] = m.convert(v, one);
+        }
+        return m.make(ty, all[0..ty.count]);
+    }
+
     // The same for a vector or a matrix: numbers, vectors (a matrix's
     // columns: a { } each).
     spirv.Value gc_numbers(GpuCode *g, Typer *t, ast.Node *items, const Type *want, spirv.Ty *ty) {
@@ -1041,11 +1082,12 @@ static {
         spirv.Ty *one = spirv.scalar_of(ty);
         unsigned rows = mat ? ty.elem.count : ty.count, most = mat ? rows * ty.count : rows;
         spirv.Value all[16];
+        if (!mat && has_designated(items)) return gc_vec_named(g, t, items, ty);   // {.x = 1, .z = 3}
         unsigned n = 0;
         for (size_t k = 0; k < items.kids.len; k++) {
             ast.Node *it = items.kids[k];
             if (it.kind == ast.DESIGNATED) {
-                gc_error(g, t.f, it.first, "a designated item in a vector's or matrix's { } "
+                gc_error(g, t.f, it.first, "a designated item in a matrix's { } "
                          "(on the GPU: the items in order)");
                 return gc_bad(g);
             }

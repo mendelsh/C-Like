@@ -1,0 +1,32 @@
+// A receiver call on a value whose type is a generic's type name, that
+// type a generic struct: the module's generic function, its version for the
+// struct's types (a #generic module's, and one with its own [T]).
+// Default parameters are filled in.
+// strict
+#import std/list
+#import std/map
+#import bag
+#import plain
+#include <stdio.h>
+[T] size_t cnt([T]list.List *l) { l.reserve(40); return l.len; }
+[T] void add2(T a, [T]list.List *l) { l.push(a); l.push(a); }
+[M, K, V] V index_or_add(M *m, K k, V v) { m.insert(&k, &v); return *m.get_ptr(&k); }
+[M] void drop(M *m) { m.free(); }
+[B] int fill(B *b) { b.set(3); b.set(4); return b.get() + b.count(5) + b.count(); }
+[B] int more(B b) { B m = b.moved(); return b.count() * 100 + (int)m.get(); }
+int main(void) {
+    [int]list.List l = {};
+    defer l.free();
+    add2(5, &l);
+    printf("%zu %d\n", cnt(&l), l[1]);
+    [int, int]map.Map *m = map.create_map();
+    printf("%d\n", index_or_add(m, 3, 4));
+    drop(m);
+    [int]bag.Bag b = {};
+    [double]bag.Bag d = {};
+    int i = fill(&b), k = fill(&d);
+    printf("%d %d %d %d\n", i, k, more(b), more(d));
+    plain.Dot p = {2};
+    printf("%d\n", more(p));
+    return 0;
+}

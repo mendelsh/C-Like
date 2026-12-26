@@ -788,9 +788,6 @@ clc's. `$` can't be part of a name. `#module`, `#import`, `#generic`,
 
 - **Import what you name.** `list.List` in a file needs `#import std/list`
   in that file, even when another module imports it.
-- **A generic call inside a `{ }` item** (`return {map.create_map(), 0};`)
-  can't see its type: name the version (`[int, int]map.create_map()`) or
-  assign it to a typed variable first.
 - **Receivers need a module.** `p.len2()` on a struct declared outside any
   module is C's error "has no member named len2". Put the type in a module.
 - **A list's slice is a view.** A slice taken from a std list (or a copy of
@@ -807,10 +804,8 @@ clc's. `$` can't be part of a name. `#module`, `#import`, `#generic`,
 - **Defaults through function pointers**: none (C pointers don't carry
   them).
 - **`-D` doesn't reach module macros** (they are renamed).
-- **A generic function whose head starts with a macro** (`COLD Slot *f(...)`
-  with `COLD` an `#if`-chosen macro) keeps the generic's type names
-  unrenamed in C ("unknown type name"). Write the attribute itself or keep
-  generic types out of such a head.
+- **A macro before a function's type** (`COLD Slot *f(...)`) may only give
+  attributes and words like `inline`, in every `#if` branch that defines it.
 - **A struct declared inside a function** can't be a slice's item or a
   generic's argument, and `item[] a` (type first) doesn't parse for it:
   declare structs at the top level.

@@ -649,6 +649,37 @@ static {
         return true;
     }
 
+    // The one type both arms of n, a ?:, have (a char where C makes them
+    // an int: c ? x : '_', x a char; a plain number that fits is the other
+    // arm's type), or NULL.
+    Type *arms_type(Typer *w, ast.Node *n) {
+        while (n.kind == ast.PAREN) n = n.kids[0];
+        if (n.kind != ast.TERNARY) return NULL;
+        Type *t[2];
+        size_t tok[2];
+        bool negative[2], number[2];
+        for (int i = 0; i < 2; i++) {
+            ast.Node *arm = n.kids[i + 1];
+            number[i] = plain_number(w, arm, &tok[i], &negative[i]);
+            t[i] = number[i] ? NULL : arms_type(w, arm);
+            if (!t[i] && !number[i]) t[i] = expr_type(w, arm);
+            if (!number[i] && unknown(t[i])) return NULL;
+        }
+        if (number[0] && number[1]) return NULL;
+        for (int i = 0; i < 2; i++) {
+            if (!number[i]) continue;
+            Base b = arith_base(t[1 - i]);
+            return b != T_UNKNOWN && number_fits(&w.toks[tok[i]], negative[i], b) == 1 ? t[1 - i] : NULL;
+        }
+        return same_c(without_top_const(t[0]), without_top_const(t[1])) ? without_top_const(t[0]) : NULL;
+    }
+
+    // Is n a ?: whose arms are both a t?
+    bool same_arms(Typer *w, ast.Node *n, Type *t) {
+        Type *a = arms_type(w, n);
+        return a && same_c(without_top_const(a), without_top_const(t));
+    }
+
     struct Binding {
         int k;               // which type name
         Type *type;          // what it is here
@@ -890,6 +921,13 @@ static {
                                 loose[k] = false;
                                 source[k] = arg;
                             }
+                        } else if (found[m].loose && bare == k && same_arms(w, arg, types[k])) {
+                            // b.push(c ? x : '_'), b's items and x chars:
+                            // an int only by C's rule
+                        } else if (loose[k] && source[k] && same_arms(w, source[k], found[m].type)) {
+                            types[k] = found[m].type;
+                            loose[k] = found[m].loose;
+                            source[k] = arg;
                         } else if (!same_c(types[k], found[m].type)) {
                             str.Buf t1 = {}, t2 = {};
                             defer {
@@ -2682,14 +2720,24 @@ static {
 
 }
 
+// The function a receiver call on a generic's T calls, for its default
+// values (defaults_on_t).
+struct Target {
+    program.File *file;
+    ast.Node *func;
+    ast.Node *gdef;                      // generic: its types
+    Type *types[MAX_TYPE_PARAMS];
+};
+
 // For a receiver call x.name(...) with x of type xt (a version's type: a
 // module type, or a typedef of one): the C name of the function to call
 // (cl_module_alloc_grow, added to *cname), its first parameter's type,
 // and whether it gives back its first parameter (return x;). false if
-// there is none, or it is a generic function other than a #generic
-// module's (whose version is the receiver type's: m.get_ptr() on a
-// [int, int]map.Map is [int, int, ...]get_ptr; made for file f's item).
-bool receiver_target(Type *xt, str.Str name, str.Buf *cname, Type **pt, bool *gives_back,
+// there is none. A #generic module's: its version is the receiver type's
+// (m.get_ptr() on a [int, int]map.Map is [int, int, ...]get_ptr; made for
+// file f's item); another generic function's types come from its first
+// parameter ([T] void clear([T]Box *b)), false if that doesn't give all.
+bool receiver_target(Type *xt, str.Str name, str.Buf *cname, Type **pt, bool *gives_back, Target *to,
                      program.File *f = NULL, size_t item = 0) {
     Type *t = as_module_type(xt);
     if (!t) return false;
@@ -2697,12 +2745,29 @@ bool receiver_target(Type *xt, str.Str name, str.Buf *cname, Type **pt, bool *gi
     program.File *fo;
     ast.Node *func = module_function(&t, name, &gdef, &fo);
     if (!func) return false;
+    *to = {};
+    to.file = fo;
+    to.func = func;
+    to.gdef = gdef;
     if (gdef) {
         Type *u = under(t);
-        if (!f || !gdef.module_generic || !u || u.kind != TY_GENERIC || u.args.len != gdef.names.len) {
-            return false;
+        if (!f || !u) return false;
+        Type **types = to.types;
+        size_t count = gdef.names.len;
+        if (gdef.module_generic) {
+            if (u.kind != TY_GENERIC || u.args.len != count) return false;
+            for (size_t k = 0; k < count; k++) types[k] = u.args[k];
+        } else {
+            Binding found[2 * MAX_TYPE_PARAMS];
+            size_t nfound = 0;
+            Type *pat = func.names.len ? param_type(fo, func, func.names[0]) : NULL;
+            if (!pat || !match_type(fo, gdef, pat, with_depth(t, depth(pat)), found, &nfound)) return false;
+            for (size_t k = 0; k < nfound; k++) types[found[k].k] = found[k].type;
+            for (size_t k = 0; k < count; k++) {
+                if (!types[k] || unknown(types[k])) return false;
+            }
         }
-        const char *v = generic_version(f, fo, gdef, u.args[0..u.args.len], item);
+        const char *v = generic_version(f, fo, gdef, types[0..count], item);
         if (!v) return false;
         cname.add(str.from_c(v));
         *pt = func.names.len ? param_type(fo, func, func.names[0]) : NULL;

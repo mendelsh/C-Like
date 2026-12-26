@@ -1,0 +1,14 @@
+// offsetof of a generic's struct, by its name in its module and by [T]Slot.
+// strict
+#import box
+#include <stdio.h>
+[T] struct Slot { char a; T v; };
+[T] size_t off(T x) { (void)x; return offsetof([T]Slot, v); }
+typedef [short]Slot SS;
+int main(void) {
+    [double]box.Box b = {1.0, 2};
+    [short]box.Box s = {1, 2};
+    printf("%zu %zu %zu\n", b.where(), s.where(), offsetof([double]box.Slot, v));
+    printf("%zu %zu %zu %zu\n", offsetof([double]Slot, v), off(1.0), off((short)1), offsetof(SS, v));
+    return 0;
+}

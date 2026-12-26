@@ -32,7 +32,7 @@
 //
 // Sections: some # lines must stay between the items around them:
 // #pragma (not #pragma once), #undef, #line, and a #define of a name
-// defined before. Each of them starts a new section. The 5 parts are
+// defined before as something else. Each of them starts a new section. The 5 parts are
 // sorted inside each section, and the sections stay in the order they
 // are written. Only prototypes move up further: to the first section
 // where the types in their head are known.
@@ -136,7 +136,7 @@ static {
         bool library;             // a module's C code for a C project
         int section;              // the section new pieces go in
         int sections;             // how many there are
-        [str.Str]list.List macros;   // the names #defined so far
+        [str.Str]list.List macros;   // the #defines so far: MAX 3
         // while sorting: each declared name's (piece, name) entries
         [str.Str, size_t]map.Map *decl_first;    // name -> its first entry + 1
         [DeclRef]list.List decl_refs;
@@ -214,20 +214,26 @@ static {
         return s[start..c];
     }
 
-    // Notes a #define's name. true if it was #defined before (then the
-    // new one must stay where it is written).
+    // Notes a #define. true if its name was #defined before as something
+    // else (then the new one must stay where it is written; the same line
+    // again changes nothing).
     bool note_macro(Order *o, const text.Token *t) {
-        str.Str s = directive_arg(t);
+        str.Str name = directive_arg(t);
+        str.Str all = name.ptr[0..(size_t)(t.text.ptr + t.text.len - name.ptr)];   // MAX 3
+        bool same = false, other = false;
         for (size_t i = 0; i < o.macros.len; i++) {
-            if (str.eq(o.macros[i], s)) return true;
+            str.Str m = o.macros[i];
+            if (!str.starts_with(m, name) || (m.len > name.len && is_name_char(m[name.len]))) continue;
+            if (str.eq(m, all)) same = true;
+            else other = true;
         }
-        o.macros.push(s);
-        return false;
+        if (!same) o.macros.push(all);
+        return other;
     }
 
     // Does # line t have to stay between the items around it? #pragma
     // (it can change the code after it: #pragma pack), #undef, #line, and
-    // a #define of a name defined before.
+    // a #define of a name defined before as something else.
     bool is_pin(Order *o, const text.Token *t) {
         if (directive_is(t, "define")) return note_macro(o, t);
         if (directive_is(t, "pragma")) return !str.eq(directive_arg(t), "once");
@@ -2077,6 +2083,11 @@ bool emit_header(program.Program *prog, program.File *files[..], str.Buf *out, b
     if (pow_used) power_helpers(out, false);
     pow_used = pow_used || pow_before;
     if (rot) *uses_rotate = true;
+    if (str.find(body, "CL_UNUSED_") != str.NONE) {     // (a private function of std's)
+        out.add("#ifndef CL_UNUSED_\n");
+        out.add(UNUSED_MARK);
+        out.add("#endif\n");
+    }
     out.add(body);
     out.add("\n#ifdef __cplusplus\n}\n#endif\n\n#endif\n");
     return ok;

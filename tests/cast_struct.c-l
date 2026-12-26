@@ -1,0 +1,20 @@
+// A struct cast to its own type (C has no such cast; Microsoft's compiler
+// refuses it): only the value is written, also in a generic's version.
+// strict
+#import std/vec
+#import std/list
+#include <stdio.h>
+struct Q { int x, y; };
+[T] T same(T x) { T y = (T)x; return (T)(y); }
+int main(void) {
+    Q r = {1, 2};
+    Q s = (struct Q)r, t = same(r);
+    vec.vec3 v = (vec.vec3)vec.normalize((vec.vec3){3, 0, 4});
+    int k = ((Q)s).y + same(4) + (int)2.5;
+    [int]list.List l = {};
+    l.push(3);
+    int[..] sl = (int[..])l[0..1];
+    printf("%d %d %g %d %d\n", s.y, t.y, v.z, k, sl[0]);
+    l.free();
+    return 0;
+}

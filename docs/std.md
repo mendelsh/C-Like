@@ -875,7 +875,8 @@ column); `quat`. Plain C layout (vec3 is 12 bytes).
 The arithmetic is Box3D's, in its order (std/physics/rigid runs on it:
 the same bits): a dot product adds from the first product, `quat_rotate`
 is `v + 2 u x (u x v + w v)`. A C function's result beside a vector
-(`v * sqrtf(x)`) is taken for a number.
+(`v * sqrtf(x)`) is taken for a number. Items by name work in a `{ }`:
+`vec3 v = {.x = 1, .z = 3};` (the rest 0).
 
 ```c
 #include <stdio.h>

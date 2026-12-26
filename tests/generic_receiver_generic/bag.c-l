@@ -1,0 +1,6 @@
+#module bag
+[T] struct Bag { T v; int n; };
+[T] void set([T]Bag *b, T v) { b.v = v; b.n++; }
+[T] T get([T]Bag *b) { return b.v; }
+[T] int count([T]Bag *b, int more = 5) { return b.n + more; }
+[T] [T]Bag moved([T]Bag *b, T by = (T)1, [T]Bag from = {7, 0}) { return {b.v + by + from.v, b.n}; }

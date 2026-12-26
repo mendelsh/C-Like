@@ -1,0 +1,144 @@
+// Macros that are only attributes, in front of a function's or a
+// variable's type:
+//
+//     #if defined(_MSC_VER)
+//     #define COLD __declspec(noinline)
+//     #else
+//     #define COLD __attribute__((cold, noinline))
+//     #endif
+//     COLD Slot *find(Map *m, const K *k) { ... }
+//
+// The C compiler expands them (each #if branch has its own), so clc sees
+// COLD where a type's name could be: a name whose every #define gives only
+// attributes and words like inline (or nothing) is passed over.
+#module types
+
+#import std/str
+#import std/list
+#import text
+#import names
+#import program
+
+static {
+
+    // A module's (or the program's file's) attribute macros, by its first
+    // file; found at the first question.
+    struct AttrMacros {
+        program.File *first;
+        [str.Str]list.List names;
+    };
+    [AttrMacros]list.List attr_macros;
+
+    struct MacroLine {
+        str.Str name;
+        str.Str body;
+    };
+
+    bool in_names(const str.Str names[..], str.Str s) {
+        for (size_t i = 0; i < names.len; i++) {
+            if (str.eq(names[i], s)) return true;
+        }
+        return false;
+    }
+
+    // Is s[i ..] at a comment? Then i is moved past it.
+    bool skip_comment(str.Str s, size_t *i) {
+        if (*i + 1 >= s.len || s[*i] != '/' || (s[*i + 1] != '/' && s[*i + 1] != '*')) return false;
+        size_t end = s[*i + 1] == '/' ? str.NONE : str.find(s[*i + 2..], "*/");
+        *i = end == str.NONE ? s.len : *i + 2 + end + 2;
+        return true;
+    }
+
+    // Only attributes: __attribute__((...)), [[...]], inline, __cdecl, and
+    // macros known to be (known)?
+    bool only_attributes(str.Str s, const str.Str known[..]) {
+        size_t i = 0;
+        while (i < s.len) {
+            char c = s[i];
+            if (c == ' ' || c == '\t' || c == '\\' || c == '\n' || c == '\r') {
+                i++;
+                continue;
+            }
+            if (skip_comment(s, &i)) continue;
+            size_t n = 0;
+            while (i + n < s.len && is_word_char(s[i + n])) n++;
+            text.Token t = {};
+            t.kind = text.NAME;
+            t.text = s[i..i + n];
+            bool parens = n && is_attr_word(&t);
+            if (n && !parens) {
+                unsigned flag = storage_flag(&t);
+                if ((!flag || flag == TS_TYPEDEF) && !is_bare_attr_word(&t) && !in_names(known, t.text)) return false;
+                i += n;
+                continue;
+            }
+            i += n;
+            while (i < s.len && (s[i] == ' ' || s[i] == '\t')) i++;
+            if (i + 1 >= s.len || (parens ? s[i] != '(' : s[i] != '[' || s[i + 1] != '[')) return false;
+            int depth = 0;
+            for (; i < s.len; i++) {
+                if (s[i] == '(' || s[i] == '[') depth++;
+                if ((s[i] == ')' || s[i] == ']') && --depth == 0) break;
+            }
+            if (i == s.len) return false;
+            i++;
+        }
+        return true;
+    }
+
+    // f's #define lines (NAME value: not NAME(a, b) value), into *out.
+    void define_lines(const program.File *f, [MacroLine]list.List *out) {
+        for (size_t i = 0; i < f.tokens.len; i++) {
+            str.Str rest;
+            if (f.tokens[i].kind != text.DIRECTIVE || !names.directive_word(&f.tokens[i], "define", &rest)) continue;
+            size_t n = 0;
+            while (n < rest.len && is_word_char(rest[n])) n++;
+            MacroLine line = {rest[0..n], rest[n..]};
+            if (n) out.push(line);
+        }
+    }
+
+    const str.Str *attr_macros_of(program.File *f, size_t *count) {
+        program.File *first = program.part_of(f, 0);
+        for (size_t k = 0; k < attr_macros.len; k++) {
+            if (attr_macros[k].first != first) continue;
+            *count = attr_macros[k].names.len;
+            return attr_macros[k].names.ptr;
+        }
+        [MacroLine]list.List lines = {};
+        defer lines.free();
+        for (size_t p = 0; p < program.part_count(f); p++) {
+            program.File *h = program.part_of(f, p);
+            define_lines(h, &lines);
+            for (size_t k = 0; k < h.headers.len; k++) {
+                if (!h.headers[k].has_sys_macros) define_lines(h.headers[k], &lines);
+            }
+        }
+        AttrMacros found = {first, {}};
+        for (int round = 0; round < 3; round++) {    // (one can use another)
+            for (size_t i = 0; i < lines.len; i++) {
+                bool all = only_attributes(lines[i].body, found.names);   // (few are: a big header has
+                if (!all || in_names(found.names, lines[i].name)) continue;   // thousands of others)
+                for (size_t k = 0; k < lines.len && all; k++) {
+                    if (str.eq(lines[k].name, lines[i].name)) all = only_attributes(lines[k].body, found.names);
+                }
+                if (all) found.names.push(lines[i].name);
+            }
+        }
+        attr_macros.push(found);
+        *count = found.names.len;
+        return found.names.ptr;
+    }
+
+}
+
+// Is token i of f a macro that is only attributes, with more of the
+// declaration after it (COLD int f; not a variable COLD;)?
+bool is_attr_macro(program.File *f, const text.Token toks[..], size_t i, size_t end) {
+    if (i + 1 >= end || toks[i].kind != text.NAME) return false;
+    const text.Token *next = &toks[i + 1];
+    if (next.kind != text.NAME && !text.is_punct(next, "[")) return false;
+    size_t count;
+    const str.Str *known = attr_macros_of(f, &count);
+    return count && in_names(known[0..count], toks[i].text);
+}

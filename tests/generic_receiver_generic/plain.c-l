@@ -1,0 +1,5 @@
+#module plain
+struct Dot { int x; };
+int count(const Dot *d, int by = 3) { return d.x * by; }
+Dot moved(Dot d, int by = 4) { return {d.x + by}; }
+int get(Dot d) { return d.x; }

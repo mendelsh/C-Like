@@ -57,6 +57,9 @@
 #define WAITS 2097152u
 // a function whose body another module's GPU code uses
 #define BODY_USED 4194304u
+// a cast of a struct to its own type, (point)p: C has none (Microsoft's
+// compiler refuses it), so only p is written
+#define NO_CAST 8388608u
 
 typedef const text.Token Tokens[..];
 typedef [Node *, 0, arena.Arena]list.List Kids;

@@ -1,0 +1,20 @@
+// const T * with T a slice: a pointer to a const slice in C.
+// strict
+#include <stdio.h>
+#import std/list
+#import std/sort
+[T] size_t len_of(const T *x) { return x.len; }
+[T] size_t len_v(const T x) { return x.len; }
+[T] bool longer(const T *a, const T *b) { return a.len > b.len; }
+int main(void) {
+    int[3] a = {1, 2, 3};
+    int[..] s = a;
+    const int[..] c = a;
+    const size_t n = len_v(s) + len_v(c);
+    [int[..]]list.List l = {};
+    [const int[..]]list.List k = {};
+    l.push(s); k.push(c);
+    printf("%zu %zu %zu %zu %zu %d\n", len_of(&s), len_of(&c), n, l[0].len, k[0].len, longer(&s, &l[0]));
+    l.free(); k.free();
+    return 0;
+}

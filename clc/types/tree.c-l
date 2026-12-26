@@ -406,6 +406,8 @@ static {
                 if (i == end) r.failed = true;
                 else i++;
                 have = true;
+            } else if (is_attr_macro(r.f, toks, i, end)) {
+                i++;                                     // COLD int f(void)
             } else if (have) {
                 break;                                   // the declared name
             } else {
