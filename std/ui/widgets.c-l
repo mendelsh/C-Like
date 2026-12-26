@@ -4,6 +4,7 @@
 #module ui
 
 #import std/gfx/font
+#import std/gpu
 #import std/vec
 #import std/str
 #import std/truetype
@@ -22,8 +23,15 @@ static {
     // keyboard chose (keys.c-l; u.by_key).
     bool interact(Ui *u, uint64_t id, float x0, float y0, float x1, float y1, bool *over, bool *held) {
         bool on = false;
+        if (u.off) {                             // (disabled: only a tooltip's place)
+            on = u.cur >= 0 && u.hover_panel == u.panels[(size_t)u.cur].id && inside(u.in.mouse_x, u.in.mouse_y, x0, y0, x1, y1);
+            *over = *held = u.by_key = false;
+            last(u, id, on, x0, y0, x1, y1);
+            return false;
+        }
         if (u.cur >= 0) {
             Panel *p = &u.panels[(size_t)u.cur];
+            p.live = u.frame;
             on = u.hover_panel == p.id && inside(u.in.mouse_x, u.in.mouse_y, x0, y0, x1, y1) &&
                  u.in.mouse_y >= body_top(p) && u.in.mouse_y < p.y + p.h;
             if (u.keyboard) {
@@ -40,15 +48,45 @@ static {
         if (on && pressed(u) && !u.active) u.active = id;
         *over = on;
         *held = u.active == id;
-        u.last_id = id;                          // (a tooltip's, a context menu's widget)
+        last(u, id, on, x0, y0, x1, y1);
+        u.by_key = u.in.enter && !u.focus && chosen_now(u, id);
+        if (u.by_key) u.in.enter = false;        // (one click)
+        bool clicked = u.by_key || (u.let_go == id && on);
+        if (clicked) u.did |= CLICKED;
+        return clicked;
+    }
+
+    // the last widget (a tooltip's, a context menu's)
+    void last(Ui *u, uint64_t id, bool on, float x0, float y0, float x1, float y1) {
+        u.last_id = id;
         u.last_over = on;
         u.last_x0 = x0;
         u.last_y0 = y0;
         u.last_x1 = x1;
         u.last_y1 = y1;
-        u.by_key = u.in.enter && !u.focus && chosen_now(u, id);
-        if (u.by_key) u.in.enter = false;        // (one click)
-        return u.by_key || (u.let_go == id && on);
+    }
+
+    // p's scroll bar, its right edge at x1, from y0 (view tall, of
+    // content; most: how far it scrolls): dragged, or pressed beside: there
+    void scroll_bar(Ui *u, Panel *p, float x1, float y0, float view, float content, float most) {
+        uint64_t id = p.id ^ 0x7363726f6cull;
+        float len = fminf(fmaxf(view * view / content, 12), view), room = fmaxf(view - len, 1);
+        float at = p.scroll / most * room;
+        bool on = u.hover_panel == p.id && (!u.active || u.active == id) &&
+                  inside(u.in.mouse_x, u.in.mouse_y, x1 - 9, y0, x1 + 2, y0 + view);
+        if (on && pressed(u) && !u.active) {
+            u.active = id;
+            u.drag = 4;
+            float from = u.in.mouse_y - y0 - at;
+            u.drag_y = from >= 0 && from < len ? from : len / 2;
+        }
+        if (u.active == id && (u.in.buttons & 1)) {
+            p.scroll = fminf(fmaxf((u.in.mouse_y - y0 - u.drag_y) / room, 0), 1) * most;
+            at = p.scroll / most * room;
+            on = true;
+        }
+        float wide = on ? 6 : 3;
+        u.box(x1 - wide, y0 + at, x1, y0 + at + len, on ? u.style.text : u.style.dim, wide / 2);
     }
 
     // a line of text's top in a widget at y (h tall): its middle
@@ -84,14 +122,6 @@ static {
 
 }
 
-// Text, a row of it.
-void label(Ui *u, const char text[..]) {
-    float x, y, w;
-    place(u, u.style.row, &x, &y, &w);
-    if (!w) return;
-    text_cut(u, x, text_y(u, y, u.style.row), text, u.style.text, x, y, x + w, y + u.style.row);
-}
-
 // A space h pixels tall (0: a row's).
 void space(Ui *u, float h = 0) {
     float x, y, w;
@@ -105,85 +135,122 @@ void separator(Ui *u) {
     if (w) fill(u, x, y + u.style.gap / 2, x + w, y + u.style.gap / 2 + 1, u.style.line);
 }
 
-// A button: true the frame it's clicked (let go on it).
-bool button(Ui *u, const char text[..]) {
-    float x, y, w, h = u.style.row;
-    place(u, h, &x, &y, &w);
-    if (!w) return false;
-    str.Str s = text;
-    bool over, held;
-    bool clicked = interact(u, id_of(u, s), x, y, x + w, y + h, &over, &held);
-    box(u, x, y, x + w, y + h, held && over ? u.style.button_down : lit(u, over) ? u.style.button_hot : u.style.button,
-        u.style.radius);
-    str.Str t = shown(s);
-    float tw = u.face.width(t);
-    text_cut(u, roundf(x + (w - tw) / 2), text_y(u, y, h), t, u.style.text, x, y, x + w, y + h);
-    return clicked;
+// A button: true the frame it's clicked (let go on it, or Enter). icon: a
+// picture before its text, as tall as it (text "##name": the picture alone).
+bool button(Ui *u, const char text[..], gpu.Texture icon = {}) {
+    Spot s = u.widget(text, height_of(u, BUTTON));
+    if (!s.w) return false;
+    float tw = u.face.width(s.text), pad = pad_of(u, BUTTON);
+    float iw = icon.id && icon.h ? roundf(u.face.line_height * (float)icon.w / (float)icon.h) : 0;
+    float lead = iw && s.text.len ? iw + u.style.pad : iw;
+    u.need(tw + lead + pad * 2);
+    u.draw_back(&s, BUTTON);
+    if (!iw) {
+        u.draw_text(&s, BUTTON, s.text);
+        return s.clicked;
+    }
+    int align = u.style.of[BUTTON].align;
+    Look l = u.look(&s, BUTTON);
+    float x = align == LEFT ? s.x + pad : align == RIGHT ? s.x + s.w - pad - tw - lead : roundf(s.x + (s.w - tw - lead) / 2);
+    float iy = text_y(u, s.y, s.h);
+    u.picture_at(x + l.shift, iy, x + l.shift + iw, iy + u.face.line_height, icon, (l.text & 0xff000000u) | 0xffffff);
+    text_cut(u, x + lead + l.shift, iy, s.text, l.text, s.x, s.y, s.x + s.w + l.shift, s.y + s.h);
+    return s.clicked;
 }
 
 // A check box and its label: *on turned over by a click. true when it
-// changed.
+// changed. (u.toggle: a switch.)
 bool check(Ui *u, const char text[..], bool *on) {
-    float x, y, w, h = u.style.row;
-    place(u, h, &x, &y, &w);
-    if (!w) return false;
-    str.Str s = text;
-    bool over, held;
-    bool clicked = interact(u, id_of(u, s), x, y, x + w, y + h, &over, &held);
-    if (clicked) *on = !*on;
-    float b = h - u.style.pad * 2, bx = x, by = y + u.style.pad;
-    if (*on) ticked(u, bx, by, bx + b, by + b, u.style.accent, u.style.radius * 0.6f, rgb(0xffffff));
-    else box(u, bx, by, bx + b, by + b, lit(u, over) ? u.style.button_hot : u.style.field, u.style.radius * 0.6f, u.style.border, 1);
-    text_cut(u, x + b + u.style.pad, text_y(u, y, h), shown(s), u.style.text, x, y, x + w, y + h);
-    return clicked;
+    Spot s = u.widget(text, height_of(u, CHECK));
+    if (!s.w) return false;
+    if (s.clicked) {
+        *on = !*on;
+        u.did |= CHANGED;
+    }
+    float pad = pad_of(u, CHECK), b = s.h - u.style.pad * 2, bx = s.x, by = s.y + u.style.pad, r = u.style.radius * 0.6f;
+    u.need(u.face.width(s.text) + b + pad);
+    u.draw_back(&s, CHECK);
+    Look l = u.look(&s, CHECK);
+    if (l.back >> 24) bx += pad;
+    float k = glide(u, s.id ^ 0x6f6eull, *on ? 1 : 0, 25);
+    uint32_t back = mix(u.style.field, u.style.button_hot, s.hot);
+    if (k < 1) u.box(bx, by, bx + b, by + b, s.off ? paler(back, 0.5f) : back, r, s.off ? paler(u.style.border, 0.5f) : u.style.border, 1);
+    if (k > 0) ticked(u, bx, by, bx + b, by + b, paler(l.accent, k), r, paler(rgb(0xffffff, s.off ? 0.5f : 1), k));
+    text_cut(u, bx + b + pad, text_y(u, s.y, s.h), s.text, l.text, s.x, s.y, s.x + s.w, s.y + s.h);
+    return s.clicked;
 }
 
 // a slider, step at a time by the keyboard
-static bool slide(Ui *u, const char text[..], float *v, float lo, float hi, float step) {
-    float x, y, w, h = u.style.row;
-    place(u, h, &x, &y, &w);
-    if (!w) return false;
-    str.Str s = text;
-    bool over, held;
-    interact(u, id_of(u, s), x, y, x + w, y + h, &over, &held);
-    float was = *v;
-    if (held && hi > lo) {
-        float k = (u.in.mouse_x - x) / w;
+static bool slide(Ui *u, const char text[..], float *v, float lo, float hi, const char *format, float step) {
+    Spot s = u.widget(text, height_of(u, SLIDER), true);
+    if (!s.w) return false;
+    float was = *v, x0 = s.x, x1 = s.x + s.w, pad = pad_of(u, SLIDER);
+    char line[200], value[64];
+    bool beside = u.style.beside;
+    float knob = roundf(u.face.line_height * 0.66f), vw = 0;
+    if (beside) {                                // (its track between its label and its value)
+        setting(u, &s, SLIDER, &x0, &x1);
+        vw = fmaxf(u.face.width("100%"), u.face.width(written(format, (double)lo, value)));    // (most as wide)
+        vw = fmaxf(vw, u.face.width(written(format, (double)hi, value)));
+        vw = roundf(fmaxf(vw, u.face.width(written(format, (double)(lo + (hi - lo) * 0.777f), value))));
+        x1 -= vw + pad * 1.5f;
+    }
+    float from = x0 + (beside ? knob / 2 : 0), across = x1 - x0 - (beside ? knob : 0);
+    if (s.held && hi > lo && across > 0 && (!beside || (u.press_x >= x0 - pad && u.press_x <= x1 + pad))) {
+        float k = (u.in.mouse_x - from) / across;
         k = k < 0 ? 0 : k > 1 ? 1 : k;
         *v = lo + (hi - lo) * k;
         u.want_cursor = window.CURSOR_RESIZE_H;
     }
-    if (u.keyboard && u.stops.len) u.stops[u.stops.len - 1].slides = true;
-    if (chosen_now(u, u.last_id) && !u.focus && hi > lo && (u.in.left || u.in.right)) {
-        *v += u.in.right ? step : -step;
+    if (s.step && hi > lo) {
+        *v += (float)s.step * step;
         *v = *v < lo ? lo : *v > hi ? hi : *v;
     }
+    if (*v != was) u.did |= CHANGED;
     float k = hi > lo ? (*v - lo) / (hi - lo) : 0;
     k = k < 0 ? 0 : k > 1 ? 1 : k;
-    float r = u.style.radius;
-    box(u, x, y, x + w, y + h, lit(u, over) || held ? u.style.button_hot : u.style.button, r);
-    if (k > 0) box4(u, x, y, x + fmaxf(w * k, r * 2), y + h, u.style.button_down, (vec.vec4){r, k > 0.99f ? r : 0, k > 0.99f ? r : 0, r});
-    char line[160];
-    str.Str t = shown(s);
-    snprintf(line, sizeof line, "%.*s: %.3g", (int)t.len, t.ptr, (double)*v);
-    float tw = u.face.width(line[0..strlen(line)]);
-    text_cut(u, roundf(x + (w - tw) / 2), text_y(u, y, h), line[0..strlen(line)], u.style.text, x, y, x + w, y + h);
+    str.Str t = written(format, (double)*v, value);
+    if (beside) {
+        Look l = u.look(&s, SLIDER);
+        float th = fmaxf(roundf(knob * 0.25f), 2), mid = roundf(s.y + s.h / 2), at = from + across * k;
+        uint32_t rest = u.style.rest ? u.style.rest : u.style.line, kc = u.style.knob ? u.style.knob : 0xffffffffu;
+        u.box(x0, mid - th / 2, x1, mid + th / 2, s.off ? paler(rest, 0.5f) : rest, th / 2);
+        u.box(x0, mid - th / 2, at, mid + th / 2, l.accent, th / 2);
+        u.box(at - knob / 2, mid - knob / 2, at + knob / 2, mid + knob / 2, s.off ? mix(kc, u.style.panel, 0.5f) : kc, knob / 2);
+        u.draw_text(&s, SLIDER, t, RIGHT, x1, s.x + s.w);
+        return *v != was;
+    }
+    Spot lit = s;                                // (dragged off it: still lit)
+    if (s.held) lit.hot = 1;
+    lit.down = 0;
+    Look l = u.look(&lit, SLIDER);
+    float r = radius_of(u, SLIDER);
+    part_box(u, SLIDER, l, s.x, s.y, s.x + s.w, s.y + s.h, r);
+    if (k > 0) box4(u, s.x, s.y, s.x + fmaxf(s.w * k, r * 2), s.y + s.h, l.accent, (vec.vec4){r, k > 0.99f ? r : 0, k > 0.99f ? r : 0, r});
+    snprintf(line, sizeof line, "%.*s%s%.*s", (int)s.text.len, s.text.ptr, s.text.len ? ": " : "", (int)t.len, t.ptr);
+    str.Str all = line[0..strlen(line)];
+    u.need(u.face.width(all) + pad * 2);
+    text_cut(u, roundf(s.x + (s.w - u.face.width(all)) / 2), text_y(u, s.y, s.h), all, l.text, s.x, s.y, s.x + s.w, s.y + s.h);
     return *v != was;
 }
 
 // A slider for *v from lo to hi: dragged (or clicked) along it; its label
-// and value on it. By the keyboard (u.keyboard): a 20th of it at a time.
-// true when *v changed.
-bool slider(Ui *u, const char text[..], float *v, float lo, float hi) {
-    return slide(u, text, v, lo, hi, (hi - lo) / 20);
+// and value on it (u.style.beside: beside it). format: how the value is
+// written, as printf's: "%.1fx"; with a %% in it times 100: "%.0f%%" (0.8
+// is 80%). step: how far a key moves it (0: a 20th of it). true when *v
+// changed.
+bool slider(Ui *u, const char text[..], float *v, float lo, float hi, const char *format = "%.3g", float step = 0) {
+    return slide(u, text, v, lo, hi, format, step > 0 ? step : (hi - lo) / 20);
 }
 
 // The same for a whole number.
-bool slider_int(Ui *u, const char text[..], int *v, int lo, int hi) {
+bool slider_int(Ui *u, const char text[..], int *v, int lo, int hi, const char *format = "%.0f", int step = 0) {
     float f = (float)*v;
-    slide(u, text, &f, (float)lo, (float)hi, fmaxf(roundf((float)(hi - lo) / 20), 1));
+    int was_did = u.did;
+    slide(u, text, &f, (float)lo, (float)hi, format, step > 0 ? (float)step : fmaxf(roundf((float)(hi - lo) / 20), 1));
     int now = (int)lroundf(f);
     bool changed = now != *v;
+    if (!changed) u.did = was_did;
     *v = now;
     return changed;
 }
@@ -205,6 +272,7 @@ bool tree(Ui *u, const char text[..]) {
     }
     uint8_t open = 0;
     u.open.get(&id, &open);
+    u.need(u.face.width(shown(s)) + u.style.pad * 2 + h * 0.5f);
     if (lit(u, over)) box(u, x, y, x + w, y + h, u.style.button, u.style.radius);
     float m = h / 2, a = u.style.row * 0.25f, cx = x + u.style.pad + a;
     if (open) {                                  // (a mark: a wide bar open, a cross folded)

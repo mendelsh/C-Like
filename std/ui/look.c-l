@@ -1,0 +1,379 @@
+// std/ui: how widgets look, and how they move from one look to another
+// (one module: the folder std/ui, see ui.c-l).
+//
+//     u.style = ui.dark(line);                    // ui.light(line), ui.glass(line); line: face.line_height
+//     u.style.accent = ui.rgb(0x3a7bd5);          // a color of the whole theme
+//     ui.Looks *b = &u.style.of[ui.BUTTON];       // one kind of widget: each state's colors,
+//     b.normal.back = ui.NONE;                    //   its corners, padding, height, where its text goes;
+//     b.chosen.text = ui.rgb(0xffffff);           //   what's 0 is the theme's
+//     b.align = ui.LEFT;
+//
+//     u.push_style();                             // for a part of the UI
+//     u.style.of[ui.BUTTON].normal.back = ui.rgb(0x802020);
+//     if (u.button("Delete all")) ...
+//     u.pop_style();
+//
+// A widget of your own (a card, a slot, a minimap):
+//
+//     ui.Spot s = u.widget("Sword", 80);          // 80 tall; or at a place: u.widget_at("Sword", x, y, w, h)
+//     u.box(s.x, s.y, s.x + s.w, s.y + s.h, ui.mix(gray, gold, s.hot), 6);   // s.hot: 0 .. 1, gliding
+//     if (s.clicked) ...                          // the mouse, the keyboard, a gamepad: as std's own
+//
+// or on std's looks: u.draw_back(&s, ui.BUTTON), u.draw_text(&s, ui.BUTTON, s.text),
+// u.look(&s, ui.BUTTON) (its colors now).
+//
+// Anything else that moves: float in = u.ease("menu", open) glides from 0 to 1 when open turns true (with
+// u.begin's dt; without: at once).
+#module ui
+
+#import std/gfx/font
+#import std/gpu
+#import std/vec
+#import std/str
+#import std/list
+#import std/map
+#include <math.h>
+
+// Color a turned into b by t (0 .. 1).
+uint32_t mix(uint32_t a, uint32_t b, float t) {
+    if (t <= 0 || a == b) return a;
+    if (t >= 1) return b;
+    // (from or to nothing: the other's color, fading)
+    if (!(a >> 24)) a = b & 0xffffff;
+    if (!(b >> 24)) b = a & 0xffffff;
+    uint32_t out = 0;
+    for (int i = 0; i < 32; i += 8) {
+        float x = (float)(a >> i & 255), y = (float)(b >> i & 255);
+        out |= (uint32_t)(x + (y - x) * t + 0.5f) << i;
+    }
+    return out;
+}
+
+// Color c, its alpha times by.
+static uint32_t paler(uint32_t c, float by) {
+    return (c & 0xffffff) | (uint32_t)((float)(c >> 24) * by + 0.5f) << 24;
+}
+
+static {
+
+    // the value id on its way to to: where it is now (begin's dt; 0: there)
+    float glide(Ui *u, uint64_t id, float to, float speed, float from = -1e30f) {
+        if (u.dt <= 0) return to;
+        size_t at = 0;
+        if (!u.glide_at.get(&id, &at)) {
+            at = u.glides.len;
+            u.glide_at.insert(&id, &at);
+            u.glides.push((Glide){id, 0, 0});
+        }
+        Glide *g = &u.glides[at];
+        if (g.frame == u.frame) return g.v;      // (asked for twice)
+        if (g.frame + 1 < u.frame) g.v = from > -1e29f ? from : to;      // (new, or gone for a while)
+        g.frame = u.frame;
+        g.v += (to - g.v) * (1 - expf(-speed * u.dt));
+        if (fabsf(to - g.v) < 0.002f * fmaxf(1, fabsf(to))) g.v = to;
+        return g.v;
+    }
+
+    // values and faces not used for a while: gone (at u.end)
+    void tidy(Ui *u) {
+        for (size_t i = 0; i < u.sharp.len;) {
+            if (u.sharp[i].frame + 2 >= u.frame) {
+                i++;
+                continue;
+            }
+            u.sharp[i].face.free();
+            u.sharp.remove(i);
+        }
+        if (u.frame % 512 || !u.glides.len) return;
+        [Glide]list.List kept = {};
+        u.glide_at.free();
+        u.glide_at = map.create_map();
+        for (size_t i = 0; i < u.glides.len; i++) {
+            Glide g = u.glides[i];
+            if (g.frame + 2 < u.frame) continue;
+            size_t at = kept.len;
+            u.glide_at.insert(&g.id, &at);
+            kept.push(g);
+        }
+        u.glides.free();
+        u.glides = kept;
+    }
+
+    // a color of a state: its own, else the normal one's, else the theme's
+    uint32_t first(uint32_t a, uint32_t b, uint32_t c) {
+        return a ? a : b ? b : c;
+    }
+
+    Look over_look(Look l, Look normal, Look theme) {
+        return (Look){first(l.back, normal.back, theme.back), first(l.border, normal.border, theme.border),
+                      first(l.text, normal.text, theme.text), first(l.accent, normal.accent, theme.accent),
+                      first(l.bar, normal.bar, theme.bar), l.shift != 0 ? l.shift : theme.shift};
+    }
+
+    // the theme's own look of a kind: normal, chosen, held
+    void theme_looks(const Style *s, int part, Look *normal, Look *chosen, Look *held) {
+        Look n = {.text = s.text, .accent = s.accent}, c, h;
+        switch (part) {
+        case BUTTON: case COMBO: n.back = s.button; break;
+        case SLIDER:
+            if (!s.beside) {
+                n.back = s.button;
+                n.accent = s.button_down;
+            }
+            break;
+        case FIELD: n.back = s.field; n.border = s.border; break;
+        case FRAME: n.back = s.panel; n.border = s.border; break;
+        case METER: n.back = s.rest ? s.rest : s.line; break;
+        case KEY: n.back = s.button; n.border = s.border; break;
+        case NOTE: n.back = s.field; n.border = s.border; n.bar = s.accent; break;
+        case ENTRY: n.text = s.dim; break;
+        default: break;
+        }
+        c = n;
+        switch (part) {
+        case BUTTON: case COMBO: case ITEM: c.back = s.button_hot; break;
+        case SLIDER: c.back = s.beside ? s.button : s.button_hot; break;
+        case TOGGLE: case CHOICE: c.back = s.button; break;
+        case ENTRY:
+            c.text = s.text;
+            c.bar = s.accent;
+            c.shift = roundf(s.row * 0.2f);
+            break;
+        default: break;
+        }
+        h = c;
+        if (part == BUTTON) h.back = s.button_down;
+        *normal = n;
+        *chosen = c;
+        *held = h;
+    }
+
+    Look mix_looks(Look a, Look b, float t) {
+        if (t <= 0) return a;
+        if (t >= 1) return b;
+        return (Look){mix(a.back, b.back, t), mix(a.border, b.border, t), mix(a.text, b.text, t),
+                      mix(a.accent, b.accent, t), mix(a.bar, b.bar, t), a.shift + (b.shift - a.shift) * t};
+    }
+
+    // a kind's corners, padding, height, border
+    float radius_of(const Ui *u, int part) {
+        float r = u.style.of[part].radius;
+        return r < 0 ? 0 : r > 0 ? r : u.style.radius;
+    }
+
+    float pad_of(const Ui *u, int part) {
+        float p = u.style.of[part].pad;
+        return p < 0 ? 0 : p > 0 ? p : u.style.pad;
+    }
+
+    float height_of(const Ui *u, int part) {
+        float lines = u.style.of[part].height;
+        return lines > 0 ? roundf(lines * u.face.line_height) : u.style.row;
+    }
+
+    float thick_of(const Ui *u, int part) {
+        float t = u.style.of[part].thick;
+        return t > 0 ? t : 1;
+    }
+
+    // a panel's, a menu's, a question's back
+    Look frame_look(const Ui *u) {
+        Look n, c, h;
+        theme_looks(&u.style, FRAME, &n, &c, &h);
+        return over_look(u.style.of[FRAME].normal, {}, n);
+    }
+
+    // a back of kind part: its picture, or a box
+    void part_box(Ui *u, int part, Look l, float x0, float y0, float x1, float y1, float radius) {
+        const Looks *k = &u.style.of[part];
+        if (k.picture.id) u.stretch(x0, y0, x1, y1, k.picture, k.edge, l.back >> 24 ? l.back : 0xffffffffu);
+        else if (l.back >> 24 || l.border >> 24) {
+            u.box(x0, y0, x1, y1, l.back, radius, l.border >> 24 ? l.border : 0, thick_of(u, part));
+        }
+    }
+
+    void frame_box(Ui *u, float x0, float y0, float x1, float y1) {
+        part_box(u, FRAME, frame_look(u), x0, y0, x1, y1, radius_of(u, FRAME));
+    }
+
+    // the bar beside p's chosen widget, sliding from the last one's
+    void draw_mark(Ui *u, Panel *p) {
+        if (p.mark_h <= 0) return;
+        float y = glide(u, p.id ^ 0x6d61726bull, p.mark_y, 22), h = p.mark_h, w = fmaxf(roundf(h * 0.15f), 2);
+        u.layer = 1;
+        u.box(p.mark_x, y - h / 2, p.mark_x + w, y + h / 2, p.mark, w / 2);
+    }
+
+    // What u.widget and u.widget_at give: label's widget at x, y.
+    Spot spot(Ui *u, str.Str label, float x, float y, float w, float h, bool slides) {
+        Spot s = {.id = id_of(u, label), .x = x, .y = y, .w = w, .h = h, .text = shown(label), .off = u.off};
+        int did = u.did;
+        s.clicked = interact(u, s.id, x, y, x + w, y + h, &s.over, &s.held);
+        s.chosen = !s.off && lit(u, s.over);
+        if (slides) {
+            u.did = did;                         // (let go: not a click)
+            if (u.keyboard && !s.off && u.stops.len) u.stops[u.stops.len - 1].slides = true;
+            if (!s.off && !u.focus && chosen_now(u, s.id)) s.step = (int)u.in.right - (int)u.in.left;
+        }
+        s.hot = glide(u, s.id ^ 0x686f74ull, s.chosen ? 1 : 0, 16);
+        s.down = glide(u, s.id ^ 0x646f776eull, s.held && s.over ? 1 : 0, 30);
+        return s;
+    }
+
+}
+
+// A widget of your own, in the next place of the panel being filled: h
+// tall (0: a row), known by its label. What's happening to it; the
+// drawing is yours. slides: Left and Right are its own (s.step), not to
+// go to the widget beside it. (A width it would like, for groups that
+// size to it: u.need(w).)
+Spot widget(Ui *u, const char label[..], float h = 0, bool slides = false) {
+    float x, y, w;
+    if (h <= 0) h = u.style.row;
+    place(u, h, &x, &y, &w);
+    if (!w) return {};
+    return spot(u, label, x, y, w, h, slides);
+}
+
+// The same at a place of its own (it takes none of the panel's rows).
+Spot widget_at(Ui *u, const char label[..], float x, float y, float w, float h, bool slides = false) {
+    if (u.cur < 0 || w <= 0) return {};
+    return spot(u, label, x, y, w, h, slides);
+}
+
+// The colors of a widget of kind part (ui.BUTTON, ...) as it is now.
+Look look(Ui *u, const Spot *s, int part) {
+    if (part < 0 || part >= PARTS) return {};
+    const Looks *k = &u.style.of[part];
+    Look n, c, h;
+    theme_looks(&u.style, part, &n, &c, &h);
+    Look normal = over_look(k.normal, {}, n);
+    if (s.off) {                                 // (its own, or the normal one's paler)
+        Look pale = {paler(normal.back, 0.5f), paler(normal.border, 0.5f), paler(normal.text, 0.4f),
+                     paler(normal.accent, 0.4f), paler(normal.bar, 0.4f), normal.shift};
+        return over_look(k.off, {}, pale);
+    }
+    if (s.hot <= 0 && s.down <= 0) return normal;
+    Look chosen = over_look(k.chosen, k.normal, c), l = mix_looks(normal, chosen, s.hot);
+    if (s.down <= 0) return l;
+    Look on = k.chosen;                          // (held: its own, else the chosen one's)
+    on.back = first(k.held.back, k.chosen.back, 0);
+    on.border = first(k.held.border, k.chosen.border, 0);
+    on.text = first(k.held.text, k.chosen.text, 0);
+    on.accent = first(k.held.accent, k.chosen.accent, 0);
+    on.bar = first(k.held.bar, k.chosen.bar, 0);
+    if (k.held.shift != 0) on.shift = k.held.shift;
+    return mix_looks(l, over_look(on, k.normal, h), s.down);
+}
+
+// Widget s's back, as a part's: its box or picture, its bar.
+void draw_back(Ui *u, const Spot *s, int part) {
+    if (!s.w) return;
+    Look l = u.look(s, part);
+    part_box(u, part, l, s.x, s.y, s.x + s.w, s.y + s.h, radius_of(u, part));
+    if (s.chosen && l.bar >> 24 && u.cur >= 0) {
+        Panel *p = &u.panels[(size_t)u.cur];
+        p.mark = l.bar;
+        p.mark_h = roundf(s.h * 0.5f);
+        p.mark_y = s.y + s.h / 2;
+        p.mark_x = p.kind == AREA ? s.x - roundf(s.h * 0.4f) : s.x;
+    }
+}
+
+// text in widget s as a part's: its color, place (align: another), moved
+// by its look; x0, x1: only this part of the widget (0, 0: all).
+void draw_text(Ui *u, const Spot *s, int part, const char text[..], int align = AUTO, float x0 = 0, float x1 = 0) {
+    if (!s.w) return;
+    Look l = u.look(s, part);
+    if (!align) align = u.style.of[part].align;
+    if (!align) align = part == BUTTON || part == METER || part == KEY ? MIDDLE : LEFT;
+    if (x1 <= x0) {
+        x0 = s.x;
+        x1 = s.x + s.w;
+    }
+    str.Str t = text;
+    float pad = pad_of(u, part), x = x0 + pad;
+    if (align != LEFT) {
+        float tw = u.face.width(t);
+        x = align == MIDDLE ? roundf(x0 + (x1 - x0 - tw) / 2) : x1 - pad - tw;
+    }
+    text_cut(u, x + l.shift, text_y(u, s.y, s.h), t, l.text, x0, s.y, x1 + l.shift, s.y + s.h);
+}
+
+// The style as it is, to come back to: change u.style for the widgets that
+// follow, then u.pop_style().
+void push_style(Ui *u) {
+    u.styles.push(u.style);
+}
+
+void pop_style(Ui *u) {
+    if (!u.styles.len) return;
+    u.style = u.styles[u.styles.len - 1];
+    u.styles.len--;
+}
+
+// A value called name on its way to to (a bool is 0 or 1): where it is
+// this frame. speed: how fast (18: most of the way in a tenth of a
+// second). Asked for each frame; new, or not asked for since a while, it
+// starts at from (none given: at to).
+float ease(Ui *u, const char name[..], float to, float speed = 18, float from = -1e30f) {
+    return glide(u, hash_of(name, 0x65617365ull), to, speed, from);
+}
+
+// The sizes for text line tall (a face's line_height).
+static void sizes(Style *s, float line) {
+    if (line <= 0) line = 16;
+    s.pad = roundf(line * 0.35f);
+    s.row = roundf(line * 1.45f);
+    s.gap = roundf(line * 0.3f);
+    s.radius = roundf(line * 0.25f);
+    s.soft = roundf(line * 0.7f);
+}
+
+// A dark theme for text line pixels tall (ui.make's).
+Style dark(float line) {
+    Style s = {
+        .panel = rgb(0x232428), .title = rgb(0x2c2e33), .title_active = rgb(0x2c4a72), .text = rgb(0xe8e9ec),
+        .dim = rgb(0x9a9ca4), .button = rgb(0x383a41), .button_hot = rgb(0x454852), .button_down = rgb(0x2f66ad),
+        .field = rgb(0x1a1b1e), .field_focus = rgb(0x16171a), .accent = rgb(0x4b8fe0), .line = rgb(0x3a3c43),
+        .border = rgb(0x41434b), .shadow = rgb(0x000000, 0.5f), .rest = rgb(0x4a4d57), .knob = rgb(0xe8e9ec),
+        .shade = rgb(0x000000, 0.45f), .control = 0.5f};
+    sizes(&s, line);
+    return s;
+}
+
+// A light theme for text line pixels tall.
+Style light(float line) {
+    Style s = {
+        .panel = rgb(0xf4f5f7), .title = rgb(0xe3e5ea), .title_active = rgb(0xcfe0f7), .text = rgb(0x1d1f23),
+        .dim = rgb(0x676b74), .button = rgb(0xe1e3e8), .button_hot = rgb(0xd2d5dd), .button_down = rgb(0xb8d1f3),
+        .field = rgb(0xffffff), .field_focus = rgb(0xffffff), .accent = rgb(0x2f74d0), .line = rgb(0xd0d3da),
+        .border = rgb(0xc3c6ce), .shadow = rgb(0x000000, 0.22f), .rest = rgb(0xb9bdc8), .knob = rgb(0xffffff),
+        .shade = rgb(0x000000, 0.3f), .control = 0.5f};
+    sizes(&s, line);
+    return s;
+}
+
+// A see-through dark theme, to lie over a picture, a video, a 3D scene:
+// menu items (u.entry) with no box, a slider's label beside it, a chosen
+// row lit.
+Style glass(float line) {
+    Style s = {
+        .panel = rgb(0x04121a, 0.88f), .title = rgb(0x0b2530, 0.9f), .title_active = rgb(0x124152, 0.95f),
+        .text = rgb(0xf0faff), .dim = rgb(0x9ebdcc), .button = rgb(0xffffff, 0.10f), .button_hot = rgb(0xffffff, 0.20f),
+        .button_down = rgb(0x4dd6e6, 0.45f), .field = rgb(0x000000, 0.35f), .field_focus = rgb(0x000000, 0.55f),
+        .accent = rgb(0x4dd6e6), .line = rgb(0xffffff, 0.14f), .border = rgb(0xffffff, 0.16f),
+        .shadow = rgb(0x000000, 0.45f), .rest = rgb(0xffffff, 0.20f), .knob = rgb(0xf0faff),
+        .shade = rgb(0x01080c, 0.6f), .beside = true, .control = 0.5f};
+    sizes(&s, line);
+    s.row = roundf(line * 1.7f);
+    s.radius = roundf(line * 0.35f);
+    s.of[ENTRY] = (Looks){.pad = -1, .height = 1.45f};
+    const int rows[] = {CHECK, TOGGLE, SLIDER, CHOICE};
+    for (size_t i = 0; i < 4; i++) {
+        s.of[rows[i]].normal.text = s.dim;
+        s.of[rows[i]].chosen = (Look){.back = rgb(0xffffff, 0.09f), .text = s.text};
+    }
+    s.of[NOTE].normal = (Look){.back = rgb(0x030d12, 0.75f), .border = NONE};
+    return s;
+}

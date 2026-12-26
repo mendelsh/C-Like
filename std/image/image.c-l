@@ -4,7 +4,8 @@
 //
 //     #import std/image
 //
-//     if (!image.save_bmp("out.bmp", img, w, h)) ...       // false if it can't
+//     if (!image.save_png("out.png", img, w, h)) ...       // false if it can't
+//     if (!image.save_bmp("out.bmp", img, w, h)) ...       // the same, faster, a larger file
 //
 //     size_t w, h;
 //     uint32_t px[..] = image.load_bmp("in.bmp", &w, &h);  // ptr NULL if it can't
@@ -128,6 +129,91 @@ bool save_bmp(const char path[..], const uint32_t px[..], size_t w, size_t h) {
         }
     }
     return file.write_all(path, ((const char *)d)[0..bytes]);
+}
+
+static void put_be32(uint8_t *p, uint32_t v) {
+    for (int i = 0; i < 4; i++) p[i] = (uint8_t)(v >> (24 - 8 * i));
+}
+
+// a PNG's chunk of kind, holding data
+static void chunk([uint8_t]list.List *out, const char *kind, const uint8_t data[..]) {
+    uint8_t[4] n;
+    put_be32(n, (uint32_t)data.len);
+    out.append(n);
+    size_t from = out.len;
+    out.append(((const uint8_t *)kind)[0..4]);
+    out.append(data);
+    put_be32(n, zlib.crc32((*out)[from..out.len]));
+    out.append(n);
+}
+
+/// px (w x h, from the top) as a PNG file's bytes, added to out: RGB, or
+/// RGBA if a pixel isn't opaque. false if it can't (px isn't w x h; no
+/// memory).
+bool write_png([uint8_t]list.List *out, const uint32_t px[..], size_t w, size_t h) {
+    if (!w || !h || w > MAX_SIDE || h > MAX_SIDE || px.len != w * h) return false;
+    size_t each = 3;
+    for (size_t i = 0; i < px.len && each == 3; i++) each = px[i] >> 24 == 255 ? 3 : 4;
+    size_t row = w * each;
+    uint8_t *raw = [uint8_t]mem.zero((row + 1) * h + row * 7);   // (each row after its filter's number)
+    if (!raw) return false;
+    defer mem.free(raw);
+    uint8_t *now = raw + (row + 1) * h, *up = now + row, *tries = up + row;
+    for (size_t y = 0; y < h; y++) {
+        for (size_t x = 0; x < w; x++) {
+            for (size_t k = 0; k < each; k++) now[x * each + k] = (uint8_t)(px[y * w + x] >> (8 * k));
+        }
+        // each filter: the bytes less what they're guessed from; the one with the least left is kept
+        uint64_t best = ~0ull;
+        size_t kept = 0;
+        for (size_t f = 0; f < 5; f++) {
+            uint8_t *to = tries + f * row;
+            uint64_t left = 0;
+            for (size_t i = 0; i < row; i++) {
+                int a = i >= each ? now[i - each] : 0, b = up[i], c = i >= each ? up[i - each] : 0, guess = 0;
+                if (f == 1) guess = a;
+                if (f == 2) guess = b;
+                if (f == 3) guess = (a + b) / 2;
+                if (f == 4) {
+                    int pa = b > c ? b - c : c - b, pb = a > c ? a - c : c - a, pc = a + b - 2 * c;
+                    if (pc < 0) pc = -pc;
+                    guess = pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+                }
+                to[i] = (uint8_t)(now[i] - guess);
+                left += to[i] < 128 ? to[i] : 256u - to[i];
+            }
+            if (left < best) {
+                best = left;
+                kept = f;
+            }
+        }
+        raw[y * (row + 1)] = (uint8_t)kept;
+        memcpy(raw + y * (row + 1) + 1, tries + kept * row, row);
+        memcpy(up, now, row);
+    }
+    [uint8_t]list.List packed = {};
+    defer packed.free();
+    if (!zlib.deflate(raw[0..(row + 1) * h], &packed)) return false;
+    static const uint8_t[8] mark = {0x89, 'P', 'N', 'G', 13, 10, 26, 10};
+    out.append(mark);
+    uint8_t[13] head = {};
+    put_be32(head, (uint32_t)w);
+    put_be32(&head[4], (uint32_t)h);
+    head[8] = 8;                                 // bits a color
+    head[9] = each == 4 ? 6 : 2;                 // RGBA, RGB
+    chunk(out, "IHDR", head);
+    chunk(out, "IDAT", packed);
+    chunk(out, "IEND", {});
+    return true;
+}
+
+/// The same as a PNG file at path (made or replaced): a screenshot to send
+/// to someone. false if it can't.
+bool save_png(const char path[..], const uint32_t px[..], size_t w, size_t h) {
+    [uint8_t]list.List out = {};
+    defer out.free();
+    if (!write_png(&out, px, w, h)) return false;
+    return file.write_all(path, ((const char *)out.ptr)[0..out.len]);
 }
 
 // A BMP file's bytes as pixels (from the top, 0xAABBGGRR); *w, *h its

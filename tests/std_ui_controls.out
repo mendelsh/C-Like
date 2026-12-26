@@ -1,0 +1,45 @@
+its place: 20 20, 200 x 50, "Card"
+under the mouse: over 1, chosen 1, hot 1
+pressed: held 1; let go: clicked 1, did 1
+at a place of its own: 1
+by a key: chosen 1, clicked 2
+on to the next: chosen 0, MOVED 1
+round: chosen 1, hot 1
+gliding: on its way, its box too; then 0
+normal 302010, disabled 0c0b0a, after pop_style the theme's
+chosen 605040, held 908070
+the glass theme: an entry's padding -1; mixed 000080
+columns: 100 wide, a quarter, what's left; one after another 1
+wrapped: 3 lines
+bottom right: 510 440, 120 wide
+in the middle: 260 225
+with a back: its corner there
+a label at the right: yes, green 1
+the switch: 1, CHANGED 1
+the choice: after High, round: Low; back twice: Medium
+the slider: its label clicked: 0.50; its track's left: 0.00; dragged past its right: 1.00
+disabled: 1
+keys: the switch Left: 0, Right: 1; the choice Right: High; the slider: 0.80; then Back: 100
+written: 1 1 1 1 1
+a bar: 00ff00 to its middle, then empty
+a picture 90 wide: 0000ff, its middle ff0000, past it 000000
+stretched: its edge 0000ff, 4 in ff0000, its middle ff0000, a box over it ffffff
+a part times a color: 000000 0000ff
+under a question: clicked 0; open 1, wants the mouse 1, the keys 1
+in the middle: 1 1; the rest darker: 1
+its first button: 1, open 0
+Enter: 2 (it starts on no), under it still 0; Esc: 2, BACK 1, for the program 0
+Esc with none open: for the program 1
+the keys back where they were: 1
+notes: one there 1, two larger 1; the first gone: 1 left; both: 0, 0
+waiting: wants the keys: 1; jump is Enter now, changed 1
+the next key isn't its: Enter
+Esc: Enter still, for the program 0
+the gamepad's: B, changed 2
+names: A, 7, \, F12, Keypad Enter, Super
+       Right, Start, ?
+a gamepad: down 1, A is Enter 1, B is Esc 0; the stick left -1, B is Esc 1
+held a second: 1 at first, then about 7 times
+the bar dragged: from 0, down 1, to its end 1, nothing clicked 1
+twice as large: a target 320 x 240, its place 20 20, drawn at 0 1 1, clicked 1
+its text: 1

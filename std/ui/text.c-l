@@ -211,8 +211,16 @@ static {
         }
         // drawn: its box, the selection, the text, the caret
         all = s.ptr[0..s.len];
-        box(u, x0, y0, x1, y1, focused ? u.style.field_focus : u.style.field, u.style.radius,
-            focused ? u.style.accent : hot ? u.style.text : u.style.border, focused ? 1.5f : 1);
+        Spot now = {.w = 1, .hot = hot ? 1 : 0, .off = u.off};
+        Look l = u.look(&now, FIELD);
+        const Looks *k = &u.style.of[FIELD];
+        if (focused) l.back = first(k.held.back, k.normal.back, u.style.field_focus);
+        if (focused) l.border = first(k.held.border, 0, u.style.accent);
+        else if (hot && !k.chosen.border) l.border = u.style.text;
+        if (k.picture.id) part_box(u, FIELD, l, x0, y0, x1, y1, 0);
+        else box(u, x0, y0, x1, y1, l.back, radius_of(u, FIELD), l.border >> 24 ? l.border : 0, focused ? 1.5f : thick_of(u, FIELD));
+        if (focused) u.focus_frame = u.frame;
+        if (changed) u.did |= CHANGED;
         float tx = x0 + pad - shift;
         size_t from = 0, to = 0;
         if (focused) selection(u, &from, &to);
@@ -227,10 +235,10 @@ static {
                     if (to > end && multi) sx1 += lh / 3;        // (its line break too)
                     fill(u, fmaxf(sx0, x0), fmaxf(ly, y0), fminf(sx1, x1), fminf(ly + lh, y1), u.style.button_down);
                 }
-                text_cut(u, tx, ly, all[start..end], u.style.text, x0 + 1, y0, x1 - 1, y1);
+                text_cut(u, tx, ly, all[start..end], l.text, x0 + 1, y0, x1 - 1, y1);
                 if (focused && u.cursor >= start && u.cursor <= end) {
                     float cx = tx + u.face.width(all[start..u.cursor]);
-                    fill(u, cx, fmaxf(ly, y0), cx + 1, fminf(ly + lh, y1), u.style.text);
+                    fill(u, cx, fmaxf(ly, y0), cx + 1, fminf(ly + lh, y1), l.text);
                 }
             }
             if (!multi || end >= all.len) break;

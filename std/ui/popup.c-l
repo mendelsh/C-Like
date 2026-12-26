@@ -66,9 +66,14 @@ static {
     }
 
     void target_size(const Ui *u, float *w, float *h) {
-        gfx.Target t = u.target;
-        *w = (float)(t.win ? (int)t.win.w : t.w);
-        *h = (float)(t.win ? (int)t.win.h : t.h);
+        *w = u.w;
+        *h = u.h;
+    }
+
+    // a row of a list or menu, lit: its back; the colors it has
+    Look row_look(Ui *u, bool lit_now) {
+        Spot s = {.w = 1, .hot = lit_now ? 1 : 0, .off = u.off};
+        return u.look(&s, ITEM);
     }
 
     // pop-up id filled next, its top left at x, y (kept inside the
@@ -211,7 +216,7 @@ void menu_end(Ui *u) {
     u.layer = 0;                                 // (its back: drawn first, whatever its order here)
     shadow(u, p.x, p.y + u.style.soft * 0.3f, p.x + p.w, p.y + p.h + u.style.soft * 0.3f, u.style.radius,
            u.style.soft, u.style.shadow);
-    box(u, p.x, p.y, p.x + p.w, p.y + p.h, u.style.panel, u.style.radius, u.style.border, 1);
+    frame_box(u, p.x, p.y, p.x + p.w, p.y + p.h);
     restore(u);
 }
 
@@ -228,13 +233,15 @@ bool item(Ui *u, const char text[..], const char key[..] = "", bool *on = NULL) 
     float lead = on ? h * 0.8f : 0, kw = k.len ? u.face.width(k) + h : 0;
     need(u, u.face.width(t) + kw + lead + u.style.pad * 2);
     if (over && u.cur >= 0) close_after(u, level_of(u, u.panels[(size_t)u.cur].id));   // (submenus off it)
-    if (lit(u, over)) box(u, x, y, x + w, y + h, u.style.button_hot, u.style.radius);
+    Look l = row_look(u, lit(u, over));
+    part_box(u, ITEM, l, x, y, x + w, y + h, radius_of(u, ITEM));
     if (on) mark(u, x + u.style.pad, y, h, *on);
     float ty = roundf(y + (h - u.face.line_height) / 2);
-    text_cut(u, x + u.style.pad + lead, ty, t, u.style.text, x, y, x + w, y + h);
+    text_cut(u, x + u.style.pad + lead, ty, t, l.text, x, y, x + w, y + h);
     if (k.len) text_cut(u, x + w - u.style.pad - u.face.width(k), ty, k, u.style.dim, x, y, x + w, y + h);
     if (!clicked) return false;
     if (on) *on = !*on;
+    if (on) u.did |= CHANGED;
     u.popups.clear();
     return true;
 }
@@ -250,9 +257,11 @@ bool selectable(Ui *u, const char text[..], bool chosen) {
     bool clicked = interact(u, id_of(u, s), x, y, x + w, y + h, &over, &held);
     need(u, u.face.width(t) + u.style.pad * 2);
     bool hot = lit(u, over);
-    if (chosen || hot) box(u, x, y, x + w, y + h, chosen ? u.style.button_down : u.style.button_hot, u.style.radius);
+    Look l = row_look(u, hot);
+    if (chosen) l.back = u.style.button_down;
+    part_box(u, ITEM, l, x, y, x + w, y + h, radius_of(u, ITEM));
     if (chosen && hot && u.keyboard) box(u, x, y, x + w, y + h, 0, u.style.radius, u.style.accent, 1.5f);
-    text_cut(u, x + u.style.pad, roundf(y + (h - u.face.line_height) / 2), t, u.style.text, x, y, x + w, y + h);
+    text_cut(u, x + u.style.pad, roundf(y + (h - u.face.line_height) / 2), t, l.text, x, y, x + w, y + h);
     return clicked;
 }
 
@@ -287,11 +296,13 @@ bool combo(Ui *u, const char text[..], int *index, const char *const items[..]) 
             open_now = true;
         }
     }
-    box(u, bx, y, x + w, y + h, hot || open_now ? u.style.button_hot : u.style.button, u.style.radius);
+    Spot now = {.w = 1, .hot = hot || open_now ? 1 : 0, .off = u.off};
+    Look l = u.look(&now, COMBO);
+    part_box(u, COMBO, l, bx, y, x + w, y + h, radius_of(u, COMBO));
     float ty = roundf(y + (h - u.face.line_height) / 2);
     int n = (int)items.len;
     if (*index >= 0 && *index < n) {
-        text_cut(u, bx + u.style.pad, ty, str.from_c(items[*index]), u.style.text, bx, y, x + w - h, y + h);
+        text_cut(u, bx + u.style.pad, ty, str.from_c(items[*index]), l.text, bx, y, x + w - h, y + h);
     }
     float a = h * 0.2f, cx = x + w - h / 2, cy = y + h / 2;   // (a mark: a small bar under a wide one)
     fill(u, cx - a, cy - a / 2 - 1, cx + a, cy - a / 2 + 1, u.style.dim);
@@ -308,10 +319,10 @@ bool combo(Ui *u, const char text[..], int *index, const char *const items[..]) 
         label.add(str.from_c(id));
         if (by_key && i == *index) {             // (the keys start on the one chosen)
             u.choose(label[0..label.len]);
-            u.key_first = false;
         }
         if (selectable(u, label[0..label.len], i == *index)) {
             changed = *index != i;
+            if (changed) u.did |= CHANGED;
             *index = i;
             close_after(u, level);
         }

@@ -1,0 +1,245 @@
+// std/ui: where widgets go (one module: the folder std/ui, see ui.c-l).
+//
+//     u.row(3);                                   // the next 3 side by side, as wide
+//     u.columns({120, 0, 0.25f});                 // the next 3: 120 wide, what's left, a quarter
+//     u.label("Name", 0, ui.RIGHT);               // a text's color (0: the theme's) and side
+//     u.text("A long text, on as many lines as it needs.", u.style.dim);
+//
+//     // as large as what's in it, at a side or a corner of the target:
+//     if (u.group("score", ui.TOP_RIGHT, 20)) {   // 20 from the edges
+//         u.label("Score 1200");
+//         u.panel_end();
+//     }
+#module ui
+
+#import std/gfx/font
+#import std/str
+#import std/truetype
+#include <math.h>
+#include <string.h>
+
+static {
+
+    // the end of s's line that starts at from, in width w; *next: where the
+    // next one starts
+    size_t line_break(const font.Face *f, str.Str s, size_t from, float w, size_t *next) {
+        size_t fits = from, i = from;
+        while (i < s.len && s[i] != '\n') {
+            size_t e = i;
+            while (e < s.len && s[e] == ' ') e++;
+            while (e < s.len && s[e] != ' ' && s[e] != '\n') e++;      // (to the word's end)
+            if (f.width(s[from..e]) > w + 0.5f) break;
+            fits = i = e;
+        }
+        if (i >= s.len || s[i] == '\n') {
+            *next = i < s.len ? i + 1 : i;
+            return i;
+        }
+        if (fits > from) {                       // (after a word: the spaces there go)
+            *next = fits;
+            while (*next < s.len && s[*next] == ' ') ++*next;
+            return fits;
+        }
+        i = from;                                // (one word wider than all: cut in it)
+        while (i < s.len && s[i] != '\n') {
+            size_t e = i;
+            truetype.next(s, &e);
+            if (i > from && f.width(s[from..e]) > w + 0.5f) break;
+            i = e;
+        }
+        *next = i;
+        return i;
+    }
+
+    // how wide the next widget placed will be
+    float next_width(const Ui *u) {
+        if (u.cur < 0) return 0;
+        if (u.row_left > 0) return u.cols ? u.col_w[u.col] : u.row_w;
+        return u.width - u.indent;
+    }
+
+}
+
+// A place for a widget h tall: its top left and width (the next row, or
+// the next place in u.row's). In no panel: none (w 0).
+void place(Ui *u, float h, float *x, float *y, float *w) {
+    if (u.cur < 0) {
+        *x = *y = *w = 0;
+        return;
+    }
+    u.last_id = 0;
+    u.last_over = false;
+    u.in_row = u.row_left > 0;
+    if (u.row_left > 0) {
+        *x = u.row_x;
+        *y = u.row_y;
+        *w = u.cols ? u.col_w[u.col++] : u.row_w;
+        u.row_x += *w + u.style.gap;
+        if (h > u.row_h) u.row_h = h;
+        if (--u.row_left == 0) u.y = u.row_y + u.row_h + u.style.gap;
+        return;
+    }
+    *x = u.x + u.indent;
+    *y = u.y;
+    *w = u.width - u.indent;
+    u.y += h + u.style.gap;
+}
+
+// The width the widget just placed would like (a pop-up, a group, a
+// question grow to their widest; in a row: the whole row's).
+void need(Ui *u, float w) {
+    if (u.cur < 0) return;
+    if (u.in_row) w = u.row_fixed + w * u.row_shares + u.style.gap * (float)(u.row_n - 1);
+    w = ceilf(w + u.indent);
+    Panel *p = &u.panels[(size_t)u.cur];
+    if (w > p.want) p.want = w;
+}
+
+// The layout now saved (a pop-up's filled next), and back.
+void save(Ui *u) {
+    Layout l = {u.cur, u.x, u.y, u.width, u.indent, u.row_x, u.row_w, u.row_y, u.row_h, u.row_left,
+                u.layer, u.across, u.fade, u.cols, u.col};
+    memcpy(l.col_w, u.col_w, sizeof l.col_w);
+    u.saved.push(l);
+}
+
+void restore(Ui *u) {
+    if (!u.saved.len) {
+        u.cur = -1;
+        return;
+    }
+    Layout l = u.saved[u.saved.len - 1];
+    u.saved.len--;
+    u.cur = l.cur;
+    u.x = l.x;
+    u.y = l.y;
+    u.width = l.width;
+    u.indent = l.indent;
+    u.row_x = l.row_x;
+    u.row_w = l.row_w;
+    u.row_y = l.row_y;
+    u.row_h = l.row_h;
+    u.row_left = l.row_left;
+    u.layer = l.layer;
+    u.across = l.across;
+    u.fade = l.fade;
+    u.cols = l.cols;
+    u.col = l.col;
+    memcpy(u.col_w, l.col_w, sizeof u.col_w);
+}
+
+// The next n widgets side by side, the panel's width shared.
+void row(Ui *u, int n) {
+    if (n < 1 || u.cur < 0) return;
+    u.row_left = u.row_n = n;
+    u.cols = 0;
+    u.row_y = u.y;
+    u.row_h = 0;
+    u.row_x = u.x + u.indent;
+    u.row_w = (u.width - u.indent - u.style.gap * (float)(n - 1)) / (float)n;
+    u.row_fixed = 0;
+    u.row_shares = (float)n;
+}
+
+// The next widgets side by side, each with its width: above 1 that many
+// pixels, up to 1 that part of the panel's, 0 a share of what's left
+// (COLUMNS at most).
+void columns(Ui *u, const float widths[..]) {
+    int n = (int)(widths.len < COLUMNS ? widths.len : COLUMNS), shares = 0;
+    if (n < 1 || u.cur < 0) return;
+    u.row(n);
+    float all = u.width - u.indent - u.style.gap * (float)(n - 1), left = all;
+    u.row_fixed = 0;
+    for (int i = 0; i < n; i++) {
+        float w = widths[i] > 1 ? widths[i] : widths[i] > 0 ? all * widths[i] : 0;
+        u.col_w[i] = w;
+        left -= w;
+        if (widths[i] > 1) u.row_fixed += w;
+        else shares++;
+    }
+    int free_ones = 0;
+    for (int i = 0; i < n; i++) free_ones += widths[i] <= 0;
+    for (int i = 0; i < n; i++) {
+        if (widths[i] <= 0) u.col_w[i] = left > 0 ? left / (float)free_ones : 0;
+        if (u.col_w[i] < 1) u.col_w[i] = 1;      // (0 would be no place at all)
+    }
+    u.row_shares = (float)shares;
+    u.cols = n;
+    u.col = 0;
+}
+
+// One line of text, a row of it, cut at the panel's edge. color 0: the
+// theme's; align: LEFT, MIDDLE, RIGHT.
+void label(Ui *u, const char text[..], uint32_t color = 0, int align = LEFT) {
+    float x, y, w, h = u.style.row;
+    place(u, h, &x, &y, &w);
+    if (!w) return;
+    float tw = u.face.width(text);
+    u.need(tw);
+    if (!color) color = u.style.text;
+    float at = align == MIDDLE ? roundf(x + (w - tw) / 2) : align == RIGHT ? x + w - tw : x;
+    text_cut(u, at, text_y(u, y, h), text, u.off ? paler(color, 0.4f) : color, x, y, x + w, y + h);
+}
+
+// Text on as many lines as it needs ('\n' starts one too), color and align
+// as u.label's.
+void text(Ui *u, const char s[..], uint32_t color = 0, int align = LEFT) {
+    str.Str t = s;
+    float w = next_width(u), lh = u.face.line_height, x, y;
+    if (!w) return;
+    size_t next = 0, lines = 0;
+    for (size_t i = 0; i < t.len || !lines; i = next, lines++) line_break(u.face, t, i, w, &next);
+    float h = (float)lines * lh + u.style.row - lh;
+    place(u, h, &x, &y, &w);
+    u.need(fminf(u.face.width(t), fmaxf(roundf(u.w * 0.4f), u.style.row * 10)));
+    if (!color) color = u.style.text;
+    if (u.off) color = paler(color, 0.4f);
+    float ly = y + roundf((u.style.row - lh) / 2);
+    for (size_t i = 0; i < t.len; i = next, ly += lh) {
+        size_t end = line_break(u.face, t, i, w, &next);
+        str.Str one = t[i..end];
+        float tw = align == LEFT ? 0 : u.face.width(one);
+        text_cut(u, align == MIDDLE ? roundf(x + (w - tw) / 2) : align == RIGHT ? x + w - tw : x, ly, one, color, x, y,
+                 x + w, y + h);
+    }
+}
+
+static {
+
+    // a w x h box's top left at side of the target, margin from its edges
+    void side_place(const Ui *u, int side, float margin, float w, float h, float *x, float *y) {
+        bool left = side == LEFT || side == TOP_LEFT || side == BOTTOM_LEFT;
+        bool right = side == RIGHT || side == TOP_RIGHT || side == BOTTOM_RIGHT;
+        bool top = side == TOP || side == TOP_LEFT || side == TOP_RIGHT;
+        bool bottom = side == BOTTOM || side == BOTTOM_LEFT || side == BOTTOM_RIGHT;
+        *x = left ? margin : right ? u.w - margin - w : roundf((u.w - w) / 2);
+        *y = top ? u.top + margin : bottom ? u.h - margin - h : roundf((u.h - h) / 2);
+    }
+
+}
+
+// Widgets at a side of the target (ui.MIDDLE, TOP_RIGHT, ...), margin
+// from its edges, as large as they are (w: that wide); back: on a panel's
+// back. name: its own. They follow, then u.panel_end(). (Its size is last
+// frame's: the first one isn't shown.)
+bool group(Ui *u, const char name[..], int side, float margin = 0, float w = 0, bool back = false) {
+    Panel *p = panel_by(u, hash_of(name, 0x61726561ull));
+    bool known = p && p.frame + 1 >= u.frame && p.wide > 0;
+    float pad = back ? roundf(u.style.pad * 2) : 0, room = u.h - margin * 2 - pad * 2;
+    if (w <= 0) w = known ? p.wide : u.w - margin * 2 - pad * 2;
+    float h = known ? fminf(p.content - u.style.gap, room) : room, x, y;
+    side_place(u, side, margin, w + pad * 2, h + pad * 2, &x, &y);
+    float was = u.fade;
+    if (!known) u.fade = 0;
+    if (h < 1) h = 1;
+    u.area(name, x + pad, y + pad, w, h);
+    p = &u.panels[(size_t)u.cur];
+    p.fade_was = was;
+    p.edge = pad;
+    if (back) {
+        u.layer = 3;                             // (first, not cut to its inside)
+        frame_box(u, x, y, x + w + pad * 2, y + h + pad * 2);
+        u.layer = 1;
+    }
+    return true;
+}

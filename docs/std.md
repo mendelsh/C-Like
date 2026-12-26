@@ -25,7 +25,7 @@ All examples build and run (`docs/check.sh`).
 | [`net`](#net) | TCP, UDP, addresses, Poll (IPv4 and IPv6) |
 | `atomic` | `atomic.add(&n, 1)`, `compare_swap`, `load`, `store` (threads, GPU) |
 | [`image`](#image-bc-ktx-mesh) | load PNG, JPEG, BMP; save BMP |
-| `sha256`, `zlib` | SHA-256; unpack zlib data (`zlib.inflate(data, &out)`), `zlib.crc32(data)` |
+| `sha256`, `zlib` | SHA-256; pack and unpack zlib data (`zlib.deflate(data, &out)`, `zlib.inflate(data, &out)`), `zlib.crc32(data)` |
 | [`crypto/mlkem`, `crypto/mldsa`](#crypto) | post-quantum key agreement (ML-KEM) and signatures (ML-DSA), from verified C |
 | [`crypto/x25519`, `crypto/ed25519`, `crypto/aead`](#crypto) | key agreement, signatures, encryption (ChaCha20-Poly1305), from HACL*'s verified C |
 | [`bc`, `ktx`, `mesh`](#image-bc-ktx-mesh) | textures compressed for the GPU; .ktx2 files; meshes with fewer triangles |
@@ -1764,6 +1764,7 @@ To draw in it, see [gpu.md](gpu.md#draw-in-a-window).
 | `win.key(k)` | it's held down |
 | `win.pressed(k)` | it went down since the last `next()` |
 | `win.repeated(k)` | the same, and again while it's held (Backspace in a text field) |
+| `window.key_name(k)` | its name, to show: `"Left Shift"` |
 | `win.text` | what was typed since the last `next()`, as UTF-8 text; Enter and Backspace are keys, not text |
 
 | mouse | |
@@ -1790,7 +1791,7 @@ To draw in it, see [gpu.md](gpu.md#draw-in-a-window).
 
 ## ui
 
-Buttons, sliders, menus and panels, for tools and for a game's menus. There are
+Buttons, sliders, menus and panels, for any program with a window. There are
 no objects to keep: each frame you call a function for each button, and it tells
 you if it was clicked.
 
@@ -1837,10 +1838,11 @@ void editor(window.Window *win, font.Face *face) {
 
 | call | |
 |---|---|
-| `u.label(s)` | text |
-| `u.button(s)` | true: clicked |
+| `u.label(s, color, align)` | one line of text; `align`: `ui.LEFT`, `ui.MIDDLE`, `ui.RIGHT` |
+| `u.text(s, color, align)` | text of any length, on as many lines as it needs |
+| `u.button(s, icon)` | true: clicked. `icon` (a `gpu.Texture`) can be left out |
 | `u.check(s, &on)` | on or off |
-| `u.slider(s, &v, lo, hi)`, `u.slider_int` | a number |
+| `u.slider(s, &v, lo, hi, "%.1f", step)`, `u.slider_int` | a number; how it's written (`"%.0f%%"`: 0.8 as 80%), how far a key moves it |
 | `u.field(s, &buf)` | one line of text (a `str.Buf`) |
 | `u.text_area(s, &buf, lines)` | many lines |
 | `u.combo(s, &i, names)` | choose one from a list that opens |
@@ -1848,6 +1850,7 @@ void editor(window.Window *win, font.Face *face) {
 | `if (u.tree(s)) { ...; u.tree_end(); }` | opens and closes |
 | `if (u.tabs(s)) { if (u.tab("Mesh")) ...; u.tabs_end(); }` | tabs |
 | `u.row(n)` | the next `n` side by side |
+| `u.columns({120, 0, 0.25f})` | the next three side by side: 120 wide, what's left, a quarter of the row |
 | `u.separator()`, `u.space(h)` | a line; room |
 
 - A panel is moved by its title, resized by its corner and scrolled by the
@@ -1872,7 +1875,8 @@ as text.
 can be dragged, `if (u.drop_target("asset", &id))` after the one that takes it.
 The value can be of any type, the same on both sides.
 
-**Its look**: `u.style = ui.light(face.line_height)`, or `ui.dark` (the default).
+**Its look**: `u.style = ui.light(face.line_height)`, `ui.dark` (the default) or
+`ui.glass` (see-through, to lie over a picture or a 3D scene).
 Change any part: `u.style.accent = ui.rgb(0x3a7bd5)`; also `radius`, `soft`
 (shadows), `pad`, `row`, `gap`, `border`, `shadow`. Colors are 0xAABBGGRR;
 `ui.rgb` takes the usual 0xRRGGBB.
@@ -1881,19 +1885,148 @@ Change any part: `u.style.accent = ui.rgb(0x3a7bd5)`; also `radius`, `soft`
 `u.box4` (each corner its own radius), `u.shadow`, `u.fill`, `u.text_at(x, y, s,
 color)`, `u.gradient(x0, y0, x1, y1, from, to, down)`.
 
-**A game's menu**
+### A menu over a scene
+
+All of this works in any program and with any look. As an example, a pause menu
+for mouse, keys and gamepad, with `u.style = ui.glass(face.line_height)`:
+
+```c
+#import std/gamepad
+#import std/gfx
+#import std/gfx/font
+#import std/ui
+#import std/window
+
+enum Page { PLAYING, MAIN, SETTINGS };
+
+struct Game {
+    int page;
+    bool full, asking, quit;
+    float volume;
+};
+
+void menu(ui.Ui *u, Game *g) {
+    u.fade = u.ease("menu", 1, 10, 0);               // it fades in
+    if (g.page == MAIN && u.area("main", 90, 200, 300)) {
+        if (u.entry("Resume")) g.page = PLAYING;
+        if (u.entry("Settings")) g.page = SETTINGS;
+        if (u.entry("Quit")) g.asking = true;
+        u.panel_end();
+    } else if (g.page == SETTINGS && u.area("settings", 90, 200, 460)) {
+        u.toggle("Full screen", &g.full);
+        u.slider("Volume", &g.volume, 0, 1, "%.0f%%", 0.1f);
+        if (u.entry("Back")) g.page = MAIN;
+        u.panel_end();
+    }
+    if (u.ask(&g.asking, "Quit without saving?", "Quit", "Stay") == ui.YES) g.quit = true;
+}
+
+void frame(ui.Ui *u, Game *g, window.Window *win, gamepad.Pads *pads, float dt) {
+    u.keyboard = true;                               // the arrows and Enter too
+    u.scale = (float)win.h / 720;                    // written for 720 pixels tall, right in any window
+    u.begin(gfx.window(win), ui.input(win, pads.first()), dt);
+    if (u.back) g.page = g.page == MAIN ? PLAYING : MAIN;   // Esc, or B on the gamepad
+    if (g.page != PLAYING) menu(u, g);
+    u.end(win);
+}
+```
+
+`examples/snake.c-l` is a whole small game made with it: the board, settings, keys
+to change, and questions.
+
+**More widgets**
+
+| call | |
+|---|---|
+| `u.entry(s)` | a menu's item: only its text, and a bar beside the chosen one |
+| `u.toggle(s, &on)` | a switch |
+| `u.choice(s, &i, names)` | `< High >`: Left and Right change it |
+| `u.bar(0.8f, "80 HP", color)` | how much of something there is: health, loading |
+| `u.picture(texture, w, h)` | a picture (one size 0: from its shape) |
+| `u.key("Shift", "run")` | a key's cap, and what it does |
+| `u.bind("Jump", &key)`, `u.bind_pad("Jump", &button)` | click, then press the new key or button |
+| `u.note("Saved", 3)` | a note in the corner for 3 seconds; `u.notes_side`: which corner |
+| `u.ask(&open, question, yes, no)` | a question over everything: `ui.YES`, `ui.NO`, or 0 while it waits |
+| `if (u.modal(name, &open)) { ...; u.modal_end(); }` | a box over everything with your own widgets in it |
+| `u.off = true` | what comes next can't be used, until `u.off = false` |
+
+**Where things go**
 
 | call | |
 |---|---|
 | `if (u.area("menu", x, y, w, h)) { ...; u.panel_end(); }` | a place with no frame or title (`h` 0: down to the bottom) |
-| `u.keyboard = true` | the arrows choose, Enter clicks |
-| `u.choose("Resume")` | where the keys start |
+| `if (u.group("score", ui.TOP_RIGHT, 24)) { ...; u.panel_end(); }` | in a corner, a side or the `MIDDLE`, 24 from the edge, as large as what's in it |
+| `u.w`, `u.h` | the window's size, in the units you draw with |
+| `u.scale = 1.5f` | all of it larger, the text still sharp |
 | `u.push_face(&big)` ... `u.pop_face()` | another size of text |
 | `u.fade = 0.5f` | what comes next is half see-through |
+
+**Keys, mouse, gamepad**
+
+| | |
+|---|---|
+| `u.keyboard = true` | the arrows choose, Enter clicks; on a gamepad the cross or left stick, and A |
+| `u.choose("Resume")` | where the keys start |
+| `u.back` | Esc or B was pressed, and nothing in the ui used it |
+| `u.wants_mouse`, `u.wants_keys` | the ui is using them: the rest of your program shouldn't |
+| `u.did & ui.CLICKED` | what happened this frame, for sounds: also `MOVED`, `CHANGED`, `BACK` |
 | `u.want_cursor = window.CURSOR_NONE` | just before `u.end(win)`: a pointer of your own |
 
-For a gamepad or a test, fill a `ui.Input` yourself: `in.up`, `in.down`,
-`in.enter`. All of it at work: `examples/ui.c-l`.
+For a test, or keys of your own, fill a `ui.Input` yourself: `in.up`, `in.down`,
+`in.enter`.
+
+**Movement**: give `u.begin` the seconds since the last frame, and lights, switches
+and pages glide. `u.ease("name", to, speed)` is a number of your own that glides
+to `to`. Without that time everything changes at once.
+
+**Looks**: each kind of widget has its own, in `u.style.of[...]`. A color you
+leave out stays the theme's.
+
+```c
+#import std/gpu
+#import std/ui
+
+ui.Style my_look(float line_height, gpu.Texture wood) {
+    ui.Style s = ui.glass(line_height);
+    ui.Looks *b = &s.of[ui.BUTTON];
+    b.normal.back = ui.rgb(0x204060);
+    b.chosen.back = ui.rgb(0x3070b0);                // the mouse on it, or the keys'
+    b.held.back = ui.rgb(0x102030);
+    b.off.text = ui.rgb(0x808080);
+    b.radius = 8;
+    s.of[ui.FRAME].picture = wood;                   // a picture as the back of every box,
+    s.of[ui.FRAME].edge = 12;                        // its edges of 12 pixels not stretched
+    return s;
+}
+```
+
+The kinds: `BUTTON`, `ENTRY`, `CHECK`, `TOGGLE`, `SLIDER`, `CHOICE`, `COMBO`,
+`FIELD`, `ITEM` (rows in lists and menus), `FRAME` (the boxes behind), `METER`
+(`u.bar`), `KEY`, `NOTE`. Also `radius`, `pad`, `height` (in lines of text),
+`thick` (the border), `align`. `u.push_style()` ... `u.pop_style()`: a look for only
+some widgets.
+
+**A widget of your own**: `u.widget(name, height)` gives you a place and what
+happened there; you draw it.
+
+```c
+#import std/ui
+
+bool card(ui.Ui *u, const char name[..]) {
+    ui.Spot s = u.widget(name, 90);
+    if (!s.w) return false;                          // no room for it
+    float up = s.hot * 6;                            // hot: 0 to 1, gliding, when it's chosen
+    u.box(s.x, s.y - up, s.x + s.w, s.y + s.h - up, ui.mix(ui.rgb(0x203040), ui.rgb(0x4080c0), s.hot), 10);
+    u.text_at(s.x + 12, s.y + 12 - up, s.text, ui.rgb(0xffffff));
+    return s.clicked;
+}
+```
+
+It works with the keys and a gamepad too. `s.over`, `s.chosen`, `s.held` say more;
+`u.widget_at` puts one at any place. Pictures at any place: `u.picture_at`, and
+`u.stretch` for a box whose edges stay as they are.
+
+All the editor's widgets at work: `examples/ui.c-l`.
 
 ## dialog
 
@@ -1960,7 +2093,8 @@ int play_with_pad(void) {
 - **Buttons**: `p.pressed(b)` (just now) and `p.held(b)`. They are named by their
   place on an Xbox pad: `gamepad.A` (the lowest of the four), `B`, `X`, `Y`,
   `LB`, `RB`, `LT`, `RT`, `LS`, `RS`, `BACK`, `START`, `GUIDE`, `UP`, `DOWN`,
-  `LEFT`, `RIGHT`. Several at once: `gamepad.A | gamepad.B`.
+  `LEFT`, `RIGHT`. Several at once: `gamepad.A | gamepad.B`. A button's name, to
+  show: `gamepad.button_name(b)`.
 - **Several players**: `pads.pad[k]`, with `.connected` and `.name`. A pad keeps
   its number.
 - **Windows** sees Xbox pads, and others that act like one. A PlayStation pad
@@ -1999,7 +2133,8 @@ first.
 | call | |
 |---|---|
 | `image.load(path, &w, &h)` | PNG, JPEG or BMP; from memory: `image.read(bytes, &w, &h)`; `image.why()` |
-| `image.save_bmp(path, px, w, h)` | |
+| `image.save_png(path, px, w, h)` | a screenshot to send (1920 x 1080: about 0.3 s, so best on a thread); into memory: `image.write_png(&out, px, w, h)` |
+| `image.save_bmp(path, px, w, h)` | faster, a much larger file |
 | `image.load_hdr(path, &w, &h)` | a .hdr picture (light brighter than white): 3 floats a pixel; `image.read_hdr`, `image.save_hdr` |
 
 **bc**: compresses textures for the GPU, on all cores. (`gpu.texture` can do it

@@ -1,0 +1,378 @@
+// Snake: a whole small game, all of it drawn with std/ui: the board, and a
+// menu with settings, keys to change and questions. Mouse, keyboard or a
+// gamepad.
+//
+//     clc -run examples/snake.c-l
+//
+// The arrows (or W A S D, or the gamepad's cross or stick) turn the snake;
+// Escape (B) stops the game, or goes a page back. A font: the first
+// argument (a .ttf), else tests/fonts' Liberation Sans (run it from the
+// repo).
+#import std/gamepad
+#import std/gfx
+#import std/gfx/font
+#import std/gpu
+#import std/list
+#import std/random
+#import std/time
+#import std/truetype
+#import std/ui
+#import std/window
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+enum { WIDE = 24, TALL = 16 };           // the board, in cells
+enum { SIZE = 36 };                      // a cell, in pixels of a window 720 tall
+enum Page { PLAYING, MAIN, SETTINGS, CONTROLS };
+enum Way { UP, DOWN, LEFT, RIGHT };
+
+struct Cell { int x, y; };
+
+struct Color {
+    uint32_t head, tail;
+};
+
+const Color colors[] = {{0xff6be08a, 0xff2f7d4a}, {0xfff0b45a, 0xff8a5520}, {0xff52c8f5, 0xff2a6fb0}};
+const char *color_names[] = {"Green", "Blue", "Gold"};
+const Cell ways[] = {{0, -1}, {0, 1}, {-1, 0}, {1, 0}};
+
+struct Game {
+    // the snake
+    [Cell]list.List body;                // its head first
+    Cell gone;                           // where its tail was a step ago
+    [Cell]list.List turns;               // asked for, not taken yet (two at most)
+    Cell way, food;
+    float step;                          // how far into this step (0 .. 1)
+    int score, best;
+    bool started, over;
+    random.Rand rand;
+    // the settings
+    bool full, walls;
+    float speed;                         // cells a second
+    int color;
+    int keys[4];                         // for UP, DOWN, LEFT, RIGHT
+    // the menu
+    int page;
+    bool asking, quit;
+    font.Face *big, *title;
+};
+
+// --- the game
+
+bool same(Cell a, Cell b) {
+    return a.x == b.x && a.y == b.y;
+}
+
+bool on_snake(const Game *g, Cell c) {
+    for (size_t i = 0; i < g.body.len; i++) {
+        if (same(g.body[i], c)) return true;
+    }
+    return false;
+}
+
+// Food in a free cell, each as likely; false: there's none.
+bool put_food(Game *g) {
+    size_t room = WIDE * TALL - g.body.len;
+    if (!room) return false;
+    size_t skip = (size_t)g.rand.below(room);
+    for (int i = 0; i < WIDE * TALL; i++) {
+        Cell c = {i % WIDE, i / WIDE};
+        if (on_snake(g, c)) continue;
+        if (!skip--) {
+            g.food = c;
+            break;
+        }
+    }
+    return true;
+}
+
+void start(Game *g) {
+    g.body.clear();
+    for (int i = 0; i < 4; i++) g.body.push({WIDE / 3 - i, TALL / 2});
+    g.gone = *g.body.last();
+    g.turns.clear();
+    g.way = ways[RIGHT];
+    g.step = 0;
+    g.score = 0;
+    g.over = false;
+    g.started = true;
+    g.page = PLAYING;
+    put_food(g);
+}
+
+// Asked to go way (two quick turns are both taken, one a step).
+void turn(Game *g, int way) {
+    Cell from = g.turns.len ? *g.turns.last() : g.way, to = ways[way];
+    bool other = from.x != 0 ? to.x == 0 : to.y == 0;    // (not on, not back into itself)
+    if (other && g.turns.len < 2) g.turns.push(to);
+}
+
+// One cell on. true: it ate.
+bool move(Game *g) {
+    if (g.turns.len) {
+        g.way = g.turns[0];
+        g.turns.remove(0);
+    }
+    Cell to = {g.body[0].x + g.way.x, g.body[0].y + g.way.y};
+    bool out = to.x < 0 || to.x >= WIDE || to.y < 0 || to.y >= TALL;
+    to = {(to.x + WIDE) % WIDE, (to.y + TALL) % TALL};    // (no walls: in at the other side)
+    bool ate = same(to, g.food);
+    Cell tail = *g.body.last();
+    if (!ate) g.body.pop();                      // (its tail leaves first: it may go there)
+    if ((out && g.walls) || on_snake(g, to)) {
+        if (!ate) g.body.push(tail);
+        g.over = true;
+        return false;
+    }
+    g.body.insert(0, to);
+    g.gone = ate ? *g.body.last() : tail;
+    if (!ate) return false;
+    g.score++;
+    if (!put_food(g)) g.over = true;             // (the board is full)
+    return true;
+}
+
+// dt seconds of it.
+void play(Game *g, ui.Ui *u, float dt) {
+    g.step += dt * g.speed;
+    while (g.step >= 1 && !g.over) {
+        g.step -= 1;
+        if (move(g) && g.score == g.best + 1 && g.best > 0) u.note("A new best!");
+    }
+    if (g.over) {
+        g.step = 1;
+        if (g.score > g.best) g.best = g.score;
+    }
+}
+
+// --- its picture
+
+struct Board { float x, y; };                    // its corner
+
+// The snake's part from cell a a way (0 .. 1) to its neighbour b, half its
+// thickness r. Over the board's edge: out at one side, in at the other.
+void draw_part(ui.Ui *u, Board at, Cell a, Cell b, float way, float r, uint32_t color) {
+    float dx = (float)(b.x - a.x), dy = (float)(b.y - a.y);
+    bool round = fabsf(dx) > 1 || fabsf(dy) > 1;
+    if (round) {
+        dx = dx > 1 ? -1 : dx < -1 ? 1 : 0;
+        dy = dy > 1 ? -1 : dy < -1 ? 1 : 0;
+    }
+    for (int side = 0; side < (round ? 2 : 1); side++) {
+        float x = side ? (float)b.x - dx : (float)a.x, y = side ? (float)b.y - dy : (float)a.y;
+        float x0 = at.x + (x + 0.5f) * SIZE, y0 = at.y + (y + 0.5f) * SIZE;
+        float x1 = x0 + dx * way * SIZE, y1 = y0 + dy * way * SIZE;
+        float left = fmaxf(fminf(x0, x1) - r, at.x), right = fminf(fmaxf(x0, x1) + r, at.x + WIDE * SIZE);
+        float top = fmaxf(fminf(y0, y1) - r, at.y), bottom = fminf(fmaxf(y0, y1) + r, at.y + TALL * SIZE);
+        if (left < right && top < bottom) u.box(left, top, right, bottom, color, r);
+    }
+}
+
+void draw(ui.Ui *u, const Game *g) {
+    float w = WIDE * SIZE, h = TALL * SIZE;
+    Board at = {roundf((u.w - w) / 2), roundf((u.h - h) / 2) + 28};
+    u.shadow(at.x, at.y, at.x + w, at.y + h, 10, 30, ui.rgb(0x000000, 0.5f));
+    u.box(at.x - 6, at.y - 6, at.x + w + 6, at.y + h + 6, ui.rgb(0x16242b), 10,
+          g.walls ? ui.rgb(0xe07a5f) : ui.rgb(0x35505c), 2);
+    for (int i = 0; i < WIDE * TALL; i++) {      // (every other cell a little lighter)
+        int x = i % WIDE, y = i / WIDE;
+        if ((x + y) % 2) continue;
+        float cx = at.x + (float)x * SIZE, cy = at.y + (float)y * SIZE;
+        u.fill(cx, cy, cx + SIZE, cy + SIZE, ui.rgb(0xffffff, 0.025f));
+    }
+    char line[64];
+    snprintf(line, sizeof line, "Score %d", g.score);
+    u.text_at(at.x, at.y - 44, line[0..strlen(line)], u.style.text);
+    snprintf(line, sizeof line, "Best %d", g.score > g.best ? g.score : g.best);
+    u.text_at(at.x + w - u.face.width(line[0..strlen(line)]), at.y - 44, line[0..strlen(line)], u.style.dim);
+    if (!g.body.len) return;
+
+    // the food, growing into its place
+    char name[32];
+    snprintf(name, sizeof name, "food %d", g.score);
+    float r = SIZE * 0.34f * u.ease(name[0..strlen(name)], 1, 10, 0);
+    float fx = at.x + ((float)g.food.x + 0.5f) * SIZE, fy = at.y + ((float)g.food.y + 0.5f) * SIZE;
+    u.box(fx - r, fy - r, fx + r, fy + r, ui.rgb(0xe8574a), r);
+    u.box(fx - r * 0.5f, fy - r * 0.6f, fx - r * 0.1f, fy - r * 0.2f, ui.rgb(0xffffff, 0.6f), r * 0.2f);
+
+    // the snake, its tail first: the tail leaves its last cell, the head comes into the next
+    size_t n = g.body.len;
+    Color c = colors[g.color];
+    draw_part(u, at, g.body[n - 1], g.gone, 1 - g.step, SIZE * 0.26f, c.tail);
+    for (size_t i = n - 1; i > 0; i--) {
+        float k = 1 - (float)i / (float)n;       // (thinner and darker to its tail)
+        draw_part(u, at, g.body[i], g.body[i - 1], i == 1 ? g.step : 1, SIZE * (0.26f + 0.14f * k), ui.mix(c.tail, c.head, k));
+    }
+
+    // its eyes, on the head's middle
+    Cell way = g.over ? g.way : (Cell){g.body[0].x - g.body[1].x, g.body[0].y - g.body[1].y};
+    if (way.x > 1 || way.x < -1) way.x = way.x > 0 ? -1 : 1;
+    if (way.y > 1 || way.y < -1) way.y = way.y > 0 ? -1 : 1;
+    float back = 1 - g.step;
+    float hx = at.x + ((float)g.body[0].x + 0.5f - (float)way.x * back) * SIZE;
+    float hy = at.y + ((float)g.body[0].y + 0.5f - (float)way.y * back) * SIZE;
+    if (hx < at.x || hx > at.x + w || hy < at.y || hy > at.y + h) return;
+    for (int side = -1; side < 2; side += 2) {
+        float ex = hx + (float)(way.x * 4 - way.y * side * 7), ey = hy + (float)(way.y * 4 + way.x * side * 7);
+        u.box(ex - 4, ey - 4, ex + 4, ey + 4, ui.rgb(0xffffff), 4);
+        ex += (float)way.x * 1.5f;
+        ey += (float)way.y * 1.5f;
+        u.box(ex - 2, ey - 2, ex + 2, ey + 2, ui.rgb(0x101820), 2);
+    }
+}
+
+// --- the menu
+
+// A page's last item. true: back to the main one.
+bool back(ui.Ui *u, Game *g) {
+    u.space(6);
+    u.indent = 8;
+    u.push_face(g.big);
+    bool clicked = u.entry("Back");
+    u.pop_face();
+    return clicked;
+}
+
+void menu(ui.Ui *u, Game *g, bool fresh) {
+    u.fade = u.ease("menu", 1, 10, 0);           // (it comes in, each time it's opened)
+    u.fill(0, 0, u.w, u.h, ui.rgb(0x02080c, 0.45f));
+    u.gradient(0, 0, u.w * 0.8f, u.h, ui.rgb(0x02080c, 0.9f), ui.rgb(0x02080c, 0));
+    float x = 90 - (1 - u.fade) * 40, y = 110;
+    u.push_face(g.title);
+    u.text_at(x - 3, y, "Snake", u.style.text);
+    y += u.face.line_height + 10;
+    u.pop_face();
+    u.gradient(x, y, x + 200, y + 2, u.style.accent, ui.rgb(0x4dd6e6, 0));
+    u.text_at(x, y + 12, g.page == SETTINGS ? "settings" : g.page == CONTROLS ? "controls" : g.started ? "paused" : "eat, grow, don't bite yourself",
+              u.style.accent);
+    y += 62;
+    if (g.page == MAIN && u.area("main", x, y, 320)) {
+        if (fresh) u.choose(g.started ? "Resume" : "New game");
+        u.push_face(g.big);
+        u.off = !g.started;                      // (nothing to go on with yet)
+        if (u.entry("Resume")) g.page = PLAYING;
+        u.off = false;
+        if (u.entry("New game")) start(g);
+        if (u.entry("Settings")) g.page = SETTINGS;
+        if (u.entry("Controls")) g.page = CONTROLS;
+        if (u.entry("Quit")) {
+            if (g.started) g.asking = true;
+            else g.quit = true;
+        }
+        u.pop_face();
+        u.panel_end();
+    } else if (g.page == SETTINGS && u.area("settings", x - 8, y, 470)) {
+        u.slider("Speed", &g.speed, 4, 20, "%.0f", 1);
+        u.toggle("Walls", &g.walls);
+        u.choice("Color", &g.color, color_names);
+        u.toggle("Full screen", &g.full);
+        if (back(u, g)) g.page = MAIN;
+        u.panel_end();
+    } else if (g.page == CONTROLS && u.area("controls", x - 8, y, 470)) {
+        const char *names[] = {"Up", "Down", "Left", "Right"};
+        for (size_t i = 0; i < names.len; i++) u.bind(names[i][0..strlen(names[i])], &g.keys[i]);
+        u.space(4);
+        u.indent = 8;
+        u.key("Arrows", "turn too, always");
+        u.key("Esc", "stop, go back");
+        if (back(u, g)) g.page = MAIN;
+        u.panel_end();
+    }
+    u.fade = 1;
+    if (u.ask(&g.asking, "Quit? This game isn't over.", "Quit", "Stay") == ui.YES) g.quit = true;
+}
+
+// It's over: another one? (The keys start on the first button; Escape: the menu.)
+void ended(ui.Ui *u, Game *g) {
+    bool open = true, again = false;
+    if (u.modal("over", &open, 300)) {
+        char line[64];
+        u.push_face(g.big);
+        u.label(g.body.len == WIDE * TALL ? "The whole board!" : "Game over", 0, ui.MIDDLE);
+        u.pop_face();
+        snprintf(line, sizeof line, "Score %d, best %d", g.score, g.best);
+        u.label(line[0..strlen(line)], u.style.dim, ui.MIDDLE);
+        u.space(8);
+        u.row(2);
+        again = u.button("Play again");
+        if (u.button("Menu")) open = false;
+        u.modal_end();
+    }
+    if (again) start(g);
+    else if (!open) {
+        g.started = g.over = false;
+        g.page = MAIN;
+    }
+}
+
+// This frame's turns, from the keys and the gamepad.
+void steer(Game *g, window.Window *win, const gamepad.Pad *pad) {
+    const int arrows[] = {window.KEY_UP, window.KEY_DOWN, window.KEY_LEFT, window.KEY_RIGHT};
+    const int cross[] = {gamepad.UP, gamepad.DOWN, gamepad.LEFT, gamepad.RIGHT};
+    for (int i = 0; i < 4; i++) {
+        if (win.pressed(arrows[i]) || win.pressed(g.keys[i]) || (pad && pad.pressed(cross[i]))) turn(g, i);
+    }
+    if (!pad) return;
+    float x = pad.left.x, y = pad.left.y;
+    if (fabsf(x) > 0.6f && fabsf(x) > fabsf(y)) turn(g, x > 0 ? RIGHT : LEFT);
+    else if (fabsf(y) > 0.6f) turn(g, y > 0 ? UP : DOWN);
+}
+
+int main(int argc, char **argv) {
+    defer gfx.close();
+    const char *path = argc > 1 ? argv[1] : "tests/fonts/LiberationSans-Regular.ttf";
+    truetype.Font *tt = truetype.load(path[0..strlen(path)]);
+    if (!tt) {
+        printf("%s: %s\n", path, truetype.why());
+        return 1;
+    }
+    defer tt.free();
+    window.Window *win = window.open("Snake", 1280, 720);
+    if (!win) {
+        printf("no window: %s\n", window.why());
+        return 1;
+    }
+    defer win.close();
+    font.Face small = font.face(tt, 18), big = font.face(tt, 28), title = font.face(tt, 66);
+    defer small.free();
+    defer big.free();
+    defer title.free();
+    gamepad.Pads *pads = gamepad.open();
+    defer pads.close();
+    ui.Ui u = ui.make(&small);
+    defer u.free();
+    u.style = ui.glass(small.line_height);
+    u.keyboard = true;
+    Game g = {.page = MAIN, .speed = 9, .walls = true, .keys = {'W', 'S', 'A', 'D'}, .rand = random.fresh(),
+              .big = &big, .title = &title};
+    defer g.body.free();
+    defer g.turns.free();
+    gfx.Target screen = gfx.window(win);
+    int was = PLAYING;
+    uint64_t last = time.now_ns();
+    while (!g.quit && win.next()) {
+        uint64_t now = time.now_ns();
+        float dt = fminf((float)(now - last) / 1e9f, 0.1f);
+        last = now;
+        pads.next();
+        if (g.page == PLAYING && !g.over) {
+            steer(&g, win, pads.first());
+            play(&g, &u, dt);
+        }
+        gfx.clear(screen, 0xff251c17u);
+        u.scale = fminf((float)win.h / 720, (float)win.w / 960);     // (drawn for 720 tall: as large in any window)
+        u.begin(screen, ui.input(win, pads.first()), dt);
+        if (u.back) g.page = g.page == MAIN && g.started ? PLAYING : MAIN;   // (Escape, or a gamepad's B)
+        bool fresh = g.page != PLAYING && was == PLAYING;
+        was = g.page;
+        draw(&u, &g);
+        if (g.page != PLAYING) menu(&u, &g, fresh);
+        else if (g.over) ended(&u, &g);
+        u.end(win);
+        win.fullscreen(g.full);
+        win.show();
+        gpu.present(win, gpu.VSYNC);
+    }
+    return 0;
+}

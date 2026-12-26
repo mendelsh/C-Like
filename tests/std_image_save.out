@@ -1,0 +1,12 @@
+zeros: smaller
+noise: hardly larger
+letters: smaller
+runs: smaller
+not the same: 0
+a smooth one: the same 1, RGB, smaller than its pixels 1
+see-through: the same 1, RGBA, smaller than its pixels 1
+noise: the same 1, RGB, smaller than its pixels 0
+one pixel: the same 1, RGB, smaller than its pixels 0
+a column: the same 1, RGB, smaller than its pixels 0
+not its size: not saved
+nothing: not saved

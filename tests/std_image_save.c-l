@@ -1,0 +1,95 @@
+// zlib.deflate and image.save_png: what's packed comes back the same from
+// zlib.inflate (nothing, one byte, runs, text, noise, lengths on both sides
+// of a block's and a stored block's limits), text and runs much smaller,
+// noise hardly larger; a PNG saved comes back the same from image.load_png,
+// opaque (RGB) and not (RGBA), a smooth picture smaller than its pixels; sizes
+// that aren't the picture's refused.
+#import std/file
+#import std/image
+#import std/list
+#import std/mem
+#import std/zlib
+#include <stdio.h>
+#include <string.h>
+
+uint32_t seed = 1;
+
+uint32_t next(void) {
+    seed = seed * 1664525u + 1013904223u;
+    return seed >> 8;
+}
+
+// packed and back: its packed size (0: it didn't come back the same)
+size_t round_trip(const uint8_t data[..]) {
+    [uint8_t]list.List packed = {}, back = {}, raw = {}, raw_back = {};
+    defer packed.free();
+    defer back.free();
+    defer raw.free();
+    defer raw_back.free();
+    if (!zlib.deflate(data, &packed) || !zlib.inflate(packed, &back)) return 0;
+    if (!zlib.deflate_raw(data, &raw) || !zlib.inflate_raw(raw, &raw_back)) return 0;
+    if (back.len != data.len || raw_back.len != data.len) return 0;
+    if (data.len && (memcmp(back.ptr, data.ptr, data.len) || memcmp(raw_back.ptr, data.ptr, data.len))) return 0;
+    return packed.len;
+}
+
+void saved(const char *what, const uint32_t px[..], size_t w, size_t h) {
+    const char *path = "std_image_save_test.png";
+    if (!image.save_png(path[0..strlen(path)], px, w, h)) {
+        printf("%s: not saved\n", what);
+        return;
+    }
+    defer remove(path);
+    char bytes[..] = file.read_all(path[0..strlen(path)]);
+    defer mem.free(bytes.ptr);
+    size_t w2, h2;
+    uint32_t back[..] = image.load_png(path[0..strlen(path)], &w2, &h2);
+    defer mem.free(back.ptr);
+    bool same = back.ptr && w2 == w && h2 == h && !memcmp(back.ptr, px.ptr, w * h * 4);
+    printf("%s: the same %d, %s, smaller than its pixels %d\n", what, same, bytes[25] == 6 ? "RGBA" : "RGB",
+           bytes.len < w * h * 4 / 3);
+}
+
+int main(void) {
+    static uint8_t data[300000];
+    int bad = 0;
+    size_t sizes[] = {0, 1, 2, 3, 4, 257, 258, 259, 260, 32767, 32768, 32769, 65534, 65535, 65536, 65537, 131071, 300000};
+    for (int kind = 0; kind < 4; kind++) {
+        for (size_t i = 0; i < sizeof data; i++) {
+            data[i] = kind == 0 ? 0 : kind == 1 ? (uint8_t)next() : kind == 2 ? (uint8_t)"the quick brown fox "[next() % 20]
+                      : (uint8_t)(i / 700 + (next() % 50 == 0));
+        }
+        for (size_t k = 0; k < sizes.len; k++) bad += round_trip(data[0..sizes[k]]) == 0;
+        size_t n = round_trip(data[0..]);
+        const char *names[] = {"zeros", "noise", "letters", "runs"};
+        printf("%s: %s\n", names[kind], kind == 1 ? (n < 300100 ? "hardly larger" : "LARGER")
+               : n < (kind == 0 ? 1000u : kind == 2 ? 170000u : 40000u) ? "smaller" : "NOT smaller");
+    }
+    for (int i = 0; i < 300; i++) {              // (pieces of any kind and length, from any place)
+        size_t from = next() % 100000, n = next() % 3000;
+        for (size_t k = 0; k < n; k++) {
+            if (next() % 3 == 0) data[from + k] = (uint8_t)next();
+            else data[from + k] = data[from + k + next() % 300];
+        }
+        bad += round_trip(data[from..from + n]) == 0;
+    }
+    printf("not the same: %d\n", bad);
+
+    enum { W = 200, H = 150 };
+    static uint32_t px[W * H];
+    for (int y = 0; y < H; y++) {
+        for (int x = 0; x < W; x++) {
+            px[y * W + x] = 0xff000000u | (uint32_t)(x * 255 / W) | (uint32_t)(y * 255 / H) << 8 | (uint32_t)((x + y) / 2) << 16;
+        }
+    }
+    saved("a smooth one", px[0..], W, H);
+    for (int i = 0; i < W * H; i++) px[i] = (px[i] & 0xffffff) | (uint32_t)(i % 256) << 24;
+    saved("see-through", px[0..], W, H);
+    for (int i = 0; i < W * H; i++) px[i] = 0xff000000u | next();
+    saved("noise", px[0..], W, H);
+    saved("one pixel", px[0..1], 1, 1);
+    saved("a column", px[0..H], 1, H);
+    saved("not its size", px[0..], W, H + 1);
+    saved("nothing", px[0..0], 0, 0);
+    return 0;
+}

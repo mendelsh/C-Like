@@ -282,8 +282,7 @@ static {
             u.panels.push((Panel){id, 0, 0, 0, 0, 0, 0, 0, 0, kind, 0});
             p = &u.panels[u.panels.len - 1];
         }
-        float tw = (float)(u.target.win ? (int)u.target.win.w : u.target.w);
-        float th = (float)(u.target.win ? (int)u.target.win.h : u.target.h);
+        float tw = u.w, th = u.h;
         p.kind = kind;
         p.x = 0;
         p.y = 0;
@@ -299,8 +298,7 @@ static {
 // The dock space: the target under the menu bar, where panels dock. Call
 // it after u.menu_bar (if any) and before the panels.
 void dock_space(Ui *u) {
-    gfx.Target t = u.target;
-    float tw = (float)(t.win ? (int)t.win.w : t.w), th = (float)(t.win ? (int)t.win.h : t.h);
+    float tw = u.w, th = u.h;
     u.docking = true;
     u.dock_x = 0;
     u.dock_y = u.top;

@@ -35,6 +35,7 @@ static {
             }
             return u.popups[u.popups.len - 1];
         }
+        if (u.asking) return u.asking;           // (a question: only its)
         if (has_stops(u, u.key_panel)) return u.key_panel;
         if (has_stops(u, u.key_base)) return u.key_base;
         uint64_t best = 0;
@@ -53,8 +54,9 @@ static {
     // widget id of p: the chosen one
     void take(Ui *u, Panel *p, uint64_t id) {
         p.at = id;
+        if ((u.asking || u.asking_next) && p.kind != POPUP && p.kind != MODAL) return;   // (under a question)
         u.key_panel = p.id;
-        if (p.kind != POPUP) u.key_base = p.id;
+        if (p.kind != POPUP && p.kind != MODAL) u.key_base = p.id;
     }
 
     // Is widget id, of the panel being filled, the chosen one?
@@ -150,5 +152,8 @@ static {
 // The widget labelled label, in the panel being filled, is the one the
 // keyboard is on (u.keyboard): a menu's first, when it opens.
 void choose(Ui *u, const char label[..]) {
-    if (u.cur >= 0) take(u, &u.panels[(size_t)u.cur], id_of(u, label));
+    if (u.cur < 0) return;
+    Panel *p = &u.panels[(size_t)u.cur];
+    take(u, p, id_of(u, label));
+    if (p.id == u.key_panel) u.key_first = false;
 }

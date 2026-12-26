@@ -1,0 +1,593 @@
+// std/ui's looks, layout and controls, driven by input made here, drawn
+// into a picture: widgets of the program's own (u.widget: the mouse, the keyboard, their
+// place in a pop-up's or a panel's order), each state's look and
+// u.push_style, what glides with u.begin's dt (and doesn't without), the
+// layout (columns, groups at a corner as large as their contents, wrapped
+// and aligned text), switches, choices, sliders with their own text and
+// step, bars, pictures and stretched ones, questions that hold the input,
+// notes, keys to change, disabled widgets, a gamepad (its cross repeats),
+// Esc that nothing took, what happened (u.did), the scroll bar dragged,
+// u.scale. Pictures are checked by their pixels.
+#import std/ui
+#import std/gamepad
+#import std/gfx
+#import std/gfx/font
+#import std/gpu
+#import std/str
+#import std/truetype
+#import std/window
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+enum { W = 640, H = 480 };
+
+uint32_t px[W * H];
+font.Face face;
+ui.Ui u;
+gfx.Target pic;
+
+ui.Input at(float x, float y, int buttons = 0) {
+    return {.mouse_x = x, .mouse_y = y, .buttons = buttons};
+}
+
+void begin(ui.Input in, float dt = 0) {
+    gfx.clear(pic, 0xff000000u);
+    u.begin(pic, in, dt);
+}
+
+uint32_t pixel(float x, float y) {
+    return px[(size_t)y * W + (size_t)x] & 0xffffff;
+}
+
+// --- widgets of its own, looks, motion
+
+ui.Spot card;
+int cards;
+
+void own(ui.Input in, float dt = 0) {
+    begin(in, dt);
+    if (u.area("own", 20, 20, 200)) {
+        card = u.widget("Card##1", 50);
+        u.box(card.x, card.y, card.x + card.w, card.y + card.h, ui.mix(ui.rgb(0x000000), ui.rgb(0xff0000), card.hot));
+        cards += card.clicked;
+        ui.Spot free = u.widget_at("Free", 20, 300, 40, 40);
+        cards += free.clicked * 100;
+        u.button("Next");
+        u.panel_end();
+    }
+    u.end();
+}
+
+void test_own(void) {
+    own(at(0, 0));
+    printf("its place: %g %g, %g x %g, \"%.*s\"\n", (double)card.x, (double)card.y, (double)card.w, (double)card.h,
+           (int)card.text.len, card.text.ptr);
+    own(at(100, 40));
+    printf("under the mouse: over %d, chosen %d, hot %g\n", card.over, card.chosen, (double)card.hot);
+    own(at(100, 40, 1));
+    printf("pressed: held %d; ", card.held);
+    own(at(100, 40));
+    printf("let go: clicked %d, did %d\n", cards, u.did & ui.CLICKED ? 1 : 0);
+    own(at(30, 310, 1));
+    own(at(30, 310));
+    printf("at a place of its own: %d\n", cards);
+    u.keyboard = true;
+    own(at(0, 0));
+    ui.Input down = {.down = true}, enter = {.enter = true};
+    own(down);
+    printf("by a key: chosen %d", card.chosen);
+    own(enter);
+    printf(", clicked %d\n", cards);
+    own(down);
+    own(down);
+    printf("on to the next: chosen %d, MOVED %d\n", card.chosen, u.did & ui.MOVED ? 1 : 0);
+    // with dt it glides: a part of the way in a frame, then all of it
+    own(down);                                   // (round to it again)
+    printf("round: chosen %d, hot %g\n", card.chosen, (double)card.hot);
+    own(at(0, 0), 1 / 60.0f);
+    own(down, 1 / 60.0f);
+    float first = card.hot;
+    uint32_t red = pixel(100, 60) & 255;
+    for (int i = 0; i < 60; i++) own(at(0, 0), 1 / 60.0f);
+    printf("gliding: %s, its box %s; then %g\n", first > 0.05f && first < 0.95f ? "on its way" : "NOT",
+           red > 10 && red < 245 ? "too" : "NOT", (double)card.hot);
+    u.keyboard = false;
+}
+
+void test_looks(void) {
+    float x = 0, y = 0;
+    void draw(ui.Input in, float *x, float *y) {
+        begin(in);
+        if (u.area("looks", 20, 20, 200)) {
+            u.push_style();
+            ui.Looks *b = &u.style.of[ui.BUTTON];
+            b.normal.back = ui.rgb(0x102030);
+            b.chosen.back = ui.rgb(0x405060);
+            b.held.back = ui.rgb(0x708090);
+            b.off.back = ui.rgb(0x0a0b0c);
+            b.radius = -1;
+            *x = u.x + 3;
+            *y = u.y + 3;
+            u.button("A");
+            u.off = true;
+            u.button("Off");
+            u.off = false;
+            u.pop_style();
+            u.button("Theirs");
+            u.panel_end();
+        }
+        u.end();
+    }
+    draw(at(0, 0), &x, &y);
+    float step = u.style.row + u.style.gap;
+    printf("normal %06x, disabled %06x, after pop_style %s\n", pixel(x, y), pixel(x, y + step),
+           pixel(x + 5, y + step * 2) == (u.style.button & 0xffffff) ? "the theme's" : "NOT");
+    draw(at(x, y), &x, &y);
+    printf("chosen %06x, ", pixel(x, y));
+    draw(at(x, y, 1), &x, &y);
+    printf("held %06x\n", pixel(x, y));
+    draw(at(0, 0), &x, &y);
+    float menu = ui.glass(16).of[ui.ENTRY].pad;
+    printf("the glass theme: an entry's padding %g; mixed %06x\n", (double)menu, ui.mix(0xff000000u, 0xff0000ffu, 0.5f) & 0xffffff);
+}
+
+// --- layout
+
+void test_layout(void) {
+    float x[3], w[3], tall = 0;
+    begin(at(0, 0));
+    if (u.area("columns", 0, 0, 400)) {
+        u.columns({100, 0, 0.25f});
+        for (int i = 0; i < 3; i++) {
+            char name[8];
+            snprintf(name, sizeof name, "c%d", i);
+            ui.Spot s = u.widget(name[0..strlen(name)]);
+            x[i] = s.x;
+            w[i] = s.w;
+        }
+        float y = u.y;
+        u.text("one two three four five six seven eight nine ten eleven twelve thirteen fourteen\nand a line");
+        tall = u.y - y - u.style.gap;
+        u.panel_end();
+    }
+    u.end();
+    float left = 400 - u.style.gap * 2;
+    printf("columns: %g wide, %s, %s; one after another %d\n", (double)w[0], w[2] == left / 4 ? "a quarter" : "NOT",
+           fabsf(w[1] - (left * 0.75f - 100)) < 0.1f ? "what's left" : "NOT", x[1] == 100 + u.style.gap && x[2] > x[1] + w[1]);
+    printf("wrapped: %g lines\n", (double)((tall - (u.style.row - face.line_height)) / face.line_height));
+
+    // a group: as large as its contents, at its corner, from the second frame
+    ui.Spot s = {};
+    void corner(int side, ui.Spot *s, bool back) {
+        for (int i = 0; i < 2; i++) {
+            begin(at(0, 0));
+            if (u.group("g", side, 10, 0, back)) {
+                *s = u.widget("x", 30);
+                u.need(120);
+                u.panel_end();
+            }
+            u.end();
+        }
+    }
+    corner(ui.BOTTOM_RIGHT, &s, false);
+    printf("bottom right: %g %g, %g wide\n", (double)s.x, (double)s.y, (double)s.w);
+    corner(ui.MIDDLE, &s, false);
+    printf("in the middle: %g %g\n", (double)s.x, (double)s.y);
+    corner(ui.TOP_LEFT, &s, true);
+    printf("with a back: its corner %s\n", s.x > 10 && pixel(s.x - 3, s.y + 10) == (u.style.panel & 0xffffff) ? "there" : "NOT");
+
+    // text at the right, in its color
+    begin(at(0, 0));
+    if (u.area("side", 0, 0, 300)) {
+        u.label("MMMM", ui.rgb(0x00ff00), ui.RIGHT);
+        u.panel_end();
+    }
+    u.end();
+    int lo = W, hi = 0;
+    bool green = true;
+    for (int i = 0; i < W * 30; i++) {
+        uint32_t p = px[i] & 0xffffff;
+        if (!p) continue;
+        lo = i % W < lo ? i % W : lo;
+        hi = i % W > hi ? i % W : hi;
+        green = green && !(p & 0xff00ff);
+    }
+    printf("a label at the right: %s, green %d\n", lo > 200 && hi >= 290 && hi < 300 ? "yes" : "NO", green);
+}
+
+// --- widgets
+
+bool full;
+int quality = 2, changed;
+float volume = 0.5f;
+float rows_y[8];
+const char *names[] = {"Low", "Medium", "High"};
+
+void settings(ui.Input in) {
+    begin(in);
+    if (u.area("settings", 20, 20, 400)) {
+        rows_y[0] = u.y + u.style.row / 2;
+        changed += u.toggle("Full screen", &full);
+        rows_y[1] = u.y + u.style.row / 2;
+        changed += u.choice("Quality", &quality, names);
+        rows_y[2] = u.y + u.style.row / 2;
+        changed += u.slider("Volume", &volume, 0, 1, "%.0f%%", 0.1f);
+        rows_y[3] = u.y + u.style.row / 2;
+        u.off = true;
+        if (u.toggle("Not now", &full)) changed += 1000;
+        u.off = false;
+        rows_y[4] = u.y + u.style.row / 2;
+        if (u.button("Back")) changed += 100;
+        u.panel_end();
+    }
+    u.end();
+}
+
+void click(float x, float y) {
+    settings(at(x, y));
+    settings(at(x, y, 1));
+    settings(at(x, y));
+}
+
+void test_widgets(void) {
+    u.style = ui.glass(face.line_height);
+    settings(at(0, 0));
+    click(60, rows_y[0]);
+    printf("the switch: %d, CHANGED %d\n", full, u.did & ui.CHANGED ? 1 : 0);
+    float right = 420 - u.style.pad, left = right - (400 - u.style.pad * 2) / 2;
+    click(right - 5, rows_y[1]);
+    printf("the choice: after High, round: %s; ", names[quality]);
+    click(left + 5, rows_y[1]);
+    click(left + 5, rows_y[1]);
+    printf("back twice: %s\n", names[quality]);
+    click(60, rows_y[2]);
+    printf("the slider: its label clicked: %.2f; ", (double)volume);
+    settings(at(left + 2, rows_y[2], 1));
+    printf("its track's left: %.2f; ", (double)volume);
+    settings(at(right + 100, rows_y[2] + 50, 1));
+    settings(at(0, 0));
+    printf("dragged past its right: %.2f\n", (double)volume);
+    click(60, rows_y[3]);
+    printf("disabled: %d\n", full);
+    // the same by keys (or a gamepad): the disabled one passed over
+    u.keyboard = true;
+    settings(at(0, 0));
+    void key(const char *k) {
+        for (; *k; k++) {
+            settings({.down = *k == 'd', .up = *k == 'u', .left = *k == 'l', .right = *k == 'r', .enter = *k == 'e'});
+            settings(at(0, 0));
+        }
+    }
+    u.panels[u.panels.len - 1].at = 0;
+    key("dl");
+    printf("keys: the switch Left: %d", full);
+    key("rdr");
+    printf(", Right: %d; the choice Right: %s", full, names[quality]);
+    key("dll");
+    int before = changed;
+    printf("; the slider: %.2f", (double)volume);
+    key("de");
+    printf("; then Back: %d\n", changed - before);
+    u.keyboard = false;
+
+    // how a value is written: a format that isn't one is not used
+    ui.Style plain = ui.dark(face.line_height);
+    u.style = plain;
+    bool same(const char *format, const char *text) {
+        static uint32_t[W * 40] one;
+        float v = 0.25f;
+        for (int i = 0; i < 2; i++) {
+            begin(at(0, 0));
+            if (u.area("text", 0, 0, 300)) {
+                if (!i) u.slider("v", &v, 0, 1, format);
+                else {
+                    float x = u.x, y = u.y;
+                    u.slider("##", &v, 0, 1, " ");
+                    (void)x;
+                    (void)y;
+                }
+                u.panel_end();
+            }
+            u.end();
+            if (!i) memcpy(one, px, sizeof one);
+        }
+        char line[40];
+        snprintf(line, sizeof line, "v: %s", text);
+        str.Str t = str.from_c(line);
+        // the same slider's box, that text written on it here
+        begin(at(0, 0));
+        if (u.area("text", 0, 0, 300)) {
+            float w = 300, h = u.style.row, r = u.style.radius;
+            u.box(0, 0, w, h, u.style.button, r);
+            u.box4(0, 0, w * 0.25f, h, u.style.button_down, {r, 0, 0, r});
+            u.text_cut(roundf((w - face.width(t)) / 2), roundf((h - face.line_height) / 2), t, u.style.text, 0, 0, w, h);
+            u.panel_end();
+        }
+        u.end();
+        return !memcmp(one, px, sizeof one);
+    }
+    printf("written: %d %d %d %d %d\n", same("%.0f%%", "25%"), same("%.1fx", "0.2x"), same("%.3g", "0.25"),
+           same("%s", "0.25"), same("%d %f", "0.25"));
+}
+
+// --- bars and pictures
+
+void test_pictures(void) {
+    static uint32_t[9 * 9] ring;                 // a red edge 3 wide, blue inside
+    for (int i = 0; i < 81; i++) {
+        int x = i % 9, y = i / 9;
+        ring[i] = x < 3 || x > 5 || y < 3 || y > 5 ? 0xff0000ffu : 0xffff0000u;
+    }
+    gpu.Texture t = gpu.texture(ring, 9, 9);
+    t.nearest = true;
+    defer gpu.drop_texture(t);
+    float bar_y = 0, pic_y = 0;
+    begin(at(0, 0));
+    if (u.area("pictures", 0, 0, 200)) {
+        bar_y = u.y + u.style.row / 2;
+        u.bar(0.5f, " ", ui.rgb(0x00ff00));
+        pic_y = u.y;
+        u.picture(t, 90);
+        u.panel_end();
+    }
+    u.stretch(300, 100, 400, 160, t, 3);
+    u.picture_at(300, 200, 310, 210, t, ui.rgb(0x800000), 0, {0.4f, 0.4f, 0.6f, 0.6f});
+    u.picture_at(320, 200, 330, 210, t, ui.rgb(0xff0000), 0, {0, 0, 0.2f, 0.2f});
+    u.box(350, 110, 370, 120, ui.rgb(0xffffff));
+    u.end();
+    printf("a bar: %06x to its middle, then %s\n", pixel(90, bar_y), pixel(110, bar_y) == (u.style.rest & 0xffffff) ? "empty" : "NOT");
+    printf("a picture 90 wide: %06x, its middle %06x, past it %06x\n", pixel(10, pic_y + 10), pixel(45, pic_y + 45), pixel(95, pic_y + 45));
+    printf("stretched: its edge %06x, 4 in %06x, its middle %06x, a box over it %06x\n", pixel(302, 130), pixel(304, 130),
+           pixel(380, 130), pixel(360, 115));
+    printf("a part times a color: %06x %06x\n", pixel(305, 205), pixel(325, 205));
+}
+
+// --- a question, notes, keys to change
+
+bool asking;
+int under, said;
+
+void asked(ui.Input in, float dt = 0) {
+    begin(in, dt);
+    if (u.area("under", 0, 0, 640)) {
+        if (u.button("Under")) under++;
+        u.space(400);
+        u.panel_end();
+    }
+    int a = u.ask(&asking, "Quit without saving?", "Quit", "Stay");
+    if (a) said = a;
+    u.end();
+}
+
+void test_question(void) {
+    asked(at(300, 5));
+    asking = true;
+    asked(at(300, 5));
+    asked(at(300, 5, 1));
+    asked(at(300, 5));
+    printf("under a question: clicked %d; open %d, wants the mouse %d, the keys %d\n", under, asking, u.wants_mouse, u.wants_keys);
+    const ui.Panel *p = NULL;
+    for (size_t i = 0; i < u.panels.len; i++) {
+        if (u.panels[i].kind == ui.MODAL) p = &u.panels[i];
+    }
+    printf("in the middle: %d %d; the rest darker: %d\n", fabsf(p.x + p.w / 2 - W / 2) <= 1, fabsf(p.y + p.h / 2 - H / 2) <= 1,
+           (pixel(20, 10) & 255) < (u.style.button & 255));
+    float y = p.y + p.h - u.style.pad * 2.5f - u.style.row / 2, x = p.x + p.w / 4;
+    asked(at(x, y, 1));
+    asked(at(x, y));
+    printf("its first button: %d, open %d\n", said, asking);
+    said = 0;
+    u.keyboard = true;
+    asked(at(0, 0));
+    asked({.down = true});                       // (Under: the chosen one)
+    asking = true;
+    asked(at(0, 0));
+    asked(at(0, 0));
+    asked({.enter = true});
+    printf("Enter: %d (it starts on no), under it still %d; ", said, under);
+    asking = true;
+    asked(at(0, 0));
+    asked(at(0, 0));
+    asked({.escape = true});
+    printf("Esc: %d, BACK %d, for the program %d\n", said, u.did & ui.BACK ? 1 : 0, u.back);
+    asked({.escape = true});
+    printf("Esc with none open: for the program %d\n", u.back);
+    asked({.enter = true});
+    printf("the keys back where they were: %d\n", under);
+    u.keyboard = false;
+}
+
+void test_notes(void) {
+    int lit(void) {
+        int n = 0;
+        for (int i = W * (H / 2); i < W * H; i++) n += (px[i] & 0xffffff) != 0;
+        return n;
+    }
+    void pass(float dt) {
+        begin(at(0, 0), dt);
+        u.end();
+    }
+    u.note("Saved", 1);
+    pass(0.05f);
+    for (int i = 0; i < 5; i++) pass(0.05f);
+    int one = lit();
+    u.note("Another", 5);
+    for (int i = 0; i < 6; i++) pass(0.05f);
+    printf("notes: one there %d, two larger %d; ", one > 100, lit() > one * 3 / 2);
+    for (int i = 0; i < 12; i++) pass(0.05f);
+    printf("the first gone: %zu left; ", u.notes.len);
+    for (int i = 0; i < 50; i++) pass(0.1f);
+    printf("both: %zu, %d\n", u.notes.len, lit());
+}
+
+void test_bind(void) {
+    int jump = window.KEY_SPACE, button = gamepad.A, times = 0;
+    float y0 = 0, y1 = 0;
+    int pass(ui.Input in, int *jump, int *button, float *y0, float *y1) {
+        begin(in);
+        int n = 0;
+        if (u.area("keys", 0, 0, 300)) {
+            *y0 = u.y + 5;
+            n += u.bind("Jump", jump);
+            *y1 = u.y + 5;
+            n += u.bind_pad("Jump, gamepad", button);
+            u.panel_end();
+        }
+        u.end();
+        return n;
+    }
+    #define PASS(...) times += pass(__VA_ARGS__, &jump, &button, &y0, &y1)
+    PASS(at(0, 0));
+    PASS(at(10, y0, 1));
+    PASS(at(10, y0));
+    printf("waiting: wants the keys: ");
+    ui.Input in = at(10, y0);
+    in.key = window.KEY_ENTER;
+    in.enter = true;
+    PASS(in);
+    printf("%d; jump is %s now, changed %d\n", u.wants_keys, window.key_name(jump), times);
+    in.key = 'X';
+    PASS(in);
+    printf("the next key isn't its: %s\n", window.key_name(jump));
+    PASS(at(10, y0, 1));
+    PASS(at(10, y0));
+    in = at(10, y0);
+    in.key = window.KEY_ESCAPE;
+    in.escape = true;
+    PASS(in);
+    printf("Esc: %s still, for the program %d\n", window.key_name(jump), u.back);
+    PASS(at(10, y1, 1));
+    PASS(at(10, y1));
+    in = at(10, y1);
+    in.pad = gamepad.B;
+    in.escape = true;                            // (as ui.input gives B)
+    PASS(in);
+    printf("the gamepad's: %s, changed %d\n", gamepad.button_name(button), times);
+    printf("names: %s, %s, %s, %s, %s, %s\n", window.key_name('A'), window.key_name('7'), window.key_name('\\'),
+           window.key_name(window.KEY_F12), window.key_name(window.KEY_KP_ENTER), window.key_name(window.KEY_SUPER));
+    printf("       %s, %s, %s\n", gamepad.button_name(gamepad.RIGHT), gamepad.button_name(gamepad.START), window.key_name(1));
+}
+
+// --- a gamepad
+
+void test_pad(void) {
+    gamepad.Pad pad = {.connected = true, .buttons = gamepad.DOWN, .clicked = gamepad.DOWN | gamepad.A};
+    ui.Input in = ui.input(NULL, &pad);
+    printf("a gamepad: down %d, A is Enter %d, B is Esc %d", in.go_y, in.enter, in.escape);
+    pad = {.connected = true, .left = {-0.9f, 0.1f}, .clicked = gamepad.B};
+    in = ui.input(NULL, &pad);
+    printf("; the stick left %d, B is Esc %d\n", in.go_x, in.escape);
+    // held: once, again after 0.4 s, then each 0.1 s
+    u.keyboard = true;
+    int moves = 0, early = 0;
+    for (int i = 0; i < 61; i++) {
+        begin({.go_y = i ? 1 : 0}, 1 / 60.0f);
+        if (u.area("pad", 0, 0, 200)) {
+            for (int k = 0; k < 12; k++) {
+                char name[8];
+                snprintf(name, sizeof name, "%d", k);
+                u.button(name[0..strlen(name)]);
+            }
+            u.panel_end();
+        }
+        u.end();
+        moves += u.in.down;
+        if (i == 20) early = moves;
+    }
+    printf("held a second: %d at first, then %s\n", early, moves >= 6 && moves <= 8 ? "about 7 times" : "NOT");
+    u.keyboard = false;
+}
+
+// --- the scroll bar, u.scale
+
+void test_scroll(void) {
+    float first = 0;
+    int clicks = 0;
+    void pass(ui.Input in, float *first, int *clicks) {
+        begin(in);
+        if (u.area("list", 0, 0, 200, 200)) {
+            *first = u.y;
+            for (int k = 0; k < 40; k++) {
+                char name[8];
+                snprintf(name, sizeof name, "%d", k);
+                *clicks += u.button(name[0..strlen(name)]);
+            }
+            u.panel_end();
+        }
+        u.end();
+    }
+    pass(at(0, 0), &first, &clicks);
+    pass(at(195, 5), &first, &clicks);
+    pass(at(195, 5, 1), &first, &clicks);
+    float before = first;
+    pass(at(195, 100, 1), &first, &clicks);
+    pass(at(195, 100, 1), &first, &clicks);
+    float half = first;
+    pass(at(195, 500, 1), &first, &clicks);
+    pass(at(195, 500, 1), &first, &clicks);
+    float all = 40 * (u.style.row + u.style.gap) - u.style.gap - 200;
+    printf("the bar dragged: from %g, down %d, to its end %d, nothing clicked %d\n", (double)before,
+           half < -100 && half > -all, fabsf(first + all) < 1, clicks == 0);
+    pass(at(195, 500), &first, &clicks);
+}
+
+void test_scale(void) {
+    ui.Spot s = {};
+    int clicks = 0;
+    u.scale = 2;
+    for (int i = 0; i < 3; i++) {
+        begin(at(100, 100, i == 1));             // (in the target's pixels)
+        if (u.area("scaled", 20, 20, 100)) {
+            s = u.widget("x", 40);
+            u.fill(s.x, s.y, s.x + s.w, s.y + s.h, ui.rgb(0xffffff));
+            clicks += s.clicked;
+            u.panel_end();
+        }
+        u.text_at(150, 20, "M", ui.rgb(0xffffff));
+        u.end();
+    }
+    printf("twice as large: a target %g x %g, its place %g %g, drawn at %d %d %d, clicked %d\n", (double)u.w, (double)u.h,
+           (double)s.x, (double)s.y, pixel(39, 60) != 0, pixel(41, 41) != 0, pixel(239, 119) != 0, clicks);
+    int rows = 0;                                // the letter's height: twice face's, made at that size
+    for (int y = 0; y < 100; y++) {
+        bool any = false;
+        for (int x = 300; x < 340; x++) any = any || (px[y * W + x] & 255) > 128;
+        rows += any;
+    }
+    u.scale = 1;
+    begin(at(0, 0));
+    u.text_at(150, 20, "M", ui.rgb(0xffffff));
+    u.end();
+    int one = 0;
+    for (int y = 0; y < 100; y++) {
+        bool any = false;
+        for (int x = 150; x < 170; x++) any = any || (px[y * W + x] & 255) > 128;
+        one += any;
+    }
+    printf("its text: %d\n", rows >= one * 2 - 1 && rows <= one * 2 + 1);
+}
+
+int main(void) {
+    defer gfx.close();
+    truetype.Font *tt = truetype.load("tests/fonts/LiberationSans-Regular.ttf");
+    if (!tt) return 1;
+    defer tt.free();
+    face = font.face(tt, 16);
+    defer face.free();
+    u = ui.make(&face);
+    defer u.free();
+    pic = gfx.picture(W, H, px);
+    test_own();
+    test_looks();
+    test_layout();
+    test_widgets();
+    test_pictures();
+    test_question();
+    test_notes();
+    test_bind();
+    test_pad();
+    test_scroll();
+    test_scale();
+    return 0;
+}

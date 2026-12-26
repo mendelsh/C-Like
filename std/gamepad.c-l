@@ -433,6 +433,16 @@ Pad *first(Pads *ps) {
     return NULL;
 }
 
+/// A button's name, to show: "A", "LB", "Start"; "?" if it isn't one.
+const char *button_name(int button) {
+    static const char *const names[] = {"A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Back", "Start", "Guide",
+                                        "LS", "RS", "Up", "Down", "Left", "Right"};
+    for (size_t i = 0; i < names.len; i++) {
+        if (button == 1 << i) return names[i];
+    }
+    return "?";
+}
+
 /// Is button (gamepad.A, ...; any of A | B) held?
 bool held(const Pad *p, int button) {
     return (p.buttons & button) != 0;

@@ -1,5 +1,5 @@
-// std/zlib: inflate, the decompression of zlib and deflate data (RFC 1950,
-// 1951: PNG's, and gzip's inside).
+// std/zlib: deflate and inflate, compression and decompression in the zlib
+// and deflate formats (RFC 1950, 1951: PNG's, and gzip's inside).
 //
 //     #import std/zlib
 //
@@ -7,6 +7,8 @@
 //     if (!zlib.inflate(data, &out)) printf("%s\n", zlib.why());
 //     ...                                       // out: the bytes (added after what it had)
 //     out.free();
+//
+//     zlib.deflate(data, &out);                 // the other way: smaller, for any zlib to read
 //
 // On an error out has what came out before it. inflate reads the zlib wrapper (its 2-byte header, the data, the
 // Adler-32 of what came out: checked); inflate_raw only deflate's data. A
@@ -278,6 +280,328 @@ bool inflate(const uint8_t in[..], [uint8_t]list.List *out, size_t max = 0) {
     uint32_t want = (uint32_t)in[in.len - 4] << 24 | (uint32_t)in[in.len - 3] << 16 |
                     (uint32_t)in[in.len - 2] << 8 | in[in.len - 1];
     if ((b2 << 16 | a) != want) return fail("its check (Adler-32) differs: the data is damaged");
+    return true;
+}
+
+// zlib's check of data
+static uint32_t adler32(const uint8_t data[..]) {
+    uint32_t a = 1, b = 0;
+    for (size_t i = 0; i < data.len;) {
+        size_t end = data.len - i > 5552 ? i + 5552 : data.len;
+        for (; i < end; i++) {
+            a += data[i];
+            b += a;
+        }
+        a %= 65521;
+        b %= 65521;
+    }
+    return b << 16 | a;
+}
+
+static {
+
+    // bits on their way out (the low ones first)
+    struct Pen {
+        [uint8_t]list.List *out;
+        uint64_t buf;
+        int count;
+    };
+
+    inline void put(Pen *p, uint32_t v, int n) {
+        p.buf |= (uint64_t)v << p.count;
+        p.count += n;
+        while (p.count >= 8) {
+            p.out.push((uint8_t)p.buf);
+            p.buf >>= 8;
+            p.count -= 8;
+        }
+    }
+
+    // A code for symbols used freq times: each one's length (at most
+    // max), and its bits (as they're sent: the first one lowest).
+    void make_code(const uint32_t freq[..], int max, uint8_t len[..], uint16_t code[..]) {
+        uint16_t[288] by;                        // (the symbols used, the rarest first)
+        int n = 0;
+        for (size_t s = 0; s < freq.len; s++) {
+            len[s] = 0;
+            code[s] = 0;
+            if (!freq[s]) continue;
+            int i = n++;
+            for (; i > 0 && freq[by[i - 1]] > freq[s]; i--) by[i] = by[i - 1];
+            by[i] = (uint16_t)s;
+        }
+        if (!n) return;
+        int[64] count = {};                      // how many of each length
+        if (n == 1) {
+            count[1] = 1;
+        } else {
+            // Huffman's tree: the two lightest joined, again and again
+            // (leaves by weight, and the joined ones as they come, are both in order)
+            uint32_t[576] weight;
+            int[576] up;
+            for (int i = 0; i < n; i++) weight[i] = freq[by[i]];
+            int leaf = 0, node = n, all = n;
+            while (all < 2 * n - 1) {
+                int two[2];
+                for (int k = 0; k < 2; k++) {
+                    bool take_leaf = leaf < n && (node >= all || weight[leaf] <= weight[node]);
+                    two[k] = take_leaf ? leaf++ : node++;
+                }
+                weight[all] = weight[two[0]] + weight[two[1]];
+                up[two[0]] = up[two[1]] = all++;
+            }
+            int[576] depth;
+            depth[all - 1] = 0;
+            for (int i = all - 2; i >= 0; i--) {
+                depth[i] = depth[up[i]] + 1;
+                if (i < n) count[depth[i] < 63 ? depth[i] : 63]++;
+            }
+            // none longer than max: those cut to it, room made by longer codes for others
+            for (int l = max + 1; l < 64; l++) {
+                count[max] += count[l];
+                count[l] = 0;
+            }
+            uint32_t total = 0;
+            for (int l = 1; l <= max; l++) total += (uint32_t)count[l] << (max - l);
+            while (total > 1u << max) {
+                count[max]--;
+                for (int l = max - 1; l > 0; l--) {
+                    if (!count[l]) continue;
+                    count[l]--;
+                    count[l + 1] += 2;
+                    break;
+                }
+                total--;
+            }
+        }
+        int at = 0;                              // (the rarest: the longest)
+        for (int l = max; l > 0; l--) {
+            for (int i = 0; i < count[l]; i++) len[by[at++]] = (uint8_t)l;
+        }
+        uint32_t[17] next = {};
+        for (int l = 1; l < 16; l++) next[l + 1] = (next[l] + (uint32_t)count[l]) << 1;
+        for (size_t s = 0; s < freq.len; s++) {
+            int l = len[s];
+            if (!l) continue;
+            uint32_t c = next[l]++, back = 0;
+            for (int j = 0; j < l; j++) back |= (c >> j & 1) << (l - 1 - j);
+            code[s] = (uint16_t)back;
+        }
+    }
+
+    // which of base a value is in
+    int place_in(const uint16_t base[..], int v) {
+        int lo = 0, hi = (int)base.len - 1;
+        while (lo < hi) {
+            int mid = (lo + hi + 1) / 2;
+            if (base[mid] <= v) lo = mid;
+            else hi = mid - 1;
+        }
+        return lo;
+    }
+
+    enum { WINDOW = 32768, HASHES = 32768, TOKENS = 65536 };
+
+    // The tokens of a block, sent: a byte (below 256), or a length and a
+    // distance (1 << 31 | length << 16 | distance - 1). raw: its bytes.
+    void block(Pen *p, const uint32_t tokens[..], const uint8_t raw[..], bool last) {
+        uint32_t[286] lit = {};
+        uint32_t[30] dist = {};
+        lit[256] = 1;
+        uint64_t extra = 0;
+        for (size_t i = 0; i < tokens.len; i++) {
+            uint32_t t = tokens[i];
+            if (!(t >> 31)) {
+                lit[t]++;
+                continue;
+            }
+            int l = place_in(len_base, (int)(t >> 16 & 0x1ff)), d = place_in(dist_base, (int)(t & 0xffff) + 1);
+            lit[257 + l]++;
+            dist[d]++;
+            extra += len_extra[l] + dist_extra[d];
+        }
+        uint8_t[286] lit_len;
+        uint16_t[286] lit_code;
+        uint8_t[30] dist_len;
+        uint16_t[30] dist_code;
+        make_code(lit, 15, lit_len, lit_code);
+        make_code(dist, 15, dist_len, dist_code);
+        int nlit = 286, ndist = 30;
+        while (nlit > 257 && !lit_len[nlit - 1]) nlit--;
+        while (ndist > 1 && !dist_len[ndist - 1]) ndist--;
+        // the lengths, runs of them short: 16 the last one 3 to 6 times more, 17 and 18 zeros
+        uint8_t[316] all;
+        for (int i = 0; i < nlit; i++) all[i] = lit_len[i];
+        for (int i = 0; i < ndist; i++) all[nlit + i] = dist_len[i];
+        uint8_t[316] runs, more;
+        int n = 0;
+        for (int i = 0; i < nlit + ndist;) {
+            int same = 1;
+            while (i + same < nlit + ndist && all[i + same] == all[i]) same++;
+            if (!all[i] && same >= 3) {
+                if (same > 138) same = 138;
+                runs[n] = same > 10 ? 18 : 17;
+                more[n++] = (uint8_t)(same - (same > 10 ? 11 : 3));
+                i += same;
+                continue;
+            }
+            runs[n] = all[i];
+            more[n++] = 0;
+            i++;
+            for (same--; same >= 3;) {
+                int k = same > 6 ? 6 : same;
+                runs[n] = 16;
+                more[n++] = (uint8_t)(k - 3);
+                same -= k;
+                i += k;
+            }
+        }
+        uint32_t[19] used = {};
+        for (int i = 0; i < n; i++) used[runs[i]]++;
+        uint8_t[19] run_len;
+        uint16_t[19] run_code;
+        make_code(used, 7, run_len, run_code);
+        static const uint8_t order[19] = {16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15};
+        int nlen = 19;
+        while (nlen > 4 && !run_len[order[nlen - 1]]) nlen--;
+        // as it is, if that's shorter
+        uint64_t size = 14 + 3 * (uint64_t)nlen + extra;
+        for (int i = 0; i < 19; i++) size += (uint64_t)used[i] * (uint64_t)(run_len[i] + (i == 16 ? 2 : i == 17 ? 3 : i == 18 ? 7 : 0));
+        for (int i = 0; i < 286; i++) size += (uint64_t)lit[i] * lit_len[i];
+        for (int i = 0; i < 30; i++) size += (uint64_t)dist[i] * dist_len[i];
+        if (size / 8 >= raw.len + 5 * (raw.len / 65535 + 1)) {
+            for (size_t i = 0; i < raw.len || !i;) {
+                size_t part = raw.len - i > 65535 ? 65535 : raw.len - i;
+                put(p, last && i + part == raw.len, 1);
+                put(p, 0, 2);
+                if (p.count) put(p, 0, 8 - p.count);
+                put(p, (uint32_t)part, 16);
+                put(p, (uint32_t)part ^ 0xffff, 16);
+                p.out.append(raw[i..i + part]);
+                i += part;
+                if (!part) break;
+            }
+            return;
+        }
+        put(p, last, 1);
+        put(p, 2, 2);
+        put(p, (uint32_t)nlit - 257, 5);
+        put(p, (uint32_t)ndist - 1, 5);
+        put(p, (uint32_t)nlen - 4, 4);
+        for (int i = 0; i < nlen; i++) put(p, run_len[order[i]], 3);
+        for (int i = 0; i < n; i++) {
+            put(p, run_code[runs[i]], run_len[runs[i]]);
+            if (runs[i] >= 16) put(p, more[i], runs[i] == 16 ? 2 : runs[i] == 17 ? 3 : 7);
+        }
+        for (size_t i = 0; i < tokens.len; i++) {
+            uint32_t t = tokens[i];
+            if (!(t >> 31)) {
+                put(p, lit_code[t], lit_len[t]);
+                continue;
+            }
+            int len = (int)(t >> 16 & 0x1ff), far = (int)(t & 0xffff) + 1;
+            int l = place_in(len_base, len), d = place_in(dist_base, far);
+            put(p, lit_code[257 + l], lit_len[257 + l]);
+            put(p, (uint32_t)(len - len_base[l]), len_extra[l]);
+            put(p, dist_code[d], dist_len[d]);
+            put(p, (uint32_t)(far - dist_base[d]), dist_extra[d]);
+        }
+        put(p, lit_code[256], lit_len[256]);
+    }
+
+    // Where the same bytes came before: for each three bytes' hash the last
+    // place, and for each place (of the last WINDOW) the one before it.
+    struct Seen {
+        int64_t head[HASHES];
+        int64_t prev[WINDOW];
+    };
+
+    inline uint32_t hash3(const uint8_t *p) {
+        return ((uint32_t)p[0] << 16 | (uint32_t)p[1] << 8 | p[2]) * 2654435761u >> 17;
+    }
+
+    inline void see(Seen *s, const uint8_t in[..], size_t at) {
+        if (at + 3 > in.len) return;
+        uint32_t h = hash3(in.ptr + at);
+        s.prev[at % WINDOW] = s.head[h];
+        s.head[h] = (int64_t)at;
+    }
+
+    // the longest run of bytes at at that came before (0: none of 3): how
+    // far back
+    int longest(const Seen *s, const uint8_t in[..], size_t at, int *back) {
+        if (at + 3 > in.len) return 0;
+        int most = in.len - at < 258 ? (int)(in.len - at) : 258, best = 2;
+        const uint8_t *p = in.ptr + at;
+        int64_t k = s.head[hash3(p)];
+        for (int tries = 0; tries < 48 && k >= 0 && (size_t)k + WINDOW > at; tries++) {
+            const uint8_t *q = in.ptr + k;
+            if (q[best] == p[best] && q[0] == p[0]) {
+                int n = 0;
+                while (n < most && q[n] == p[n]) n++;
+                if (n > best) {
+                    best = n;
+                    *back = (int)(at - (size_t)k);
+                    if (n >= most || n >= 128) break;
+                }
+            }
+            int64_t before = s.prev[(size_t)k % WINDOW];
+            if (before >= k) break;              // (its place taken by a later one)
+            k = before;
+        }
+        return best > 2 ? best : 0;
+    }
+
+}
+
+/// data compressed (deflate, no zlib wrapper), added to out. false: no
+/// memory.
+bool deflate_raw(const uint8_t data[..], [uint8_t]list.List *out) {
+    Seen *seen = mem.alloc(1);
+    uint32_t *tokens = [uint32_t]mem.alloc(TOKENS);
+    defer mem.free(seen);
+    defer mem.free(tokens);
+    if (!seen || !tokens) return fail("no memory");
+    for (int i = 0; i < HASHES; i++) seen.head[i] = -1;
+    Pen p = {.out = out};
+    size_t from = 0, n = 0;
+    int next_len = -1, next_back = 0;            // (the next place's, looked for already)
+    for (size_t at = 0; at < data.len;) {
+        int back = next_back, len = next_len >= 0 ? next_len : longest(seen, data, at, &back);
+        next_len = -1;
+        see(seen, data, at);
+        if (len && len < 64) {                   // (a longer one from the next byte: this one alone)
+            next_len = longest(seen, data, at + 1, &next_back);
+            if (next_len > len) len = 0;
+        }
+        if (len) {
+            next_len = -1;
+            tokens[n++] = 1u << 31 | (uint32_t)len << 16 | (uint32_t)(back - 1);
+            for (int i = 1; i < len; i++) see(seen, data, at + (size_t)i);
+            at += (size_t)len;
+        } else {
+            tokens[n++] = data[at++];
+        }
+        if (n == TOKENS && at < data.len) {
+            block(&p, tokens[0..n], data[from..at], false);
+            from = at;
+            n = 0;
+        }
+    }
+    block(&p, tokens[0..n], data[from..data.len], true);
+    if (p.count) put(&p, 0, 8 - p.count);
+    return true;
+}
+
+/// data compressed as zlib data (its header, deflate, its Adler-32), added
+/// to out: zlib.inflate, and any other zlib, gives it back. false: no
+/// memory.
+bool deflate(const uint8_t data[..], [uint8_t]list.List *out) {
+    out.push(0x78);
+    out.push(0x9c);
+    if (!deflate_raw(data, out)) return false;
+    uint32_t check = adler32(data);
+    for (int s = 24; s >= 0; s -= 8) out.push((uint8_t)(check >> s));
     return true;
 }
 
