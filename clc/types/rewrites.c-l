@@ -1113,7 +1113,7 @@ static {
             ast.Node *v = n.kids[k];
             size_t name = value_name(w, n, v);
             if (name == NO_TOKEN) continue;
-            Type *t = type_of_name(w.f, n.first, n.last + 1, name);
+            Type *t = declared_type(w, n, name);
             if (v.kind == ast.INIT_LIST) {
                 // int a[..] = {1, 2}, str.Str a[] = {"b", "ab"}, struct
                 // shape s = { "tri", a } with a slice field: list_slices
@@ -1224,7 +1224,7 @@ static {
             ast.Node *v = n.kids[k];
             size_t name = value_name(w, n, v);
             if (name == NO_TOKEN) continue;
-            Type *t = type_of_name(w.f, n.first, n.last + 1, name);
+            Type *t = declared_type(w, n, name);
             want(w, v, t);
             room_list(w, v, t);                          // struct box b = { ... }
         }
@@ -1324,9 +1324,10 @@ static {
 
     // (point)p with p a point: p.
     void struct_cast(Typer *w, ast.Node *n) {
-        Type *t = bound_type(w.f, written(w.f, n.kids[0].first, n.kids[0].last + 1)), *rt = real(t);
-        if (!rt || depth(t) || (rt.kind != TY_GENERIC && rt.kind != TY_SLICE &&
-                                (rt.kind != TY_BASE || (rt.tag != TAG_STRUCT && rt.tag != TAG_UNION)))) {
+        Type *t = bound_type(w.f, type_at(w, n.kids[0])), *rt = real(t);
+        program.File *g;
+        size_t open, close;
+        if (!rt || depth(t) || (rt.kind != TY_GENERIC && rt.kind != TY_SLICE && !struct_body(rt, &g, &open, &close))) {
             return;
         }
         if (same_c(without_top_const(t), without_top_const(expr_type(w, n.kids[1])))) n.flags |= ast.NO_CAST;
@@ -1377,7 +1378,7 @@ static {
             TyDecl d;
             if (read_decl_resolved(w.f, n.first, n.last + 1, &d)) {
                 for (size_t i = 0; i < d.names.len; i++) {
-                    Type *t = d.names[i].type;
+                    Type *t = typeof_filled(w, n, d.names[i].type);
                     if (d.names[i].name == NO_TOKEN || t.kind == TY_FUNC) continue;
                     add_var(w, d.names[i].name, t);
                 }
@@ -1464,7 +1465,7 @@ static {
         case ast.COMPOUND:                           // (struct box){ ... }
             visit_kids(w, n, 0);
             if (n.kids.len == 2) {
-                Type *ct = written(w.f, n.kids[0].first, n.kids[0].last + 1);
+                Type *ct = type_at(w, n.kids[0]);
                 room_list(w, n.kids[1], ct);
                 if (!w.print && !is_slice(ct)) list_slices(w, n.kids[1], ct);   // its slice fields
             }
@@ -1516,9 +1517,9 @@ static {
                 room_list(w, n.kids[0], rt);
             }
             visit_kids(w, n, 0);
-            if (!w.print && n.kids.len == 1 && n.kids[0].kind == ast.INIT_LIST && vec_loaded() &&
-                func.kind == ast.FUNC) {                                 // return {1, 2, 3}
-                vec_list_braces(w, n.kids[0], rt);
+            if (!w.print && n.kids.len == 1 && n.kids[0].kind == ast.INIT_LIST && func.kind == ast.FUNC &&
+                !is_slice(rt)) {
+                list_slices(w, n.kids[0], rt);   // return {1, 2, 3}, also in it: {.at = {1, 2, 3}, .s = a}
             }
             // return a;  in a function that returns a slice
             if (!w.print && n.kids.len == 1 && func.kind == ast.FUNC) {
@@ -1675,6 +1676,9 @@ static {
             const text.Token *op = &w.toks[n.op];
             if (text.is_punct(op, "&") || text.is_punct(op, "*")) return;
             note_open(w, n.kids[0]);
+        } else if (n.kind == ast.CAST && n.kids.len == 2) {      // (T)x: T a struct (struct_cast)
+            Type *t = type_at(w, n.kids[0]);
+            if (t && !depth(t) && (t.kind == TY_PARAM || t.kind == TY_GENERIC || t.kind == TY_SLICE)) note_open(w, n.kids[1]);
         }
     }
 
@@ -1828,6 +1832,7 @@ bool type_rewrites(program.File *f) {
     }
     w.f = f;
     w.toks = f.tokens;
+    typeof_words(&w);
     type_visit(&w, f.tree);
     put_tables(&w);
     Gen *g = gen_of(f);

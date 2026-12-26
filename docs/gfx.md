@@ -523,7 +523,13 @@ void fly(window.Window *win, land.Map *m, gfx.Camera cam, const light.Sun suns[.
 - **Grass** grows on one layer, not in holes or on cliffs. Settings: `.thick =
   40`, `.tall = 0.45f`, `.reach = 50`, `.low` and `.top` (its colors), `.wind`,
   `.time` (seconds). It casts no shadows yet.
+- **A mirror's pass** (a pool) needs only what's seen through it: `t.only(&f)`
+  before its draw, `f` a `gfx.Frustum` of that part (its planes: through the
+  eye and the pool's edges); `t.only()` after it for all again.
 - **Settings** of `terrain.open`: `{.limit_mb = 32, .detail = 3, .threads}`.
+  `.detail`: how far each level of detail goes, in patches (64 cells). 6: four
+  times the triangles; 1: far fewer, for a small land or a slow GPU (grass
+  only grows on the finest level: keep that farther than its `.reach`).
 - `t.finish(&cam)` waits until all is there: for a picture, or a camera that
   jumped.
 - **Speed**: 450,000 triangles with 3 layers take 4 to 7 ms at 1080p on a

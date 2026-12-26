@@ -1,0 +1,60 @@
+// typeof(x) with x an expression: the type x has. The type reader
+// (tree.c-l) reads tokens and knows no variables; the walk does.
+#module types
+
+#import std/str
+#import std/list
+#import text
+#import ast
+#import program
+
+// t, a type written in node n (a DECL, a TYPE), with typeof(x) in it: x's
+// type in its place (typeof(x) *p: a pointer to it). t itself if there is
+// none, or clc can't tell.
+Type *typeof_filled(Typer *w, ast.Node *n, Type *t) {
+    if (!t || !n.kids.len) return t;
+    if (t.elem) {
+        Type *in = typeof_filled(w, n, t.elem);
+        if (in == t.elem) return t;
+        Type *c = copy(t);
+        c.elem = in;
+        return c;
+    }
+    if (t.kind != TY_BASE || t.base != T_UNKNOWN || t.file != w.f) return t;
+    for (size_t i = t.first; i + 1 < t.end; i++) {
+        if (!ast.is_typeof(&w.toks[i])) continue;
+        ast.Node *x = NULL;
+        for (size_t k = 0; k < n.kids.len; k++) {
+            if (n.kids[k].first == i + 2) x = n.kids[k];
+        }
+        if (!x) return t;
+        Type *is = expr_type(w, x);
+        if (unknown(is)) is = written(w.f, x.first, x.last + 1);     // typeof(vec.vec3)
+        if (unknown(is)) return t;
+        bool bare = str.eq(w.toks[i].text, "typeof_unqual");
+        if (bare) is = without_top_const(is);
+        return t.quals & ~is.quals ? with_quals(is, t.quals) : is;
+    }
+    return t;
+}
+
+// typeof as every C compiler takes it: __typeof__ (Microsoft's, and gcc
+// with -std=c11, don't know C23's word; Microsoft's not __typeof either).
+void typeof_words(Typer *w) {
+    for (size_t i = 0; i < w.toks.len; i++) {
+        const text.Token *t = &w.toks[i];
+        if ((t.text.len == 6 && text.is_name(t, "typeof")) || (t.text.len == 8 && text.is_name(t, "__typeof"))) {
+            tw_set(w, i, "__typeof__");
+        }
+    }
+}
+
+// The type a TYPE node writes ((point *)p's).
+Type *type_at(Typer *w, ast.Node *n) {
+    return typeof_filled(w, n, written(w.f, n.first, n.last + 1));
+}
+
+// The type of the name at token name in declaration n.
+Type *declared_type(Typer *w, ast.Node *n, size_t name) {
+    return typeof_filled(w, n, type_of_name(w.f, n.first, n.last + 1, name));
+}

@@ -1,0 +1,11 @@
+// return { ... }: what's in it as in any list: arrays that become slices,
+// vectors, nested.
+// strict
+#import std/vec
+#include <stdio.h>
+struct In { vec.vec3 at; int[..] s; };
+struct Out { In in; const char s[..]; vec.vec2 b[2]; };
+int g[3] = {1, 2, 3};
+Out make(float x) { return {.in = {{x, 2, 3}, g}, .s = "abcd", .b = {{1, 2}, {.y = 4}}}; }
+[T] Out gen(T x) { return {.in = {{(float)x, 2, 3}, g}, .s = "ab"}; }
+int main(void) { Out o = make(1.5f), p = gen(2); printf("%g %zu %zu %g %g %zu %zu\n", o.in.at.x, o.in.s.len, o.s.len, o.b[1].y, p.in.at.x, p.s.len, p.in.s.len); return 0; }

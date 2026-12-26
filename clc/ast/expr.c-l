@@ -326,7 +326,7 @@ static {
                     error_at(p, colon, "expected a type before ':'");
                     return NULL;
                 }
-                add_kid(p, c, new_node(p, TYPE, i, colon - 1));
+                add_kid(p, c, type_node(p, i, colon - 1));
                 i = colon;
             }
             if (!expect(p, i, ":")) return NULL;
@@ -520,7 +520,7 @@ static {
                     if (arg_is_type(p, j) || (of_type && outer.kids.len == 1 && kind_at(p, j) == text.NAME)) {
                         size_t stop = find_stop(p, j, ",", ")");
                         if (stop == NO_TOKEN) return NULL;
-                        arg = new_node(p, TYPE, j, stop - 1);
+                        arg = type_node(p, j, stop - 1);
                         j = stop;
                     } else if (block_arg(p, j)) {
                         // EACH(n, i, { sum += i; }): a macro given a block
@@ -595,7 +595,7 @@ static {
                 error_tok(p, i, "expected a type before ", "");
                 return NULL;
             }
-            add_kid(p, n, new_node(p, TYPE, i, stop - 1));
+            add_kid(p, n, type_node(p, i, stop - 1));
             i = stop;
             if (i < close) i++;                          // the ,
         }
@@ -643,7 +643,7 @@ static {
                 (starts_type(p, j + 1) || (punct(p, j + 2, "*") && is_tag_name(p, j + 1)))) {
                 size_t close = match_group(p, j);
                 if (close == NO_TOKEN) return NULL;
-                add_kid(p, n, new_node(p, TYPE, j + 1, close - 1));
+                add_kid(p, n, type_node(p, j + 1, close - 1));
                 n.last = close;
                 *pos = close + 1;
             } else {
@@ -672,7 +672,7 @@ static {
             if (close == NO_TOKEN) return NULL;
 
             if (is_cast(p, i, close)) {
-                Node *type = new_node(p, TYPE, i + 1, close - 1);
+                Node *type = type_node(p, i + 1, close - 1);
                 size_t j = close + 1;
 
                 if (punct(p, j, "{")) {

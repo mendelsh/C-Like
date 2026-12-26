@@ -21,7 +21,8 @@
 //
 // How fine: a level's cells are used up to detail (3) times a patch's
 // width away: the triangles stay about the same size on the screen (some
-// 10 pixels at 1080p; .detail = 6: half that, four times the triangles).
+// 10 pixels at 1080p; .detail = 6: half that, four times the triangles;
+// .detail = 1: large ones near the camera, for a small land or a slow GPU).
 // Before a level gives way to the next its points slide onto the coarser
 // ground, so nothing jumps and no cracks show between them. (A land with
 // cliffs, patches taller than they're wide: its levels reach farther.)
@@ -47,7 +48,8 @@
 // A paint of its own that doesn't use blend: terrain.cut(c, map) first, if
 // the land has holes. Shadows: t.cast(target, &from) draws its depth as a
 // light sees it, t.cast_all(&cascades) into each cascade, at the detail
-// the camera has.
+// the camera has. A mirror's pass: t.only(&f) first, f a frustum of what's
+// seen through the mirror, then t.only() for all again.
 //
 // A land changed while it's open (std/land's brushes): drawn so from the
 // next t.look.
@@ -72,7 +74,7 @@
 /// How it's drawn and kept; every field's zero is the default.
 struct Settings {
     int limit_mb;                // the ground's memory on the GPU (0: 32)
-    float detail;                // how far each level goes, in its patches' widths (0: 3; at least 2.5)
+    float detail;                // how far each level goes, in its patches' widths (0: 3; at least 0.5)
     int threads;                 // that read the file (0: 2)
 };
 
@@ -257,12 +259,13 @@ static {
     // How far each level's patches are used: detail times their width; and
     // so that one whose nearest point is just within its level's reach
     // ends before the next level's points begin to slide (they'd part
-    // there): farther where the land has patches taller than wide.
+    // there): farther where the land has patches taller than wide, or
+    // detail is under 2.4.
     void find_reaches(Terrain *t) {
         float before = 0;
         for (int l = 0; l < t.land.levels; l++) {
             float wide = t.land.cell * (float)(land.CELLS << l);
-            t.reach[l] = math.max(math.max(t.set.detail, 2.5f) * wide, before);
+            t.reach[l] = math.max(math.max(t.set.detail, 0.5f) * wide, before);
             before = (t.reach[l] + math.sqrt(2 * wide * wide + t.tallest[l] * t.tallest[l])) / MORPH_FROM;
         }
     }
@@ -351,11 +354,21 @@ static {
         return v * 255.0f;
     }
 
+    // Where in the map a pixel is, in the patch it's drawn from (c.part). A
+    // pixel at a triangle's edge can have its middle outside (MSAA draws it
+    // for the part inside), its uv2 a little past the patch's edge: what's
+    // next to it in the map is any other patch.
+    vec.vec2 place_of(gfx.Corner c) {
+        float left = (float)(c.part % 65536 * 130 + 65), top = (float)(c.part / 65536 * 65);
+        return (vec.vec2){math.min(math.max(c.uv2.x, left), left + 64), math.min(math.max(c.uv2.y, top), top + 64)};
+    }
+
     // The cell a place in the map is in: its first point (a place on its
     // patch's last edge: the last cell's).
-    vec.vec2 cell_of(vec.vec2 at) {
-        float left = 130 * math.floor(at.x / 130), top = 65 * math.floor(at.y / 65);
-        return (vec.vec2){math.min(math.floor(at.x), left + 128), math.min(math.floor(at.y), top + 63)};
+    vec.vec2 cell_of(gfx.Corner c) {
+        float left = (float)(c.part % 65536 * 130 + 65), top = (float)(c.part / 65536 * 65);
+        vec.vec2 at = place_of(c);
+        return (vec.vec2){math.min(math.floor(at.x), left + 63), math.min(math.floor(at.y), top + 63)};
     }
 
     // A ground point: its height (0 .. 1) in w, its normal in xyz.
@@ -385,6 +398,8 @@ struct Terrain {
     vec.vec3 eye;
     uint64_t version;            // the land's, at the last look
     uint64_t clock;              // looks
+    bool some;                   // only what within sees is drawn (t.only)
+    gfx.Frustum within;
     size_t nslots, columns;
     Slot *slots;
     uint32_t *place;             // each of the land's patches: its slot (NOT_THERE; ASKED)
@@ -414,7 +429,6 @@ Terrain *open(land.Map *m, Settings set = {}) {
     why_text[0] = '\0';
     if (set.limit_mb <= 0) set.limit_mb = 32;
     if (set.detail <= 0) set.detail = 3;
-    set.detail = math.max(set.detail, 2.5f);
     if (set.threads <= 0) set.threads = 2;
     set.threads = math.min(set.threads, 4);
     Terrain *t = mem.zero(1);
@@ -511,6 +525,7 @@ void look(Terrain *t, const gfx.Camera *cam) {
     take(t, TAKES);
     t.clock++;
     t.eye = cam.pos;
+    t.some = false;
     t.pieces.clear();
     t.wants.clear();
     t.missing = 0;
@@ -529,6 +544,14 @@ void look(Terrain *t, const gfx.Camera *cam) {
     }
     t.more.broadcast();
     t.lock.unlock();
+}
+
+/// The draws from here on: only what f sees too (a pool's mirror: what's
+/// seen through the pool, a frustum of planes from the eye through its
+/// edges), till t.only() or the next look.
+void only(Terrain *t, const gfx.Frustum *f = NULL) {
+    t.some = f != NULL;
+    if (f) t.within = *f;
 }
 
 /// As look, but waits until all of it is as fine as it should be (or there
@@ -585,6 +608,7 @@ gfx.Corner corner(size_t i, uint32_t copy, const vec.mat4 mats[..], const Node n
     c.normal = vec.normalize((vec.vec3){p.x, p.y, p.z});
     c.uv = (vec.vec2){at.x, at.z};
     c.uv2 = (vec.vec2){n.left + gx + 65, n.top + gz};
+    c.part = (uint32_t)(n.left / 130 + 0.5f) + (uint32_t)(n.top / 65 + 0.5f) * 65536;
     c.color = (vec.vec4){1, 1, 1, 1};
     c.at = mats[0] @ (vec.vec4){at.x, at.y, at.z, 1};
     return c;
@@ -626,7 +650,8 @@ bool prepare(gfx.Target into, Terrain *t, const gfx.Camera *cam) {
     }
     *mat = cam.projection(gfx.aspect(into), into.reverse_z) @ cam.view();
     for (size_t k = 0; k < t.pieces.len; k++) {
-        if (gfx.sees_box(f, t.pieces[k].lo, t.pieces[k].hi)) all[n++] = t.pieces[k].node;
+        const Piece *q = &t.pieces[k];
+        if (gfx.sees_box(f, q.lo, q.hi) && (!t.some || gfx.sees_box(t.within, q.lo, q.hi))) all[n++] = q.node;
     }
     t.parts = n;
     if (!n) return true;
@@ -663,7 +688,7 @@ bool prepare(gfx.Target into, Terrain *t, const gfx.Camera *cam) {
 /// No pixel where the land has a hole (GPU code: a paint function's first
 /// thing, if it doesn't call terrain.blend). map: t.map.
 void cut(gfx.Corner c, gpu.Texture map) {
-    vec.vec2 at = cell_of(c.uv2);
+    vec.vec2 at = cell_of(c);
     vec.vec4 b = bytes_at(map, at.x, at.y);
     if (b.x + b.y + b.z + b.w < 0.5f) gpu.discard();
 }
@@ -732,8 +757,8 @@ Blend blend(gfx.Corner c, gpu.Texture map, const gpu.Texture looks[..], const La
     vec.vec3 dx = gpu.ddx(c.world), dy = gpu.ddy(c.world), n = vec.normalize(c.normal);
     cut(c, map);
     // the shares at the four points around, blended (a hole's: none)
-    vec.vec2 cell = cell_of(c.uv2);
-    float left = cell.x, top = cell.y, fx = c.uv2.x - left, fy = c.uv2.y - top;
+    vec.vec2 cell = cell_of(c), at = place_of(c);
+    float left = cell.x, top = cell.y, fx = at.x - left, fy = at.y - top;
     float[8] share = {};
     float all = 0;
     for (int s = 0; s < 4; s++) {

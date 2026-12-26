@@ -177,13 +177,15 @@ bool prepare_grass(gfx.Target into, Terrain *t, const gfx.Camera *cam, Grass g) 
     tufts_sent.clear();
     for (size_t k = 0; k < t.pieces.len; k++) {
         const Piece *q = &t.pieces[k];
-        // (finest patches only: detail times their width is far more than grass reaches)
+        // (finest patches only: detail times their width has to be more than grass reaches)
         if (q.node.cell != 1 || away_from(cam.pos, q.lo, q.hi) >= g.reach) continue;
         for (int b = 0; b < (HALF / TUFT) * (HALF / TUFT); b++) {
             float x = (float)(b % (HALF / TUFT) * TUFT), z = (float)(b / (HALF / TUFT) * TUFT);
             vec.vec3 lo = {q.lo.x + x * m.cell, q.lo.y, q.lo.z + z * m.cell}, hi = {lo.x + wide, q.hi.y + 2 * g.tall, lo.z + wide};
             float away = away_from(cam.pos, lo, hi);
-            if (away >= g.reach || !gfx.sees_box(f, lo - (vec.vec3){g.tall, 0, g.tall}, hi + (vec.vec3){g.tall, 0, g.tall})) continue;
+            vec.vec3 more = {g.tall, 0, g.tall};
+            if (away >= g.reach || !gfx.sees_box(f, lo - more, hi + more)) continue;
+            if (t.some && !gfx.sees_box(t.within, lo - more, hi + more)) continue;
             int layers = (int)math.ceil(math.min(still(away, g.reach) * 1.15f, 1.0f) * a_cell);
             Tuft one = {.x = q.node.x + q.node.across + x, .z = q.node.z + q.node.down + z,
                         .left = q.node.left + q.node.across + x, .top = q.node.top + q.node.down + z};

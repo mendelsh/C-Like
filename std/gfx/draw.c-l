@@ -29,6 +29,8 @@ struct Corner {
     vec.vec2 uv2;
     vec.vec4 color;
     gpu.Place at;
+    uint32_t part;               // a number of the drawing's own, not blended: a triangle's first
+                                 // corner's (std/gfx/terrain: the patch it's in)
 };
 
 /// Where a paint function reads a texture: uv set set (0: the corner's

@@ -402,7 +402,8 @@ static {
     bool is_not_func_name(const text.Token *t) {
         static const char *const names[] = {
             "__attribute__", "__declspec", "__asm__", "__asm", "asm",
-            "_Alignas", "alignas", "sizeof", "typeof", "__typeof__", NULL,
+            "_Alignas", "alignas", "sizeof", "typeof", "__typeof__", "__typeof",
+            "typeof_unqual", NULL,
         };
         return in_words(t.text, names);
     }
@@ -569,6 +570,30 @@ static {
         if (!e) return p.d.quiet > 0;
         add_kid(p, decl, e);
         return true;
+    }
+
+    // typeof(x) with its ( at open, in n (a DECL or a TYPE): x is a kid,
+    // so it's rewritten and has a type (types/typeof.c-l). (typeof(int): a
+    // type, as written.)
+    bool add_typeof(Parser *p, Node *n, size_t open, size_t close) {
+        if (close == open + 1 || starts_type(p, open + 1) ||
+            (punct(p, open + 2, "*") && is_tag_name(p, open + 1))) {
+            return true;
+        }
+        return add_inner_expr(p, n, open + 1, close - 1);
+    }
+
+    // The type in tokens first..last (a cast's, an argument).
+    Node *type_node(Parser *p, size_t first, size_t last) {
+        Node *n = new_node(p, TYPE, first, last);
+        for (size_t i = first; i + 1 < last; i++) {
+            if (!is_typeof(&p.toks[i]) || !punct(p, i + 1, "(")) continue;
+            size_t close = simple_match(p.toks, i + 1);
+            if (close == NO_TOKEN || close > last) break;
+            add_typeof(p, n, i + 1, close);
+            i = close;
+        }
+        return n;
     }
 
     // Is the [ at open after a type's words (int[4] a, char *[2] p,
@@ -769,6 +794,9 @@ static {
                 size_t close = match_group(p, i);
                 if (close == NO_TOKEN) return NULL;
                 if (is_punct(t, "[") && !add_array_size(p, decl, i, close)) return NULL;
+                if (is_punct(t, "(") && i > start && is_typeof(&p.toks[i - 1]) && !add_typeof(p, decl, i, close)) {
+                    return NULL;
+                }
                 i = close + 1;
                 continue;
             }
@@ -1642,6 +1670,12 @@ static {
 
 }
 
+// typeof, as C23 and GNU C write it?
+bool is_typeof(const text.Token *t) {
+    static const char *const words[] = {"typeof", "typeof_unqual", "__typeof__", "__typeof", NULL};
+    return t.kind == text.NAME && t.text.len >= 6 && in_words(t.text, words);
+}
+
 // Is t a word like int, const, struct, static, typedef, __attribute__?
 bool is_type_word(const text.Token *t) {
     if (t.kind != text.NAME || t.text.len < 3) return false;
@@ -1662,7 +1696,7 @@ bool is_type_word(const text.Token *t) {
     static const char *const a[] = {"auto", "alignas", NULL};
     static const char *const under[] = {
         "_Bool", "_Complex", "_Imaginary", "__int128", "__restrict", "_Atomic",
-        "__inline", "_Noreturn", "_Thread_local", "_Alignas", "__typeof__",
+        "__inline", "_Noreturn", "_Thread_local", "_Alignas", "__typeof__", "__typeof",
         "__attribute__", "__declspec", "__extension__", "_Static_assert",
         "__int8", "__int16", "__int32", "__int64",              // (MSVC's)
         "__cdecl", "_cdecl", "__stdcall", "_stdcall", "__fastcall", "_fastcall",

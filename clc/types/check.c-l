@@ -1256,7 +1256,7 @@ static {
                     fallback = c.kids[0];
                     continue;
                 }
-                Type *ty = written(w.f, c.kids[0].first, c.kids[0].last + 1);
+                Type *ty = type_at(w, c.kids[0]);
                 if (ty && same_c(without_top_const(ty), without_top_const(decay(ct)))) {
                     return expr_type(w, c.kids[1]);
                 }
@@ -1358,8 +1358,7 @@ static {
             return expr_type(w, n.kids[0]);
         case ast.CAST:
         case ast.COMPOUND: {
-            ast.Node *type = n.kids[0];
-            return written(w.f, type.first, type.last + 1);
+            return type_at(w, n.kids[0]);
         }
         case ast.TERNARY: {
             // c ? a : b: the common type of a and b

@@ -1,0 +1,35 @@
+// typeof(x) at file scope, of an array, a slice, a call, a number, in a for,
+// a cast, sizeof, several names.
+// strict
+#import std/vec
+#import std/list
+#include <stdio.h>
+#include <stdlib.h>
+struct P { int x; vec.vec2 at; [int]list.List l; };
+P g = {4, {1, 2}, {}};
+typeof(g.x) other = 5;
+typeof(g.at) *spot = &g.at;
+int n(P *p, int k) { return k + p.x; }
+int main(void) {
+    int a[3] = {1, 2, 3};
+    typeof(a) b = {4, 5, 6};
+    __typeof(a[0]) c = b[1];
+    P *p = &g;
+    const typeof(p) q = p;
+    typeof(*p) *r = p;
+    typeof(p.l) l = {};
+    defer l.free();
+    l.push(3);
+    typeof(g.l[0..]) sl = l[0..];
+    for (typeof(g.x) i = 0; i < 2; i++) c += i;
+    typeof(p.x) *m = malloc(sizeof(typeof(p.x)) * 2);
+    defer free(m);
+    m[0] = 9;
+    typeof(n(&g, 1)) z = n(&g, 1);
+    typeof(1 + 2.5) y = 1.5;
+    typeof(p.x) d = 1, *e = &d, f[2] = {1, 2};
+    int[..] s = (typeof(sl))sl;
+    typeof(p.l) *lp = &l;
+    printf("%d %d %d %d %d %d %d %d %d %g %d %g %zu\n", other, c, q.x, r.x, l[0], sl[0], m[0], z, *e + f[1], y, s[0], (*spot * 2).y, lp.len);
+    return 0;
+}

@@ -1,0 +1,40 @@
+// typeof(x), x any expression: rewritten (. through a pointer, a list's
+// item), its type known after (methods, fields, vectors), also in generics.
+// strict
+#import std/list
+#import std/vec
+#include <stdio.h>
+struct Pair { int a, b; };
+int sum(Pair *p) { return p.a + p.b; }
+struct Box { [Pair]list.List all; Pair *one; vec.vec3 at; int[..] s; };
+[T] void swap2(T *a, T *b) { typeof(*a) t = *a; *a = *b; *b = t; }
+[T] T last([T]list.List *l) { typeof((*l)[0]) x = (*l)[l.len - 1]; typeof(l) m = l; return m.len ? x : (*l)[0]; }
+#define SWAP(a, b) do { __typeof__(a) t_ = a; a = b; b = t_; } while (0)
+int first(Box *b) {
+    typeof(b.all[0]) p = b.all[0];
+    typeof(b) q = b;
+    typeof(b.one) *r = &b.one;
+    __typeof__(b.at) v = b.at;
+    typeof(b.s) s = b.s;
+    typeof(int) n = 3;
+    typeof(Pair) z = {1, 2};
+    const typeof(b.all[0]) *c = &b.all[1];
+    typeof(b.at)[2] two = {{1, 2, 3}, {4, 5, 6}};
+    typeof(b.at * 2) w = b.at * 2;
+    int k = (typeof(b.one.a))2.5 + (int)sizeof(typeof(b.all[0]));
+    typeof(b.all[0]) *heap = NULL;
+    heap = &b.all[0];
+    SWAP(b.all[0], b.all[1]);
+    return p.a + q.all[0].a + (*r).a + (int)v.y + (int)s.len + s[1] + n + z.b + c.b + (int)(two[1] * 2).x + (int)w.x + k + heap.a;
+}
+int main(void) {
+    int[3] a = {7, 8, 9};
+    Box b = {.at = {1, 2, 3}, .s = a};
+    defer b.all.free();
+    b.all.push({1, 2}); b.all.push({3, 4});
+    b.one = &b.all[1];
+    printf("%d\n", first(&b));
+    swap2(&b.all[0], &b.all[1]);
+    printf("%d %d\n", b.all[0].a, last(&b.all).a);
+    return 0;
+}

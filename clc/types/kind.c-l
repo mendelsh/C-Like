@@ -46,7 +46,7 @@ static {
     // The type type.kind asks about: k is a type (int, T, Point), or a
     // value (its type). NULL if clc can't tell.
     Type *kind_subject(Typer *w, ast.Node *k) {
-        if (k.kind == ast.TYPE) return written(w.f, k.first, k.last + 1);
+        if (k.kind == ast.TYPE) return type_at(w, k);
         if (k.kind == ast.NAME && !find_var(w, w.toks[k.first].text) && !is_enum_constant(w.f, k.first)) {
             Type *t = written(w.f, k.first, k.last + 1);     // T, or a typedef's name
             if (t && (t.kind == TY_PARAM || !unknown(t))) return t;

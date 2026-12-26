@@ -79,7 +79,8 @@ enum Kind {
     STATIC_MARK,    // "static {" or its "}" (or "};"): the items between
                     // them have static_block set. Or just "static" before
                     // a #define (#macro): that macro is private
-    DECL,           // declaration: int x = 1, y;  kids: the = values
+    DECL,           // declaration: int x = 1, y;  kids: the = values,
+                    // array sizes, the x of a typeof(x)
     BLOCK,          // { ... }  kids: the statements
     EMPTY,          // nothing: a lone ";", or a missing part of for (;;)
     IF,             // kids: condition, then, [else]
@@ -118,7 +119,8 @@ enum Kind {
     MEMBER,         // a.x  a->x  kid: a; name: x
     CAST,           // (type) x  kids: type, x
     SIZEOF,         // sizeof x  sizeof(type)  _Alignof(type)  kid: x or type
-    TYPE,           // a type name, e.g. in a cast (not looked inside)
+    TYPE,           // a type name, e.g. in a cast (not looked inside; kids:
+                    // the x of a typeof(x) in it)
     COMPOUND,       // (type){ ... }  kids: type, init list
     INIT_LIST,      // { a, .x = b, [2] = c }  kids: the items
     DESIGNATED,     // .x = b  or  [2] = b  kid: b
