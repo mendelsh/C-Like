@@ -193,6 +193,9 @@ static {
         void *hwnd;                  // Win32: its window, the program's instance
         void *hinstance;
         bool mouse_known;            // mouse_x, mouse_y are where it is (a move from there: dx, dy)
+        bool put_back;               // X11, locked: it's being put back to the middle, by request
+        unsigned long put_request;   //   put_request; the moves from before that count from from_x, from_y
+        int from_x, from_y;
         bool tracked;                // Win32: asked to say when the mouse leaves
         bool away;                   // another window has the keyboard
         bool held_mouse;             // locked: the mouse is held in it now (X11: grabbed; Win32: clipped)

@@ -1,0 +1,77 @@
+// needs: window
+// std/window's locked mouse (X11): all of the mouse's movement is in
+// mouse_dx, also what it moves while the pointer is put back to the middle.
+// A thread moves it by XTest, as fast as it can.
+#define _DEFAULT_SOURCE
+#import std/window
+#import std/thread
+#import std/atomic
+#include <stdio.h>
+#include <string.h>
+#include <dlfcn.h>
+#include <unistd.h>
+
+typedef void *(*Open_f)(const char *);
+typedef int (*Move_f)(void *, int, int, unsigned long);
+typedef int (*Sync_f)(void *, int);
+
+struct Mover {
+    Open_f open;
+    Move_f move;
+    Sync_f sync;
+    int stop, sent;
+};
+
+void mover(Mover *m) {
+    void *dpy = m.open(NULL);
+    while (dpy && !atomic.load(&m.stop)) {
+        m.move(dpy, 2, 0, 0);
+        m.sync(dpy, 0);
+        atomic.add(&m.sent, 2);
+        usleep(200);
+    }
+}
+
+int main(void) {
+    void *x11 = dlopen("libX11.so.6", RTLD_NOW), *xtst = dlopen("libXtst.so.6", RTLD_NOW);
+    if (!x11 || !xtst) {
+        printf("no libXtst\n");
+        return 1;
+    }
+    Mover m = {};
+    void *p = dlsym(x11, "XOpenDisplay");
+    memcpy(&m.open, &p, sizeof p);
+    p = dlsym(xtst, "XTestFakeRelativeMotionEvent");
+    memcpy(&m.move, &p, sizeof p);
+    p = dlsym(x11, "XSync");
+    memcpy(&m.sync, &p, sizeof p);
+    window.Window *win = window.open("window_lock", 400, 300);
+    if (!win) {
+        printf("no window: %s\n", window.why());
+        return 1;
+    }
+    defer win.close();
+    win.lock_mouse(true);
+    for (int i = 0; i < 40; i++) {               // (on the screen, the mouse in its middle)
+        win.next();
+        usleep(5000);
+    }
+    thread.Thread t = thread.start(mover, &m);
+    int seen = 0, back = 0;
+    for (int i = 0; i < 700; i++) {
+        win.next();
+        seen += win.mouse_dx;
+        back += win.mouse_dx < 0;
+        usleep((unsigned)(i % 7) * 200);
+    }
+    atomic.store(&m.stop, 1);
+    t.join();
+    for (int i = 0; i < 20; i++) {
+        win.next();
+        seen += win.mouse_dx;
+        usleep(5000);
+    }
+    printf("moved: %d, all of it seen: %d, never back: %d; at the middle: %d\n", m.sent > 100, seen == m.sent,
+           back == 0, win.mouse_x == 200 && win.mouse_y == 150);
+    return 0;
+}

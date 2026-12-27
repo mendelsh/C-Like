@@ -335,9 +335,10 @@ static {
             if (p.state == SOLID) p.body.destroy();
             collision.destroy_height_field(p.field);
         }
+        Piece last = g.pieces[g.pieces.len - 1];
         g.pieces.len--;
         if (k < g.pieces.len) {
-            g.pieces[k] = g.pieces[g.pieces.len];
+            g.pieces[k] = last;
             *place_of(g, g.pieces[k].i, g.pieces[k].j) = (uint32_t)k;
         }
     }

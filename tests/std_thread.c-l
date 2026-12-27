@@ -126,6 +126,17 @@ int main(void) {
     s.m.unlock();
     printf("wait_for: told %d, waited at least 0.05 s %d\n", told, took >= 0.045);
 
+    // sleep: never short, and most of the time not 10 ms late
+    int early_ones = 0, late = 0;
+    for (int i = 0; i < 40; i++) {
+        t0 = time.now_ns();
+        thread.sleep(0.002);
+        took = time.since(t0);
+        early_ones += took < 0.0019;
+        late += took > 0.012;
+    }
+    printf("sleep: too short %d, most in time %d\n", early_ones, late < 20);
+
     // broadcast: all four waiting wake
     s.ready = false;
     for (int i = 0; i < 4; i++) ts[i] = thread.start(wait_with_others, &s);

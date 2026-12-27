@@ -59,6 +59,7 @@ static {
     typedef int (*XGrabPointer_f)(void *, unsigned long, int, unsigned int, int, int, unsigned long,
                                   unsigned long, unsigned long);
     typedef int (*XUngrabPointer_f)(void *, unsigned long);
+    typedef unsigned long (*XNextRequest_f)(void *);
     typedef int (*XWarpPointer_f)(void *, unsigned long, unsigned long, int, int, unsigned int,
                                   unsigned int, int, int);
     typedef unsigned long (*XCreateBitmapFromData_f)(void *, unsigned long, const char *, unsigned int,
@@ -121,6 +122,7 @@ static {
         XGrabPointer_f GrabPointer;
         XUngrabPointer_f UngrabPointer;
         XWarpPointer_f WarpPointer;
+        XNextRequest_f NextRequest;
         XCreateBitmapFromData_f CreateBitmapFromData;
         XCreatePixmapCursor_f CreatePixmapCursor;
         XFreePixmap_f FreePixmap;
@@ -171,6 +173,7 @@ static {
     #define X_BUTTON_PRESS 4
     #define X_BUTTON_RELEASE 5
     #define X_MOTION 6
+    #define X_SERIAL 8
     #define X_ENTER 7
     #define X_LEAVE 8
     #define X_FOCUS_IN 9
@@ -240,6 +243,7 @@ static {
         XL(GrabPointer);
         XL(UngrabPointer);
         XL(WarpPointer);
+        XL(NextRequest);
         XL(CreateBitmapFromData);
         XL(CreatePixmapCursor);
         XL(FreePixmap);
@@ -858,9 +862,9 @@ static {
                     win.buttons |= bit;
                     win.clicked |= bit;
                 } else win.buttons &= ~bit;
-                mouse_at(win, s, ev_int(&e, X_X), ev_int(&e, X_Y));
+                x11_mouse(win, s, &e);
             } else if (type == X_MOTION || type == X_ENTER) {
-                mouse_at(win, s, ev_int(&e, X_X), ev_int(&e, X_Y));
+                x11_mouse(win, s, &e);
             } else if (type == X_LEAVE) {
                 win.mouse_inside = false;
             } else if (type == X_CONFIGURE) {
@@ -1074,6 +1078,22 @@ static {
         xl.Flush(s.dpy);
     }
 
+    // The mouse's place in event e. Locked, it may be from before the pointer
+    // was put back to the middle (its serial says which of our requests the
+    // server had done): then it counts from where it was, not from there.
+    void x11_mouse(Window *win, Sys *s, const XEv *e) {
+        int x = ev_int(e, X_X), y = ev_int(e, X_Y);
+        if (s.put_back && (long)(ev_ulong(e, X_SERIAL) - s.put_request) < 0) {
+            win.mouse_dx += x - s.from_x;
+            win.mouse_dy += y - s.from_y;
+            s.from_x = x;
+            s.from_y = y;
+            return;
+        }
+        s.put_back = false;
+        mouse_at(win, s, x, y);
+    }
+
     // The locked mouse: held in the window (while it has the keyboard), and
     // back to its middle (mouse_x, mouse_y: there; its moves: from there).
     void x11_center(Window *win, Sys *s) {
@@ -1082,7 +1102,11 @@ static {
             s.held_mouse = xl.GrabPointer(s.dpy, s.xwin, 1, 0x4 | 0x8 | 0x40, 1, 1, s.xwin, s.blank, 0) == 0;
         }
         int cx = (int)win.w / 2, cy = (int)win.h / 2;
-        if (win.mouse_x != cx || win.mouse_y != cy) {
+        if (!s.put_back && (win.mouse_x != cx || win.mouse_y != cy)) {
+            s.put_back = s.mouse_known;
+            s.put_request = xl.NextRequest(s.dpy);
+            s.from_x = win.mouse_x;
+            s.from_y = win.mouse_y;
             xl.WarpPointer(s.dpy, 0, s.xwin, 0, 0, 0, 0, cx, cy);
             xl.Flush(s.dpy);
             win.mouse_x = cx;

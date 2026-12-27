@@ -143,6 +143,7 @@ static {
     typedef int (*GlobalUnlock_f)(void *);
     typedef void *(*GlobalFree_f)(void *);
     typedef void (*Sleep_f)(uint32_t);
+    typedef int16_t (*GetAsyncKeyState_f)(int);
     typedef void (*DragAcceptFiles_f)(void *, int);
     typedef unsigned (*DragQueryFileW_f)(void *, unsigned, uint16_t *, unsigned);
     typedef int (*DragQueryPoint_f)(void *, int32_t *);
@@ -202,6 +203,7 @@ static {
         GlobalUnlock_f GlobalUnlock;
         GlobalFree_f GlobalFree;
         Sleep_f Sleep;
+        GetAsyncKeyState_f GetAsyncKeyState;
         // shell32's (files dropped on it; may be NULL)
         DragAcceptFiles_f DragAcceptFiles;
         DragQueryFileW_f DragQueryFileW;
@@ -337,6 +339,7 @@ static {
         W32(k32, GlobalUnlock);
         W32(k32, GlobalFree);
         W32(k32, Sleep);
+        W32(u32, GetAsyncKeyState);
         void *s32 = load("shell32.dll");
         #define W32_MAYBE(lib, name) { void *q = w32_fn(lib, #name); w32.name = mem.load(&q); }
         W32_MAYBE(s32, DragAcceptFiles);
@@ -417,6 +420,20 @@ static {
         case 0x5b: return KEY_LEFT_SUPER;
         case 0x5c: return KEY_RIGHT_SUPER;
         default: return 0;
+        }
+    }
+
+    // The keys that are down, asked of Windows (the keyboard just came back:
+    // those held since before gave no message here).
+    void win32_held(Sys *s) {
+        static const int sides[6] = {KEY_LEFT_SHIFT, KEY_RIGHT_SHIFT, KEY_LEFT_CTRL,
+                                     KEY_RIGHT_CTRL, KEY_LEFT_ALT, KEY_RIGHT_ALT};
+        for (int vk = 0x08; vk < 0xff; vk++) {   // (before: the mouse's buttons)
+            if (vk >= 0x10 && vk <= 0x12) continue;   // (either side's: each asked alone, 0xa0 ..)
+            if (!(w32.GetAsyncKeyState(vk) & 0x8000)) continue;
+            bool side = vk >= 0xa0 && vk <= 0xa5;
+            bool block = vk >= 0x21 && vk <= 0x2e;    // (the arrows' block, not the pad with NumLock off)
+            key_held(s, side ? sides[vk - 0xa0] : win32_key((uintptr_t)vk, block ? 1 << 24 : 0));
         }
     }
 
@@ -540,6 +557,7 @@ static {
             return 0;
         case WM_SETFOCUS:
             s.away = false;
+            win32_held(s);
             return 0;
         default:
             break;
