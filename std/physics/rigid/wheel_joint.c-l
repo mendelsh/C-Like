@@ -366,7 +366,7 @@ vec.vec3 get_wheel_joint_torque(WorldData *world, JointSim *base) {
     vec.transform transform_b = world.get_body_transform(base.body_id_b);
     vec.quat quat_a = vec.quat_mul(transform_a.q, base.local_frame_a.q);
     vec.quat quat_b = vec.quat_mul(transform_b.q, base.local_frame_b.q);
-    if (quat_a @ quat_b < 0.0f) {
+    if (vec.dot(quat_a, quat_b) < 0.0f) {
         quat_b = -quat_b;
     }
 
@@ -526,7 +526,7 @@ void warm_start_wheel_joint(JointSim *base, StepContext *context) {
 
     vec.quat quat_a = vec.quat_mul(state_a.delta_rotation, joint.frame_a.q);
     vec.quat quat_b = vec.quat_mul(state_b.delta_rotation, joint.frame_b.q);
-    if (quat_a @ quat_b < 0.0f) {
+    if (vec.dot(quat_a, quat_b) < 0.0f) {
         // this keeps the rotation angle in the range [-pi, pi]
         quat_b = -quat_b;
     }
@@ -616,7 +616,7 @@ void solve_wheel_joint(JointSim *base, StepContext *context, bool use_bias) {
     vec.quat quat_a = vec.quat_mul(state_a.delta_rotation, joint.frame_a.q);
     vec.quat quat_b = vec.quat_mul(state_b.delta_rotation, joint.frame_b.q);
 
-    if (quat_a @ quat_b < 0.0f) {
+    if (vec.dot(quat_a, quat_b) < 0.0f) {
         // this keeps the rotation angle in the range [-pi, pi]
         quat_b = -quat_b;
     }

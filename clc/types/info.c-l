@@ -902,6 +902,115 @@ int size_param(program.File *g, ast.Node *def, const Type *t) {
     return -1;
 }
 
+// Is array t's length worked out from one of def's names (float at[n * 2];
+// not n alone: size_param)?
+bool size_computed(program.File *g, ast.Node *def, const Type *t) {
+    if (!def || !t || t.kind != TY_ARRAY || t.file != g || t.end <= t.first + 3) return false;
+    for (size_t i = t.first + 1; i + 1 < t.end; i++) {
+        const text.Token *n = &g.tokens[i];
+        if (n.kind != text.NAME) continue;
+        for (size_t k = 0; k < def.names.len; k++) {
+            if (str.eq(g.tokens[def.names[k]].text, n.text)) return true;
+        }
+    }
+    return false;
+}
+
+static {
+    // Whole numbers with + - * / % << >> and ( ), read from tokens.
+    struct Sum {
+        program.File *f;
+        size_t i, end;
+        ast.Node *def;                   // its names are args' values
+        Type **args;
+        size_t nargs;
+        bool bad;                        // (something else in it)
+    };
+
+    long long sum_value(Sum *s, int level) {
+        static const char *const ops[4][2] = {{"<<", ">>"}, {"+", "-"}, {"*", "/"}, {"%", "%"}};
+        static const int first[4] = {0, 1, 2, 4}, most = 3;
+        if (level == most) return sum_part(s);
+        long long v = sum_value(s, level + 1);
+        while (!s.bad && s.i < s.end) {
+            int op = -1;
+            for (int k = first[level]; k < first[level + 1]; k++) {
+                for (int j = 0; j < 2; j++) {
+                    if (text.is_punct(&s.f.tokens[s.i], str.from_c(ops[k][j]))) op = k * 2 + j;
+                }
+            }
+            if (op < 0) return v;
+            s.i++;
+            long long y = sum_value(s, level + 1);
+            if (s.bad) return 0;
+            // (a length: no more than 2^31 on the way)
+            bool fits = v >= 0 && y >= 0 && v < 1LL << 31 && y < 1LL << 31;
+            if (!fits || (op < 2 && y > 31) || ((op == 5 || op >= 6) && y == 0)) {
+                s.bad = true;
+                return 0;
+            }
+            v = op == 0 ? v << y : op == 1 ? v >> y : op == 2 ? v + y : op == 3 ? v - y :
+                op == 4 ? v * y : op == 5 ? v / y : v % y;
+        }
+        return v;
+    }
+
+    long long sum_part(Sum *s) {
+        if (s.i >= s.end) {
+            s.bad = true;
+            return 0;
+        }
+        const text.Token *t = &s.f.tokens[s.i++];
+        if (text.is_punct(t, "(")) {
+            long long v = sum_value(s, 0);
+            if (s.i >= s.end || !text.is_punct(&s.f.tokens[s.i++], ")")) s.bad = true;
+            return v;
+        }
+        if (t.kind == text.NUMBER) {
+            char digits[24], *rest;
+            snprintf(digits, sizeof digits, "%.*s", (int)t.text.len, t.text.ptr);
+            long long v = strtoll(digits, &rest, 0);
+            while (*rest == 'u' || *rest == 'U' || *rest == 'l' || *rest == 'L') rest++;
+            if (*rest || t.text.len >= sizeof digits) s.bad = true;
+            return v;
+        }
+        for (size_t k = 0; s.def && t.kind == text.NAME && k < s.def.names.len && k < s.nargs; k++) {
+            const Type *a = s.args[k];
+            if (!str.eq(s.f.tokens[s.def.names[k]].text, t.text) || !a || a.kind != TY_VALUE) continue;
+            Sum in = {.f = a.file, .i = a.first, .end = a.end};
+            long long v = sum_value(&in, 0);
+            if (in.bad || in.i != in.end) s.bad = true;
+            return v;
+        }
+        s.bad = true;
+        return 0;
+    }
+
+    struct Made {
+        long long n;
+        Type *type;
+    };
+
+    // The number n as a type's value (a TY_VALUE, its token its own; one a
+    // number).
+    Type *made_value(long long n) {
+        static [Made]list.List made;
+        for (size_t i = 0; i < made.len; i++) {
+            if (made[i].n == n) return made[i].type;
+        }
+        arena.Arena *mem = &the_prog.mem;
+        char digits[24];
+        int len = snprintf(digits, sizeof digits, "%lld", n);
+        char *kept = mem.alloc((size_t)len + 1);
+        memcpy(kept, digits, (size_t)len + 1);
+        program.File *f = mem.alloc(sizeof *f);
+        *f = (program.File){};
+        f.tokens.push({.kind = text.NUMBER, .text = str.from_c(kept)});
+        made.push({n, value(f, 0, 1)});
+        return made[made.len - 1].type;
+    }
+}
+
 // Is t an array whose length a generic's value makes 0 ([0]Vert's float
 // uv[n])? It takes no room (left out of its struct, like an empty one).
 bool is_zero_array(const Type *t) {
@@ -929,7 +1038,7 @@ bool uses_param(program.File *g, ast.Node *def, const Type *t) {
     for (; t; t = t.elem) {
         if (param_index(g, def, t) >= 0) return true;
         if (t.kind == TY_ARRAY &&
-            (size_param(g, def, t) >= 0 || (t.size_value && uses_param(g, def, t.size_value)))) {
+            (size_param(g, def, t) >= 0 || size_computed(g, def, t) || (t.size_value && uses_param(g, def, t.size_value)))) {
             return true;
         }
         for (size_t i = 0; i < t.args.len; i++) {
@@ -981,6 +1090,10 @@ Type *substitute_at(program.File *g, ast.Node *def, Type *args[..], const Type *
             c.size_value = args[sk];
         } else if (t.size_value) {
             c.size_value = substitute_at(g, def, args, t.size_value, false);
+        } else if (size_computed(g, def, t)) {       // at[n * 2]
+            Sum s = {.f = g, .i = t.first + 1, .end = t.end - 1, .def = def, .args = args.ptr, .nargs = args.len};
+            long long n = sum_value(&s, 0);
+            if (!s.bad && s.i == s.end && n >= 0) c.size_value = made_value(n);
         }
     }
     if (t.elem) {

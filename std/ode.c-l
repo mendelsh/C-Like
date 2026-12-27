@@ -114,7 +114,7 @@ static {
             V s = vec.max(vec.abs(y), vec.abs(y1)) * rtol + atol;
             V q = e / s;
             *count += sizeof(V) / sizeof(q[0]);
-            return (double)(q @ q);
+            return (double)vec.dot(q, q);
         }
     }
 

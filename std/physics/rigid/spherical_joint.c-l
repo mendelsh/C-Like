@@ -55,7 +55,7 @@ float cone_angle(SphericalJoint joint_id) {
     vec.quat quat_a = vec.quat_mul(transform_a.q, base.local_frame_a.q);
     vec.quat quat_b = vec.quat_mul(transform_b.q, base.local_frame_b.q);
 
-    if (quat_a @ quat_b < 0.0f) {
+    if (vec.dot(quat_a, quat_b) < 0.0f) {
         // this keeps the swing angle in the range [0, pi]
         quat_b = -quat_b;
     }
@@ -115,7 +115,7 @@ float twist_angle(SphericalJoint joint_id) {
     vec.quat quat_a = vec.quat_mul(transform_a.q, base.local_frame_a.q);
     vec.quat quat_b = vec.quat_mul(transform_b.q, base.local_frame_b.q);
 
-    if (quat_a @ quat_b < 0.0f) {
+    if (vec.dot(quat_a, quat_b) < 0.0f) {
         // this keeps the twist angle in the range [-pi, pi]
         quat_b = -quat_b;
     }
@@ -626,7 +626,7 @@ void draw_spherical_joint(DebugDraw *draw, JointSim *base, vec.transform transfo
         vec.quat quat_a = frame_a.q;
         vec.quat quat_b = frame_b.q;
 
-        if (quat_a @ quat_b < 0.0f) {
+        if (vec.dot(quat_a, quat_b) < 0.0f) {
             // this keeps the twist angle in the range [-pi, pi]
             quat_b = -quat_b;
         }

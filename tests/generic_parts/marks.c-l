@@ -1,0 +1,22 @@
+#module marks
+
+struct Mark { int at; float by; };
+struct Fine { double at; float by; };
+
+Mark moved(Mark m) {
+    m.at += 2;
+    return m;
+}
+
+int get(Mark m) {
+    return m.at;
+}
+
+Fine moved(Fine m) {
+    m.at += 0.25;
+    return m;
+}
+
+double get(Fine m) {
+    return m.at;
+}

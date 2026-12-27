@@ -1,0 +1,1 @@
+tests/errors/vec_quat_at_vec.c-l:6:11: error: a @ v: @ of a quaternion takes another one (their product), and v isn't of type quat; a vector is turned by vec.quat_rotate(q, v), the dot product is vec.dot

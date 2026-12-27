@@ -1,0 +1,1 @@
+tests/errors/local_enum_slice.c-l:4:6: error: Color is declared inside the function: for a slice or a generic's type, declare it at the top of the file

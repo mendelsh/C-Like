@@ -1,0 +1,11 @@
+// * of two quaternions: their product is @
+#import std/vec
+int main(void) {
+    vec.quat a = vec.quat_identity(), b = a;
+    vec.quat c = a * b;
+    a *= b;
+    vec.vec3 v = {1, 2, 3};
+    v = a @ v;
+    (void)c;
+    return 0;
+}

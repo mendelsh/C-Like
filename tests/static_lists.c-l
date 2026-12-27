@@ -1,0 +1,45 @@
+// A static list inside a function: its items as at the top of the file,
+// with [k] = and .name = too; kept from call to call; strings, structs,
+// rows, a generic's T, a local struct's.
+#include <stdio.h>
+#import std/str
+
+struct Part { int size; const char *name; };
+enum Kind { RED, GREEN, BLUE, KINDS };
+
+int counted(void) {
+    static int seen[..] = {5, 6, 7};
+    seen[1]++;
+    return seen[1];
+}
+
+[T] T third(T x) {
+    static const T most[..] = {1, 2, [3] = 9};
+    return most[3] + most[1] + x;
+}
+
+const char *name_of(Kind k) {
+    static const char *const names[..] = {
+        [GREEN] = "green",
+        [RED] = "red",                           // (in any order)
+        [BLUE] = "blue",
+    };
+    return k < names.len ? names[k] : "none";
+}
+
+int main(void) {
+    struct Local { int a, b; };
+    static const Local pairs[..] = {{1, 2}, {.b = 4, .a = 3}};
+    static Part parts[..] = {[2] = {.size = 5, .name = "x"}, [0] = {1, "y"}};
+    static const str.Str words[..] = {"one", "three"};
+    static const float rows[..][2] = {{1, 2}, {3, 4}, {5, 6}};
+    static const int none[..] = {};
+    counted();
+    printf("%d\n", counted());
+    printf("%s %s %s\n", name_of(RED), name_of(BLUE), name_of(KINDS));
+    printf("%d %g\n", third(1), third(0.5));
+    printf("%zu %d %d\n", pairs.len, pairs[1].a, pairs[1].b);
+    printf("%zu %d %s %s\n", parts.len, parts[2].size, parts[0].name, parts[1].name ? "?" : "(none)");
+    printf("%zu %zu %zu %g %zu\n", words.len, words[1].len, rows.len, rows[2][1], none.len);
+    return 0;
+}

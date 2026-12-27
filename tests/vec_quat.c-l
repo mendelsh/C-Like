@@ -1,0 +1,49 @@
+// needs: gpu
+// std/vec's quaternions: a @ b is their product (as vec.quat_mul), a @= b
+// too; + - and a number's * / stay a vec4's and give a quaternion; in
+// generics, doubles, and on the GPU.
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+
+void show(const char *name, vec.quat q) {
+    printf("%-8s %6.3f %6.3f %6.3f %6.3f\n", name, q.x, q.y, q.z, q.w);
+}
+
+[T] [T]vec.quat twice([T]vec.quat a, [T]vec.quat b) {
+    return a @ b @ b;
+}
+
+struct Body { vec.quat rot; };
+
+void products(size_t i, const vec.quat in[..], vec.quat out[..]) {
+    vec.quat q = in[0];
+    q @= in[1];
+    out[i] = i == 0 ? in[0] @ in[1] : i == 1 ? q : twice(in[0], in[1]);
+}
+
+int main(void) {
+    vec.quat a = vec.quat_axis({0, 1, 0}, 1), b = vec.quat_axis({1, 0, 0}, 2);
+    show("a @ b", a @ b);
+    show("quat_mul", vec.quat_mul(a, b));
+    Body body = {a}, *p = &body;
+    p.rot @= b;
+    show("@=", p.rot);
+    show("sum", (a + b) @ (-b * 0.5f));              // (still quaternions)
+    show("twice", twice(a, b));
+    vec.vec3 v = {1, 2, 3};
+    vec.vec3 x = vec.quat_rotate(a @ b, v), y = vec.quat_rotate(a, vec.quat_rotate(b, v));
+    printf("b's turn, then a's: %d\n", vec.length(x - y) < 1e-5f);
+    [double]vec.quat c = vec.quat_axis(([3, double]vec.vec){0, 0, 1}, 0.5), d = twice(c, c);
+    printf("double: %.6f %.6f; dot %.3f; same %d\n", d.z, d.w, vec.dot(a, b), a == a);
+
+    vec.quat in[2] = {a, b}, out[3];
+    if (!gpu.run(3, products, {gpu.INDEX, in, out})) {
+        printf("%s\n", gpu.why());
+        return 1;
+    }
+    show("gpu @", out[0]);
+    show("gpu @=", out[1]);
+    show("gpu gen", out[2]);
+    return 0;
+}

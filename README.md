@@ -184,7 +184,7 @@ char t[..] = "abc";          // not const: a writable copy of the string
 ```c
 x <<< 3, x >>> 3            // rotate (any integer type, in its own size)
 a ^^ b                      // a to the power b: exact integers; floats as exact as known
-v @ w, m @ v, a @ b         // dot product, matrix product (std/vec)
+v @ w, m @ v, a @ b         // dot product, matrix product, two quaternions' product (std/vec)
 ```
 
 `^^` is tighter than `*` and right to left: `-x ^^ 2` is `-(x ^^ 2)`.

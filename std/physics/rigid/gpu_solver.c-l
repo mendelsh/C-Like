@@ -185,7 +185,7 @@ static {
     }
 
     inline vec.quat qnorm(vec.quat q) {
-        float l2 = q @ q;
+        float l2 = vec.dot(q, q);
         if (l2 > 1000.0f * 1.17549435e-38f) return q * (1.0f / math.sqrt(l2));
         return (vec.quat){0, 0, 0, 1};
     }

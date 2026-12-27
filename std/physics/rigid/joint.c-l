@@ -2105,7 +2105,7 @@ void set_spring_rotation_target(Joint joint_id, vec.quat relative_body_rotation,
     vec.quat q_b = vec.quat_mul(relative_body_rotation, base.local_frame_b.q);
 
     // This keeps the twist angle in the range [-pi, pi]
-    if (q_a @ q_b < 0.0f) {
+    if (vec.dot(q_a, q_b) < 0.0f) {
         q_a = -q_a;
     }
 

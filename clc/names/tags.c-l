@@ -144,7 +144,10 @@ static {
     }
 
     void visit_tags(program.Program *prog, program.File *f, ast.Node *n) {
-        if (n.kind == ast.GENERIC_DEF) return;     // its versions get their own
+        if (n.kind == ast.GENERIC_DEF) {           // (a struct's versions get their own)
+            if (n.kids[0].kind == ast.FUNC) visit_tags(prog, f, n.kids[0].kids[0]);
+            return;
+        }
         if (n.kind == ast.DECL) {
             decl_typedefs(prog, f, n, false);
             return;

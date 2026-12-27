@@ -554,6 +554,11 @@ static {
             part_type_names(f, &type_names);
             f.tree = ast.parse(f.path, f.tokens, type_names, d, &prog.mem);
             ok = f.tree != NULL;
+            // (a function's own structs go to the top: parsed again)
+            if (ok && names.move_local_types(prog, f, d, &ok)) {
+                f.tree = ast.parse(f.path, f.tokens, type_names, d, &prog.mem);
+                ok = f.tree != NULL;
+            }
             if (ok) mark_known(f, k);
             if (ok) hide_defaults(f);
             if (ok) mark_dead(prog, f);
@@ -585,6 +590,7 @@ static {
             ok = names.module_renames(prog, files[k], d);
             if (ok) ok = names.nested_functions(prog, files[k], d);
             if (!ok) break;
+            names.shadowed_by_locals(prog, files[k]);   // (int n after defer f(n))
             names.static_blocks(prog, files[k]);      // static { ... }: static in C
             names.tag_typedefs(prog, files[k]);       // struct point -> also point
         }

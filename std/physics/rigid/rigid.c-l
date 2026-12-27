@@ -140,7 +140,7 @@ World new_world(vec.vec3 gravity, int threads = 0) {
 // Adds s: its body (and one shape: its geometry, its mass from its
 // density).
 Body add(World w, Solid s) {
-    if (s.rot @ s.rot == 0) s.rot = (vec.quat){{0, 0, 0, 1}};
+    if (vec.dot(s.rot, s.rot) == 0) s.rot = (vec.quat){{0, 0, 0, 1}};
     s.rot = vec.normalize(s.rot);
     float volume;
     collision.Capsule cap = {{{0, -s.geometry.half.y, 0}}, {{0, s.geometry.half.y, 0}}, s.geometry.radius};

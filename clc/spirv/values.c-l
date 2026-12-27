@@ -453,6 +453,15 @@ Value dot(Module *m, Value a, Value b) {
     return s;
 }
 
+// Two quaternions' product ({x, y, z, w}; std/vec's quat_mul).
+Value quat_product(Module *m, Value a, Value b) {
+    Value av = m.pick(a, {0, 1, 2}), bv = m.pick(b, {0, 1, 2}), aw = m.part(a, 3), bw = m.part(b, 3);
+    Value v = m.math(68, av.ty, {av, bv});           // (Cross)
+    v = m.binary(ADD, m.binary(ADD, v, m.binary(MUL, bv, aw)), m.binary(MUL, av, bw));
+    Value w = m.binary(SUB, m.binary(MUL, aw, bw), m.dot(av, bv));
+    return m.make(a.ty, {m.part(v, 0), m.part(v, 1), m.part(v, 2), w});
+}
+
 // a @ b with a matrix in it: the matrix product. Value.ty NULL: their
 // sizes don't fit.
 Value product(Module *m, Value a, Value b) {

@@ -460,7 +460,7 @@ int main(void) {
 | `thread.Cond c = {};` | `c.wait(&m)` (in a `while` loop), `c.wait_for(&m, seconds)` (false: timed out), `c.signal()`, `c.broadcast()` |
 | `static thread.Once o;` | `o.run(f)`: `f()` exactly once; the others wait until it's done |
 | `static thread_local int x;` | each thread has its own `x` (C23's word, built in) |
-| `thread.cpus()`, `thread.sleep(s)`, `thread.yield()`, `thread.id()` | CPU count, sleep in seconds, let others run, this thread's number |
+| `thread.cpus()`, `thread.sleep(s)`, `thread.yield()`, `thread.id()` | CPU count, sleep in seconds (late by up to a millisecond; before Windows 10 1803 by up to 16), let others run, this thread's number |
 | `thread.Semaphore s = {};` | `s.acquire()` (waits while the count is 0, takes 1), `s.release()` (gives 1); `s.count` the start |
 | `thread.Pool *p = thread.pool(workers, capacity)` | `workers - 1` threads (this thread the other), for `capacity` tasks between `p.reset()`s; `p.free()` |
 | `thread.Task *t = p.add(f, ctx)`, `p.finish(t)` | `f(ctx)` on a worker; `finish` waits, running pending tasks meanwhile (full: `f` runs at once, NULL) |
@@ -910,7 +910,7 @@ column); `quat`. Plain C layout (vec3 is 12 bytes).
 | | |
 |---|---|
 | arithmetic | `+ - * /` item by item, with a number too; `== !=` whole value |
-| products | `v @ w` dot, `m @ v`, `a @ b` matrix product |
+| products | `v @ w` dot, `m @ v`, `a @ b` matrix product; of two `quat`s: the turn of `b`, then of `a` (`a * b` is an error) |
 | swizzles | `v.xy`, `v.zyx`, assignable: `v.xy = w.yx` |
 | functions | `length`, `length_sq`, `distance_sq`, `normalize` (0 for 0), `normalize_len(v, &len)`, `cross`, `mix` (`(1 - t) a + t b`), `clamp`, `less(a, b)` |
 | matrices | `identity()`, `translate`, `scale`, `rotate(axis, angle)`, `look_at`, `perspective` (far 1e30 or `INFINITY`: no far plane), `perspective_reversed` (reverse-Z: depth 1 at near, 0 at far; with a float depth and a GREATER test, precise far away), `ortho` |

@@ -865,6 +865,23 @@ static {
         b.len--;
     }
 
+    // Is n a part of a T value (x.at, x.items[2].at, &x.at, x.moved().at,
+    // with x a T or a T *; in a generic)?
+    bool of_param(Typer *w, ast.Node *n) {
+        while (n.kids.len && (n.kind == ast.PAREN || n.kind == ast.MEMBER || n.kind == ast.INDEX ||
+                              n.kind == ast.CALL || n.kind == ast.UNARY || n.kind == ast.POSTFIX)) {
+            n = n.kids[0];
+        }
+        Type *t = n.kind == ast.NAME ? expr_type(w, n) : NULL;
+        Type *u = t ? under(t) : NULL;
+        return u && u.kind == TY_PARAM;
+    }
+
+    // The generic being walked: each version is typed with its own types.
+    void per_version(Typer *w) {
+        gen_of(w.f).snaps[w.open_snap - 1].open_ops = true;
+    }
+
     // Works out the types of generic def's type names (T, ...) from the
     // arguments args, into types. report: say what's wrong (else stay
     // quiet). true if every type name got a type.
@@ -909,6 +926,10 @@ static {
                     defer pt.free();
                     type_c_str(pat, &pt);
                     if (unknown(a) && w.skip_unknown_calls && is_call(arg)) continue;
+                    if (unknown(a) && w.open_snap && w.in_generic && of_param(w, arg)) {
+                        per_version(w);              // show(&x.at) with x a T *: T's to say
+                        return false;
+                    }
                     if (unknown(a)) {
                         // "T" for one type name, else "its types"
                         char what[48];
@@ -1914,6 +1935,17 @@ static {
         return std_vec_generic(t, "vec", 2);
     }
 
+    // The same for std/vec's [T]quat (a [4, T]vec by another name).
+    Type *quat_generic(const Type *t) {
+        return std_vec_generic(t, "quat", 1);
+    }
+
+    // v's type as an operator's result: a quaternion stays one.
+    Type *vec_result(const Type *t) {
+        Type *q = quat_generic(t);
+        return q ? q : vec_generic(t);
+    }
+
     // The same for std/vec's [c, r, T]mat.
     Type *mat_generic(const Type *t) {
         return std_vec_generic(t, "mat", 3);
@@ -2539,11 +2571,13 @@ static {
         str.Str op = w.toks[n.op].text;
         if (n.kind == ast.UNARY) {
             if (!str.eq(op, "-") && !str.eq(op, "+") && !str.eq(op, "~")) return NULL;
-            return vec_generic(expr_type(w, n.kids[0]));
+            return vec_result(expr_type(w, n.kids[0]));
         }
         if (n.kind != ast.BINARY || n.kids.len != 2) return NULL;
-        if (str.eq(op, "@")) {                       // v @ w: a number (the dot product)
-            Type *v = vec_generic(expr_type(w, n.kids[0]));
+        if (str.eq(op, "@")) {                       // v @ w: a number (the dot product); two
+            Type *at = expr_type(w, n.kids[0]);      // quaternions: their product, one too
+            Type *q = quat_generic(at), *v = vec_generic(at);
+            if (q && quat_generic(expr_type(w, n.kids[1]))) return q;
             return v ? v.args[1] : NULL;
         }
         if (str.eq(op, "==") || str.eq(op, "!=")) {  // one bool
@@ -2551,9 +2585,53 @@ static {
             return base_type(T_BOOL);
         }
         if (!vec_op_name(op)) return NULL;
-        Type *va = vec_generic(expr_type(w, n.kids[0]));
-        if (va) return va;
-        return !op_is_set(op) ? vec_generic(expr_type(w, n.kids[1])) : NULL;
+        Type *at = expr_type(w, n.kids[0]), *va = vec_result(at);
+        if (op_is_set(op)) return va;
+        if (va && quat_generic(at)) return va;
+        Type *vb = vec_result(expr_type(w, n.kids[1]));   // (vec4 + quat: a quat too)
+        return !va || (vb && quat_generic(vb)) ? vb : va;
+    }
+
+    // An operator with a quaternion on a side: a @ b (a @= b) is their
+    // product, a * b an error, as is @ with something else. true if n was
+    // one of these (rewritten, or an error said); the others (q + r, q * 2,
+    // q == r) are a vector's.
+    bool quat_operator(Typer *w, ast.Node *n, const char *as, const char *bs) {
+        str.Str op = w.toks[n.op].text;
+        bool set = op.len == 2 && op[1] == '=';
+        bool at_op = op[0] == '@', times = str.eq(op, "*") || str.eq(op, "*=");
+        if (!at_op && !times) return false;
+        ast.Node *a = n.kids[0], *b = n.kids[1];
+        Type *at = expr_type(w, a), *bt = expr_type(w, b);
+        Type *qa = quat_generic(at), *qb = quat_generic(bt);
+        if (!qa && !qb) return false;
+        char msg[640];
+        if (times) {
+            if (!qa || !qb) return false;
+            snprintf(msg, sizeof msg, "%s %.*s %s: the product of two quaternions is %s @%s %s (the turn "
+                     "of %s, then of %s; vec.quat_mul); part by part, as a vec4's: vec.mul(%s, %s)", as,
+                     (int)op.len, op.ptr, bs, as, set ? "=" : "", bs, bs, as, as, bs);
+            error_w(w, n.op, msg);
+            return true;
+        }
+        if (!qa || !qb) {
+            snprintf(msg, sizeof msg, "%s %.*s %s: @ of a quaternion takes another one (their product), and "
+                     "%s isn't of type quat; a vector is turned by vec.quat_rotate(q, v), the dot "
+                     "product is vec.dot", as, (int)op.len, op.ptr, bs, qa ? bs : as);
+            error_w(w, n.op, msg);
+            return true;
+        }
+        if (!same_elem(w, n, qa, qb, at, bt, as, bs)) return true;
+        if (set && !has_address(w, a)) {
+            snprintf(msg, sizeof msg, "%s @= %s: the left side must be a place in memory", as, bs);
+            error_w(w, n.op, msg);
+            return true;
+        }
+        if (vec_call_types(w, set ? "quat_mul_set" : "quat_mul", qa, qa.args[0..1], a.first, b.last,
+                           set ? "(&(" : "(")) {
+            tw_set(w, n.op, set ? "), " : ", ");
+        }
+        return true;
     }
 
     // a + b  ->  cl_..._add__3__float(a, b);  v * 2  ->  mul_n(v, 2);
@@ -2591,6 +2669,7 @@ static {
         char as[64], bs[64];
         expr_text(w, a, as, sizeof as);
         expr_text(w, b, bs, sizeof bs);
+        if (quat_operator(w, n, as, bs)) return;
         bool at_op = str.eq(op, "@"), equal = str.eq(op, "==") || str.eq(op, "!=");
         bool order = str.eq(op, "<") || str.eq(op, ">") || str.eq(op, "<=") || str.eq(op, ">=");
         if (str.eq(op, "@=")) {

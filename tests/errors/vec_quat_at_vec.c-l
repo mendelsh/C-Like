@@ -1,0 +1,8 @@
+// @ of a quaternion and a vector: said, quat_rotate named
+#import std/vec
+int main(void) {
+    vec.quat a = vec.quat_identity();
+    vec.vec3 v = {1, 2, 3};
+    v = a @ v;
+    return 0;
+}

@@ -1,0 +1,33 @@
+#module shapes
+#import std/list
+
+struct Spot {                                    // (another, with the name main.c-l's locals have)
+    double far, wide, away;
+};
+
+float widest(void) {
+    struct Item { int kind; float x; };
+    [Item]list.List l = {};
+    defer l.free();
+    l.push((Item){1, 2});
+    l.push({.kind = 2, .x = 5});
+    float best = 0;
+    for (size_t i = 0; i < l.len; i++) if (l[i].x > best) best = l[i].x;
+    return best;
+}
+
+[T] size_t pairs(T items[..]) {
+    struct Item { size_t at; int kind; };        // (no T in it: at the top too)
+    [Item]list.List l = {};
+    defer l.free();
+    for (size_t i = 0; i + 1 < items.len; i++) {
+        if (items[i] == items[i + 1]) l.push({i, 1});
+    }
+    return l.len;
+}
+
+[T] T swapped(T a, T b) {
+    struct Two { T a, b; };                      // (T: stays here)
+    Two t = {b, a};
+    return t.a;
+}

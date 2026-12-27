@@ -100,7 +100,7 @@ void prepare_parallel_joint(JointSim *base, StepContext *context) {
     joint.quat_b = vec.quat_mul(body_sim_b.transform.q, base.local_frame_b.q);
 
     vec.quat quat_b = joint.quat_b;
-    if (joint.quat_a @ quat_b < 0.0f) {
+    if (vec.dot(joint.quat_a, quat_b) < 0.0f) {
         quat_b = -quat_b;
     }
 
@@ -170,7 +170,7 @@ void solve_parallel_joint(JointSim *base, StepContext *context) {
     vec.quat quat_a = vec.quat_mul(state_a.delta_rotation, joint.quat_a);
     vec.quat quat_b = vec.quat_mul(state_b.delta_rotation, joint.quat_b);
 
-    if (quat_a @ quat_b < 0.0f) {
+    if (vec.dot(quat_a, quat_b) < 0.0f) {
         // this keeps the rotation angle in the range [-pi, pi]
         quat_b = -quat_b;
     }

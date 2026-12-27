@@ -992,8 +992,8 @@ static void collide_task(int start_index, int end_index, int worker_index, void 
             // cos(relative_angle/2) = scalar(conj(q1) * q2) = dot(q1, q2)
             // A small relative angle means this value is close to 1. Need to use abs or square
             // due to double cover.
-            float angle_a = transform_a.q @ contact.cached_rotation_a;
-            float angle_b = transform_b.q @ contact.cached_rotation_b;
+            float angle_a = vec.dot(transform_a.q, contact.cached_rotation_a);
+            float angle_b = vec.dot(transform_b.q, contact.cached_rotation_b);
             float angular_distance = math.min(angle_a * angle_a, angle_b * angle_b);
 
             vec.transform xf = inv_mul_world_transforms(transform_a, transform_b);

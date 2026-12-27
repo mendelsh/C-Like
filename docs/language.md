@@ -230,7 +230,9 @@ int main(void) {
 `defer stmt;` or `defer { ... }` runs when its enclosing `{ }` is left:
 the end, `return`, `break`, `continue`, `goto`. Last one first. `return x`
 reads `x` before the defers run. No cost: the code is copied to each exit.
-Write it right after acquiring the resource.
+Write it right after acquiring the resource. The names in it mean what they
+mean where it's written, also when it runs inside a block with a variable of
+the same name.
 
 ```c
 #include <stdio.h>
@@ -313,7 +315,7 @@ int main(void) {
 |---|---|
 | `x <<< n`, `x >>> n` | rotate left / right in x's own size (`uint8_t` rotates in 8 bits); `<<<=`, `>>>=` |
 | `a ^^ b` | power. Two integers: exact, wraps, the base's type. A float side: as exact as known. `^^=`. Tighter than `*`, right to left: `-x ^^ 2` is `-(x ^^ 2)`, `2 ^^ 3 ^^ 2` is `2 ^^ 9` |
-| `v @ w` | dot product / matrix product (std/vec types); `@=` |
+| `v @ w` | dot product / matrix product / quaternions' product (std/vec types); `@=` |
 | `a $f b`, `$f a` | a module function as an operator, see [below](#receivers-and--operators) |
 
 ```c
@@ -807,9 +809,9 @@ clc's. `$` can't be part of a name. `#module`, `#import`, `#generic`,
 - **`-D` doesn't reach module macros** (they are renamed).
 - **A macro before a function's type** (`COLD Slot *f(...)`) may only give
   attributes and words like `inline`, in every `#if` branch that defines it.
-- **A struct declared inside a function** can't be a slice's item or a
-  generic's argument, and `item[] a` (type first) doesn't parse for it:
-  declare structs at the top level.
+- **An enum or a typedef declared inside a function** can't be a slice's item
+  or a generic's argument (`[Kind]list.List`): declare it at the top level. A
+  struct can, unless it uses a local variable or a generic's `T`.
 - **Errors**: some mistakes are reported by the C compiler on the generated
   C; `#line` points them at your `.c-l` line, but the wording is C's.
 - Not decided yet: named arguments, closures (nested functions that use

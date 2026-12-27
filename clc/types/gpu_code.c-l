@@ -623,8 +623,9 @@ static {
         bool xm = x.ty.kind == spirv.K_MATRIX, ym = y.ty.kind == spirv.K_MATRIX;
         spirv.Value v = {};
         int code = gc_arith(op);
-        if (str.eq(op, "@")) {                   // v @ w, m @ v, a @ b
+        if (str.eq(op, "@")) {                   // v @ w, m @ v, a @ b, two quaternions
             if (xm || ym) v = g.m.product(x, y);
+            else if (quat_generic(expr_type(t, n.kids[0]))) v = g.m.quat_product(x, y);
             else if (x.ty.kind == spirv.K_VECTOR && y.ty.kind == spirv.K_VECTOR) v = g.m.dot(x, y);
         } else if (code >= 0) {
             v = g.m.binary((spirv.Arith)code, x, y);

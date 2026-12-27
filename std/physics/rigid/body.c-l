@@ -1398,7 +1398,7 @@ void set_target_transform(Body body_id, vec.transform target, float time_step, b
     vec.quat q2 = target.q;
 
     // Use the shortest arc quaternion
-    if (q1 @ q2 < 0.0f) {
+    if (vec.dot(q1, q2) < 0.0f) {
         q2 = -q2;
     }
 

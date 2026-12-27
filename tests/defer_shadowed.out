@@ -1,0 +1,16 @@
+one: 1
+1
+way 0: 1 outer 5
+way 1: [9] end 9 1 outer 5
+way 2: end 9 1 outer 5
+way 3: end 9 1 outer 5
+way 4: [9] [10] [11] enum 8 1 outer 5
+way 5: [9] [10] [11] pair 4 4 8 1 outer 5
+way 6: [9] [10] [11] nested 42 1 outer 5
+way 7: [9] [10] [11] end 9 1 outer 5
+twice: 3 middle 2 outer 1
+body: 50 62 2 3, i 100
+ (none 0)
+last: 6
+ (none 0)
+last: 0

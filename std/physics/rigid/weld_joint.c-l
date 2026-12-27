@@ -203,7 +203,7 @@ void solve_weld_joint(JointSim *base, StepContext *context, bool use_bias) {
     vec.quat quat_a = vec.quat_mul(state_a.delta_rotation, joint.frame_a.q);
     vec.quat quat_b = vec.quat_mul(state_b.delta_rotation, joint.frame_b.q);
 
-    if (quat_a @ quat_b < 0.0f) {
+    if (vec.dot(quat_a, quat_b) < 0.0f) {
         // this keeps the rotation angle in the range [-pi, pi]
         quat_b = -quat_b;
     }

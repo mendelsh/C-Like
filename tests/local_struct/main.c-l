@@ -1,0 +1,83 @@
+// Structs declared inside a function: a list's type, a slice's, a
+// generic's; two of one name; one that uses another; variables declared
+// with it; one that must stay where it is.
+#include <stdio.h>
+#import std/list
+#import std/map
+#import std/sort
+#import std/field
+#import shapes
+
+[T] T first(T s[..]) { return s[0]; }
+[T] void swap(T *a, T *b) { T t = *a; *a = *b; *b = t; }
+
+float go(void) {
+    struct Spot { int kind; float x; };          // (not shapes.Spot)
+    [Spot]list.List l = {};
+    defer l.free();
+    l.push((Spot){1, 2});
+    l.push({2, 3});
+    swap(&l[0], &l[1]);
+    Spot part[..] = l[0..1];
+    return part[0].x;
+}
+
+int two(int k) {
+    int n = 0;
+    {
+        struct Spot { int a; };
+        Spot s[] = {{1}, {2}};
+        n += first(s).a;
+    }
+    if (k) {
+        // (its own lines stay)
+        struct Spot {
+            char name[8];        // a comment
+            struct Inner { int deep; } in;
+            Spot *next;
+        } one = {"one", {40}, NULL}, *p = &one;
+        Spot more[..] = {one, {.in = {2}, .next = p}};
+        Inner in = more[0].in;
+        for (Spot *s = &more[1]; s; s = s.next) n += s.in.deep;
+        n += in.deep + (int)(sizeof(Spot) == sizeof(struct Spot)) + (int)(sizeof(Spot) > sizeof(shapes.Spot));
+    }
+    return n;
+}
+
+int stays(int n) {
+    enum { SIZE = 3 };
+    struct Row { int at[SIZE]; } r = {{n, n + 1, n + 2}};
+    struct Row *p = &r;
+    int Spot = 5;                                // (a variable of that name)
+    return p.at[2] + Spot;
+}
+
+static int by_size(void) {
+    struct Entry { const char *name; int size; };
+    struct Both { Entry a, b; };
+    static const Entry all[] = {{"b", 2}, {"a", 1}};
+    int less(const Entry *a, const Entry *b) { return a.size - b.size; }
+    [Entry]list.List l = {};
+    defer l.free();
+    for (int i = 0; i < 2; i++) l.push(all[i]);
+    [Entry, less]sort.sort(l);
+    Both both = {l[0], l[1]};
+    [int, Entry]map.Map *m = map.create_map();
+    defer m.free();
+    field.ITER(both.b, n, t, { printf("%s ", #n); });
+    Entry e = {};
+    int key = 7;
+    m.insert(&key, &both.a);
+    bool there = m.get(&key, &e);
+    printf("%s %s %d %s\n", both.a.name, both.b.name, there, there ? e.name : "?");
+    return l[0].size;
+}
+
+int main(void) {
+    printf("%g %d %d %d\n", (double)go(), two(1), two(0), stays(1));
+    printf("%d\n", by_size());
+    int n[] = {1, 1, 2, 2, 2};
+    printf("%g %zu %d\n", (double)shapes.widest(), shapes.pairs(n), shapes.swapped(3, 4));
+    printf("line %d\n", __LINE__);
+    return 0;
+}

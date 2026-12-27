@@ -1,0 +1,1 @@
+tests/errors/local_generic_struct.c-l:4:5: error: Item is declared inside the function: for a slice or a generic's type, declare it at the top of the file

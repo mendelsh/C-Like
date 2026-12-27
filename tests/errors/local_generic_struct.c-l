@@ -1,0 +1,7 @@
+#import std/list
+[T] size_t f(T x) {
+    struct Item { T x; };
+    Item items[..] = {{x}};
+    return items.len;
+}
+int main(void) { return (int)f(1); }

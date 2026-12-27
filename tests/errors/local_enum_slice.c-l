@@ -1,0 +1,7 @@
+#import std/list
+int main(void) {
+    enum Color { RED, GREEN };
+    [Color]list.List l = {};
+    l.push(RED);
+    return (int)l.len;
+}

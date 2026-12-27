@@ -54,7 +54,9 @@
 // must fit (m @ v: v has as many items as m has columns), checked by
 // clc where they are written out.
 //
-// Quaternions ([T]quat, {x, y, z, w}) turn vectors (quat_rotate);
+// Quaternions ([T]quat, {x, y, z, w}) turn vectors (quat_rotate); a @ b
+// is their product (b's turn, then a's), a * b an error; the rest is as
+// for a vec4 (q + r, q * 2, q == r);
 // [T]transform {p, q} is a place and a turn (transform_point: turned by
 // q, moved by p). Their arithmetic is Box3D's, in its order
 // (std/physics/rigid runs on them, bit for bit).
@@ -836,14 +838,20 @@ VEC_MAP2(max, math.max)
     return q;
 }
 
-/// The turn of b, then of a (Hamilton's product; the order of a @ b for
-/// matrices): {a.w b.xyz + b.w a.xyz + a.xyz x b.xyz, a.w b.w - a.xyz .
+/// a @ b: the turn of b, then of a (Hamilton's product; the order of the
+/// matrices' @): {a.w b.xyz + b.w a.xyz + a.xyz x b.xyz, a.w b.w - a.xyz .
 /// b.xyz} (Box3D's order of the arithmetic).
 [T] inline [T]quat quat_mul([T]quat a, [T]quat b) {
     [3, T]vec av = {{a.at[0], a.at[1], a.at[2]}}, bv = {{b.at[0], b.at[1], b.at[2]}};
     [3, T]vec v = cross(av, bv) + bv * a.at[3] + av * b.at[3];
     [T]quat q = {{v.at[0], v.at[1], v.at[2], a.at[3] * b.at[3] - dot(av, bv)}};
     return q;
+}
+
+/// a @= b.
+[T] inline [T]quat quat_mul_set([T]quat *a, [T]quat b) {
+    *a = quat_mul(*a, b);
+    return *a;
 }
 
 /// quat_mul(quat_conj(a), b): the turn from a to b (a undone, then b).

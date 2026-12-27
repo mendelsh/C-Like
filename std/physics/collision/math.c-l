@@ -199,7 +199,7 @@ inline vec.quat integrate_rotation(vec.quat q1, vec.vec3 delta_rotation) {
 // w = 2 * (target - q) * conj(q)
 inline vec.vec3 delta_quat_to_rotation(vec.quat q, vec.quat target) {
     vec.quat s = q;
-    if (q @ target < 0.0f) {
+    if (vec.dot(q, target) < 0.0f) {
         // Correct polarity
         s = -q;
     }

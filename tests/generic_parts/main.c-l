@@ -1,0 +1,54 @@
+// In a generic, what only each version knows: a call of another generic
+// with a part of a T (&x.at, x.at), a call on what T's own function gives
+// (x.moved().get()); a generic struct's array of a computed length.
+#include <stdio.h>
+#import std/field
+#import marks
+
+[T] void show(const char *name, const T *x) {
+    printf("%s %zu %g\n", name, sizeof *x, (double)*x);
+}
+
+[T] T twice(T x) {
+    return x + x;
+}
+
+[T] void parts(const T *x) {
+    show("at", &x.at);
+    show("by", &x.by);
+    printf("%g\n", (double)twice(x.at));
+}
+
+[T] void chain(T x) {
+    printf("%g %g\n", (double)x.moved().get(), (double)x.moved().moved().at);
+}
+
+[n, T] struct Ring {
+    T at[n * 2];
+    T more[(n + 1) / 2 + 1];
+    int len;
+};
+
+[T] void size(const char *name, const T *x) {
+    printf("%s %zu, ", name, sizeof *x);
+}
+
+[S] void sizes(S *s) {
+    field.ITER(*s, m, t, { size(#m, &s.m); });
+    printf("\n");
+}
+
+int main(void) {
+    marks.Mark m = {3, 0.5f};
+    marks.Fine f = {3, 1.5f};
+    parts(&m);
+    parts(&f);
+    chain(m);
+    chain(f);
+    [3, int]Ring r = {};
+    [2 + 3, char]Ring q = {};
+    sizes(&r);
+    sizes(&q);
+    printf("%zu %zu\n", r.at.len, q.more.len);
+    return 0;
+}

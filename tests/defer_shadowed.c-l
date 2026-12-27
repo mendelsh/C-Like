@@ -1,0 +1,115 @@
+// A defer's names mean what they mean where it is written, also where a
+// later local of the same name is in sight at a copy of it.
+// strict
+#include <stdio.h>
+#import std/list
+#import std/str
+
+struct Pair {
+    int a, b;
+};
+
+int kept = 5;                                    // (a global a local hides)
+
+int one(void) {
+    int n = 1;
+    defer printf("one: %d\n", n);
+    while (true) {
+        const char *n = "inner";
+        if (n[0] == 'i') return (int)sizeof n;
+    }
+}
+
+// Each kind of declaration, and each way out.
+void ways(int k) {
+    int n = 1;
+    str.Str s = "outer";
+    defer printf(" %d %.*s %d\n", n, (int)s.len, s.ptr, kept);
+    printf("way %d:", k);
+    int kept = 9;                                // (hides the global in this same block)
+    for (int n = 0; n < 3; n++) {
+        [int]list.List s = {};
+        defer s.free();
+        s.push(n + kept);
+        if (k == 0) return;
+        if (k == 1 && s[0] == 10) break;
+        if (k == 2) continue;
+        if (k == 3) goto out;
+        printf(" [%d]", s[0]);
+    }
+    if (k == 4) {
+        enum { s = 7, n };
+        printf(" enum %d", n);
+        return;
+    }
+    if (k == 5) {
+        struct Pair n = {3, 4}, *s = &n;
+        int more[] = {n.a, s.b, sizeof n};
+        Pair t = {.a = more[1], .b = n.b};
+        n = t;
+        printf(" pair %d %d %d", s.a, n.b, more[2]);
+        return;
+    }
+    if (k == 6) {
+        int n(int x) { return x + 1; }
+        printf(" nested %d", n(41));
+        return;
+    }
+out:
+    printf(" end %d", kept);
+}
+
+// A defer after a renamed one takes it; both hidden again.
+void twice(void) {
+    int n = 1;
+    defer printf(" outer %d\n", n);
+    {
+        int n = 2;
+        defer printf(" middle %d", n);
+        {
+            int n = 3;
+            printf("twice: %d", n);
+            return;
+        }
+    }
+}
+
+// Its own locals are its own; a block's body too.
+void body(void) {
+    int n = 1, i = 100;
+    defer {
+        int t = n + 1;
+        for (int i = 0; i < 2; i++) printf(" %d", t + i);
+        printf(", i %d\n", i);
+    }
+    for (int i = 0; i < 5; i++) {
+        int t = 50, n = 60;
+        if (i == 2) {
+            printf("body: %d %d", t, n + i);
+            return;
+        }
+    }
+}
+
+[T] T last(T list[..], T none) {
+    T x = none;
+    defer printf(" (none %g)\n", (double)x);
+    for (size_t i = list.len; i > 0; i--) {
+        T x = list[i - 1];
+        T part[..] = list[0..i];
+        if (x != none) return part[i - 1];
+    }
+    return none;
+}
+
+int main(void) {
+    printf("%d\n", one() == (int)sizeof(char *));
+    for (int k = 0; k < 8; k++) ways(k);
+    twice();
+    body();
+    int a[] = {4, 6, 0};
+    double b[] = {0, 0};
+    printf("last: %d\n", last(a, 0));
+    printf("last: %g\n", last(b, 0));
+    return 0;
+}

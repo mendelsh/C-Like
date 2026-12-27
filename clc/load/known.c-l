@@ -19,7 +19,9 @@
 // for its group). GPU code needs the body itself (a shader calling
 // another module's function): such a function is noted when it is used
 // (types.gpu_uses_body) and its body kept from then on; the build that
-// finds one missing starts again with every body (prog.need_whole).
+// finds one missing starts again with every body (prog.need_whole). The
+// names of a module's are kept by its path too (keeps_path): a changed
+// module, or a new clc, has them in its first record.
 #module load
 
 #import std/str
@@ -114,6 +116,33 @@ static {
         out.add("/obj/");
         out.add(key);
         out.add(".mod");
+    }
+
+    // Where the names of the functions of module head are whose bodies GPU
+    // code of other files uses (whatever its text and clc were then).
+    void keeps_path(program.File *head, str.Buf *out) {
+        Key h = {5, 6};
+        hash_text(&h, head.real_path);
+        hash_text(&h, head.c_module);
+        str.Buf key = {};
+        defer key.free();
+        hex_of(&h, &key);
+        out.clear();
+        if (!platform.cache_dir(out)) return;
+        out.add("/obj/");
+        out.add(key);
+        out.add(".keep");
+    }
+
+    // Writes text to path, at once for who reads it meanwhile.
+    void write_at_once(str.Buf *path, str.Str text) {
+        str.Buf tmp = {};
+        defer tmp.free();
+        tmp.add(*path);
+        char id[24];
+        snprintf(id, sizeof id, ".%d", os.pid());
+        tmp.add(str.from_c(id));
+        if (!file.write_all(tmp, text) || !os.replace_file(tmp, *path)) remove(str.c(&tmp));
     }
 
     // The object file called name in the cache.
@@ -383,6 +412,19 @@ void write_record(program.File *head, str.Str flags, str.Str context, str.Str na
     if (head.parts) files = *head.parts;
     [str.Buf]list.List keep = {};
     if (had) keep = had.keep;
+    str.Buf keeps = {}, keeps_text = {};
+    defer {
+        keeps.free();
+        keeps_text.free();
+    }
+    keeps_path(head, &keeps);
+    char kept[..] = file.read_all(keeps);
+    defer mem.free(kept.ptr);
+    if (kept.ptr) os.used(keeps);
+    str.Str kept_rest = kept, kept_name;
+    while (kept_rest.len && str.next(&kept_rest, "\n", &kept_name)) {
+        if (kept_name.len) add_text(&keep, kept_name);
+    }
     for (size_t k = 0; k < files.len; k++) {
         program.File *f = files[k];
         out.add("file\n");
@@ -443,11 +485,10 @@ void write_record(program.File *head, str.Str flags, str.Str context, str.Str na
     out.push(' ');
     out.add(name);
     out.add("\nend\n");
-    str.Buf tmp = {};
-    defer tmp.free();
-    tmp.add(path);
-    char id[24];
-    snprintf(id, sizeof id, ".%d", os.pid());
-    tmp.add(str.from_c(id));
-    if (!file.write_all(tmp, out) || !os.replace_file(tmp, path)) remove(str.c(&tmp));
+    write_at_once(&path, out);
+    for (size_t i = 0; i < keep.len; i++) {
+        keeps_text.add(keep[i]);
+        keeps_text.push('\n');
+    }
+    if (!str.eq(keeps_text, kept)) write_at_once(&keeps, keeps_text);
 }
