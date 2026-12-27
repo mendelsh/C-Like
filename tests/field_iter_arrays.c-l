@@ -1,0 +1,36 @@
+// A generic struct's array field, T at[n]: its length in the field's type
+// (field.ITER's, &x.at given on), a version of its own for each.
+#import std/field
+#import std/vec
+#include <stdio.h>
+#include <string.h>
+
+[n, T] struct Few {
+    T at[n];
+    int more;
+};
+
+[T] void show(const char *name, const T *x) {
+    printf("  %s: %zu\n", name, sizeof *x);
+}
+
+[T] void each(const T *x) {
+    printf("%zu\n", sizeof *x);
+    field.ITER(*x, f, t, {
+        t copy;
+        memcpy(&copy, &x.f, sizeof copy);
+        show(#f, &x.f);
+        show("a copy", &copy);
+    });
+}
+
+int main(void) {
+    [3, float]Few a = {};
+    [5, float]Few b = {};
+    each(&a);
+    each(&b);
+    vec.quat q = {};
+    each(&q);
+    show("direct", &b.at);
+    return 0;
+}

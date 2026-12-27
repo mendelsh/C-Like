@@ -1,0 +1,18 @@
+#module names
+
+enum Name { BALL, GATE, NAMES };
+#define LAST (NAMES - 1)
+
+struct Thing {
+    int BALL;                                // (a field's name stays its own)
+    int size[NAMES];
+};
+
+int all[NAMES] = {[BALL] = 3, [GATE] = 4};
+int grid[NAMES][NAMES] = {[GATE][BALL] = 7, [BALL] = {[LAST] = 5}};
+Thing thing = {.BALL = 1, .size[GATE] = 2};
+
+int local(void) {
+    static const char *const texts[] = {[GATE] = "gate", [BALL] = "ball"};
+    return texts[GATE][0] == 'g' && texts[BALL][0] == 'b';
+}

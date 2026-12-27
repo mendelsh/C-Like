@@ -1,0 +1,46 @@
+// A cast to a slice: "text", an array, a ?: of them, a slice of the same
+// items (const added), also in a generic and in ( ).
+#import std/str
+#include <stdio.h>
+
+typedef const int Ints[..];
+
+int sum(Ints a) {
+    int s = 0;
+    for (size_t i = 0; i < a.len; i++) s += a[i];
+    return s;
+}
+
+[T] size_t length(T x, bool two) {
+    str.Str s = two ? (str.Str)"two" : (str.Str)"three";
+    return s.len + sizeof x;
+}
+
+[T] size_t items(T a[..]) {
+    return ((const T[..])a).len;
+}
+
+int main(int argc, char **argv) {
+    (void)argv;
+    str.Str a = "one";
+    str.Str b = a.len ? a : (str.Str)"two";
+    str.println(b);
+    a = "";
+    str.println(a.len ? a : (str.Str)"two");
+    str.println((str.Str)(argc > 5 ? "yes" : "not"));
+    str.Str c = ("abc");
+    printf("%zu %zu\n", c.len, ((str.Str)("abcd")).len);
+
+    int five[5] = {1, 2, 3, 4, 5};
+    printf("%d %d\n", sum((Ints)five), sum((const int[..])five[1..3]));
+    int part[..] = (int[..])five;
+    part[0] = 10;
+    printf("%d %zu\n", five[0], ((Ints)part).len);
+    char own[..] = (char[..])"mine";         // (one that can change: a copy)
+    own[0] = 'f';
+    str.println(own);
+
+    printf("%zu %zu\n", length(1.0, true), length((char)1, false));
+    printf("%zu\n", items(five));
+    return 0;
+}

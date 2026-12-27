@@ -674,10 +674,46 @@ static {
         return same_c(without_top_const(t[0]), without_top_const(t[1])) ? without_top_const(t[0]) : NULL;
     }
 
-    // Is n a ?: whose arms are both a t?
+    // Is n a ?: whose arms are both a t, or plain numbers that fit in one
+    // (yes ? '[' : '{' for a char)?
     bool same_arms(Typer *w, ast.Node *n, Type *t) {
-        Type *a = arms_type(w, n);
-        return a && same_c(without_top_const(a), without_top_const(t));
+        while (n.kind == ast.PAREN) n = n.kids[0];
+        if (n.kind != ast.TERNARY) return false;
+        for (int i = 1; i < 3; i++) {
+            ast.Node *arm = n.kids[i];
+            size_t tok;
+            bool negative;
+            if (plain_number(w, arm, &tok, &negative)) {
+                Base b = arith_base(t);
+                if (b == T_UNKNOWN || number_fits(&w.toks[tok], negative, b) != 1) return false;
+            } else if (!same_arms(w, arm, t)) {
+                Type *a = expr_type(w, arm);
+                if (unknown(a) || !same_c(without_top_const(a), without_top_const(t))) return false;
+            }
+        }
+        return true;
+    }
+
+    // Is n a yes or no that C makes an int: true, false, a == b, a && b, !a?
+    bool is_truth(Typer *w, ast.Node *n) {
+        while (n.kind == ast.PAREN) n = n.kids[0];
+        if (n.kind == ast.NAME) {
+            str.Str t = w.toks[n.first].text;
+            return (str.eq(t, "true") || str.eq(t, "false")) && !find_var(w, t);
+        }
+        if (n.kind == ast.TERNARY) return is_truth(w, n.kids[1]) && is_truth(w, n.kids[2]);
+        if (n.kind == ast.UNARY) return text.is_punct(&w.toks[n.op], "!");
+        if (n.kind != ast.BINARY) return false;
+        static const str.Str ops[] = { "==", "!=", "<", ">", "<=", ">=", "&&", "||" };
+        for (size_t i = 0; i < ops.len; i++) {
+            if (text.is_punct(&w.toks[n.op], ops[i])) return true;
+        }
+        return false;
+    }
+
+    // l.push(false), l a list of bools: an int only by C's rule.
+    bool truth_for_bool(Typer *w, ast.Node *n, Type *t) {
+        return arith_base(t) == T_BOOL && is_truth(w, n);
     }
 
     struct Binding {
@@ -924,7 +960,10 @@ static {
                         } else if (found[m].loose && bare == k && same_arms(w, arg, types[k])) {
                             // b.push(c ? x : '_'), b's items and x chars:
                             // an int only by C's rule
-                        } else if (loose[k] && source[k] && same_arms(w, source[k], found[m].type)) {
+                        } else if (found[m].loose && bare == k && truth_for_bool(w, arg, types[k])) {
+                            // l.push(a == b), l a list of bools
+                        } else if (loose[k] && source[k] && (same_arms(w, source[k], found[m].type) ||
+                                                             truth_for_bool(w, source[k], found[m].type))) {
                             types[k] = found[m].type;
                             loose[k] = found[m].loose;
                             source[k] = arg;

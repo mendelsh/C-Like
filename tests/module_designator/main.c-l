@@ -1,0 +1,13 @@
+// A module's enum constants as designators: [BALL] = 3, in it and outside.
+#include <stdio.h>
+#import names
+
+int mine[names.NAMES] = {[names.GATE] = 9, [names.BALL] = 8};
+
+int main(void) {
+    printf("%d %d\n", names.all[names.BALL], names.all[names.GATE]);
+    printf("%d %d\n", names.grid[names.GATE][names.BALL], names.grid[names.BALL][names.GATE]);
+    printf("%d %d %d\n", names.thing.BALL, names.thing.size[names.GATE], names.local());
+    printf("%d %d\n", mine[0], mine[1]);
+    return 0;
+}

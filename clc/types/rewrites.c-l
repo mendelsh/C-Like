@@ -642,9 +642,11 @@ static {
         if (!is_slice(st)) return;
         // c ? "a" : "bc": each side on its own (sizeof the whole ?: is a
         // pointer's, not the string's)
-        if (arg.kind == ast.TERNARY && arg.kids.len == 3) {
-            slice_from(w, arg.kids[1], st, false);
-            slice_from(w, arg.kids[2], st, false);
+        ast.Node *bare = arg;                                // ("abc"): "abc"
+        while (bare.kind == ast.PAREN) bare = bare.kids[0];
+        if (bare.kind == ast.TERNARY && bare.kids.len == 3) {
+            slice_from(w, bare.kids[1], st, false);
+            slice_from(w, bare.kids[2], st, false);
             return;
         }
         Type *at = expr_type(w, arg);
@@ -652,7 +654,7 @@ static {
         // "abc" itself can't be written to (C keeps it in read-only memory):
         // a slice that isn't const gets a copy, (char[]){"abc"}, like C's
         // char s[] = "abc" (a const slice points at "abc" itself)
-        bool copy = arg.kind == ast.STRING && want_e && !(want_e.quals & TQ_CONST);
+        bool copy = bare.kind == ast.STRING && want_e && !(want_e.quals & TQ_CONST);
         // char[..] where const char[..] is wanted: slice_const__char(s)
         // (the other way, const to not const, is left to C: an error there)
         if (have && want_e && (want_e.quals & TQ_CONST) && !(have.quals & TQ_CONST) &&
@@ -703,7 +705,7 @@ static {
             tail.add(", (");
             tail.add(plen);
             tail.push(')');
-        } else if (arg.kind == ast.STRING) {
+        } else if (bare.kind == ast.STRING) {
             tail.add(", sizeof(");
             tail.add(b);
             tail.add(") - 1");
@@ -1322,12 +1324,31 @@ static {
         w.out.add(line[0..(size_t)len]);
     }
 
-    // (point)p with p a point: p.
+    // In a generic: a cast to a slice that is the same in every version
+    // ((str.Str)"ab")?
+    bool slice_cast_known(Typer *w, ast.Node *n) {
+        Type *t = type_at(w, n.kids[0]);
+        return t && !depth(t) && is_slice(t) && !has_param(t);
+    }
+
+    // (point)p with p a point: p. (str.Str)"ab", (int[..])a with a an
+    // array: the slice, as where one is assigned.
     void struct_cast(Typer *w, ast.Node *n) {
         Type *t = bound_type(w.f, type_at(w, n.kids[0])), *rt = real(t);
         program.File *g;
         size_t open, close;
         if (!rt || depth(t) || (rt.kind != TY_GENERIC && rt.kind != TY_SLICE && !struct_body(rt, &g, &open, &close))) {
+            return;
+        }
+        if (rt.kind == TY_SLICE) {
+            ast.Node *x = n.kids[1];
+            slice_from(w, x, t, false);
+            while (x.kind == ast.PAREN) x = x.kids[0];
+            Type *xt = x.kind == ast.TERNARY ? arms_type(w, x) : x.kind == ast.STRING ? NULL : expr_type(w, x);
+            Type *to = slice_elem(t), *have = slice_elem(xt);
+            bool fits = have ? same_c(to, have) || ((to.quals & TQ_CONST) && same_c(without_const(to), have))
+                             : x.kind == ast.STRING || x.kind == ast.TERNARY || is_array(xt);
+            if (fits) n.flags |= ast.NO_CAST;
             return;
         }
         if (same_c(without_top_const(t), without_top_const(expr_type(w, n.kids[1])))) n.flags |= ast.NO_CAST;
@@ -1460,7 +1481,7 @@ static {
             return;
         case ast.CAST:
             visit_kids(w, n, 0);
-            if (!w.print && !w.in_generic) struct_cast(w, n);
+            if (!w.print && (!w.in_generic || slice_cast_known(w, n))) struct_cast(w, n);
             return;
         case ast.COMPOUND:                           // (struct box){ ... }
             visit_kids(w, n, 0);
@@ -1678,7 +1699,9 @@ static {
             note_open(w, n.kids[0]);
         } else if (n.kind == ast.CAST && n.kids.len == 2) {      // (T)x: T a struct (struct_cast)
             Type *t = type_at(w, n.kids[0]);
-            if (t && !depth(t) && (t.kind == TY_PARAM || t.kind == TY_GENERIC || t.kind == TY_SLICE)) note_open(w, n.kids[1]);
+            if (!t || depth(t)) return;
+            if (is_slice(t) && has_param(t)) gen_of(w.f).snaps[w.open_snap - 1].open_ops = true;   // (T[..])a
+            else if (t.kind == TY_PARAM || t.kind == TY_GENERIC || t.kind == TY_SLICE) note_open(w, n.kids[1]);
         }
     }
 

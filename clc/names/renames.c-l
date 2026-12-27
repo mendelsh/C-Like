@@ -317,6 +317,10 @@ static {
             }
             for (size_t i = 0; i < n.kids.len; i++) visit(r, n.kids[i]);
             break;
+        case ast.DESIGNATED:         // [BALL] = 3: the index's names (not .x's)
+            scan_tokens(r, n.first, n.op, NULL, ast.NO_TOKEN);
+            visit(r, n.kids[0]);
+            return;
         case ast.UNARY:              // &&done: a label, not a module name
             if (str.eq(r.toks[n.op].text, "&&")) return;
             for (size_t i = 0; i < n.kids.len; i++) visit(r, n.kids[i]);

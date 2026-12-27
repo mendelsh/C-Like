@@ -473,6 +473,10 @@ static {
             case TY_ARRAY:
                 if (!t.file) {
                     d.add("[]");
+                } else if (t.size_value && t.size_value.kind == TY_VALUE) {   // [3, float]Few's at[n]: [3]
+                    d.push('[');
+                    value_text(t.size_value, flags & TY_C, d);
+                    d.push(']');
                 } else if (!(flags & TY_EMIT)) {
                     add_tokens(d, t.file, t.first, t.end, flags);
                 } else if (!writer || !writer(writer_ctx, t.file, t.first, t.end, d)) {
@@ -585,7 +589,11 @@ void describe(const Type *t, str.Buf *out) {
             break;
         case TY_ARRAY:
             out.add("array ");
-            if (t.file && t.end > t.first + 2) {
+            if (t.size_value && t.size_value.kind == TY_VALUE) {
+                out.push('[');
+                value_text(t.size_value, false, out);
+                out.add("] ");
+            } else if (t.file && t.end > t.first + 2) {
                 add_tokens(out, t.file, t.first, t.end, 0);
                 out.push(' ');
             }

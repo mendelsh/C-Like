@@ -1,0 +1,33 @@
+// true, false, a == b, a && b, !a (ints in C) where a generic's T is
+// already bool: bools, like a number that fits. A ?: of numbers fits too.
+#import std/list
+#include <stdio.h>
+
+[T] T either(T a, T b, bool first) {
+    return first ? a : b;
+}
+
+int main(void) {
+    [bool]list.List l = {};
+    defer l.free();
+    l.push(false);
+    l.push(true);
+    l.push(l.len == 2);
+    l.push(!l.len);
+    l.push((l.len > 1 && l[1]));
+    l.push(l.len > 100 ? true : false);
+    for (size_t i = 0; i < l.len; i++) printf("%d ", l[i]);
+    printf("\n");
+
+    [char]list.List text = {};
+    defer text.free();
+    text.push(l.len > 1 ? '[' : '{');
+    text.push(l.len > 100 ? 'a' : (l[1] ? text[0] : ']'));
+    printf("%c%c\n", text[0], text[1]);
+
+    bool yes = true;
+    printf("%zu %zu %zu\n", sizeof either(yes, false, true), sizeof either(1 == 1, yes, true),
+           sizeof either(true, false, true));       // (the last: ints alone, as in C)
+
+    return 0;
+}
