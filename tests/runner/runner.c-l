@@ -811,16 +811,30 @@ static {
     }
 
     // A module's functions first used in GPU code by another program: clc
-    // starts again with their bodies, and then keeps them (the usual
-    // cache: std/gpu is there; shade.c-l is new in each run).
+    // starts again with their bodies, and then keeps them, also once the
+    // module changed (the usual cache: std/gpu is there; the function's
+    // name is new in each run).
     bool cache_gpu(Job *j) {
-        char fresh[80];
-        snprintf(fresh, sizeof fresh, "#module shade  // %lld", (long long)time(NULL));
-        cache_file("shade.c-l", "#module shade", fresh);
+        char def[80], use[80];
+        long long now = (long long)time(NULL);
+        snprintf(def, sizeof def, "float lit_%lld(", now);
+        snprintf(use, sizeof use, "shade.lit_%lld(", now);
+        cache_file("shade.c-l", "float lit(", def);
+        cache_file("plain.c-l", "shade.lit(", use);
+        cache_file("gpu.c-l", "shade.lit(", use);
         const char *log = WORK "/cache/log";
         char *env[] = { (char *)"CLC_TIMES=1" };
-        static const char *const names[] = { "plain", "gpu", "gpu" };
+        static const char *const names[] = { "plain", "gpu", "gpu", "plain", "gpu" };
         for (size_t i = 0; i < names.len; i++) {
+            if (i == 3) {                        // (shade.c-l changed)
+                str.Buf path = path_of(WORK "/cache/shade.c-l"), t = text_of(path.ptr);
+                defer {
+                    path.free();
+                    t.free();
+                }
+                t.add("\nfloat more(float x) { return x; }\n");
+                write_text(path.ptr, t);
+            }
             str.Buf src = path_of(WORK "/cache/%s.c-l", names[i]);
             defer src.free();
             bool built = run_clc(env, log, log, "-O1", "-o", WORK "/cache/prog_gpu", src.ptr, NULL) == 0;
