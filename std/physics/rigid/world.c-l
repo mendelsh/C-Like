@@ -496,14 +496,14 @@ static void create_worker_contexts(WorldData *world) {
         world.task_contexts.ptr[i].arena = frame.make(128 * 1024);
         world.task_contexts.ptr[i].sensor_hits.reserve(8);
         world.task_contexts.ptr[i].pair_keys.reserve(64);
-        world.task_contexts.ptr[i].contact_state_bit_set = bitset.make(1024);
-        world.task_contexts.ptr[i].hit_event_bit_set = bitset.make(1024);
+        world.task_contexts.ptr[i].contact_state_bit_set = {};
+        world.task_contexts.ptr[i].hit_event_bit_set = {};
         world.task_contexts.ptr[i].has_hit_events = false;
-        world.task_contexts.ptr[i].joint_state_bit_set = bitset.make(1024);
-        world.task_contexts.ptr[i].awake_island_bit_set = bitset.make(256);
+        world.task_contexts.ptr[i].joint_state_bit_set = {};
+        world.task_contexts.ptr[i].awake_island_bit_set = {};
         world.task_contexts.ptr[i].split_island_id = NULL_INDEX;
 
-        world.sensor_task_contexts.ptr[i].event_bits = bitset.make(128);
+        world.sensor_task_contexts.ptr[i].event_bits = {};
     }
 }
 
@@ -713,10 +713,6 @@ World create_world(const WorldDef *def) {
         world.step_context.tree_semaphore = counted.zero_bytes(sizeof(thread.Semaphore));
     }
 
-    world.debug_body_set = bitset.make(256);
-    world.debug_joint_set = bitset.make(256);
-    world.debug_contact_set = bitset.make(256);
-    world.debug_island_set = bitset.make(256);
     world.create_debug_shape = def.create_debug_shape;
     world.destroy_debug_shape = def.destroy_debug_shape;
     world.user_debug_shape_context = def.user_debug_shape_context;
@@ -1236,8 +1232,8 @@ static void end_collide(StepContext *context) {
     uint16_t world_id = world.world_id;
 
     // Process contact state changes. Iterate over set bits
-    for (uint32_t k = 0; k < bit_set.block_count; ++k) {
-        uint64_t word_bits = bit_set.bits[k];
+    for (uint32_t k = 0; k < (uint32_t)bit_set.words.len; ++k) {
+        uint64_t word_bits = bit_set.words[k];
         while (word_bits != 0) {
             uint32_t ctz = (uint32_t)bits.lsb(word_bits);
             int contact_id = (int)(64 * k + ctz);
@@ -1926,8 +1922,8 @@ void draw(World world_id, DebugDraw *draw, uint64_t mask_bits) {
         bvh.query(world.broad_phase.trees + i, draw.drawing_bounds, mask_bits, false, draw_query_callback, &draw_context);
     }
 
-    uint32_t word_count = world.debug_body_set.block_count;
-    uint64_t *words = world.debug_body_set.bits;
+    uint32_t word_count = (uint32_t)world.debug_body_set.words.len;
+    uint64_t *words = world.debug_body_set.words.ptr;
     for (uint32_t word_index = 0; word_index < word_count; ++word_index) {
         uint64_t word = words[word_index];
         while (word != 0) {
@@ -2911,7 +2907,7 @@ static uint64_t get_world_byte_count(WorldData *world, bool log) {
     int graph_joint_sim_bytes = 0;
     for (int i = 0; i < GRAPH_COLOR_COUNT; ++i) {
         GraphColor *cv = world.constraint_graph.colors + i;
-        body_bit_set_bytes += cv.body_set.bytes();
+        body_bit_set_bytes += (int)cv.body_set.bytes();
         graph_contact_bytes += counted.bytes_of(cv.convex_contacts) + counted.bytes_of(cv.contacts);
         graph_joint_sim_bytes += counted.bytes_of(cv.joint_sims);
     }
@@ -2930,16 +2926,16 @@ static uint64_t get_world_byte_count(WorldData *world, bool log) {
         TaskContext *task_context = world.task_contexts.ptr + i;
         task_context_bytes += counted.bytes_of(task_context.sensor_hits);
         task_context_bytes += counted.bytes_of(task_context.pair_keys);
-        task_context_bytes += task_context.contact_state_bit_set.bytes();
-        task_context_bytes += task_context.joint_state_bit_set.bytes();
-        task_context_bytes += task_context.hit_event_bit_set.bytes();
-        task_context_bytes += task_context.awake_island_bit_set.bytes();
+        task_context_bytes += (int)task_context.contact_state_bit_set.bytes();
+        task_context_bytes += (int)task_context.joint_state_bit_set.bytes();
+        task_context_bytes += (int)task_context.hit_event_bit_set.bytes();
+        task_context_bytes += (int)task_context.awake_island_bit_set.bytes();
     }
 
     int sensor_task_context_bytes = counted.bytes_of(world.sensor_task_contexts);
     for (int i = 0; i < (int)world.sensor_task_contexts.len; ++i) {
         SensorTaskContext *task_context = world.sensor_task_contexts.ptr + i;
-        sensor_task_context_bytes += task_context.event_bits.bytes();
+        sensor_task_context_bytes += (int)task_context.event_bits.bytes();
     }
     total += (uint64_t)task_context_bytes + sensor_task_context_bytes;
 
@@ -2968,10 +2964,10 @@ static uint64_t get_world_byte_count(WorldData *world, bool log) {
 
     // Debug draw bit sets
     int debug_bytes = 0;
-    debug_bytes += world.debug_body_set.bytes();
-    debug_bytes += world.debug_joint_set.bytes();
-    debug_bytes += world.debug_contact_set.bytes();
-    debug_bytes += world.debug_island_set.bytes();
+    debug_bytes += (int)world.debug_body_set.bytes();
+    debug_bytes += (int)world.debug_joint_set.bytes();
+    debug_bytes += (int)world.debug_contact_set.bytes();
+    debug_bytes += (int)world.debug_island_set.bytes();
     total += debug_bytes;
 
     if (log) {
@@ -4225,8 +4221,8 @@ void validate_solver_sets(WorldData *world) {
             if (color_index < OVERFLOW_INDEX) {
                 BodyData *body_a = &world.bodies[body_id_a];
                 BodyData *body_b = &world.bodies[body_id_b];
-                ASSERT(color.body_set.get(body_id_a) == (body_a.type == DYNAMIC_BODY));
-                ASSERT(color.body_set.get(body_id_b) == (body_b.type == DYNAMIC_BODY));
+                ASSERT(color.body_set.has(body_id_a) == (body_a.type == DYNAMIC_BODY));
+                ASSERT(color.body_set.has(body_id_b) == (body_b.type == DYNAMIC_BODY));
 
                 bit_count += body_a.type == DYNAMIC_BODY ? 1 : 0;
                 bit_count += body_b.type == DYNAMIC_BODY ? 1 : 0;
@@ -4249,8 +4245,8 @@ void validate_solver_sets(WorldData *world) {
             if (color_index < OVERFLOW_INDEX) {
                 BodyData *body_a = &world.bodies[body_id_a];
                 BodyData *body_b = &world.bodies[body_id_b];
-                ASSERT(color.body_set.get(body_id_a) == (body_a.type == DYNAMIC_BODY));
-                ASSERT(color.body_set.get(body_id_b) == (body_b.type == DYNAMIC_BODY));
+                ASSERT(color.body_set.has(body_id_a) == (body_a.type == DYNAMIC_BODY));
+                ASSERT(color.body_set.has(body_id_b) == (body_b.type == DYNAMIC_BODY));
 
                 bit_count += body_a.type == DYNAMIC_BODY ? 1 : 0;
                 bit_count += body_b.type == DYNAMIC_BODY ? 1 : 0;
@@ -4272,8 +4268,8 @@ void validate_solver_sets(WorldData *world) {
             if (color_index < OVERFLOW_INDEX) {
                 BodyData *body_a = &world.bodies[body_id_a];
                 BodyData *body_b = &world.bodies[body_id_b];
-                ASSERT(color.body_set.get(body_id_a) == (body_a.type == DYNAMIC_BODY));
-                ASSERT(color.body_set.get(body_id_b) == (body_b.type == DYNAMIC_BODY));
+                ASSERT(color.body_set.has(body_id_a) == (body_a.type == DYNAMIC_BODY));
+                ASSERT(color.body_set.has(body_id_b) == (body_b.type == DYNAMIC_BODY));
 
                 bit_count += body_a.type == DYNAMIC_BODY ? 1 : 0;
                 bit_count += body_b.type == DYNAMIC_BODY ? 1 : 0;
@@ -4281,7 +4277,7 @@ void validate_solver_sets(WorldData *world) {
         }
 
         // Validate the bit population for this graph color
-        ASSERT(bit_count == color.body_set.count());
+        ASSERT(bit_count == (int)color.body_set.count());
     }
 
     int contact_id_count = world.contact_id_pool.count();

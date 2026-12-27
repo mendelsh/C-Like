@@ -285,8 +285,8 @@ void try_sleep_island(WorldData *world, int island_id) {
         GraphColor *color = &world.constraint_graph.colors[color_index];
         if (color_index != OVERFLOW_INDEX) {
             // its bodies out of the color (a static body's bit: no effect)
-            color.body_set.clear(contact.edges[0].body_id);
-            color.body_set.clear(contact.edges[1].body_id);
+            color.body_set.take_out(contact.edges[0].body_id);
+            color.body_set.take_out(contact.edges[1].body_id);
         }
         int sleep_contact_index = (int)sleep_set.contact_indices.len;
         sleep_set.contact_indices.push(contact_id);
@@ -328,8 +328,8 @@ void try_sleep_island(WorldData *world, int island_id) {
         GraphColor *color = &world.constraint_graph.colors[color_index];
         JointSim *awake_joint_sim = &color.joint_sims[local_index];
         if (color_index != OVERFLOW_INDEX) {
-            color.body_set.clear(joint.edges[0].body_id);
-            color.body_set.clear(joint.edges[1].body_id);
+            color.body_set.take_out(joint.edges[0].body_id);
+            color.body_set.take_out(joint.edges[1].body_id);
         }
         int sleep_joint_index = (int)sleep_set.joint_sims.len;
         JointSim *sleep_joint_sim = counted.emplace(&sleep_set.joint_sims);

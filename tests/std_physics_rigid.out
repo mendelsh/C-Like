@@ -9,5 +9,5 @@ a whole turn: back: yes
 turned box: on its face: yes
 box at rest: at its half height: yes, still: yes
 box on a slope, friction 0.6: held from 0.5 s on: yes
-box on a slope, friction 0.2: slides 3.02 m in 2 s (g (sin - mu cos) t^2 / 2): yes
+box on a slope, friction 0.2: speeds up by 1.51 m/s a second (g (sin - mu cos)): yes
 pyramid of 55: settles under 1 cm: yes, then still: yes

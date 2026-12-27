@@ -1,0 +1,27 @@
+{"name":"Box \"1\"\\\n\t\u0001 é","at":[0.1,-2,1e-07],"none":[],"empty":{},"on":true,"parent":null,"rows":[{"i":0},{"i":1}]}
+1
+{
+  "name": "Box \"1\"\\\n\t\u0001 é",
+  "at": [
+    0.1,
+    -2,
+    1e-07
+  ],
+  "none": [],
+  "empty": {},
+  "on": true,
+  "parent": null,
+  "rows": [
+    {
+      "i": 0
+    },
+    {
+      "i": 1
+    }
+  ]
+}
+[0.1,0.1,0.3333333333333333,0.33333334,16777216,1e+300,-0,5e-324,null,18446744073709551615,-9223372036854775808,200]
+numbers that came back different: 0
+{"a":[1,2.5,{"b":null}],"cA":"x\ny","t":[true,false],"e":{}}
+an end too many: ok 0
+513 deep: ok 0

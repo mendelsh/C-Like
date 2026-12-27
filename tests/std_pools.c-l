@@ -28,27 +28,52 @@ int sum_bumped(frame.Frame f, int depth) {
 
 int main(void) {
     // bitset
-    bitset.Set s = bitset.make(100);
+    bitset.Set s = {};
     defer s.free();
-    s.resize(100);
-    printf("bitset: size %u, %d bytes\n", s.size(), s.bytes());
+    printf("bitset: empty: size %zu, count %zu, has 3 %d\n", s.size(), s.count(), s.has(3));
+    bitset.EACH(s, i, { printf("  never: %u\n", i); });
+    s.reach(100);
+    printf("  reach 100: size %zu, 100 %d\n", s.size(), s.get(100));
     s.set(0);
     s.set(63);
     s.set(64);
-    s.clear(0);
-    s.clear(10000);                          // past the end: nothing
-    printf("  63 %d, 64 %d, 0 %d, 10000 %d, count %d\n", s.get(63), s.get(64), s.get(0), s.get(10000), s.count());
-    s.set_grow(1000);
-    printf("  set 1000: size %u, %d bytes, count %d, 63 still %d\n", s.size(), s.bytes(), s.count(), s.get(63));
-    bitset.Set t = bitset.make(1001);
+    s.unset(0);
+    printf("  63 %d, 64 %d, 0 %d, has 10000 %d, count %zu\n", s.get(63), s.get(64), s.get(0), s.has(10000), s.count());
+    s.reach(1000);
+    s.set(1000);
+    s.reach(5);                              // (already in it: nothing)
+    printf("  set 1000: size %zu, count %zu, 63 still %d\n", s.size(), s.count(), s.get(63));
+    bitset.Set t = {};
     defer t.free();
     t.resize(1001);
     t.set(5);
     t.set(1000);
     s.merge(&t);
-    printf("  merged: count %d, 5 %d\n", s.count(), s.get(5));
+    printf("  merged: count %zu:", s.count());
+    bitset.EACH(s, i, { printf(" %u", i); });
+    printf("; no 5, stop after 63:");
+    bitset.Set *p_s = &s;
+    bitset.EACH(*p_s, i, {
+        if (i == 5) continue;
+        printf(" %u", i);
+        if (i == 63) break;
+    });
+    printf("; each unset on the way:");
+    bitset.EACH(s, i, { s.unset(i); });
+    printf(" count %zu\n", s.count());
+    s.set(3);
     s.resize(64);
-    printf("  resize 64: count %d, size %u\n", s.count(), s.size());
+    printf("  resize 64: count %zu, size %zu\n", s.count(), s.size());
+    int wrong = 0;                           // every third of 5000: walked, asked and counted
+    s.resize(5000);
+    for (uint32_t i = 0; i < 5000; i += 3) s.set(i);
+    uint32_t next = 0;
+    bitset.EACH(s, i, {
+        if (i != next) wrong++;
+        next += 3;
+    });
+    for (uint32_t i = 0; i < 5000; i++) wrong += s.get(i) != (i % 3 == 0);
+    printf("  every third of 5000: %zu, %d wrong\n", s.count(), wrong + (next != 5001));
 
     // ids
     ids.Pool p = {};
@@ -113,9 +138,9 @@ int main(void) {
     // all of them on the counting allocator: nothing left after free
     {
         int64_t before = counted.byte_count();
-        [ALLOC = counted.Heap]bitset.Set cs = bitset.make(640);
+        [ALLOC = counted.Heap]bitset.Set cs = {};
         cs.resize(640);
-        cs.set_grow(10000);
+        cs.reach(10000);
         [ALLOC = counted.Heap]ids.Pool cp = {};
         for (int i = 0; i < 100; i++) cp.take();
         for (int i = 0; i < 100; i++) cp.put(i);
@@ -139,7 +164,7 @@ int main(void) {
     // with an arena (an allocator with state)
     arena.Arena ar = {};
     defer ar.free_all();
-    [ALLOC = arena.Arena]bitset.Set as = bitset.make(128, &ar);
+    [ALLOC = arena.Arena]bitset.Set as = bitset.with(&ar);
     as.resize(128);
     as.set(100);
     [ALLOC = arena.Arena]ids.Pool ap = ids.with(&ar);

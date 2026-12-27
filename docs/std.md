@@ -12,14 +12,14 @@ All examples build and run (`docs/check.sh`).
 | [`map`](#map) | fast hash map, any key type |
 | [`stable_map`](#stable_map) | the same, but pairs never move: pointers to values stay good |
 | [`str`](#str) | string views (`Str`) and builders (`Buf`) |
-| [`file`](#file) | read / write files, lines |
+| [`file`](#file) | read / write files, lines, folders |
 | [`watch`](#watch) | a folder's changes as they happen (files added, written, removed) |
 | [`mem`](#mem) | typed malloc / copy / load / store |
 | [`sort`](#sort-and-hash), [`hash`](#sort-and-hash) | sort, search, hash and `==` for any type |
 | [`math`](#math-bits-time-random) , `bits`, `time`, `random` | numbers, bit tricks, a clock, random numbers |
 | [`arena`, `heap`, `fixed`](#allocators) | allocators for the containers |
 | [`bitset`, `ids`, `slab`, `lifo`, `frame`](#bitset-ids-slab-lifo-frame) | a set of small numbers as bits; ids handed out and back; memory for many things of one size; scratch memory for a step (a stack, a bumped frame) |
-| [`json`](#json) | parse JSON into a tree |
+| [`json`](#json) | parse JSON into a tree, write it |
 | [`type`, `field`](language.md#types-and-fields-at-compile-time) | compile-time type questions |
 | [`thread`](#thread) | threads, mutex, condition, once, thread-local |
 | [`net`](#net) | TCP, UDP, addresses, Poll (IPv4 and IPv6) |
@@ -271,6 +271,9 @@ Print a `Str` with C: `printf("%.*s", (int)s.len, s.ptr)`.
 | `f.write(s)`, `f.close()` | |
 | `f.line(&buf)` | next line into a `str.Buf`, no `'\n'` / `'\r'`; false at the end |
 | `f.line_into(buf, &part)` | next line into your memory |
+| `file.is_folder(path)` | is there one |
+| `file.make_folder(path)` | made if it isn't there, with the ones it is in; false: it can't |
+| `char dir[..] = file.config_folder(buf, "my-game")` | where a user's settings go, made: `~/.config/my-game`, `%APPDATA%\my-game` on Windows (`char buf[file.PATH_LEN]`; `dir.ptr` NULL: none) |
 
 ## watch
 
@@ -634,13 +637,14 @@ int main(void) {
 
 ## bitset, ids, slab, lifo, frame
 
-Box3D's helpers, for any program. Each takes `ALLOC` like the containers
+Small helpers for any program (all but `bitset` are Box3D's). Each takes `ALLOC` like the containers
 (a name alone is std/heap's: `bitset.Set` is `[heap.Heap]bitset.Set`; an
 allocator with state is passed to `make` / `with`).
 
 | | |
 |---|---|
-| `bitset.Set s = bitset.make(n);` | room for n bits; `s.resize(n)` (all clear), `s.set(i)`, `s.set_grow(i)`, `s.clear(i)`, `s.get(i)`, `s.merge(&t)` (`s \|= t`), `s.count()`, `s.bytes()` |
+| `bitset.Set s = {};` | a yes or no for each number: `s.reach(i)` (0 .. i are in it), `s.set(i)`, `s.unset(i)`, `s.get(i)` (i must be in it), `s.has(i)` (any i), `s.count()`, `s.resize(n)` (n numbers, all no), `s.merge(&t)` (`s \|= t`), `s.bytes()` |
+| `bitset.EACH(s, i, { use(i); });` | the yes ones, from the lowest; passes over 64 no's at once (`break` and `continue` work) |
 | `ids.Pool p = {};` | `p.take()` (the last given back, else the next new), `p.put(id)`, `p.count()` (in use), `p.capacity()` (ever handed out), `p.is_free(id)` |
 | `slab.Slab s = slab.make(size, n);` | things of `size` bytes (16-aligned, where they stay): `s.take()`, `s.put(p)`, `s.count()`; blocks of 256 |
 | `lifo.Stack s = lifo.make(bytes);` | `s.push(n, name)` (32-aligned), `s.pop(p)` (the last pushed first); past the block: the allocator's; `s.grow()` between uses fits the most pushed |
@@ -660,22 +664,23 @@ int sum_squares(frame.Frame f, int n) {
 }
 
 int main(void) {
-    bitset.Set seen = bitset.make(100);
+    bitset.Set seen = {};
     defer seen.free();
-    seen.resize(100);
+    seen.reach(99);
     for (int i = 0; i < 100; i += 7) seen.set(i);
+    bitset.EACH(seen, i, { if (i > 80) printf("%u ", i); });
     ids.Pool p = {};
     defer p.free();
     int a = p.take(), b = p.take();
     p.put(a);
     frame.Frame f = frame.make(1024);
     defer f.free();
-    printf("%d multiples of 7; ids %d %d, then %d; %d\n", seen.count(), a, b, p.take(), sum_squares(f, 10));
+    printf("%zu multiples of 7; ids %d %d, then %d; %d\n", seen.count(), a, b, p.take(), sum_squares(f, 10));
     return 0;
 }
 ```
 ```output
-15 multiples of 7; ids 0 1, then 0; 285
+84 91 98 15 multiples of 7; ids 0 1, then 0; 285
 ```
 
 ## json
@@ -705,6 +710,46 @@ int main(void) {
 ```
 ```output
 cube 3.5 2 1 -1
+```
+
+Writing: a `json.Writer` puts the text on the end of a `str.Buf`, with the
+commas, quotes and escapes; numbers with as few digits as read back the same
+(`0.1f` is `0.1`; infinity and NaN: `null`).
+
+| | |
+|---|---|
+| `json.Writer w = json.writer(&out, 4)` | 4 spaces a level (0, the default: all in one line) |
+| `w.object()`, `w.array()`, `w.end()` | begin one; end the last begun |
+| `w.key(name)` | a member's name, in an object; its value is written next |
+| `w.string(text)`, `w.number(x)`, `w.boolean(yes)`, `w.null()` | a value |
+| `w.value(v)` | a `json.Value` with all in it (one that was read) |
+| `w.ok` | false: an `end` too many, or more than 512 deep |
+| `json.add_text(&out, text)`, `json.add_number(&out, x)` | one alone, for a program that writes the rest itself |
+
+```c
+#include <stdio.h>
+#import std/json
+#import std/str
+
+int main(void) {
+    float size[] = {2, 0.1f};
+    str.Buf out = {};
+    defer out.free();
+    json.Writer w = json.writer(&out);
+    w.object();
+    w.key("name");
+    w.string("the \"cube\"");
+    w.key("size");
+    w.array();
+    for (int i = 0; i < 2; i++) w.number(size[i]);
+    w.end();
+    w.end();
+    printf("%.*s\n", (int)out.len, out.ptr);
+    return 0;
+}
+```
+```output
+{"name":"the \"cube\"","size":[2,0.1]}
 ```
 
 ## land
@@ -1432,6 +1477,12 @@ results on every platform. Measured (8 cores, `-release`): a pyramid of
 tall stack sags under its weight (100 rows: 69 cm at the default 30 Hz);
 stiffer holds it (`w.set_contact_tuning(120, 10, 3)` and 16 substeps: 4
 cm). `examples/pyramid.c-l` measures it.
+
+Two touching bodies keep their contact points until one has moved some way.
+Box3D's 5 cm lets a round thing with flat facets rock on for good; `new_world`
+sets 2 mm (it comes to rest; a step takes 5 to 15% longer in a big pile).
+`w.set_contact_recycle_distance(d)` sets it; a world from `create_world` has
+Box3D's 5 cm.
 
 ```c
 #include <stdio.h>
@@ -2223,6 +2274,11 @@ is silence, because it's read on another thread.
 the next frames. They are interleaved floats, -1 .. 1, `dev.channels` a
 frame, and already hold the sounds' mix: add yours, or write over it.
 
+`audio.open`'s last argument, `period`, is how many frames are made at a time
+(0: about 10 ms' worth). Fewer are heard sooner, but a busy computer may miss
+one: a gap. `dev.delay()`: the seconds a frame waits in the device before it's
+heard.
+
 ```c
 #import std/audio
 #import std/atomic
@@ -2243,7 +2299,7 @@ void fill(audio.Device *dev, float out[..]) {
 
 int main(void) {
     Synth synth = {0, 440};
-    audio.Device *dev = audio.open(fill, &synth);     // (fill, user, rate = 0, channels = 0)
+    audio.Device *dev = audio.open(fill, &synth);     // (fill, user, rate = 0, channels = 0, period = 0)
     if (!dev) return 1;
     defer dev.close();
     thread.sleep(0.2);

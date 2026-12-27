@@ -12,7 +12,7 @@ enough). A module that isn't in the list needs only C-Like's own.
 | module | from | license | its text |
 |---|---|---|---|
 | `hash` (also through `map`, `stable_map`) | [rapidhash](https://github.com/Nicoshev/rapidhash), Nicolas De Carli, based on Wang Yi's wyhash | MIT | the top of `std/hash.c-l` |
-| `thread` (its `Semaphore`, `Pool`, `Blocks`; also through `gpu`, `gfx`, `ui`), `vec` (some of its arithmetic), `simd`, `simd8`, `bitset`, `ids`, `slab`, `lifo`, `frame` | [Box3D](https://github.com/erincatto/box3d), Erin Catto | MIT | `std/physics/rigid/LICENSE` |
+| `thread` (its `Semaphore`, `Pool`, `Blocks`; also through `gpu`, `gfx`, `ui`), `vec` (some of its arithmetic), `simd`, `simd8`, `ids`, `slab`, `lifo`, `frame` | [Box3D](https://github.com/erincatto/box3d), Erin Catto | MIT | `std/physics/rigid/LICENSE` |
 | `physics/space`, `physics/collision`, `physics/rigid` | Box3D | MIT | `std/physics/rigid/LICENSE` |
 | `crypto/x25519`, `crypto/ed25519`, `crypto/aead`, `crypto/hacl` | [HACL*](https://github.com/hacl-star/hacl-star), INRIA, CMU, Microsoft | MIT | `std/crypto/hacl/native/LICENSE.txt` |
 | `crypto/mlkem` | [mlkem-native](https://github.com/pq-code-package/mlkem-native) | MIT, ISC or Apache 2.0, as you choose | `std/crypto/mlkem/native/LICENSE` |

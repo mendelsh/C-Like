@@ -35,6 +35,10 @@ int main() {
     defer win.close();
     printf("show before any draw: %d (%s)\n", win.show(), window.why());
     printf("open: %u x %u, key A %d, closing %d\n", win.w, win.h, win.key('A'), win.closing);
+    // (not every GPU can: then why; frames go on being shown either way)
+    printf("latency 1: works, or says why: %d", gpu.latency(win, 1) || gpu.why()[0]);
+    for (int k = 0; k < 4; k++) printf(" %d", win.show());
+    printf(", 0: %d, -1: %d\n", gpu.latency(win, 0), gpu.latency(win, -1));
     vec.vec3 a[3] = {{-0.8f, -0.8f, 0.5f}, {0.8f, -0.7f, 0.5f}, {0.1f, 0.9f, 0.5f}};
     vec.vec3 b[3] = {{-0.9f, 0.6f, 0.3f}, {0.9f, 0.2f, 0.7f}, {-0.2f, -0.9f, 0.3f}};
     vec.vec3 ca[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};

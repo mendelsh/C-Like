@@ -346,7 +346,7 @@ static {
             (PfnEnumerateDeviceExtensionProperties)vk.GetInstanceProcAddr(instance,
                                                                            "vkEnumerateDeviceExtensionProperties");
         can_present = can_surface && device_exts && has_extension(NULL, device_exts, phys, swap_ext[0]);
-        const char *exts[3];
+        const char *exts[5];
         uint32_t next = 0;
         if (can_present) exts[next++] = swap_ext[0];
         // textures indexed by any value (gpu.Texture slices): descriptor indexing, where the GPU has it
@@ -375,6 +375,24 @@ static {
         // indirect draws' count read on the GPU too (gpu.Draw.indirect_count), where it has it
         bool has_count = device_exts && has_extension(NULL, device_exts, phys, "VK_KHR_draw_indirect_count");
         if (has_count) exts[next++] = "VK_KHR_draw_indirect_count";
+        // when a window's frame was on the screen (gpu.latency), where it can say
+        VkPresentFeature ids = {ST_PRESENT_ID_FEATURES, NULL, 0}, waits = {ST_PRESENT_WAIT_FEATURES, &ids, 0};
+        bool has_wait = can_present && vk.GetPhysicalDeviceFeatures2 &&
+                        has_extension(NULL, device_exts, phys, "VK_KHR_present_id") &&
+                        has_extension(NULL, device_exts, phys, "VK_KHR_present_wait");
+        if (has_wait) {
+            VkPhysicalDeviceFeatures2 f2 = {};
+            f2.sType = ST_FEATURES_2;
+            f2.pNext = &waits;
+            vk.GetPhysicalDeviceFeatures2(phys, &f2);
+            has_wait = ids.on && waits.on;
+        }
+        if (has_wait) {
+            exts[next++] = "VK_KHR_present_id";
+            exts[next++] = "VK_KHR_present_wait";
+            ids.pNext = (void *)dci.pNext;
+            dci.pNext = &waits;
+        }
         dci.enabledExtensionCount = next;
         dci.ppEnabledExtensionNames = next ? exts : NULL;
         r = vk.CreateDevice(phys, &dci, NULL, &dev);
@@ -396,6 +414,8 @@ static {
             WIN_DEVICE_FN(GetSwapchainImagesKHR);
             WIN_DEVICE_FN(AcquireNextImageKHR);
             WIN_DEVICE_FN(QueuePresentKHR);
+            vkw.WaitForPresentKHR = NULL;
+            if (has_wait) WIN_DEVICE_FN(WaitForPresentKHR);
         }
         DEVICE_FN(DestroyDevice);
         DEVICE_FN(GetDeviceQueue);

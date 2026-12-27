@@ -455,20 +455,37 @@ bool cascade_reaches(const Cascades *cs, int k, vec.vec3 center, float radius) {
 static {
 
     [vec.mat4]list.List reaching;        // (the copies one cascade gets)
+    [vec.vec4]list.List around;          // (each copy's sphere, when the caller has none)
 
-    // The copies of places (each within place) that reach cascade k, b the
-    // mesh's bounds, grown by more.
-    void find_reaching(const Cascades *cs, int k, gfx.Bounds b, vec.mat4 place, const vec.mat4 places[..], float more) {
-        reaching.clear();
+    // Each copy's sphere in the world (center, radius): b the mesh's bounds,
+    // at places (each within place).
+    vec.vec4[..] spheres_of(gfx.Bounds b, vec.mat4 place, const vec.mat4 places[..]) {
+        around.clear();
         for (size_t i = 0; i < places.len; i++) {
             vec.mat4 m = place @ places[i];
             vec.vec4 c = m @ (vec.vec4){b.center.x, b.center.y, b.center.z, 1};
-            float s = 0;                         // (its largest scale)
-            for (int k2 = 0; k2 < 3; k2++) {
-                vec.vec4 axis = m @ (vec.vec4){k2 == 0 ? 1.0f : 0.0f, k2 == 1 ? 1.0f : 0.0f, k2 == 2 ? 1.0f : 0.0f, 0};
-                s = math.max(s, vec.length((vec.vec3){axis.x, axis.y, axis.z}));
-            }
-            if (cascade_reaches(cs, k, (vec.vec3){c.x, c.y, c.z}, b.radius * s + more)) reaching.push(places[i]);
+            float s = 0;                         // (its largest scale, squared)
+            for (int k = 0; k < 3; k++) s = math.max(s, vec.length_sq(m.col[k].xyz));
+            c.w = b.radius * math.sqrt(s);
+            around.push(c);
+        }
+        return around;
+    }
+
+    // The copies of places that reach cascade k, by their spheres, each
+    // grown by more (cascade_reaches, its square roots done once).
+    void find_reaching(const Cascades *cs, int k, const vec.vec4 spheres[..], const vec.mat4 places[..], float more) {
+        reaching.clear();
+        vec.vec3 dir = vec.normalize(cs.from[k].target - cs.from[k].pos);
+        vec.vec3 c = cs.spheres[k].xyz;
+        float r = cs.spheres[k].w;
+        for (size_t i = 0; i < places.len; i++) {
+            float reach = spheres[i].w + more;
+            vec.vec3 to = spheres[i].xyz - c;
+            float along = vec.dot(to, dir);
+            if (along > r + reach || along < -3 * r - reach) continue;
+            if (vec.length_sq(to) - along * along > (r + reach) * (r + reach)) continue;
+            reaching.push(places[i]);
         }
     }
 
@@ -476,13 +493,17 @@ static {
 
 /// As cast_all, mesh m at each of places (within tr:
 /// gfx.draw_instanced_with): each cascade gets the copies that reach it, in
-/// one draw.
+/// one draw. spheres: each copy's in the world (x, y, z, radius: what
+/// gfx.cull_spheres takes), if the program has them already; none: worked
+/// out here, from the mesh's bounds and the matrices.
 [R] bool cast_all_instanced(Cascades *cs, const gfx.Mesh *m, [R]gfx.Transform tr, const vec.mat4 places[..],
-                            gpu.Texture cut = {}, float cutoff = 0.5f) {
-    gfx.Bounds b = m.bounds();
+                            gpu.Texture cut = {}, float cutoff = 0.5f, const vec.vec4 spheres[..] = {}) {
+    if (spheres.len && spheres.len != places.len) return false;
+    const vec.vec4 each[..] = spheres.len ? spheres : spheres_of(m.bounds(), tr.matrix(), places);
+    if (each.len != places.len) return false;    // (no memory)
     bool ok = true;
     for (int k = 0; k < cs.n && ok; k++) {
-        find_reaching(cs, k, b, tr.matrix(), places, 0);
+        find_reaching(cs, k, each, places, 0);
         if (reaching.len) ok = cast_copies(cascade_target(cs, k), &cs.from[k], m, tr, reaching, cut, cutoff);
     }
     return ok;
@@ -496,10 +517,11 @@ static {
 /// the picture's draw.)
 [A, move] bool cast_all_moved(Cascades *cs, const gfx.Mesh *m, const vec.mat4 places[..], A with, float reach,
                               gpu.Texture cut = {}, float cutoff = 0.5f) {
-    gfx.Bounds b = m.bounds();
+    const vec.vec4 each[..] = spheres_of(m.bounds(), vec.identity(), places);
+    if (each.len != places.len) return false;    // (no memory)
     bool ok = true;
     for (int k = 0; k < cs.n && ok; k++) {
-        find_reaching(cs, k, b, vec.identity(), places, reach);
+        find_reaching(cs, k, each, places, reach);
         if (reaching.len) ok = [A, move]cast_moving(cascade_target(cs, k), &cs.from[k], m, places, with, cut, cutoff);
     }
     return ok;

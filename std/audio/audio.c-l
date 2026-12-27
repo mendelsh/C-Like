@@ -31,9 +31,12 @@
 //     audio.Clip c = audio.read(bytes);               // the same, from a file's bytes
 //     audio.Sound *s = dev.clip_sound(&c);            // a Clip as a Sound (c kept until s.free())
 //
-// open(fill = NULL, user = NULL, rate = 0, channels = 0): 0 takes the
-// device's own rate / channel count (no conversion); others are converted
-// to it. Frames: dev.channels floats each, -1 .. 1, interleaved (left,
+// open(fill = NULL, user = NULL, rate = 0, channels = 0, period = 0): 0
+// takes the device's own rate / channel count (no conversion); others are
+// converted to it. period: the frames made at a time (0: the default, about
+// 10 ms); fewer is sooner heard, but a computer that is busy may miss one (a
+// gap); the system may give more than asked. dev.delay(): how many seconds
+// a frame waits in the device's buffer. Frames: dev.channels floats each, -1 .. 1, interleaved (left,
 // right, left, ...). It plays from open until close; dev.pause(true)
 // stops it (no sound, fill not called; false: on again). dev.master(v):
 // all of it (1 as is, 0 silent).
@@ -84,6 +87,7 @@
 #include "native/config.h"
 #include "native/miniaudio.h"
 #include "native/miniaudio.c"
+#include "native/after.h"
 
 // Speakers and the sounds playing on them (from open or mixer; freed by close).
 struct Device {
@@ -178,7 +182,7 @@ static {
 
     // A Device around a new engine: speakers (or a mixer: none).
     Device *begin(void (*fill)(Device *dev, float out[..]), void *user, uint32_t rate,
-                  uint32_t channels, bool speakers, const char *what) {
+                  uint32_t channels, uint32_t period, bool speakers, const char *what) {
         why_text[0] = '\0';
         Device *dev = mem.zero(1);
         Sys *sys = mem.zero(1);
@@ -210,6 +214,7 @@ static {
         cfg.sampleRate = rate;
         cfg.channels = channels;
         cfg.dataCallback = on_data;
+        cfg.periodSizeInFrames = period;
         cfg.noAutoStart = true;          // rate, channels set before fill can run
         ma_result r = ma_engine_init(&cfg, &sys.e);
         if (r != MA_SUCCESS) {
@@ -307,8 +312,18 @@ const char *why(void) {
 // The speakers, playing (see the top). NULL (audio.why() says why) if
 // they can't be opened.
 Device *open(void (*fill)(Device *dev, float out[..]) = NULL, void *user = NULL,
-             uint32_t rate = 0, uint32_t channels = 0) {
-    return begin(fill, user, rate, channels, true, "audio.open");
+             uint32_t rate = 0, uint32_t channels = 0, uint32_t period = 0) {
+    return begin(fill, user, rate, channels, period, true, "audio.open");
+}
+
+// How long a frame waits in the device's buffer before it's played, in
+// seconds: its periods, all full (0: a mixer). What a sound started now is
+// late by, but for what the system and the speakers (Bluetooth: a lot) add.
+double delay(const Device *dev) {
+    Sys *sys = dev.sys;
+    ma_device *d = sys.speakers ? ma_engine_get_device(&sys.e) : NULL;
+    if (!d || !d.playback.internalSampleRate) return 0;
+    return (double)d.playback.internalPeriodSizeInFrames * d.playback.internalPeriods / d.playback.internalSampleRate;
 }
 
 // A device with no speakers: dev.mix(out) makes its frames (see the top).
@@ -318,7 +333,7 @@ Device *mixer(uint32_t rate, uint32_t channels, void (*fill)(Device *dev, float 
         snprintf(why_text, sizeof why_text, "audio.mixer: rate and channels can't be 0");
         return NULL;
     }
-    return begin(fill, user, rate, channels, false, "audio.mixer");
+    return begin(fill, user, rate, channels, 0, false, "audio.mixer");
 }
 
 // A mixer's next out.len / channels frames (a device with speakers: false,

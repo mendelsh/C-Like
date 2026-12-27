@@ -117,10 +117,16 @@ static void device(void) {
     dev.pause(false);
     thread.sleep(0.3);
     check(atomic.load(&n.floats) > paused, "device: on again");
+    double usual = dev.delay();
+    check(usual > 0 && usual < 0.5, "device: its delay");
     dev.close();
     size_t closed = atomic.load(&n.floats);
     thread.sleep(0.2);
     check(atomic.load(&n.floats) == closed, "device: closed, fill not called");
+
+    dev = audio.open(count, &n, 48000, 2, 128);          // (frames at a time: sooner heard)
+    check(dev != NULL && dev.delay() > 0 && dev.delay() < usual, "device: a smaller period, less delay");
+    if (dev) dev.close();
 }
 
 // --- the mixer (no speakers: exact, in our time) ---

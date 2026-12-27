@@ -319,8 +319,8 @@ void end_sensors(WorldData *world) {
 
     // Iterate sensors bits and publish events
     // Process sensor state changes. Iterate over set bits
-    uint64_t *words = bit_set.bits;
-    uint32_t block_count = bit_set.block_count;
+    uint64_t *words = bit_set.words.ptr;
+    uint32_t block_count = (uint32_t)bit_set.words.len;
 
     for (uint32_t k = 0; k < block_count; ++k) {
         uint64_t word = words[k];

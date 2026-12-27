@@ -70,6 +70,21 @@ static {
         VkResult *pResults;
     };
 
+    // A frame's number as it's shown (VK_KHR_present_id), waited for by it
+    // (VK_KHR_present_wait).
+    struct VkPresentIdKHR {
+        int sType;
+        const void *pNext;
+        uint32_t swapchainCount;
+        const uint64_t *pPresentIds;
+    };
+
+    struct VkPresentFeature {                    // (both extensions': one VkBool32)
+        int sType;
+        void *pNext;
+        VkBool32 on;
+    };
+
     struct VkSemaphoreCreateInfo {
         int sType;
         const void *pNext;
@@ -95,6 +110,9 @@ static {
     #define ST_SEMAPHORE_CREATE_INFO 9
     #define ST_SWAPCHAIN_CREATE_INFO 1000001000
     #define ST_PRESENT_INFO 1000001001
+    #define ST_PRESENT_ID 1000294000
+    #define ST_PRESENT_ID_FEATURES 1000294001
+    #define ST_PRESENT_WAIT_FEATURES 1000248000
     #define ST_XLIB_SURFACE_CREATE_INFO 1000004000
     #define ST_WIN32_SURFACE_CREATE_INFO 1000009000
     #define LAYOUT_PRESENT 1000001002
@@ -133,6 +151,7 @@ static {
     typedef VkResult (*PfnAcquireNextImageKHR)(VkDevice, VkSwapchainKHR, uint64_t, VkSemaphore, VkFence,
                                                uint32_t *);
     typedef VkResult (*PfnQueuePresentKHR)(VkQueue, const VkPresentInfoKHR *);
+    typedef VkResult (*PfnWaitForPresentKHR)(VkDevice, VkSwapchainKHR, uint64_t, uint64_t);
     typedef VkResult (*PfnCreateSemaphore)(VkDevice, const VkSemaphoreCreateInfo *, const void *,
                                            VkSemaphore *);
     typedef void (*PfnDestroySemaphore)(VkDevice, VkSemaphore, const void *);
@@ -152,6 +171,7 @@ static {
         PfnGetSwapchainImagesKHR GetSwapchainImagesKHR;
         PfnAcquireNextImageKHR AcquireNextImageKHR;
         PfnQueuePresentKHR QueuePresentKHR;
+        PfnWaitForPresentKHR WaitForPresentKHR;  // (NULL: the GPU can't say when a frame was shown)
         PfnCreateSemaphore CreateSemaphore;
         PfnDestroySemaphore DestroySemaphore;
     };

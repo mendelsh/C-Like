@@ -37,6 +37,12 @@ typedef [ALLOC = counted.Heap]slab.Slab Slab;
 typedef [ALLOC = counted.Heap]lifo.Stack Stack;
 typedef [ALLOC = counted.Heap]frame.Frame Frame;
 
+// body out of set, a color's bodies (a static body isn't in it, and may be
+// past its end: no effect).
+inline void take_out(BitSet *set, int body) {
+    if (set.has(body)) set.unset(body);
+}
+
 // (Box3D's Tracy profiling hooks: not built here)
 #define tracy_c_alloc( ptr, size )
 #define tracy_c_free( ptr )

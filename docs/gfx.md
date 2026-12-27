@@ -220,7 +220,7 @@ What can cast a shadow into cascades:
 | call | casts |
 |---|---|
 | `cs.cast_all(&m, place)` | a mesh |
-| `cs.cast_all_instanced(&m, place, places)` | copies |
+| `cs.cast_all_instanced(&m, place, places)` | copies (a last argument, if you have them: each one's sphere in the world, `{x, y, z, radius}`, not worked out again) |
 | `cs.cast_all_skinned(&m, &skin, place, center, radius)` | a bent one; it stays within `radius` of `center` |
 | `cs.cast_all_morphed(&m, &morph, skin_or_NULL, place, center, radius)` | one that changes shape |
 | `[Wind, sway]light.cast_all_moved(&cs, &m, places, wind, reach)` | copies drawn by `gfx.draw_instanced_moved` |

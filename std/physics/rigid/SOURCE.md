@@ -139,7 +139,8 @@
 - The bitset, id pool, block allocator, stack and arena are std's: `b3BitSet` is
   `bitset.Set`, `b3IdPool` `ids.Pool`, `b3BlockAllocator` `slab.Slab`, `b3Stack` `lifo.Stack`,
   `b3Arena` `frame.Frame`, each on Box3D's memory (rigid's `BitSet`, `IdPool`, `Slab`, `Stack`,
-  `Frame`: `[ALLOC = counted.Heap]`). Calls are receivers: `b3SetBit(&s, i)` is `s.set(i)`,
+  `Frame`: `[ALLOC = counted.Heap]`). Calls are receivers: `b3SetBit(&s, i)` is `s.set(i)` (`bitset`
+  is not Box3D's code; the others are),
   `b3SetBitCountAndClear` `resize`, `b3InPlaceUnion` `merge`, `b3AllocId` / `b3FreeId` `take` /
   `put`, `b3AllocateElement` / `b3FreeElement` `take` / `put`, `b3StackAlloc` / `b3StackFree`
   `push` / `pop`, `b3Bump` `bump`, `b3ArenaSync` `sync`. `arena_allocator.c-l`,

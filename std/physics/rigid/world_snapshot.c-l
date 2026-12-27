@@ -216,9 +216,10 @@ static void des_id_pool(SnapReader *r, IdPool *pool) {
 
 // BitSet: block_count + raw words
 static void ser_bit_set(RecBuffer *buf, const BitSet *bs) {
-    buf.snap_w_u32(bs.block_count);
-    if (bs.block_count > 0) {
-        buf.snap_w_bytes(bs.bits, (int)(bs.block_count * sizeof(uint64_t)));
+    uint32_t block_count = (uint32_t)bs.words.len;
+    buf.snap_w_u32(block_count);
+    if (block_count > 0) {
+        buf.snap_w_bytes(bs.words.ptr, (int)(block_count * sizeof(uint64_t)));
     }
 }
 
@@ -231,11 +232,8 @@ static void des_bit_set(SnapReader *r, BitSet *bs) {
     if (!r.ok) {
         return;
     }
-    uint32_t block_capacity = block_count > 0 ? block_count : 1;
-    *bs = bitset.make(block_capacity * 64);
-    bs.block_count = block_count;
-    if (block_count > 0) {
-        r.snap_r_bytes(bs.bits, (int)(block_count * sizeof(uint64_t)));
+    if (block_count > 0 && bs.resize(block_count * 64)) {
+        r.snap_r_bytes(bs.words.ptr, (int)(block_count * sizeof(uint64_t)));
     }
 }
 

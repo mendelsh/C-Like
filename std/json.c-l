@@ -1,4 +1,4 @@
-// std/json: reading JSON (RFC 8259) into a tree.
+// std/json: reading JSON (RFC 8259) into a tree, and writing it.
 //
 //     #import std/json
 //
@@ -23,12 +23,34 @@
 // texts with it). Numbers are read by C's strtod (in the "C" locale, a
 // program's own unless it calls setlocale). Nesting deeper than 512 is an
 // error (no stack overflow on a hostile file).
+//
+// Writing, into a str.Buf (the commas and the quotes are its work):
+//
+//     str.Buf out = {};
+//     defer out.free();
+//     json.Writer w = json.writer(&out, 4);        // 4 spaces a level; 0 (the default): all in one line
+//     w.object();
+//     w.key("name");
+//     w.string("Box");
+//     w.key("at");
+//     w.array();
+//     for (int i = 0; i < 3; i++) w.number(at[i]);  // 0.1f: 0.1, not 0.10000000149011612
+//     w.end();                                     // ]
+//     w.end();                                     // }
+//     file.write_all("box.json", out);
+//
+// Also w.boolean(yes), w.null(), w.value(d.root) (a value read, with all
+// in it). w.ok: false after an end too many, or nesting past 512. Alone,
+// for a program that writes the rest itself: json.add_text(&out, "a\"b"),
+// json.add_number(&out, x).
 #module json
 
 #import std/str
 #import std/arena
 #import std/list
 #import std/mem
+#import std/type
+#include <float.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -435,4 +457,198 @@ Doc parse(str.Str text) {
     d.root = root;
     d.ok = true;
     return d;
+}
+
+// --- writing ---
+
+/// JSON being written into out (json.writer makes it).
+struct Writer {
+    str.Buf *out;
+    int indent;                  // spaces a level (0: all in one line)
+    bool ok;                     // false: an end too many, or nested more than 512 deep
+    bool any;                    // (this object or array has an item)
+    bool keyed;                  // (after a key: its value is next)
+    int depth;
+    uint64_t arrays[8];          // (a bit a level: 1 an array)
+};
+
+/// text in quotes, with its escapes, on the end of out. (Its bytes are
+/// UTF-8, as all of c-like's text: they stay as they are.)
+void add_text(str.Buf *out, str.Str text) {
+    static const char digits[..] = "0123456789abcdef";
+    out.push('"');
+    size_t from = 0;                             // (what needs no escape: a piece at a time)
+    for (size_t i = 0; i < text.len; i++) {
+        unsigned char ch = (unsigned char)text[i];
+        if (ch >= 0x20 && ch != '"' && ch != '\\') continue;
+        out.add(text[from..i]);
+        from = i + 1;
+        out.push('\\');
+        if (ch == '"' || ch == '\\') out.push((char)ch);
+        else if (ch == '\n') out.push('n');
+        else if (ch == '\t') out.push('t');
+        else if (ch == '\r') out.push('r');
+        else {
+            out.add("u00");
+            out.push(digits[ch >> 4]);
+            out.push(digits[ch & 15]);
+        }
+    }
+    out.add(text[from..]);
+    out.push('"');
+}
+
+static {
+
+    // x with as few digits as read back the same (single: as a float)
+    void add_float(str.Buf *out, double x, bool single) {
+        if (x - x != 0) {                        // (JSON has no infinity or NaN)
+            out.add("null");
+            return;
+        }
+        char text[40];
+        int n = 0;
+        // (6 digits always come back from a float, 15 from a double: a number
+        // that has no more is found at once; 9 and 17 are always enough. The
+        // very smallest numbers have fewer)
+        double least = single ? FLT_MIN : DBL_MIN;
+        bool small = x > -least && x < least;
+        for (int digits = small ? 1 : single ? 6 : 15; digits <= (single ? 9 : 17); digits++) {
+            n = snprintf(text, sizeof text, "%.*g", digits, x);
+            if (single ? strtof(text, NULL) == (float)x : strtod(text, NULL) == x) break;
+        }
+        for (int i = 0; i < n; i++) {
+            if (text[i] == ',') text[i] = '.';   // (after a setlocale)
+        }
+        out.add(text[0..(size_t)n]);
+    }
+
+    void new_line(Writer *w) {
+        if (!w.indent) return;
+        w.out.push('\n');
+        for (int i = 0; i < w.depth * w.indent; i++) w.out.push(' ');
+    }
+
+    // Before an item (a key, or a value with none): the comma, its line.
+    void item(Writer *w) {
+        if (w.keyed) {
+            w.keyed = false;
+        } else if (w.depth) {
+            if (w.any) w.out.push(',');
+            new_line(w);
+        }
+        w.any = true;
+    }
+
+    void begin(Writer *w, bool array) {
+        item(w);
+        w.out.push(array ? '[' : '{');
+        if (w.depth >= MAX_DEPTH) {
+            w.ok = false;
+            return;
+        }
+        uint64_t bit = (uint64_t)1 << w.depth % 64;
+        if (array) w.arrays[w.depth / 64] |= bit;
+        else w.arrays[w.depth / 64] &= ~bit;
+        w.depth++;
+        w.any = false;
+    }
+
+}
+
+/// Number x on the end of out: a whole one as it is; a float or a double
+/// with as few digits as read back the same; an infinity or NaN: null
+/// (JSON has none).
+[T] void add_number(str.Buf *out, T x) {
+    if (type.kind(T, float)) {
+        add_float(out, (double)x, true);
+    } else if (type.kind(T, double)) {
+        add_float(out, (double)x, false);
+    } else {
+        _Static_assert((T)0.5 == 0 || (T)2 == 1, "json.add_number: a float, a double or a whole number");
+        char text[24];
+        long long whole = (long long)x;          // (a uint64_t past it: negative, but x > 0)
+        int n = whole < 0 && !(x > 0) ? snprintf(text, sizeof text, "%lld", whole)
+                                      : snprintf(text, sizeof text, "%llu", (unsigned long long)x);
+        out.add(text[0..(size_t)n]);
+    }
+}
+
+/// A writer onto the end of out: indent spaces a level (0: one line).
+Writer writer(str.Buf *out, int indent = 0) {
+    return {.out = out, .indent = indent, .ok = true};
+}
+
+/// An object: its members (w.key, then a value) until w.end().
+void object(Writer *w) {
+    begin(w, false);
+}
+
+/// An array: its items until w.end().
+void array(Writer *w) {
+    begin(w, true);
+}
+
+/// The end of the object or array last begun.
+void end(Writer *w) {
+    if (w.depth == 0) {
+        w.ok = false;
+        return;
+    }
+    w.depth--;
+    if (w.any) new_line(w);
+    w.out.push(w.arrays[w.depth / 64] >> w.depth % 64 & 1 ? ']' : '}');
+    w.any = true;
+}
+
+/// A member's name; its value is what is written next.
+void key(Writer *w, str.Str name) {
+    item(w);
+    add_text(w.out, name);
+    w.out.push(':');
+    if (w.indent) w.out.push(' ');
+    w.keyed = true;
+}
+
+void string(Writer *w, str.Str text) {
+    item(w);
+    add_text(w.out, text);
+}
+
+/// Number x (any type of number: add_number).
+[T] void number(Writer *w, T x) {
+    item(w);
+    add_number(w.out, x);
+}
+
+void boolean(Writer *w, bool yes) {
+    item(w);
+    w.out.add(yes ? "true" : "false");
+}
+
+void null(Writer *w) {
+    item(w);
+    w.out.add("null");
+}
+
+/// v (parsed, or put together by the program) with all in it. NULL: null.
+void value(Writer *w, const Value *v) {
+    if (!v || v.kind == NIL) {
+        w.null();
+    } else if (v.kind == BOOL) {
+        w.boolean(v.yes);
+    } else if (v.kind == NUMBER) {
+        w.number(v.num);
+    } else if (v.kind == STRING) {
+        w.string(v.text);
+    } else {
+        if (v.kind == ARRAY) w.array();
+        else w.object();
+        if (!w.ok) return;                       // (512 deep: no further)
+        for (size_t i = 0; i < v.len; i++) {
+            if (v.kind == OBJECT) w.key(v.items[i].key);
+            w.value(&v.items[i]);
+        }
+        w.end();
+    }
 }

@@ -14,8 +14,10 @@
   prefix, so the settings are in a C header):
   - `MA_NO_ENCODING`: no writing of audio files.
   - `MA_NO_GENERATION`: no waveform / noise generators.
-- How std builds it: `audio.c-l` includes `native/config.h`, `native/miniaudio.h`, then
-  `native/miniaudio.c` (its unit only; other units keep the `.h` lines). Backends are loaded at run
+- Ours too: `after.h`, included after `miniaudio.c`: takes away windows.h's empty `near` and `far`
+  macros (std has names like that, and `clc -emit-c` and `-release` put everything in one C file).
+- How std builds it: `audio.c-l` includes `native/config.h`, `native/miniaudio.h`,
+  `native/miniaudio.c` (its unit only; other units keep the `.h` lines), then `native/after.h`. Backends are loaded at run
   time (miniaudio's default: dlopen / LoadLibrary), so no link flags.
 - Internals used (check on updates): `ma_sound.engineNode.isPitchDisabled` is set to 0 by
   `audio.pitch` (no setter exists in 0.11.26) to turn the resampler on after a sound was made with

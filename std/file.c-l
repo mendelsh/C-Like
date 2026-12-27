@@ -23,6 +23,10 @@
 //     str.Str part;
 //     while (f.line_into(buf, &part)) ...             // into your memory
 //
+//     file.make_folder("saves/old");                  // and saves, if it isn't there
+//     char path[file.PATH_LEN];                       // where a user's settings go:
+//     char mine[..] = file.config_folder(path, "my-game");   // ~/.config/my-game (made)
+//
 // A File is C's FILE * (with receivers), so C code can use it too.
 // Paths and modes are strings (a literal works); at most 4095 chars.
 // A file is bytes, the same on every system: open adds the 'b' (on
@@ -36,13 +40,20 @@
 #import std/mem
 #import c
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#if defined(_WIN32)
+#include <direct.h>
+#endif
+#include <sys/types.h>
+#include <sys/stat.h>
 
 typedef FILE *File;
 
-static {
+/// A path's most bytes, its '\0' too.
+#define PATH_LEN 4096
 
-    #define PATH_LEN 4096
+static {
 
     // s up to its first '\0' (a char buffer snprintf filled can be given as
     // it is) with a '\0' after it, in buf: its length, or size if it doesn't fit
@@ -193,4 +204,69 @@ bool write_all(const char path[..], const char data[..]) {
     if (!f) return false;
     bool ok = write(f, data);
     return close(f) && ok;
+}
+
+/// Is there a folder at path?
+bool is_folder(const char path[..]) {
+    char p[PATH_LEN];
+    if (c_text(path, p, sizeof p) == sizeof p) return false;
+#if defined(_WIN32)
+    struct _stat64 st;
+    return _stat64(p, &st) == 0 && (st.st_mode & _S_IFDIR) != 0;
+#else
+    struct stat st;
+    return c.stat(p, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR;
+#endif
+}
+
+/// The folder path, made if it isn't there, and the ones it is in too.
+/// true: it's there (also if it was). false if it can't.
+bool make_folder(const char path[..]) {
+    char p[PATH_LEN];
+    size_t len = c_text(path, p, sizeof p);
+    if (len == 0 || len == sizeof p) return false;
+    for (size_t i = 1; i <= len; i++) {
+        bool end = i == len || p[i] == '/';
+#if defined(_WIN32)
+        end = end || p[i] == '\\';
+#endif
+        if (!end) continue;
+        char was = p[i];
+        p[i] = '\0';
+#if defined(_WIN32)
+        _mkdir(p);                               // (there already, or a drive: C:)
+#else
+        c.mkdir(p, 0777);
+#endif
+        p[i] = was;
+    }
+    return is_folder(path);
+}
+
+/// The folder for app's settings, this user's: app's own in
+/// $XDG_CONFIG_HOME or ~/.config (Linux), ~/Library/Application Support
+/// (macOS), %APPDATA% (Windows), made if it isn't there. The part of buf
+/// it is in, a '\0' after it; ptr NULL if there is none. app "": the folder
+/// all apps' are in.
+char[..] config_folder(char buf[..], const char app[..]) {
+    char none[..] = {};
+    char name[PATH_LEN];
+    if (c_text(app, name, sizeof name) == sizeof name) return none;
+    const char *in = "", *home;
+#if defined(_WIN32)
+    home = getenv("APPDATA");
+#elif defined(__APPLE__)
+    home = getenv("HOME");
+    in = "/Library/Application Support";
+#else
+    home = getenv("XDG_CONFIG_HOME");
+    if (!home || home[0] != '/') {               // (not a whole path: not to be used)
+        home = getenv("HOME");
+        in = "/.config";
+    }
+#endif
+    if (!home || !home[0]) return none;
+    int n = snprintf(buf.ptr, buf.len, "%s%s%s%s", home, in, name[0] ? "/" : "", name);
+    if (n < 0 || (size_t)n >= buf.len || !make_folder(buf[0..(size_t)n])) return none;
+    return buf[0..(size_t)n];
 }

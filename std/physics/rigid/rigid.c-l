@@ -123,13 +123,18 @@ Solid solid(Geometry g, vec.vec3 pos, float mass) {
 }
 
 // A world with this gravity. threads: Box3D's workers (0: one a core, up
-// to 8; 1: only the thread that steps).
+// to 8; 1: only the thread that steps). Its contact points are found anew
+// after 2 mm of motion, not Box3D's 5 cm (create_world's): with that, some
+// round hulls under a meter rock on old points and never come to rest.
+// w.set_contact_recycle_distance(0.05f) gives a tall stack 15% back.
 World new_world(vec.vec3 gravity, int threads = 0) {
     WorldDef def = default_world_def();
     def.gravity = gravity;
     int k = threads > 0 ? threads : math.min(thread.cpus(), 8);
     def.worker_count = (uint32_t)(k > 0 ? k : 1);
-    return def.create_world();
+    World w = def.create_world();
+    w.set_contact_recycle_distance(0.002f);
+    return w;
 }
 
 // Adds s: its body (and one shape: its geometry, its mass from its

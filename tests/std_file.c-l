@@ -69,5 +69,19 @@ int main(void) {
     printf("%d %d\n", opened, data.ptr != NULL);
     mem.free(data.ptr);
     remove("build/std_file_test.txt");
+
+    // folders: made with the ones they are in; there already is fine; not in a file
+    bool made = file.make_folder("build/std_file_folder/a/b/"), again = file.make_folder("build/std_file_folder/a");
+    bool in_it = file.write_all("build/std_file_folder/a/b/x.txt", "x");
+    bool in_file = file.make_folder("build/std_file_folder/a/b/x.txt/c");
+    printf("%d %d %d %d %d %d\n", made, again, in_it, in_file, file.is_folder("build/std_file_folder/a/b"),
+           file.is_folder("build/std_file_folder/a/b/x.txt"));
+    remove("build/std_file_folder/a/b/x.txt");
+    remove("build/std_file_folder/a/b");
+    remove("build/std_file_folder/a");
+    remove("build/std_file_folder");
+    char where[file.PATH_LEN], tiny[4];
+    char mine[..] = file.config_folder(where, "");
+    printf("%d %d\n", mine.ptr && file.is_folder(mine), file.config_folder(tiny, "app").ptr == NULL);
     return 0;
 }

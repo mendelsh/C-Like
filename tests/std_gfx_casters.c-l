@@ -106,6 +106,18 @@ int main(void) {
     show("copies, cut out", &cs, ok);
     ok = FIT() && light.cast_all_instanced(&cs, &flat, at, places[3..4]);
     show("one copy, far off", &cs, ok);
+    // the copies' spheres given: the same shadows; far off ones: none; too few: false
+    vec.vec4 around[4], away[4];
+    for (int i = 0; i < 4; i++) {
+        gfx.Bounds b = flat.bounds().moved(at.matrix() @ places[i]);
+        around[i] = (vec.vec4){b.center.x, b.center.y, b.center.z, b.radius};
+        away[i] = (vec.vec4){0, 0, 5000, 1};
+    }
+    ok = FIT() && light.cast_all_instanced(&cs, &flat, at, places, {}, 0.5f, around);
+    show("copies, spheres given", &cs, ok);
+    ok = FIT() && light.cast_all_instanced(&cs, &flat, at, places, {}, 0.5f, away);
+    show("copies, spheres far off", &cs, ok);
+    if (light.cast_all_instanced(&cs, &flat, at, places, {}, 0.5f, away[0..2])) printf("2 spheres for 4 copies?\n");
 
     // moved by sway: copy 1 a unit right, copy 2 one and a half (copy 0 far
     // off, in no cascade: the others keep their numbers)

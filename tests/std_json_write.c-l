@@ -1,0 +1,116 @@
+// strict
+// std/json's writer: layout, escapes, numbers (each read back the same),
+// and a tree read, written and read again.
+#include <stdio.h>
+#include <math.h>
+#include <string.h>
+#import std/json
+#import std/str
+#import std/random
+
+void show(str.Buf *out) {
+    printf("%.*s\n", (int)out.len, out.ptr);
+    out.clear();
+}
+
+void box(json.Writer *w) {
+    float at[3] = {0.1f, -2, 1e-7f};
+    w.object();
+    w.key("name");
+    w.string("Box \"1\"\\\n\t\x01 \xc3\xa9");
+    w.key("at");
+    w.array();
+    for (int i = 0; i < 3; i++) w.number(at[i]);
+    w.end();
+    w.key("none");
+    w.array();
+    w.end();
+    w.key("empty");
+    w.object();
+    w.end();
+    w.key("on");
+    w.boolean(true);
+    w.key("parent");
+    w.null();
+    w.key("rows");
+    w.array();
+    for (int i = 0; i < 2; i++) {
+        w.object();
+        w.key("i");
+        w.number(i);
+        w.end();
+    }
+    w.end();
+    w.end();
+}
+
+int main(void) {
+    str.Buf out = {};
+    defer out.free();
+    json.Writer w = json.writer(&out);
+    box(&w);
+    show(&out);
+    w = json.writer(&out, 2);
+    box(&w);
+    printf("%d\n", w.ok);
+    show(&out);
+
+    w = json.writer(&out);
+    w.array();
+    w.number(0.1);
+    w.number(0.1f);
+    w.number(1.0 / 3);
+    w.number(1.0f / 3);
+    w.number(16777216.0f);
+    w.number(1e300);
+    w.number(-0.0);
+    w.number(5e-324);
+    w.number((double)INFINITY);
+    w.number(UINT64_MAX);
+    w.number(INT64_MIN);
+    w.number((uint8_t)200);
+    w.end();
+    show(&out);
+
+    // any double, any float: read back, the same bits
+    random.Rand r = random.seeded(3);
+    int wrong = 0;
+    for (int i = 0; i < 20000; i++) {
+        uint64_t bits = r.u64();
+        double d, back;
+        float f, fback;
+        memcpy(&d, &bits, sizeof d);
+        memcpy(&f, &bits, sizeof f);
+        if (isfinite(d)) {
+            out.clear();
+            json.add_number(&out, d);
+            json.Doc doc = json.parse(out);
+            back = doc.root.number(0);
+            doc.free();
+            if (memcmp(&d, &back, sizeof d)) wrong++;
+        }
+        if (isfinite(f)) {
+            out.clear();
+            json.add_number(&out, f);
+            json.Doc doc = json.parse(out);
+            fback = (float)doc.root.number(0);
+            doc.free();
+            if (memcmp(&f, &fback, sizeof f)) wrong++;
+        }
+    }
+    printf("numbers that came back different: %d\n", wrong);
+    out.clear();
+
+    json.Doc d = json.parse("{\"a\": [1, 2.5, {\"b\": null}], \"c\\u0041\": \"x\\ny\", \"t\": [true, false], \"e\": {}}");
+    defer d.free();
+    w = json.writer(&out);
+    w.value(d.root);
+    show(&out);
+
+    w.end();
+    printf("an end too many: ok %d\n", w.ok);
+    w = json.writer(&out);
+    for (int i = 0; i < 513; i++) w.array();
+    printf("513 deep: ok %d\n", w.ok);
+    return 0;
+}

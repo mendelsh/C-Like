@@ -114,23 +114,27 @@ static {
             // dynamic constraint colors can't take the ones kept for static constraints
             for (int i = 0; i < DYNAMIC_COLOR_COUNT; ++i) {
                 GraphColor *color = &graph.colors[i];
-                if (color.body_set.get(a) || color.body_set.get(b)) continue;
-                color.body_set.set_grow(a);
-                color.body_set.set_grow(b);
+                if (color.body_set.has(a) || color.body_set.has(b)) continue;
+                color.body_set.reach(a);
+                color.body_set.set(a);
+                color.body_set.reach(b);
+                color.body_set.set(b);
                 return i;
             }
         } else if (ta == DYNAMIC_BODY) {
             for (int i = OVERFLOW_INDEX - 1; i >= 1; --i) {
                 GraphColor *color = &graph.colors[i];
-                if (color.body_set.get(a)) continue;
-                color.body_set.set_grow(a);
+                if (color.body_set.has(a)) continue;
+                color.body_set.reach(a);
+                color.body_set.set(a);
                 return i;
             }
         } else if (tb == DYNAMIC_BODY) {
             for (int i = OVERFLOW_INDEX - 1; i >= 1; --i) {
                 GraphColor *color = &graph.colors[i];
-                if (color.body_set.get(b)) continue;
-                color.body_set.set_grow(b);
+                if (color.body_set.has(b)) continue;
+                color.body_set.reach(b);
+                color.body_set.set(b);
                 return i;
             }
         }
@@ -152,7 +156,6 @@ void create_graph(ConstraintGraph *graph, int body_capacity) {
     // each color's bit set (not the overflow color's)
     for (int i = 0; i < OVERFLOW_INDEX; ++i) {
         GraphColor *color = &graph.colors[i];
-        color.body_set = bitset.make(body_capacity);
         color.body_set.resize(body_capacity);
     }
 }
@@ -160,7 +163,7 @@ void create_graph(ConstraintGraph *graph, int body_capacity) {
 void destroy_graph(ConstraintGraph *graph) {
     for (int i = 0; i < GRAPH_COLOR_COUNT; ++i) {
         GraphColor *color = &graph.colors[i];
-        ASSERT(i != OVERFLOW_INDEX || color.body_set.bits == NULL);   // (the overflow color has none)
+        ASSERT(i != OVERFLOW_INDEX || color.body_set.words.ptr == NULL);   // (the overflow color has none)
         color.body_set.free();
         color.convex_contacts.free();
         color.contacts.free();
@@ -203,8 +206,8 @@ void remove_contact_from_graph(WorldData *world, int body_id_a, int body_id_b, i
     GraphColor *color = &graph.colors[color_index];
     if (color_index != OVERFLOW_INDEX) {
         // (this may clear a static body's bit: no effect)
-        color.body_set.clear(body_id_a);
-        color.body_set.clear(body_id_b);
+        color.body_set.take_out(body_id_a);
+        color.body_set.take_out(body_id_b);
     }
     if (mesh_contact || color_index == OVERFLOW_INDEX) {
         int moved_index = counted.remove_swap(&color.contacts, local_index);
@@ -255,8 +258,8 @@ void remove_joint_from_graph(WorldData *world, int body_id_a, int body_id_b, int
     GraphColor *color = &graph.colors[color_index];
     if (color_index != OVERFLOW_INDEX) {
         // (may clear a static body's bit: no effect)
-        color.body_set.clear(body_id_a);
-        color.body_set.clear(body_id_b);
+        color.body_set.take_out(body_id_a);
+        color.body_set.take_out(body_id_b);
     }
     int moved_index = counted.remove_swap(&color.joint_sims, local_index);
     if (moved_index != NULL_INDEX) {

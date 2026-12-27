@@ -493,6 +493,12 @@ The mouse, typed text, the clipboard and dropped files:
 | `gpu.MAILBOX` | as fast as it can; the screen shows the newest, no tearing |
 | `gpu.IMMEDIATE` | as fast as it can; may tear |
 
+Frames drawn quickly wait in line for the screen, so each is seen two or three
+refreshes after it was made. `gpu.latency(win, 1)` lets only one wait: `win.show()`
+then returns late enough that the keys and the mouse it's drawn from are fresh.
+A frame that takes too long is seen as a skip sooner. False (`gpu.why()`) where
+the GPU can't do it; `gpu.latency(win, 0)`: as before.
+
 ## Let the GPU decide what to draw
 
 With thousands of objects, a run can work out which ones are visible and

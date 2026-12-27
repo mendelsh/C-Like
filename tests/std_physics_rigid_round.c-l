@@ -1,0 +1,47 @@
+// strict
+// Round hulls (an urn of 4 rings of 8 corners, 20 and 40 cm) dropped at
+// random turns: all come to rest. (With their contact points kept for up
+// to 5 cm of motion, Box3D's default, some rock on old ones for ever.)
+#include <stdio.h>
+#import std/physics/rigid
+#import std/physics/collision
+#import std/vec
+#import std/math
+#import std/list
+#import std/random
+
+// How many of n urns this high (their corners uneven by this much of it)
+// still turn after 20 s.
+int moving(float height, float uneven, int n) {
+    static const float ring[4][2] = {{-0.5f, 0.26f}, {0.22f, 0.34f}, {0.28f, 0.34f}, {0.5f, 0.08f}};   // (y, radius)
+    vec.vec3 at[32];
+    for (int i = 0; i < 32; i++) {
+        float a = (float)(i % 8) * math.PI_F / 4, r = (ring[i / 8][1] + (float)(i * 7 % 5) * uneven) * height;
+        at[i] = (vec.vec3){{math.cos(a) * r, ring[i / 8][0] * height, math.sin(a) * r}};
+    }
+    collision.HullData *hull = collision.create_hull(at, 32, 32);
+    defer collision.destroy_hull(hull);
+    rigid.World w = rigid.new_world({{0, -9.81f, 0}}, 1);
+    defer w.destroy();
+    w.add(rigid.solid(rigid.cuboid({{60, 0.5f, 60}}), {{0, -0.5f, 0}}, 0));
+    [rigid.Body]list.List urns = {};
+    defer urns.free();
+    random.Rand r = random.seeded(7);
+    for (int i = 0; i < n; i++) {
+        rigid.Solid s = rigid.solid(rigid.convex(hull), {{(float)(i % 20) * 2 - 20, 1, (float)(i / 20) * 2 - 20}}, 2);
+        s.rot = (vec.quat){{r.f32() - 0.5f, r.f32() - 0.5f, r.f32() - 0.5f, r.f32() - 0.5f}};
+        urns.push(w.add(s));
+    }
+    for (int f = 0; f < 1200; f++) w.step(1 / 60.0f);
+    int still_turning = 0;
+    for (size_t i = 0; i < urns.len; i++) {
+        if (urns[i].is_awake() && vec.length(urns[i].angular_velocity()) > 0.05f) still_turning++;
+    }
+    return still_turning;
+}
+
+int main(void) {
+    printf("still turning after 20 s: %d %d of 40 cm, %d %d of 20 cm\n", moving(0.4f, 0.002f, 300),
+           moving(0.4f, 0.01f, 300), moving(0.2f, 0.002f, 300), moving(0.2f, 0.01f, 300));
+    return 0;
+}

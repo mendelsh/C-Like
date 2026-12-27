@@ -184,21 +184,25 @@ int main(void) {
         slab.rot = vec.quat_axis((vec.vec3){{0, 0, 1}}, -a20);
         slab.friction = mu;
         bx = w.add(slab);
-        vec.vec3 half_second = at;
+        vec.vec3 half_second = at, half_vel = {{0, 0, 0}};
         for (int f = 0; f < 120; f++) {
             w.step(1 / 60.0f);
-            if (f == 29) half_second = bx.position();
+            if (f == 29) {
+                half_second = bx.position();
+                half_vel = bx.linear_velocity();
+            }
         }
-        float moved = vec.length(bx.position() - at);
         if (k == 0) {
             // (it slips ~3 cm first, while the contact's push and friction
             // build from nothing; then static friction holds it)
             float later = vec.length(bx.position() - half_second);
             printf("box on a slope, friction 0.6: held from 0.5 s on: %s\n", later < 1e-3f ? "yes" : "no");
         } else {
-            float slide = 0.5f * G * (math.sin(a20) - mu * math.cos(a20)) * 4;
-            printf("box on a slope, friction 0.2: slides %.2f m in 2 s (g (sin - mu cos) t^2 / 2): %s\n", slide,
-                   near(moved, slide, slide * 0.03f) ? "yes" : "no");
+            // (from 0.5 s on: past the same first slip)
+            float speeds = G * (math.sin(a20) - mu * math.cos(a20));
+            float got = vec.length(bx.linear_velocity() - half_vel) / 1.5f;
+            printf("box on a slope, friction 0.2: speeds up by %.2f m/s a second (g (sin - mu cos)): %s\n", speeds,
+                   near(got, speeds, speeds * 0.002f) ? "yes" : "no");
         }
         w.destroy();
     }

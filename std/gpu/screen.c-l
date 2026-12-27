@@ -20,7 +20,9 @@
 // frame at a refresh, a loop at the screen's rate), VSYNC_RELAXED (a late
 // frame shown at once, maybe torn), MAILBOX (no wait: the newest frame at
 // each refresh, never torn), IMMEDIATE (no wait: shown at once, maybe
-// torn).
+// torn). Drawn quickly, frames wait in line for it, each seen several
+// refreshes after it was made: gpu.latency(win, 1) keeps one in line, no
+// more (games, drawing with the mouse).
 // Its frames read back (a video): gpu.grab(win) before show copies that
 // frame on the GPU as it's shown; gpu.grabbed(win, px) a frame or two later
 // gives it, without waiting for the GPU (win.grab waits: the screen's
@@ -95,6 +97,8 @@ static {
         Batch batches[2];            // the frames' draws: this one's, and the one on its way
         int slot;                    // this frame's (batches, gots)
         int present;                 // its present mode: Vulkan's + 1 (0: FIFO, the default)
+        int in_line;                 // gpu.latency's frames (0: as many as there are pictures)
+        uint64_t chain_shown;        // frames shown with this chain (their numbers: gpu.latency)
         bool can_grab;               // its pictures can be copied (gpu.grab)
         bool grab_asked;             // gpu.grab: this frame copied as it's shown
         Mem grabs[2];                // a frame's copy (each frame on its way: one)
@@ -436,6 +440,7 @@ static {
         chain_free(sc);                          // (the old one's things)
         if (r) return fail_vk("the GPU didn't make the window's pictures", r);
         sc.chain = made;
+        sc.chain_shown = 0;
         sc.format = pick.format;
         sc.w = w;
         sc.h = h;
@@ -627,6 +632,25 @@ bool present(window.Window *win, Present mode) {
     return true;
 }
 
+// At most frames of win's frames wait in line for the screen (0, the
+// default: as many as the window has pictures, 2 or 3): 1 is the soonest
+// seen after win.next() read the keys and the mouse. win.show() waits then
+// until the frame that many before is on the screen, so the program works
+// each frame out late, not early. The price: a frame that takes longer than
+// a refresh is seen as a skip at once (nothing in line covers for it).
+// false (gpu.why()) if this GPU can't say when a frame was shown.
+bool latency(window.Window *win, int frames) {
+    why_text[0] = '\0';
+    Screen *sc = screen_of(win);
+    if (!sc) return false;
+    if (frames < 0) return fail("gpu.latency: how many frames may wait in line (0: as many as there are pictures)");
+    if (frames && !vkw.WaitForPresentKHR) {
+        return fail("gpu.latency: this GPU can't say when a frame was shown (no VK_KHR_present_wait)");
+    }
+    sc.in_line = frames;
+    return true;
+}
+
 // The window's frame on the screen (its draws, in order; none: black),
 // waiting for the screen's next refresh. false (gpu.why() says why) if it
 // can't.
@@ -700,12 +724,21 @@ bool show(window.Window *win) {
     pi.swapchainCount = 1;
     pi.pSwapchains = &sc.chain;
     pi.pImageIndices = &sc.image;
+    uint64_t number = sc.chain_shown + 1;
+    VkPresentIdKHR id = {ST_PRESENT_ID, NULL, 1, &number};
+    if (sc.in_line) pi.pNext = &id;              // (only for gpu.latency's waits)
     VkResult r = vkw.QueuePresentKHR(queue, &pi);
+    if (!r || r == VK_SUBOPTIMAL) sc.chain_shown = number;
     sc.shown[sc.image] = true;
     sc.frames++;
     sc.slot = 1 - sc.slot;                       // (not waited for: the next frame's made meanwhile)
     if (r == VK_OUT_OF_DATE || r == VK_SUBOPTIMAL) sc.stale = true;
     else if (r && ok) ok = fail_vk("the GPU didn't show the window's picture", r);
+    // gpu.latency: until the frame in_line before this one is on the screen (a
+    // hidden window's may never be: a tenth of a second at most)
+    if (sc.in_line && !r && number > (uint64_t)sc.in_line) {
+        vkw.WaitForPresentKHR(dev, sc.chain, number - (uint64_t)sc.in_line, 100000000);
+    }
     if (ok && failed) {
         snprintf(why_text, sizeof why_text, "%s", why_then);
         return false;
