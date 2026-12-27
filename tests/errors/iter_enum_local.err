@@ -1,0 +1,1 @@
+tests/errors/iter_enum_local.c-l:5:21: error: field.ITER_ENUM: this isn't an enum (its type is Way; one declared inside a function: declare it at the top of the file)

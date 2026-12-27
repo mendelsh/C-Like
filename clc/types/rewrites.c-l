@@ -318,6 +318,33 @@ static {
         }
     }
 
+    // A default value type.name(T) of a parameter of type pt, T being
+    // types' (the generic gdef's): the name, or a slice of it.
+    void default_type_name(Typer *w, size_t at, program.File *g, ast.Node *dv, ast.Node *gdef,
+                           Type **types, Type *pt, TText *out) {
+        Type *t = dv.kids.len == 2 ? written(g, dv.kids[1].first, dv.kids[1].last + 1) : NULL;
+        if (t && gdef) t = substitute(g, gdef, types[0..gdef.names.len], t);
+        if (!t || (unknown(t) && t.kind != TY_PARAM)) {
+            error_w(w, at, "type.name as a default value: of a type (T)");
+            return;
+        }
+        if (has_param(t)) open_kind(w);          // (each version writes its own)
+        str.Buf b = {};
+        defer b.free();
+        own_name(t, &b);
+        if (!pt || !is_slice(pt)) {
+            tt_add(out, b);
+            return;
+        }
+        tt_add(out, "(");
+        tt_type(out, pt);
+        tt_add(out, "){");
+        tt_add(out, b);
+        tt_add(out, ", sizeof(");
+        tt_add(out, b);
+        tt_add(out, ") - 1}");
+    }
+
     // The missing arguments of a call with nargs arguments to the
     // function (or declaration) d with default values, in file g: ", 2,
     // 3" into out (nothing if none is missing). For a generic (gdef),
@@ -343,6 +370,10 @@ static {
             Type *pt = fname != NO_TOKEN ? param_at(g, fname, k) : NULL;
             size_t gn = gdef ? gdef.names.len : 0;
             if (pt && gdef) pt = substitute(g, gdef, gtypes[0..gn], pt);
+            if (is_type_name_call(g, dv)) {      // = type.name(T): this use's T
+                default_type_name(w, err_tok, g, dv, gdef, gtypes, pt, out);
+                continue;
+            }
             if (dv.kind == ast.STRING && pt && is_slice(pt)) {   // = "": a slice of it, as a
                 tt_add(out, "(");                                // string argument gets
                 tt_type(out, pt);
@@ -595,7 +626,7 @@ static {
                 range_c_text(w, base.first, base.last, &b);
                 open.add("sizeof(");
                 open.add(b);
-                if (base.kind == ast.STRING) {
+                if (is_string(w, base)) {
                     open.add(") - 1, ");                     // "abc": 3, no '\0'
                 } else {
                     open.add(") / sizeof(");
@@ -654,7 +685,7 @@ static {
         // "abc" itself can't be written to (C keeps it in read-only memory):
         // a slice that isn't const gets a copy, (char[]){"abc"}, like C's
         // char s[] = "abc" (a const slice points at "abc" itself)
-        bool copy = bare.kind == ast.STRING && want_e && !(want_e.quals & TQ_CONST);
+        bool copy = is_string(w, bare) && want_e && !(want_e.quals & TQ_CONST);
         // char[..] where const char[..] is wanted: slice_const__char(s)
         // (the other way, const to not const, is left to C: an error there)
         if (have && want_e && (want_e.quals & TQ_CONST) && !(have.quals & TQ_CONST) &&
@@ -705,7 +736,7 @@ static {
             tail.add(", (");
             tail.add(plen);
             tail.push(')');
-        } else if (bare.kind == ast.STRING) {
+        } else if (is_string(w, bare)) {
             tail.add(", sizeof(");
             tail.add(b);
             tail.add(") - 1");
@@ -1344,10 +1375,10 @@ static {
             ast.Node *x = n.kids[1];
             slice_from(w, x, t, false);
             while (x.kind == ast.PAREN) x = x.kids[0];
-            Type *xt = x.kind == ast.TERNARY ? arms_type(w, x) : x.kind == ast.STRING ? NULL : expr_type(w, x);
+            Type *xt = x.kind == ast.TERNARY ? arms_type(w, x) : is_string(w, x) ? NULL : expr_type(w, x);
             Type *to = slice_elem(t), *have = slice_elem(xt);
             bool fits = have ? same_c(to, have) || ((to.quals & TQ_CONST) && same_c(without_const(to), have))
-                             : x.kind == ast.STRING || x.kind == ast.TERNARY || is_array(xt);
+                             : is_string(w, x) || x.kind == ast.TERNARY || is_array(xt);
             if (fits) n.flags |= ast.NO_CAST;
             return;
         }
@@ -1412,8 +1443,8 @@ static {
             return;                  // the names stay for the rest of the block
         }
         case ast.CALL: {
-            if (type_kind_call(w, n)) return;        // type.kind(x, char *): kind.c-l
-            if (field_iter_call(w, n) || field_name_call(w, n)) return;   // iter.c-l
+            if (type_kind_call(w, n) || type_name_call(w, n)) return;     // type.kind(x, char *): kind.c-l
+            if (field_iter_call(w, n) || field_iter_enum_call(w, n) || field_name_call(w, n)) return;   // iter.c-l
             if (gpu_run_or_dead(w, n)) return;       // gpu.run(n, f, { ... }): gpu.c-l
             gpu_alone_call(w, n);                    // f(..., gpu.ALONE): gpu.c-l
             // inner parts first: in b.with(1).count() the outer rewrite

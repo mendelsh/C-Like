@@ -1,0 +1,1 @@
+tests/errors/type_name_args.c-l:4:10: error: type.name takes 1 thing: a value or a type: type.name(T)

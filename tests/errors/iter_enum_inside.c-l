@@ -1,0 +1,11 @@
+#import std/field
+#include <stdio.h>
+enum Color { RED, GREEN };
+struct Point { Color a, b; };
+int main(void) {
+    Point p = {RED, GREEN};
+    field.ITER(p, n, t, {
+        field.ITER_ENUM(t, c, { if (p.n == c) puts(#c); });
+    });
+    return 0;
+}

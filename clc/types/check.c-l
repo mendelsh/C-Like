@@ -256,6 +256,11 @@ static {
         w.stamp = ++last;
     }
 
+    // Is n a string in C: "abc", #n (field.ITER's), type.name(T)?
+    bool is_string(Typer *w, ast.Node *n) {
+        return n.kind == ast.STRING || n.kind == ast.NAME_TEXT || is_type_name_call(w.f, n);
+    }
+
     // A member's name (x.n inside field.ITER: the field's).
     str.Str member_name(Typer *w, size_t tok) {
         str.Str s = w.toks[tok].text;
@@ -1323,7 +1328,10 @@ static {
             }
             return fallback ? expr_type(w, fallback) : t;
         }
+        case ast.NAME_TEXT:                          // #n
+            return array(base_type(T_CHAR));
         case ast.CALL: {
+            if (is_type_name_call(w.f, n)) return array(base_type(T_CHAR));
             ast.Node *callee = n.kids[0];
             ast.Node *def;
             program.File *gowner;

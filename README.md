@@ -141,7 +141,8 @@ A whole module can be generic:
 
 Each version is its own C copy (`max__int`), typed with its types: with T a
 std/vec vector, `v * 2`, `v.x`, `v.yx` are the vector's; with T a pointer,
-`p.x` is `p->x`. `std/type` and `std/field` ask about T (std/hash's `of` / `eq`
+`p.x` is `p->x`. `std/type` and `std/field` ask about T: its kind and name, its
+fields, an enum's constants (std/hash's `of` / `eq`
 and std/sort's `cmp` for any type are written on them).
 
 Fields that cost nothing when they aren't used:

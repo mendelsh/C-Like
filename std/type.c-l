@@ -1,13 +1,13 @@
-// std/type: questions about types, answered by clc while it compiles
-// (each a constant 1 or 0).
+// std/type: questions about types, answered by clc while it compiles.
 //
 //     #import std/type
 //
 //     if (type.kind(x, char *) || type.kind(x, const char *)) ...   // exactly that type
 //     if (type.kind(T, struct)) ...                // any struct
 //     if (type.kind(p, *)) ...                     // any pointer
+//     printf("%s\n", type.name(T));                // "Point"
 //
-// type.kind(x, pattern): x is a value (its type) or a type (T, Point).
+// type.kind(x, pattern), a constant 1 or 0: x is a value (its type) or a type (T, Point).
 // The pattern is a type, then x must be exactly it: const counts (char *
 // is not const char *), and a typedef is its own type (size_t is not
 // unsigned long, the same on every platform; typedef vec.vec3 Angles: an
@@ -21,7 +21,16 @@
 // has to be valid for the types that take it; with a run-time part (&&
 // f()) both stay when the answer depends on it. In a generic each version
 // answers for its own types.
+//
+// type.name(x): the type's own name, a string in C ("abc": also where a
+// str.Str goes). It is the type as C-Like writes it with no module before
+// a name: "Point" for geo.Point, "int", "const char *", "[int]List"; a
+// typedef has its own name. As a parameter's default value it is each
+// call's own:
+//
+//     [T] void add(T *x, const char *name = type.name(T))
 #module type
 
-// (clc answers it: there is no function to call)
+// (clc answers them: there are no functions to call)
 bool kind();
+const char *name();

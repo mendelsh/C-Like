@@ -165,6 +165,8 @@ struct Program {
     str.Buf spirv;             // ... of each gpu.run and gpu.draw
     [str.Buf]list.List flag_macros;  // -D and -U: "NAME value" ("NAME 1"
                                // for -DNAME), or "-NAME" for -UNAME
+    [const char *]list.List moved_types;   // the new names of structs taken out of a
+                               // function (names/local_types.c-l): Spot__in_go
     [str.Buf]list.List lib_dirs;   // -M folders, then CLC_PATH's
     str.Buf home;              // clc's folder with std/ in it (empty: none)
     str.Buf root_dir;          // the project root: the folder of the file
@@ -318,6 +320,7 @@ void free(Program *prog) {
     prog.order.free();
     for (size_t i = 0; i < prog.lib_dirs.len; i++) prog.lib_dirs[i].free();
     prog.lib_dirs.free();
+    prog.moved_types.free();
     for (size_t i = 0; i < prog.flag_macros.len; i++) prog.flag_macros[i].free();
     prog.flag_macros.free();
     prog.home.free();

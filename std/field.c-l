@@ -1,4 +1,5 @@
-// std/field: a struct's fields, one at a time, while clc compiles.
+// std/field: a struct's fields, or an enum's constants, one at a time,
+// while clc compiles.
 //
 //     #import std/field
 //
@@ -16,8 +17,26 @@
 // copy is typed on its own, so an if on type.kind(t, ...) or field.name
 // leaves out what doesn't fit that field. break / continue inside: they'd
 // act on a loop around it.
+//
+//     field.ITER_ENUM(Color, c, {             // the block once per constant
+//         printf("%s = %d\n", #c, (int)c);    // c: the constant, #c: its name
+//     });
+//
+// An enum type, a variable of one, or a generic's T: all its constants,
+// in the order they are written (a last COUNT one too). c is a constant
+// for C as well: an array's [c] = and a case c: can have it. For both
+// ways between an enum and its text:
+//
+//     [E] const char *text_of(E v) {
+//         field.ITER_ENUM(E, c, { if (v == c) return #c; });
+//         return "?";
+//     }
+//
+// One of these inside another's block: put the inner one in a function of
+// its own, as text_of(x.n) in a field.ITER.
 #module field
 
-// (clc does both: there are no functions to call)
+// (clc does them: there are no functions to call)
 void ITER();
+void ITER_ENUM();
 bool name();

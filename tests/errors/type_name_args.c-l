@@ -1,0 +1,6 @@
+#import std/type
+#include <stdio.h>
+int main(void) {
+    puts(type.name(int, 3));
+    return 0;
+}

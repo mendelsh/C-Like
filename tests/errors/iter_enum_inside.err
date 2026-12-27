@@ -1,0 +1,1 @@
+tests/errors/iter_enum_inside.c-l:8:9: error: field.ITER_ENUM inside another one's block: not yet (put it in a function, [T] void f(T *x), and call that)

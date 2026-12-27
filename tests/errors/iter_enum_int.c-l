@@ -1,0 +1,9 @@
+#import std/field
+#include <stdio.h>
+[E] void show(E v) {
+    field.ITER_ENUM(E, c, { if (v == c) puts(#c); });
+}
+int main(void) {
+    show(3);
+    return 0;
+}

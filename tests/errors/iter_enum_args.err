@@ -1,0 +1,1 @@
+tests/errors/iter_enum_args.c-l:4:5: error: field.ITER_ENUM takes 3 things: what (an enum, or a variable of one), the name its constants get, and a { block }: field.ITER_ENUM(Color, c, { ... })

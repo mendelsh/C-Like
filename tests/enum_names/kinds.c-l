@@ -1,0 +1,10 @@
+#module kinds
+
+enum Name { BALL, GATE = 4, LAST = (GATE + 3), NAMES };
+typedef enum { LOW, HIGH } Level;
+
+struct Spin {
+    float speed;
+    Name what;
+    Level level;
+};

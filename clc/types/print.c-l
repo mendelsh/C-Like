@@ -29,6 +29,9 @@ enum {
                     // default values), slices and generic structs as their
                     // versions. An array's size is copied from its tokens
                     // (see set_writer).
+    TY_OWN = 8192,  // with TY_MEANT: type.name's: no module nor struct
+                    // before a name, a struct's name where it was declared,
+                    // a generic's types only where they aren't its defaults
 };
 
 // Writing C (TY_EMIT), the printer copies some tokens: an array's size.
@@ -184,10 +187,37 @@ static {
         b.add(name);
     }
 
+    // The name struct word had in its function (Spot__in_go: Spot); any
+    // other name as it is.
+    str.Str own_word(str.Str word) {
+        for (size_t k = 0; k < the_prog.moved_types.len; k++) {
+            if (!str.eq(word, str.from_c(the_prog.moved_types[k]))) continue;
+            size_t at = word.len - 1;
+            while (at > 0 && !str.starts_with(word[at..], "__in_")) at--;
+            return at ? word[0..at] : word;
+        }
+        return word;
+    }
+
+    // How many of generic type t's types (def's) are to be written: the
+    // last ones that are the defaults aren't.
+    size_t args_given(const Type *t, ast.Node *def) {
+        size_t n = t.args.len;
+        if (n > MAX_TYPE_PARAMS || n != def.names.len) return n;
+        while (n > 0) {
+            Type *types[MAX_TYPE_PARAMS];
+            for (size_t k = 0; k < n; k++) types[k] = t.args[k];
+            if (!generic_defaults(t.def_file, def, types, n - 1)) break;
+            if (!same_c(types[n - 1], t.args[n - 1])) break;
+            n--;
+        }
+        return n;
+    }
+
     // TY_MEANT: a leaf by what its names mean. b is empty.
     void meant_leaf(const Type *t, int flags, str.Buf *b) {
         bool c = flags & TY_C;
-        int sub = flags & (TY_C | TY_MEANT | TY_QUALS | TY_EMIT);   // for the types in it
+        int sub = flags & (TY_C | TY_MEANT | TY_QUALS | TY_EMIT | TY_OWN);   // for the types in it
         if (t.kind == TY_SLICE) {                        // int[..], slice__int
             str.Buf elem = {};
             defer elem.free();
@@ -250,18 +280,23 @@ static {
             }
             version_name_of_texts(t.def_file, def, names, b);
         } else if (t.kind == TY_GENERIC) {               // [int, char *]record
-            b.push('[');
-            for (size_t k = 0; k < t.args.len; k++) {
-                if (k) b.add(", ");
+            size_t given = flags & TY_OWN ? args_given(t, def) : t.args.len;
+            for (size_t k = 0; k < given; k++) {
+                b.add(k ? ", " : "[");
                 print_type(t.args[k], "", sub, b);
             }
-            b.push(']');
-            b.add(t.def_file.tokens[t.def_tok].text);
+            if (given) b.push(']');
+            str.Str n = t.def_file.tokens[t.def_tok].text;
+            b.add(flags & TY_OWN ? own_word(n) : n);
         } else if (t.def_file && t.def_tok != NO_TOKEN) {
             // a struct / union / enum or a typedef, by its declaration
             program.File *g = t.def_file;
             text.Token toks[..] = g.tokens;
             str.Str n = toks[t.def_tok].text;
+            if (flags & TY_OWN) {
+                b.add(own_word(n));
+                return;
+            }
             const text.Token *word = t.def_tok > 0 && is_tag_word(&toks[t.def_tok - 1])
                 ? &toks[t.def_tok - 1] : NULL;
             if (c && g.module.len) {                     // cl_module_bitset_t
@@ -519,7 +554,7 @@ static {
     }
 
     int print_flags(int flags) {
-        flags &= TY_C | TY_FULL | TY_MEANT | TY_QUALS | TY_EMIT;
+        flags &= TY_C | TY_FULL | TY_MEANT | TY_QUALS | TY_EMIT | TY_OWN;
         if (flags & TY_EMIT) flags = TY_EMIT | TY_C | TY_MEANT | TY_QUALS;
         return flags;
     }

@@ -12,6 +12,9 @@
 //                                [] any array, [..] any slice): through
 //                                typedefs
 //
+//     type.name(x)               its type's own name, a string: "Point"
+//                                (no module's name before it)
+//
 // The call is written as 1 or 0 (ast.FOLDED). An if whose condition is
 // these with && || ! ( ) leaves out the branch that can't run
 // (ast.DROPPED: written as { }, not typed), so code there need only be
@@ -231,6 +234,63 @@ bool type_kind_call(Typer *w, ast.Node *n) {
     return true;
 }
 
+// Is n a call of std/type's type.name?
+bool is_type_name_call(program.File *f, ast.Node *n) {
+    if (n.kind != ast.CALL || !n.kids.len || n.kids[0].kind != ast.NAME) return false;
+    size_t at = n.kids[0].first;
+    str.Str ct = f.tokens[at].text;
+    if (ct.len < 4 || !str.eq(ct[ct.len - 4..], "name")) return false;      // (cheap first)
+    if (n.flags & ast.FOLDED) return n.kids.len == 2;    // (done, its text gone; field.name has 3)
+    const char *c = module_c_name(f, at);
+    return c && is_c_name(c, "std_type", "name");
+}
+
+// t's own name as a C string, quotes too: "Point", "int", "Point *",
+// "[int]List".
+void own_name(const Type *t, str.Buf *out) {
+    str.Buf name = {};
+    defer name.free();
+    print(without_top_const(t), "", TY_MEANT | TY_QUALS | TY_OWN, &name);
+    out.push('"');
+    for (size_t i = 0; i < name.len; i++) {
+        if (name[i] == '"' || name[i] == '\\') out.push('\\');
+        out.push(name[i]);
+    }
+    out.push('"');
+}
+
+// type.name(x) (std/type's): written as its type's name, a string. false
+// if n is not one.
+bool type_name_call(Typer *w, ast.Node *n) {
+    if (!is_type_name_call(w.f, n)) return false;
+    n.flags |= ast.FOLDS;
+    if (w.print) return true;
+    if (n.kids.len != 2) {
+        error_w(w, n.first, "type.name takes 1 thing: a value or a type: type.name(T)");
+        return true;
+    }
+    Type *t = kind_subject(w, n.kids[1]);
+    if (!t || (unknown(t) && t.kind != TY_PARAM)) {
+        if (w.in_generic) {
+            open_kind(w);
+            return true;
+        }
+        error_w(w, n.kids[1].first, "type.name: clc can't tell this one's type");
+        return true;
+    }
+    if (has_param(t)) {                          // T open: each version answers
+        open_kind(w);
+        return true;
+    }
+    str.Buf b = {};
+    defer b.free();
+    own_name(t, &b);
+    tw_set(w, n.first, b);
+    for (size_t i = n.first + 1; i <= n.last; i++) tw_set(w, i, "");
+    n.flags |= ast.FOLDED;
+    return true;
+}
+
 // type.kind(x, pattern) as clc answers it when its types are bound by sub
 // (the GPU's copy of a generic: T -> its type; NULL: as they are): 1, 0,
 // -1 (clc can't tell), or -2 (n is not a type.kind call).
@@ -294,7 +354,10 @@ bool open_fold(ast.Node *c) {
 // (with && || ! and ( )): 1, 0, or -1 (it depends on run-time values).
 int const_cond(Typer *w, ast.Node *c) {
     while (c.kind == ast.PAREN && c.kids.len == 1) c = c.kids[0];
-    if (c.kind == ast.CALL && (c.flags & ast.FOLDED)) return str.eq(tok_text(w, c.first), "1") ? 1 : 0;
+    if (c.kind == ast.CALL && (c.flags & ast.FOLDED)) {
+        str.Str s = tok_text(w, c.first);
+        return str.eq(s, "1") ? 1 : str.eq(s, "0") ? 0 : -1;     // (-1: a type.name)
+    }
     if (c.kind == ast.UNARY && c.kids.len == 1 && text.is_punct(&w.toks[c.op], "!")) {
         int v = const_cond(w, c.kids[0]);
         return v < 0 ? -1 : !v;

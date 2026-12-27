@@ -84,7 +84,7 @@ int main(void) {
 | receivers, `$` operators | `l.push(5)`, `a $with b` | [language](language.md#receivers-and--operators) |
 | generics | `[T] T max(T a, T b)`, `[int]list.List` | [language](language.md#generics) |
 | generic modules | `#generic T, CAP = 16` | [language](language.md#generic-modules) |
-| compile-time types | `type.kind(T, struct)`, `field.ITER(...)` | [language](language.md#types-and-fields-at-compile-time) |
+| compile-time types | `type.kind(T, struct)`, `type.name(T)`, `field.ITER(...)`, `field.ITER_ENUM(...)` | [language](language.md#types-and-fields-at-compile-time) |
 | macros | `#macro ... #endmacro`; C-Like inside macros | [language](language.md#macros) |
 
 ## Rules that bite

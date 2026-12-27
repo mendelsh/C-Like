@@ -1,0 +1,1 @@
+tests/errors/iter_enum_if.c-l:11:21: error: field.ITER_ENUM: this enum has an #if (or another # line) inside: clc can't tell which constants it has

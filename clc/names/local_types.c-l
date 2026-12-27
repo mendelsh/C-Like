@@ -251,7 +251,10 @@ static {
                 bool goes = decl && mv_can(m, tag, open, close);
                 char *name = goes || (m.moves.len && m.moves[m.moves.len - 1].last > close)
                     ? mv_new_name(m, tag) : NULL;
-                if (name) m.names[tag] = name;
+                if (name) {
+                    m.names[tag] = name;
+                    m.prog.moved_types.push(name);
+                }
                 m.scope.push({m.toks[tag].text, true, true, name});
                 if (goes) {
                     m.moves.push({i, close, m.item.first, i == decl.first && close + 1 == decl.last});

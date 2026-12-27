@@ -677,6 +677,51 @@ type). `type.kind(x, struct)` / `union` / `enum` / `*` / `[]` / `[..]`: any of t
 kind. `_Static_assert(0, "why")` in a branch a generic's copy keeps is
 reported by clc at that use.
 
+`field.ITER_ENUM(E, c, { ... })` does the same for an enum's constants: `c` is
+the constant, `#c` its name. `type.name(x)` is a type's own name as a string
+(`"Point"` for `geo.Point`); as a default value it is each call's own. Both go
+where a `str.Str` is wanted too.
+
+```c
+#include <stdio.h>
+#import std/type
+#import std/field
+#import std/str
+
+enum Kind { SUN, LAMP = 5, TORCH };
+struct Light { Kind kind; float power; };
+
+[E] const char *text_of(E v) {
+    field.ITER_ENUM(E, c, { if (v == c) return #c; });
+    return "?";
+}
+
+[E] bool from_text(str.Str s, E *out) {
+    field.ITER_ENUM(E, c, { if (str.eq(s, #c)) { *out = c; return true; } });
+    return false;
+}
+
+[T] void add(const T *x, const char *name = type.name(T)) { printf("%s, %zu bytes\n", name, sizeof *x); }
+
+int main(void) {
+    Light l = {LAMP, 2};
+    printf("%s\n", text_of(l.kind));
+    bool found = from_text("TORCH", &l.kind);
+    printf("%d %d\n", found, (int)l.kind);
+    add(&l);
+    return 0;
+}
+```
+```output
+LAMP
+1 6
+Light, 8 bytes
+```
+
+The enum is one at the top of a file (not one declared inside a function), with
+no `#if` in it. A `field.ITER` can't be inside another one's block: put the
+inner one in a function, as `text_of` here.
+
 ## Macros
 
 clc expands macros itself, so C-Like works inside them (`p.x` on a pointer,

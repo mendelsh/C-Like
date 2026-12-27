@@ -1,0 +1,114 @@
+// field.ITER_ENUM(enum, c, { block }): the block once per constant, c the
+// constant (a constant for C too), #c its name; of an enum of a module, a
+// typedef's, a generic's T. type.name(x): a type's own name.
+// Both as a str.Str.
+#import std/field
+#import std/list
+#import std/str
+#import std/type
+#import std/vec
+#import kinds
+#include <stdio.h>
+#include <string.h>
+
+enum Color { RED, GREEN = 5, BLUE };
+
+struct Pixel {
+    int c;
+};
+
+[E] const char *text_of(E v) {
+    field.ITER_ENUM(E, c, { if (v == c) return #c; });
+    return "?";
+}
+
+[E] bool from_text(str.Str s, E *out) {
+    field.ITER_ENUM(E, c, {
+        if (str.eq(s, #c)) {
+            *out = c;
+            return true;
+        }
+    });
+    return false;
+}
+
+[T] void show(const T *x) {
+    printf("%s:", type.name(T));
+    field.ITER(*x, n, t, {
+        if (type.kind(t, enum)) printf(" %s=%s", #n, text_of(x.n));
+        else printf(" %s=%g", #n, x.n);
+    });
+    printf("\n");
+}
+
+[T] size_t add(const T *x, str.Str name = type.name(T)) {
+    printf("add %.*s (%zu)\n", (int)name.len, name.ptr, name.len);
+    return sizeof *x;
+}
+
+[T] void add_plain(T x, const char *name = type.name(T)) { printf("plain %s\n", name); }
+
+[T] void add_inside(const T *x) {
+    add(x);
+    add(&x);
+}
+
+[T] int kind_of(T v) {
+    if (type.kind(T, enum)) {
+        int n = 0;
+        field.ITER_ENUM(v, c, { n++; });
+        return n;
+    }
+    return -1;
+}
+
+str.Str const spin_name = type.name(kinds.Spin);
+
+int main(void) {
+    str.Str all[kinds.NAMES] = {};
+    field.ITER_ENUM(kinds.Name, c, {
+        if (c < kinds.NAMES) all[c] = #c;
+    });
+    for (size_t i = 0; i < all.len; i++) {
+        if (all[i].len) printf("%zu %.*s\n", i, (int)all[i].len, all[i].ptr);
+    }
+
+    Color x = BLUE;
+    Pixel p = {3};
+    field.ITER_ENUM(x, c, {
+        static const int one[] = {[c] = 1};
+        switch (x) {
+        case c: printf("[%s] ", #c); break;
+        default: printf("%s ", #c); break;
+        }
+        printf("%d %zu %d %d\n", (int)c, one.len, p.c, type.kind(c, enum));
+    });
+
+    struct Local { int a; };
+    Local way = {1};
+    printf("%s %s %s\n", type.name(way), text_of((kinds.Level)kinds.HIGH), text_of((Color)9));
+
+    kinds.Name back = kinds.BALL;
+    printf("%d", from_text("LAST", &back));
+    printf(" %d %d\n", (int)back, from_text("last", &back));
+
+    kinds.Spin s = {1.5f, kinds.GATE, kinds.HIGH};
+    show(&s);
+    add(&s);
+    add(&s, "other");
+    add(&x);
+    add_inside(&p);
+    add_plain(2.0);
+    printf("%d %d\n", kind_of(x), kind_of(1.5));
+
+    [int]list.List l = {};
+    vec.vec3 v = {};
+    const Pixel *q = &p;
+    int a[3] = {};
+    printf("%s, %s, %s, %s, %s, %s, %s\n", type.name(l), type.name(v), type.name(q), type.name(a),
+           type.name(struct Pixel), type.name(str.Str), type.name(unsigned long));
+    str.Str n = type.name(Pixel);
+    printf("%zu %zu %d %.*s\n", n.len, strlen(type.name(way)), str.eq("Pixel", type.name(p)),
+           (int)spin_name.len, spin_name.ptr);
+    return 0;
+}

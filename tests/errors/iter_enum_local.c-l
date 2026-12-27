@@ -1,0 +1,7 @@
+#import std/field
+#include <stdio.h>
+int main(void) {
+    enum Way { UP, DOWN };
+    field.ITER_ENUM(Way, c, { puts(#c); });
+    return 0;
+}

@@ -1,0 +1,1 @@
+tests/errors/iter_enum_int.c-l:4:21: error: field.ITER_ENUM: this isn't an enum (its type is int)

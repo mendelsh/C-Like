@@ -1,10 +1,14 @@
-// std/field's field.ITER and field.name, done here:
+// std/field's field.ITER, field.ITER_ENUM and field.name, done here:
 //
 //     field.ITER(*x, n, t, {
 //         seed = of(&x.n, seed);              // n: the field's name (x.n, b.n)
 //         printf("%s\n", #n);                 // #n: its name as a string
 //         t copy = x.n;                       // t: its type
 //         if (field.name(n, at)) { ... }      // this field named at? (1 or 0)
+//     });
+//
+//     field.ITER_ENUM(Color, c, {             // the constants of an enum
+//         printf("%s = %d\n", #c, (int)c);    // c: the constant, #c: its name
 //     });
 //
 // The block is typed once per field of the thing's type (a struct or a
@@ -77,6 +81,88 @@ static {
         return c && is_c_name(c, "std_field", nm);
     }
 
+    // The type of what call (a field.ITER, a field.ITER_ENUM) goes over.
+    // NULL: an error, or T is open (each version does it).
+    Type *iter_subject(Typer *w, ast.Node *n, const char *call) {
+        char msg[200];
+        if (w.copy_texts) {
+            snprintf(msg, sizeof msg, "%s inside another one's block: not yet (put it in a function, "
+                     "[T] void f(T *x), and call that)", call);
+            error_w(w, n.kids[0].first, msg);
+            return NULL;
+        }
+        Type *t = kind_subject(w, n.kids[1]);
+        if (!t || (unknown(t) && t.kind != TY_PARAM)) {
+            snprintf(msg, sizeof msg, "%s: clc can't tell this one's type", call);
+            error_w(w, n.kids[1].first, msg);
+            return NULL;
+        }
+        if (has_param(t)) {
+            open_kind(w);
+            return NULL;
+        }
+        return t;
+    }
+
+    // What a copy's names become: n, written as in_c and #n as "shown";
+    // the type name t ("": none), written as type.
+    struct IterNames {
+        str.Str n, in_c, shown;
+        str.Str t, type;
+    };
+
+    // The block's token texts for one copy.
+    void iter_texts(Typer *w, ast.Node *block, const IterNames *names, IterCopy *c) {
+        for (size_t i = block.first; i <= block.last; i++) {
+            const text.Token *t = &w.toks[i];
+            if (text.is_punct(t, "#") && i < block.last && str.eq(w.toks[i + 1].text, names.n)) {
+                c.texts.push("");                    // #n: "its name"
+                str.Buf q = {};
+                defer q.free();
+                q.push('"');
+                q.add(names.shown);
+                q.push('"');
+                c.texts.push(program.keep(the_prog, q));
+                i++;
+                continue;
+            }
+            const char *s = cur_text(w, i);
+            if (t.kind == text.NAME && str.eq(t.text, names.n)) {
+                // (a field called like an enum's c, x.c: not it)
+                bool member = !names.t.len && (text.is_punct(&w.toks[i - 1], ".") ||
+                                               text.is_punct(&w.toks[i - 1], "->"));
+                if (!member) s = program.keep(the_prog, names.in_c);
+            } else if (t.kind == text.NAME && names.t.len && str.eq(t.text, names.t)) {
+                s = program.keep(the_prog, names.type);
+            }
+            c.texts.push(s);
+        }
+    }
+
+    // The block typed with c's texts, the node flags that adds kept in c
+    // (and taken off the nodes).
+    void type_copy(Typer *w, ast.Node *block, IterCopy *c) {
+        [NodeWas]list.List nodes = {};
+        defer nodes.free();
+        nodes_were(block, &nodes);
+        w.copy_texts = &c.texts;
+        w.copy_first = block.first;
+        fresh_types(w);
+        type_visit(w, block);
+        fresh_types(w);
+        w.copy_texts = NULL;
+        for (size_t j = 0; j < nodes.len; j++) {
+            NodeWas *nw = &nodes[j];
+            if (nw.n.flags & ~nw.flags) {
+                NodeFlags nf = { nw.n, nw.n.flags & ~nw.flags };
+                c.node_flags.push(nf);
+            }
+            nw.n.flags = nw.flags;
+            nw.n.room = nw.room;
+            nw.n.room_kind = nw.room_kind;
+        }
+    }
+
     // In a copy for a field whose type has a part after the name (int[3]
     // a, int (*p)[3]): a declaration t v, w; in the block becomes int v[3],
     // w[3], or int (*v)[3], (*w)[3] (t: the type's words, each name: with
@@ -128,19 +214,8 @@ bool field_iter_call(Typer *w, ast.Node *n) {
                 "name and the type name its fields get, and a { block }: field.ITER(*x, n, t, { ... })");
         return true;
     }
-    if (w.copy_texts) {
-        error_w(w, callee.first, "field.ITER inside field.ITER: not yet");
-        return true;
-    }
-    Type *tt = kind_subject(w, n.kids[1]);
-    if (!tt || (unknown(tt) && tt.kind != TY_PARAM)) {
-        error_w(w, n.kids[1].first, "field.ITER: clc can't tell this one's type");
-        return true;
-    }
-    if (has_param(tt)) {                         // T open: each version does it
-        open_kind(w);
-        return true;
-    }
+    Type *tt = iter_subject(w, n, "field.ITER");
+    if (!tt) return true;
     [FieldOf]list.List fields = {};
     defer fields.free();
     fields_of(tt, &fields);
@@ -154,24 +229,8 @@ bool field_iter_call(Typer *w, ast.Node *n) {
         str.Buf ty = {};
         defer ty.free();
         print(fields[k].type, "", TY_EMIT, &ty);
-        for (size_t i = block.first; i <= block.last; i++) {
-            const text.Token *t = &w.toks[i];
-            const char *s = cur_text(w, i);
-            if (text.is_punct(t, "#") && i < block.last && str.eq(w.toks[i + 1].text, nn)) {
-                c.texts.push("");                    // #n: "its name"
-                str.Buf q = {};
-                defer q.free();
-                q.push('"');
-                q.add(fields[k].name);
-                q.push('"');
-                c.texts.push(program.keep(the_prog, q));
-                i++;
-                continue;
-            }
-            if (t.kind == text.NAME && str.eq(t.text, nn)) s = program.keep(the_prog, fields[k].name);
-            else if (t.kind == text.NAME && str.eq(t.text, tn)) s = program.keep(the_prog, ty);
-            c.texts.push(s);
-        }
+        IterNames names = { nn, fields[k].name, fields[k].name, tn, ty };
+        iter_texts(w, block, &names, &c);
         str.Buf around = {}, words = {};             // int[3]: "int \x01[3]", "int"
         defer {
             around.free();
@@ -186,36 +245,89 @@ bool field_iter_call(Typer *w, ast.Node *n) {
             iter_decls(w, block, tn, words, around[words.len..mark], around[mark + 1..], &c,
                        block.first);
         }
-        [NodeWas]list.List nodes = {};
-        defer nodes.free();
-        nodes_were(block, &nodes);
         IterBound was = iter_bound;
         iter_bound.file = w.f;
         iter_bound.first = block.first;
         iter_bound.last = block.last;
         iter_bound.name = tn;
         iter_bound.type = fields[k].type;
-        w.copy_texts = &c.texts;
-        w.copy_first = block.first;
         w.iter_n = nn;
         w.iter_field = fields[k].name;
-        fresh_types(w);                              // (t is another type now)
-        type_visit(w, block);
-        fresh_types(w);
-        w.copy_texts = NULL;
+        type_copy(w, block, &c);                     // (t is another type in each)
         iter_bound = was;
-        for (size_t j = 0; j < nodes.len; j++) {
-            NodeWas *nw = &nodes[j];
-            if (nw.n.flags & ~nw.flags) {
-                NodeFlags nf = { nw.n, nw.n.flags & ~nw.flags };
-                c.node_flags.push(nf);
-            }
-            nw.n.flags = nw.flags;
-            nw.n.room = nw.room;
-            nw.n.room_kind = nw.room_kind;
-        }
         use.copies.push(c);
     }
+    w.iters.push(use);
+    return true;
+}
+
+// field.ITER_ENUM(thing, c, { block }): its block typed once per constant
+// of the enum, c the constant (of the enum's type), #c its name. false if
+// n is not one.
+bool field_iter_enum_call(Typer *w, ast.Node *n) {
+    if (!is_field_call(w, n, "ITER_ENUM")) return false;
+    n.flags |= ast.ITERS | ast.FOLDS;
+    if (w.print) return true;
+    ast.Node *callee = n.kids[0];
+    if (n.kids.len != 4 || n.kids[2].kind != ast.NAME || n.kids[3].kind != ast.BLOCK) {
+        error_w(w, callee.first, "field.ITER_ENUM takes 3 things: what (an enum, or a variable of "
+                "one), the name its constants get, and a { block }: field.ITER_ENUM(Color, c, { ... })");
+        return true;
+    }
+    Type *tt = iter_subject(w, n, "field.ITER_ENUM");
+    if (!tt) return true;
+    program.File *g;
+    size_t open;
+    str.Str word;
+    if (tag_body(tt, &g, &open, &word) && str.eq(word, "enum")) {
+        if (!text.is_punct(&g.tokens[open], "{")) open++;       // (its tag)
+    } else {
+        word = "";
+    }
+    if (!word.len || open >= g.tokens.len || !text.is_punct(&g.tokens[open], "{")) {
+        str.Buf msg = {}, name = {};
+        defer {
+            msg.free();
+            name.free();
+        }
+        type_text(tt, &name);
+        msg.add("field.ITER_ENUM: this isn't an enum (its type is ");
+        msg.add(name);
+        Type *r = real(tt);
+        bool local = !r || (r.kind == TY_BASE && (r.base == T_NAMED || r.base == T_UNKNOWN) && !r.def_file);
+        msg.add(local ? "; one declared inside a function: declare it at the top of the file)" : ")");
+        error_w(w, n.kids[1].first, str.c(&msg));
+        return true;
+    }
+    size_t close = text.match(g.tokens, open);
+    for (size_t i = open; i < close; i++) {
+        if (g.tokens[i].kind != text.DIRECTIVE) continue;
+        error_w(w, n.kids[1].first, "field.ITER_ENUM: this enum has an #if (or another # line) inside: "
+                "clc can't tell which constants it has");
+        return true;
+    }
+    ast.Node *block = n.kids[3];
+    size_t name = n.kids[2].first, vars = w.vars.len;
+    IterUse use = {};
+    use.call = n;
+    use.first = block.first;
+    add_var(w, name, tt);
+    for (size_t i = open + 1; i < close; i++) {
+        const text.Token *t = &g.tokens[i];
+        if (t.kind != text.NAME) continue;           // (a constant, then its = value)
+        const char *in_c = i < g.replace.len ? g.replace[i] : NULL;
+        IterCopy c = {};
+        IterNames names = { w.toks[name].text, in_c ? str.from_c(in_c) : t.text, t.text, "", "" };
+        iter_texts(w, block, &names, &c);
+        w.iter_n = "";
+        type_copy(w, block, &c);
+        use.copies.push(c);
+        while (i < close && !text.is_punct(&g.tokens[i], ",")) {
+            if (text.is_punct(&g.tokens[i], "(")) i = text.match(g.tokens, i);
+            i++;
+        }
+    }
+    w.vars.len = vars;
     w.iters.push(use);
     return true;
 }

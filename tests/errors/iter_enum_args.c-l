@@ -1,0 +1,6 @@
+#import std/field
+enum Color { RED, GREEN };
+int main(void) {
+    field.ITER_ENUM(Color, { });
+    return 0;
+}
