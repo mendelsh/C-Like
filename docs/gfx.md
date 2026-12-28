@@ -49,6 +49,8 @@ Your pixel function gets a `gfx.Corner c` first: `c.world` (its place), `c.norma
 `c.uv`, `c.uv2`, `c.color`. `gfx.uv_at(c, r)` reads the uv set and transform
 that a `gfx.UV` names.
 
+Of two surfaces at exactly the same place, the one drawn later is seen.
+
 For see-through things draw into `gfx.blended(t)`, after the solid ones, the
 farthest first. For your own `gpu.draw` into any target, use `gfx.canvas(t)`.
 
@@ -326,6 +328,9 @@ env.diffuse, env.levels` to `pbr.shade_env`, where the sky was. In your own code
 `pbr.cluster(&cl, &cam, aspect, w, h, lights)`. Give `cl.cells, cl.index,
 cl.view` last to `pbr.shade_clustered`, which takes the suns and the lights apart.
 In your own code: `pbr.cell_of(view, pixel, world, eye)`.
+
+**Both sides**: a model's double-sided material (leaves, cloth, paper) is lit
+right from behind too. For a look of your own: `look.double_sided = 1`.
 
 **Your own material**: `pbr.shade` is two steps. Take them apart and change
 what's between them:

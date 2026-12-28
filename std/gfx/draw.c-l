@@ -217,7 +217,8 @@ Prepared prepared;
               (m.color.len ? HAS_COLOR : 0);
     p.one_color = one_color;
     p.how = (gpu.Draw){.keep = true, .depth = true};
-    p.how.depth_test = t.reverse_z ? gpu.GREATER : gpu.LESS;
+    // (of two surfaces at the same place, the later one: models are made for that)
+    p.how.depth_test = t.reverse_z ? gpu.GREATER_EQUAL : gpu.LESS_EQUAL;
     p.how.area = t.area;                         // (the target's settings, if any)
     p.how.depth_bias = t.depth_bias;
     p.how.slope_bias = t.slope_bias;

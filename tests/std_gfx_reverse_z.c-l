@@ -1,12 +1,13 @@
 // needs: gpu
 // strict
 // Reverse-Z: a gfx.Target's reverse_z (its depth 1 near, 0
-// far, a GREATER test, cleared to 0; the camera's projection
+// far, a GREATER_EQUAL test, cleared to 0; the camera's projection
 // vec.perspective_reversed), with the camera's far INFINITY (1e30: no far
 // plane). Two big planes 900 and 900.5 below the camera (near 0.01), the
-// farther (green) drawn first, then the nearer (red): with the usual
-// depth their depths are one float (z-fighting: the nearer loses LESS
-// where they tie), reversed the nearer shows everywhere. Also the
+// nearer (red) drawn first, then the farther (green): with the usual
+// depth their depths are one float (z-fighting: where they tie, the later
+// one is seen), reversed the nearer shows everywhere. Two surfaces at the
+// same place: the later one, with either depth. Also the
 // projection's depths at near and far, a frustum with no far plane, and
 // pbr.begin's target keeping the setting.
 #import std/gfx
@@ -33,8 +34,19 @@ int draw_pair(gfx.Target t, gfx.Camera *cam) {
     [gfx.Angles]gfx.Transform far_one = {{0, -900.5f, 0}, {0, 0, 0}, {3000, 1, 3000}};
     [gfx.Angles]gfx.Transform near_one = {{0, -900, 0}, {0, 0, 0}, {3000, 1, 3000}};
     gfx.clear(t, 0xff000000u);
-    bool ok = gfx.draw_mesh(t, &flat, cam, far_one, (vec.vec4){0, 1, 0, 1}) &&
-              gfx.draw_mesh(t, &flat, cam, near_one, (vec.vec4){1, 0, 0, 1});
+    bool ok = gfx.draw_mesh(t, &flat, cam, near_one, (vec.vec4){1, 0, 0, 1}) &&
+              gfx.draw_mesh(t, &flat, cam, far_one, (vec.vec4){0, 1, 0, 1});
+    return ok ? red_share(t.px) : -1;
+}
+
+// green, then red at the same place
+int draw_same(gfx.Target t, gfx.Camera *cam) {
+    gfx.Mesh flat = gfx.plane();
+    defer flat.free();
+    [gfx.Angles]gfx.Transform at = {{0, -9, 0}, {0.3f, 0.2f, 0}, {60, 1, 60}};
+    gfx.clear(t, 0xff000000u);
+    bool ok = gfx.draw_mesh(t, &flat, cam, at, (vec.vec4){0, 1, 0, 1}) &&
+              gfx.draw_mesh(t, &flat, cam, at, (vec.vec4){1, 0, 0, 1});
     return ok ? red_share(t.px) : -1;
 }
 
@@ -58,6 +70,10 @@ int main(void) {
     int r = draw_pair(rt, &endless);
     printf("the usual depth: the nearer plane in %s of the picture (z-fighting); reversed: all of it %s%s\n",
            u >= 0 && u < 50 ? "under half" : "MOST", yes(r == 100), u < 0 || r < 0 ? gfx.why() : "");
+
+    u = draw_same(gfx.picture(W, H, usual), &cam);
+    r = draw_same(rt, &endless);
+    printf("two at the same place: the later one seen %s, reversed %s\n", yes(u == 100), yes(r == 100));
 
     gfx.Frustum f = endless.frustum(1);
     printf("no far plane: a sphere 1e6 away seen %s, one behind not %s\n",

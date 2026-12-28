@@ -83,8 +83,8 @@ int main(void) {
         }
         lit += (ref[i] & 255) > 40;
     }
-    printf("%d lights: clustered the same picture as every light (worst %d of 255; %d pixels lit) %s%s\n", N, worst,
-           lit, yes(worst <= 2 && lit > 500), ok ? "" : " (cluster failed)");
+    printf("%d lights: clustered the same picture as every light (worst %d of 255; over 9000 pixels lit %d) %s%s\n", N, worst,
+           lit > 9000, yes(worst <= 2 && lit > 500), ok ? "" : " (cluster failed)");
 
     // where the lights went
     size_t cells = 16 * 9 * 24, most = 0, behind = 0, in_view = 0;

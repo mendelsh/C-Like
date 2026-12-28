@@ -11,4 +11,8 @@ tone map: exposure 3 brighter 1, 50x the light near white 1
 point: near side lit 1, far side dark 1, out of range dark 1
 spot: inside its cone lit 1, outside dark 1
 shadow: under the cube dark 1, away lit 1
+two sides: the front lit 1, from behind dark 1; double-sided lit the same 1, mirrored 1, leaning 1; the sun on its other side: dark 1
+bumps as it is: along u to the right, against v up
+bumps uv mirrored: along u to the left, against v up
+bumps from behind: along u to the right, against v down
 tone_map in a batch: 0 pixels not the same

@@ -3,7 +3,9 @@
 // small square at three places (left, middle, right; the right one turned
 // 90 degrees about y: edge on, unseen), the draw's place moving all of
 // them up; normals turned with each copy (the paint function shows normal
-// z as blue). No places: nothing drawn. Pixels compared, not printed.
+// z as blue). No places: nothing drawn. A ball's copies scaled unevenly,
+// mirrored, turned, within a place that does the same: their normals as a
+// draw of each alone has them. Pixels compared, not printed.
 #import std/gfx
 #import std/gpu
 #import std/vec
@@ -16,6 +18,12 @@ static uint32_t px[W * H];
 vec.vec4 facing(gfx.Corner c) {
     vec.vec3 n = vec.normalize(c.normal);
     return (vec.vec4){1, 1, n.z > 0 ? n.z : 0, 1};
+}
+
+// the normal as a color
+vec.vec4 normals(gfx.Corner c) {
+    vec.vec3 n = vec.normalize(c.normal) * 0.5f + (vec.vec3){0.5f, 0.5f, 0.5f};
+    return (vec.vec4){n.x, n.y, n.z, 1};
 }
 
 bool lit(int x, int y) { return px[y * W + x] != 0xff000000u; }
@@ -48,5 +56,32 @@ int main(void) {
     int any = 0;
     for (int i = 0; i < W * H; i++) any += lit(i % W, i / W);
     printf("no places: %d, %d pixels\n", ok, any);
+
+    enum { BW = 6 * W, BH = 6 * H };
+    static uint32_t each[BW * BH], many[BW * BH];
+    gfx.Mesh ball = gfx.sphere(16);
+    defer ball.free();
+    gfx.Transform odd = {.pos = {0.1f, 0, 0}, .turn = vec.quat_axis((vec.vec3){0, 0, 1}, 0.4f), .scale = {1.2f, -0.8f, 1}};
+    vec.mat4 turn = vec.rotate(vec.normalize((vec.vec3){1, 1, 0}), 0.7f);
+    places[0] = vec.translate((vec.vec3){-2, 0, 0}) @ turn @ vec.scale((vec.vec3){0.4f, 1.4f, 0.8f});
+    places[1] = turn @ vec.scale((vec.vec3){-0.5f, 1.2f, 0.7f});
+    places[2] = vec.translate((vec.vec3){2, 0, 0}) @ vec.scale((vec.vec3){0.01f, 0.012f, 0.008f}) @ vec.scale((vec.vec3){80, 80, 80});
+    gfx.Target alone = gfx.picture(BW, BH, each), together = gfx.picture(BW, BH, many);
+    gfx.clear(alone, 0xff000000u);
+    for (int i = 0; i < 3; i++) {
+        [vec.mat4]gfx.Transform one = {.turn = odd.matrix() @ places[i]};
+        gfx.draw_mesh_with(alone, &ball, &cam, one, normals);
+    }
+    gfx.clear(together, 0xff000000u);
+    gfx.draw_instanced_with(together, &ball, &cam, odd, places, normals);
+    int apart = 0, drawn = 0;
+    for (int i = 0; i < BW * BH; i++) {
+        drawn += each[i] != 0xff000000u;
+        for (int k = 0; k < 24; k += 8) {
+            int d = (int)(many[i] >> k & 255) - (int)(each[i] >> k & 255);
+            if (d > 2 || d < -2) apart++;
+        }
+    }
+    printf("scaled unevenly, mirrored: drawn %d, normals apart from each drawn alone: %d\n", drawn > 1000, apart);
     return 0;
 }

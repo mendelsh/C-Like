@@ -135,12 +135,14 @@ struct Look {
     vec.vec3 emissive;
     int alpha;                   // glTF's alpha mode: 0 OPAQUE (alpha 1), 1 MASK, 2 BLEND (kept)
     float cutoff;                // MASK: where alpha is under it, no pixel
+    int double_sided;            // 1: seen from behind, lit as that side (its normal turned around)
 };
 
 /// Part p's look (its material's factors, and its base color).
 Look look_of(const model.Part *p) {
     Look l = {p.base_color, p.look.metallic, p.look.roughness, p.look.normal_scale, p.look.occlusion,
-              p.look.emissive, (int)p.look.alpha, p.look.alpha_cutoff};
+              p.look.emissive, (int)p.look.alpha, p.look.alpha_cutoff,
+              p.look.double_sided ? 1 : 0};
     return l;
 }
 
@@ -285,7 +287,8 @@ vec.vec3 ambient(Surface s, vec.vec3 v, Sky sky) {
 /// metallic-roughness, occlusion, emissive), each read where uvs says
 /// (fewer: the rest at c.uv); the normal map through a tangent frame from
 /// the pixel's derivatives (in a pixel function). glTF's MASK: no pixel
-/// where alpha is under the cutoff (gpu.discard).
+/// where alpha is under the cutoff (gpu.discard). A double-sided look seen
+/// from behind: its normal turned around.
 Surface surface_of(gfx.Corner c, Look look, gpu.Texture base, gpu.Texture normal, gpu.Texture metal,
                    gpu.Texture occl, gpu.Texture emis, const gfx.UV uvs[..]) {
     vec.vec2 base_uv = uv_for(c, uvs, 0), normal_uv = uv_for(c, uvs, 1), metal_uv = uv_for(c, uvs, 2);
@@ -304,12 +307,17 @@ Surface surface_of(gfx.Corner c, Look look, gpu.Texture base, gpu.Texture normal
     s.emitted = look.emissive * (vec.vec3){e.x, e.y, e.z};
     if (c.normal.x == 0 && c.normal.y == 0 && c.normal.z == 0) return s;   // (no normals: unlit)
     vec.vec3 n = vec.normalize(c.normal);
+    vec.vec3 dpx = gpu.ddx(c.world), dpy = gpu.ddy(c.world);
+    // seen from behind (from the pixels' places, not the triangle's winding: a
+    // mirrored place turns that; normals that lie in the surface, a grass blade's
+    // up: as they are)
+    vec.vec3 to_eye = vec.cross(dpy, dpx);       // (right, then down the screen)
+    bool behind = look.double_sided && vec.dot(to_eye, n) < -0.02f * vec.length(to_eye);
     // the normal map: a tangent frame from how place and uv change to the next pixels
     vec.vec4 tn4 = gpu.sample(normal, normal_uv);
     // (its z made from x, y: a 2-channel map (gpu.RG8, BC5) has none)
     float tx = tn4.x * 2 - 1, ty = tn4.y * 2 - 1;
     vec.vec3 tn = {tx * look.normal_scale, ty * look.normal_scale, math.sqrt(math.max(1 - tx * tx - ty * ty, 0.0f))};
-    vec.vec3 dpx = gpu.ddx(c.world), dpy = gpu.ddy(c.world);
     vec.vec2 dux = gpu.ddx(normal_uv), duy = gpu.ddy(normal_uv);
     float det = dux.x * duy.y - duy.x * dux.y;
     if (det > 1e-12f || det < -1e-12f) {
@@ -317,11 +325,12 @@ Surface surface_of(gfx.Corner c, Look look, gpu.Texture base, gpu.Texture normal
         t = t - n * vec.dot(n, t);
         if (vec.dot(t, t) > 1e-12f) {
             t = vec.normalize(t);
-            vec.vec3 bt = vec.cross(n, t);
+            vec.vec3 bt = vec.cross(n, t);       // (against v: turned where the uv is mirrored)
+            if (vec.dot(bt, dpy * dux.x - dpx * duy.x) * det > 0) bt = bt * -1.0f;
             n = vec.normalize(t * tn.x + bt * tn.y + n * tn.z);
         }
     }
-    s.normal = n;
+    s.normal = behind ? n * -1.0f : n;           // (the map's bumps are dents from there)
     return s;
 }
 

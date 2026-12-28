@@ -1,0 +1,50 @@
+// needs: window
+// std/gfx's copies of a mesh (gfx.draw_instanced_with) into a window's
+// frame: their places are kept until the frame is shown (the array is
+// overwritten after each draw). The frame grabbed (win.grab) is the same
+// copies drawn into a picture. (Frames until one is grabbed: a shown one
+// can get to the screen frames later, under load.)
+#import std/window
+#import std/gfx
+#import std/vec
+#include <stdio.h>
+#include <string.h>
+
+enum { W = 320, H = 240 };
+
+vec.vec4 facing(gfx.Corner c) {
+    return (vec.vec4){1, c.normal.z > 0.9f ? 1.0f : 0.0f, 0, 1};
+}
+
+int main(void) {
+    defer gfx.close();
+    window.Window *win = window.open("copies", W, H);
+    if (!win) {
+        printf("no window: %s\n", window.why());
+        return 1;
+    }
+    defer win.close();
+    gfx.Mesh cube = gfx.cube();
+    defer cube.free();
+    gfx.Camera cam = {.pos = {0, 0, 4}, .ortho = 2};
+    gfx.Transform up = {.pos = {0, 0.5f, 0}};
+    const vec.mat4 places[2] = {vec.translate((vec.vec3){-1.5f, 0, 0}), vec.translate((vec.vec3){1.5f, -1, 0})};
+    static uint32_t shown[W * H], want[W * H];
+    gfx.Target screen = gfx.window(win), pic = gfx.picture(W, H, want);
+    bool drawn = gfx.clear(pic, 0xff302010u) && gfx.draw_instanced_with(pic, &cube, &cam, up, places, facing);
+    bool ok = true, grabbed = false, same = false;
+    for (int f = 0; f < 60 && ok && !same && win.next(); f++) {
+        vec.mat4 mine[2] = {places[0], places[1]};
+        ok = gfx.clear(screen, 0xff302010u) && gfx.draw_instanced_with(screen, &cube, &cam, up, mine, facing);
+        memset(mine, 0, sizeof mine);            // (their places were kept: not these)
+        ok = ok && win.show();
+        grabbed = f >= 2 && win.grab(shown);
+        same = grabbed && drawn && memcmp(shown, want, sizeof want) == 0;
+    }
+    int lit = 0;
+    for (int i = 0; i < W * H; i++) lit += want[i] == 0xff00ffffu;
+    printf("copies in a window: %s, %s: %s, in the picture %s\n", ok ? "shown" : gfx.why(),
+           grabbed ? "grabbed" : window.why(), same ? "the window = the picture" : "DIFFERENT",
+           lit > 5000 ? "both" : "NOT both");
+    return 0;
+}

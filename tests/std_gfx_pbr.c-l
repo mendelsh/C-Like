@@ -4,7 +4,9 @@
 // (above it blue, below it the ground's), a normal map on a cube's face
 // (tilted toward the sun: brighter; away: darker), emission with no light,
 // the tone map (more exposure: brighter; far past 1: near white), a shadow
-// (pbr.shadowed). Drawn into pbr.begin's HDR target, then pbr.end onto
+// (pbr.shadowed), a double-sided square seen from behind (lit as that
+// side; also mirrored, and its normals leaning), a normal map's bumps on a
+// mirrored uv and from behind. Drawn into pbr.begin's HDR target, then pbr.end onto
 // a picture. Pixels are compared, not printed (GPUs round differently).
 #import std/gfx
 #import std/gfx/pbr
@@ -12,6 +14,7 @@
 #import std/gpu
 #import std/vec
 #import std/mem
+#import std/math
 #include <stdio.h>
 
 enum { W = 64, H = 64 };
@@ -186,6 +189,61 @@ int main(void) {
                        white, white, white, plain, sh.map, sh.to_map);
     pbr.end(&f, pic, 1);
     printf("shadow: under the cube dark %d, away lit %d\n", red(W / 2, H / 2 + 14) < 0.1f, red(4, H - 4) > 0.3f);
+
+    // two sides: a square facing away, the sun behind the camera: a plain look
+    // is dark (its normal points away), a double-sided one lit as its front is
+    gfx.Transform front = {.turn = vec.quat_axis((vec.vec3){1, 0, 0}, 1.5f)}, back = front, mirrored = back;
+    back.turn = vec.quat_axis((vec.vec3){1, 0, 0}, 1.5f - 3.14159265f);
+    mirrored.turn = back.turn;
+    mirrored.scale = (vec.vec3){-1, 1, 1};
+    pbr.Light ahead[1] = {{.dir = {0, 0, -1}}}, from_behind[1] = {{.dir = {0, 0, 1}}};
+    pbr.Look two_sided = plastic;
+    two_sided.double_sided = 1;
+    vec.vec3 lean[4];                                // (normals not quite the square's own)
+    gfx.Mesh leaf = floor;
+    for (int i = 0; i < 4; i++) lean[i] = vec.normalize((vec.vec3){floor.pos[i].x, 1, floor.pos[i].z});
+    leaf.normal = lean;
+    float seen[6];
+    for (int i = 0; i < 6; i++) {
+        gfx.clear(pic, 0xff000000u);
+        hdr = pbr.begin(&f, pic);
+        gfx.draw_mesh_with(hdr, i == 4 ? &leaf : &floor, &cam, i == 0 ? front : i == 3 ? mirrored : back, pbr.shade,
+                           i == 5 ? from_behind : ahead, none, cam.pos, i == 1 ? plastic : two_sided, white, flat,
+                           white, white, white, plain);
+        pbr.end(&f, pic, 1);
+        seen[i] = red(W / 2, H / 2);
+    }
+    printf("two sides: the front lit %d, from behind dark %d; double-sided lit the same %d, mirrored %d, leaning %d; "
+           "the sun on its other side: dark %d\n", seen[0] > 0.3f, seen[1] < 0.02f, math.abs(seen[2] - seen[0]) < 0.03f,
+           math.abs(seen[3] - seen[0]) < 0.03f, seen[4] > 0.3f, seen[5] < 0.02f);
+
+    // which way a normal map leans a square: along u (right) and against v (up);
+    // with its uv mirrored, along its u still (left), and up; seen from behind the
+    // same bumps are dents: the opposite of where they lean, u itself to the left there
+    vec.vec3 quad_pos[4] = {{-1, -1, 0}, {1, -1, 0}, {-1, 1, 0}, {1, 1, 0}}, quad_n[4] = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}};
+    vec.vec2 quad_uv[4] = {{0, 1}, {1, 1}, {0, 0}, {1, 0}}, quad_mirrored[4] = {{1, 1}, {0, 1}, {1, 0}, {0, 0}};
+    uint32_t quad_index[6] = {0, 1, 3, 0, 3, 2};
+    gfx.Mesh quad = {.pos = quad_pos, .normal = quad_n, .uv = quad_uv, .index = quad_index};
+    uint32_t along_u[1] = {0xffdd80ddu}, up_v[1] = {0xffdddd80u};    // (x, then y at 0.73)
+    gpu.Texture leans[2] = {gpu.texture(along_u, 1, 1), gpu.texture(up_v, 1, 1)};
+    defer gpu.drop_texture(leans[0]);
+    defer gpu.drop_texture(leans[1]);
+    pbr.Light sides[2][1] = {{{.dir = {-1, 0, -1}}}, {{.dir = {0, -1, -1}}}};     // (from the right, from above)
+    gfx.Transform turned = {.turn = vec.quat_axis((vec.vec3){0, 1, 0}, math.PI_F)};
+    const char *views[3] = {"as it is", "uv mirrored", "from behind"};
+    for (int i = 0; i < 3; i++) {
+        quad.uv = i == 1 ? quad_mirrored : quad_uv;
+        float lit[2][2];                                 // (leaning, flat)
+        for (int k = 0; k < 4; k++) {
+            hdr = pbr.begin(&f, pic);
+            gfx.draw_mesh_with(hdr, &quad, &cam, i == 2 ? turned : here, pbr.shade, sides[k / 2], none, cam.pos,
+                               two_sided, white, k % 2 ? flat : leans[k / 2], white, white, white, plain);
+            pbr.end(&f, pic, 1);
+            lit[k / 2][k % 2] = red(W / 2, H / 2);
+        }
+        printf("bumps %s: along u to the %s, against v %s\n", views[i], lit[0][0] > lit[0][1] + 0.03f ? "right" : lit[0][0] < lit[0][1] - 0.03f ? "left" : "?",
+               lit[1][0] > lit[1][1] + 0.03f ? "up" : lit[1][0] < lit[1][1] - 0.03f ? "down" : "?");
+    }
 
     // pbr.end's tone map in a program's own draw, into a batch: the same picture
     static uint32_t own[W * H];

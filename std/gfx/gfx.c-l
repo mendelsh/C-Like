@@ -90,7 +90,7 @@ struct Target {
     gpu.Area area;
     float depth_bias, slope_bias;
     int cull;
-    // its depth reversed (reverse-Z): 1 near, 0 far, a GREATER test, cleared
+    // its depth reversed (reverse-Z): 1 near, 0 far, a GREATER_EQUAL test, cleared
     // to 0; its cameras' projections made so (vec.perspective_reversed).
     // Precise far away (with the camera's far INFINITY: no far plane)
     bool reverse_z;

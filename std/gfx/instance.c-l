@@ -24,23 +24,33 @@
 
 #import std/vec
 #import std/gpu
-#import std/list
-#include <stdio.h>
+#include <string.h>
+
+/// Normal n turned as matrix m turns its surface: right for uneven scales
+/// (m's inverse, transposed, worked out from its columns) and mirrored
+/// ones. Not of length 1.
+vec.vec3 turned_normal(vec.mat4 m, vec.vec3 n) {
+    vec.vec3 x = m[0].xyz, y = m[1].xyz, z = m[2].xyz, yz = vec.cross(y, z);
+    vec.vec3 to = yz * n.x + vec.cross(z, x) * n.y + vec.cross(x, y) * n.z;
+    return vec.dot(x, yz) < 0 ? to * -1.0f : to;     // (below 0: m mirrors)
+}
 
 /// gfx's corner function for copies of a mesh: corner i of copy copy (the
-/// GPU's instances); mats: [0] world to the target, then for each copy its
-/// matrix and its normals' (the draw's place times its own).
-Corner instanced_corner(size_t i, uint32_t copy, const vec.mat4 mats[..], const vec.vec3 pos[..],
-                        const vec.vec3 normal[..], const vec.vec2 uv[..], const vec.vec2 uv2[..],
-                        const vec.vec4 color[..], const uint32_t index[..], vec.vec4 one_color, uint32_t parts) {
+/// GPU's instances), at places[copy]; mats: as corner's (world to the
+/// target, the draw's place, its normals').
+Corner instanced_corner(size_t i, uint32_t copy, const vec.mat4 mats[..], const vec.mat4 places[..],
+                        const vec.vec3 pos[..], const vec.vec3 normal[..], const vec.vec2 uv[..],
+                        const vec.vec2 uv2[..], const vec.vec4 color[..], const uint32_t index[..],
+                        vec.vec4 one_color, uint32_t parts) {
     size_t k = parts & HAS_INDEX ? index[i] : i;
+    vec.mat4 place = places[copy];
     vec.vec3 p = pos[k];
-    vec.vec4 w = mats[1 + 2 * copy] @ (vec.vec4){p.x, p.y, p.z, 1};
+    vec.vec4 w = mats[1] @ (place @ (vec.vec4){p.x, p.y, p.z, 1});
     Corner co = {};
     co.world = (vec.vec3){w.x, w.y, w.z};
     if (parts & HAS_NORMAL) {
-        vec.vec3 n = normal[k];
-        vec.vec4 wn = mats[2 + 2 * copy] @ (vec.vec4){n.x, n.y, n.z, 0};
+        vec.vec3 n = vec.normalize(turned_normal(place, normal[k]));
+        vec.vec4 wn = mats[2] @ (vec.vec4){n.x, n.y, n.z, 0};
         co.normal = vec.normalize((vec.vec3){wn.x, wn.y, wn.z});
     }
     if (parts & HAS_UV) co.uv = uv[k];
@@ -53,16 +63,10 @@ Corner instanced_corner(size_t i, uint32_t copy, const vec.mat4 mats[..], const 
 /// What a draw of copies gives instanced_corner beyond prepared's (made by
 /// prepare_instanced).
 struct PreparedCopies {
-    const vec.mat4 mat_list[..];     // [0] world to the target, then 2 a copy
+    const vec.mat4 place_list[..];   // each copy's, within the draw's place (prepared.mat_list[1])
 };
 
 PreparedCopies prepared_copies;
-
-static {
-
-    [vec.mat4]list.List copies_scratch;  // (a picture's or texture's draw: copied at the call)
-
-}
 
 /// Gets prepared and prepared_copies ready for drawing mesh m at each of
 /// places (each within tr). false (gfx.why()) if it can't (none: nothing
@@ -70,37 +74,27 @@ static {
 [R] bool prepare_instanced(Target t, const Mesh *m, const Camera *cam, [R]Transform tr, const vec.mat4 places[..],
                            vec.vec4 one_color) {
     if (!prepare(t, m, cam, tr, one_color)) return false;
-    size_t per = prepared.corners, n = places.len;
-    if (!per || !n) {
+    size_t n = places.len;
+    if (!prepared.corners || !n) {
         prepared.corners = 0;
         return true;
     }
     if (n > 0xffffffffu) return fail("gfx.draw_instanced: more copies than one draw takes (2^32)");
-    size_t count = 1 + 2 * n;
-    vec.mat4 *all;
-    if (t.win) {                                 // (read when its frame is sent)
-        all = keep_block(t.win, count);
-    } else {
-        copies_scratch.resize(count);
-        all = copies_scratch.len == count ? copies_scratch.ptr : NULL;
-    }
-    if (!all) return fail("no memory");
-    all[0] = prepared.mats[0];
-    vec.mat4 place = prepared.mats[1];
-    for (size_t i = 0; i < n; i++) {
-        vec.mat4 mm = place @ places[i];
-        all[1 + 2 * i] = mm;
-        all[2 + 2 * i] = vec.transpose(vec.inverse(mm));
+    prepared_copies.place_list = places;         // (a picture's or texture's draw: read at the call)
+    if (t.win) {                                 // (a window's: when its frame is sent)
+        vec.mat4 *kept_places = keep_block(t.win, n);
+        if (!kept_places) return fail("no memory");
+        memcpy(kept_places, places.ptr, n * sizeof(vec.mat4));
+        prepared_copies.place_list = kept_places[0..n];
     }
     prepared.how.instances = (uint32_t)n;        // (the GPU's instances: the mesh's corners each)
-    prepared_copies = (PreparedCopies){all[0..count]};
     return true;
 }
 
 // gpu.draw into t of what prepared and prepared_copies have, shaded by paint.
 #define DRAW_INSTANCED(t, paint, ...)                                                         \
     gpu.draw(canvas(t), prepared.corners, instanced_corner,                                   \
-             {gpu.INDEX, gpu.INSTANCE, prepared_copies.mat_list, prepared.pos,                \
+             {gpu.INDEX, gpu.INSTANCE, prepared.mat_list, prepared_copies.place_list, prepared.pos, \
               prepared.normal, prepared.uv, prepared.uv2, prepared.color, prepared.index,     \
               prepared.one_color, prepared.parts},                                            \
              paint, {__VA_ARGS__}, prepared.how)
@@ -116,11 +110,11 @@ static {
 /// gfx's corner function for copies whose corners move gives new places
 /// (draw_instanced_moved): c.world as the copy's matrix puts it, local the
 /// mesh's own pos, copy which one, with the draw's value.
-[A, move] Corner moved_corner(size_t i, uint32_t copy, const vec.mat4 mats[..], const vec.vec3 pos[..],
-                              const vec.vec3 normal[..], const vec.vec2 uv[..], const vec.vec2 uv2[..],
-                              const vec.vec4 color[..], const uint32_t index[..], vec.vec4 one_color,
-                              uint32_t parts, A with) {
-    Corner co = instanced_corner(i, copy, mats, pos, normal, uv, uv2, color, index, one_color, parts);
+[A, move] Corner moved_corner(size_t i, uint32_t copy, const vec.mat4 mats[..], const vec.mat4 places[..],
+                              const vec.vec3 pos[..], const vec.vec3 normal[..], const vec.vec2 uv[..],
+                              const vec.vec2 uv2[..], const vec.vec4 color[..], const uint32_t index[..],
+                              vec.vec4 one_color, uint32_t parts, A with) {
+    Corner co = instanced_corner(i, copy, mats, places, pos, normal, uv, uv2, color, index, one_color, parts);
     vec.vec3 local = pos[parts & HAS_INDEX ? index[i] : i];
     vec.vec3 w = move(co, local, copy, with);
     co.world = w;
@@ -131,7 +125,7 @@ static {
 // As DRAW_INSTANCED, each corner moved by move(gfx.Corner, local, copy, with), with an A.
 #define DRAW_MOVED(t, A, move, with, paint, ...)                                              \
     gpu.draw(canvas(t), prepared.corners, [A, move]moved_corner,                              \
-             {gpu.INDEX, gpu.INSTANCE, prepared_copies.mat_list, prepared.pos,                \
+             {gpu.INDEX, gpu.INSTANCE, prepared.mat_list, prepared_copies.place_list, prepared.pos, \
               prepared.normal, prepared.uv, prepared.uv2, prepared.color, prepared.index,     \
               prepared.one_color, prepared.parts, with},                                      \
              paint, {__VA_ARGS__}, prepared.how)
