@@ -1,0 +1,51 @@
+// needs: gpu
+// Bloom of small pictures (a window made tiny, or minimized): down to one
+// pixel, with .quarter too, each size after another with the same
+// post.Bloom; a plain grey picture's bloom is as bright as it is. And
+// gpu's t.level(0) of a texture with one level: the texture itself, drawn
+// into and read; its level 1 is still an error.
+#import std/gfx
+#import std/gfx/post
+#import std/gpu
+#import std/vec
+#import std/math
+#include <stdio.h>
+
+vec.vec4 grey(int x, int y) { return (vec.vec4){0.5f, 0.5f, 0.5f, 1}; }
+
+void show(size_t i, float out[..], gpu.Texture t) {
+    out[i] = gpu.sample_level(t, (vec.vec2){0.5f, 0.5f}, 0).x;
+}
+
+float middle(gpu.Texture t) {
+    float out[1] = {-1};
+    if (!gpu.run(1, show, {gpu.INDEX, out, t})) printf("%s\n", gpu.why());
+    return out[0];
+}
+
+int main(void) {
+    defer gpu.close();
+    int sizes[7][2] = {{1, 1}, {40, 20}, {3, 50}, {16, 16}, {40, 40}, {200, 17}, {100, 80}};
+    for (int q = 0; q < 2; q++) {
+        post.Bloom b = {.quarter = q};
+        defer b.drop();
+        for (int i = 0; i < 7; i++) {
+            gpu.Texture pic = gpu.target(sizes[i][0], sizes[i][1], gpu.HALF);
+            defer gpu.drop_texture(pic);
+            bool ok = gpu.run(pic, grey, {gpu.X, gpu.Y}) && post.bloom(&b, pic);
+            float m = ok ? middle(b.out) : -1;
+            printf("%d x %d%s: %s\n", sizes[i][0], sizes[i][1], q ? ", a quarter" : "",
+                   !ok ? gpu.why() : math.abs(m - 0.5f) < 0.02f ? "as bright" : "NOT as bright");
+        }
+    }
+    gpu.Texture one = gpu.target_levels(8, 8, gpu.HALF, 1), plain = gpu.target(8, 8, gpu.HALF);
+    defer gpu.drop_texture(one);
+    defer gpu.drop_texture(plain);
+    bool ok = gpu.run(one.level(0), grey, {gpu.X, gpu.Y});
+    printf("level 0 of one level: %d %g\n", ok, middle(one.level(0)));
+    ok = gpu.run(plain.level(0), grey, {gpu.X, gpu.Y});
+    printf("of a plain target: %d %g\n", ok, middle(plain.level(0)));
+    ok = gpu.run(one.level(1), grey, {gpu.X, gpu.Y});
+    printf("level 1: %d (%s)\n", ok, gpu.why());
+    return 0;
+}

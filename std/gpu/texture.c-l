@@ -1205,16 +1205,15 @@ Texture cube(size_t size, int format = RGBA, int levels = 1) {
 }
 
 // Level k of t (gpu.target_levels, gpu.cube): drawn into or read alone; its
-// .w, .h that level's. (Checked when it's used: past t's levels, an
-// error.)
+// .w, .h that level's. Level 0 of one with no other: t itself. (Checked
+// when it's used: past t's levels, an error.)
 Texture level(Texture t, int k) {
+    Tex *x = k >= 0 && k < 32 ? tex_of(&t) : NULL;
+    if (k == 0 && x && !x.part_views && x.levels <= 1) return t;
     t.part_level = (uint8_t)(k >= 0 && k < 255 ? k + 1 : 255);
-    if (k >= 0 && k < 32) {
-        Tex *x = tex_of(&t);
-        if (x) {
-            t.w = x.w >> k ? x.w >> k : 1;
-            t.h = x.h >> k ? x.h >> k : 1;
-        }
+    if (x) {
+        t.w = x.w >> k ? x.w >> k : 1;
+        t.h = x.h >> k ? x.h >> k : 1;
     }
     return t;
 }

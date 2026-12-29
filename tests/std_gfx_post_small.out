@@ -1,0 +1,17 @@
+1 x 1: as bright
+40 x 20: as bright
+3 x 50: as bright
+16 x 16: as bright
+40 x 40: as bright
+200 x 17: as bright
+100 x 80: as bright
+1 x 1, a quarter: as bright
+40 x 20, a quarter: as bright
+3 x 50, a quarter: as bright
+16 x 16, a quarter: as bright
+40 x 40, a quarter: as bright
+200 x 17, a quarter: as bright
+100 x 80, a quarter: as bright
+level 0 of one level: 1 0.5
+of a plain target: 1 0.5
+level 1: 0 (gpu.run(t, ...): a part (t.level(k), t.face(f)) of a target with no levels or faces)
