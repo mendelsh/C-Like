@@ -14,6 +14,7 @@ All examples build and run (`docs/check.sh`).
 | [`str`](#str) | string views (`Str`) and builders (`Buf`) |
 | [`file`](#file) | read / write files, lines, folders |
 | [`watch`](#watch) | a folder's changes as they happen (files added, written, removed) |
+| [`process`](#process) | another program: started, its output read while it runs, ended |
 | [`mem`](#mem) | typed malloc / copy / load / store |
 | [`sort`](#sort-and-hash), [`hash`](#sort-and-hash) | sort, search, hash and `==` for any type |
 | [`math`](#math-bits-time-random) , `bits`, `time`, `random` | numbers, bit tricks, a clock, random numbers |
@@ -367,6 +368,72 @@ int main(void) {
 ```
 ```output
 14 bytes, 3 lines, longest 5
+```
+
+## process
+
+`std/process`: another program, started without a shell (so no quoting).
+Your program goes on beside it, and asks how it is doing when it likes.
+
+| call | |
+|---|---|
+| `process.Process p = process.start({"gcc", "-c", path})` | starts it; `p.on` false if it can't be (`process.why()`); `defer p.close();` |
+| `process.start(args, {.folder = "build"})` | it runs in that folder |
+| `p.ended(&code)` | has it ended? Then its exit code. Never waits |
+| `p.read(buf)` | what it wrote since the last time: the part of `buf` filled (empty: nothing now) |
+| `p.wait()` | waits till it ends: its exit code |
+| `p.kill()` | ends it now, and the programs it started |
+| `p.close()` | everything given back; if it still runs, it is ended |
+| `process.run({"git", "status"}, &out)` | all in one: starts it, waits, adds what it wrote to `out` (a `str.Buf`); its exit code, -1 if it can't start |
+| `process.run({"git", "status"})` | the same, its output where your program's goes |
+
+Where its output goes: `.output` and `.errors` in the options.
+
+| | |
+|---|---|
+| `process.READ` | to `p.read` (the default; errors come in between, in the order written) |
+| `process.SHOWN` | where your program's goes |
+| `process.NOWHERE` | thrown away |
+| `process.APART` | `.errors` only: to `p.read_errors(buf)` |
+
+Good to know:
+
+- The program is a name looked for in `PATH`, or a path if it has a `/`. The
+  path counts from your program's folder. On Windows `.exe` can be left out.
+- Read its output now and then. About 64 KB wait for you; then it stops until
+  you read. (`wait` and `run` do this for you.)
+- A program ended by a signal has the code 128 + its number. `kill` gives 137.
+- With `.stays = true` it runs on after `close` (to open an editor or a browser).
+- If your own program crashes: on Windows the other one ends too, on Linux and
+  macOS it runs on.
+- A `.bat` or `.cmd` file needs its shell: `{"cmd", "/c", "it.bat"}`.
+
+```c
+#include <stdio.h>
+#import std/process
+#import std/str
+
+int main(void) {
+    process.Process p = process.start({"echo", "two  words", "$HOME"});
+    if (!p.on) {
+        printf("%s\n", process.why());
+        return 1;
+    }
+    defer p.close();
+    for (;;) {                                   // (a game: once a frame)
+        int code;
+        bool done = p.ended(&code);              // asked first, then the rest is read
+        char buf[256], said[..];
+        while ((said = p.read(buf)).len) str.print(said);
+        if (!done) continue;
+        printf("ended with %d\n", code);
+        return 0;
+    }
+}
+```
+```output
+two  words $HOME
+ended with 0
 ```
 
 ## mem

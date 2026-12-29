@@ -1,0 +1,18 @@
+words: 7 [a b][][say "hi"][c:\x\][\"][$HOME %PATH% *][']
+together: 3 out 0;err 0;out 1;err 1;out 2;err 2;
+only the output: 3 out 0;out 1;out 2;
+nothing to read: 7
+[shown] 1
+apart: 6 out 0;out 1;out 2; | err 0;err 1;err 2;
+much: 300000, 0 wrong, code 0, asked while it ran yes
+much, waited for: 300000, code 0
+in a folder: 0, made there yes, not here yes
+kill: as it should yes, wrote yes, ended yes, code 137
+kill, one it started: as it should yes, wrote yes, ended yes, code 137
+close, one it started: as it should yes, wrote yes, ended yes
+close, one left by one that ended: as it should yes, wrote yes, ended yes
+stays: closed, runs on yes; to its end yes
+not on yes (process.start: there is no program no-such-program-here) 1 -1
+-1 (process.start: there is no program ./no/such)
+-1 (process.start: there is no folder no-folder)
+-1 (process.start: no program given)

@@ -1,0 +1,203 @@
+// std/process: this program starts itself (with a word that says what to
+// do): arguments as they were given (spaces, quotes, backslashes, empty,
+// not ASCII), exit codes, both outputs together and apart, more output
+// than a pipe holds, a folder to run in, ended asked while it runs, kill
+// and close with what it started, .stays, and what can't be started.
+#import std/process
+#import std/file
+#import std/str
+#import std/thread
+#import std/time
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#if !defined(_WIN32)
+#include <unistd.h>
+#endif
+
+const char *yes(bool b) { return b ? "yes" : "NO"; }
+
+// Writes a letter into path every 10 ms, n times.
+void tick(const char *path, int n) {
+    for (int i = 0; i < n; i++) {
+        file.File f = file.open(str.from_c(path), "a");
+        if (f) {
+            f.write("x");
+            f.close();
+        }
+        thread.sleep(0.01);
+    }
+}
+
+int64_t size_of(const char path[..]) {
+    char all[..] = file.read_all(path);
+    int64_t n = all.ptr ? (int64_t)all.len : -1;
+    free(all.ptr);
+    return n;
+}
+
+// Does it grow now?
+bool grows(const char path[..]) {
+    thread.sleep(0.15);
+    int64_t n = size_of(path);
+    thread.sleep(0.3);
+    return size_of(path) > n;
+}
+
+void till_there(const char path[..]) {
+    uint64_t from = time.now_ns();
+    while (size_of(path) < 1 && time.since(from) < 20) thread.sleep(0.01);
+}
+
+int child(int argc, char **argv) {
+    const char *what = argv[1];
+    if (strcmp(what, "words") == 0) {
+        for (int i = 2; i < argc; i++) printf("[%s]", argv[i]);
+        return argc - 2;
+    }
+    if (strcmp(what, "both") == 0) {
+        for (int i = 0; i < 3; i++) {
+            fprintf(stdout, "out %d;", i);
+            fflush(stdout);
+            fprintf(stderr, "err %d;", i);
+            fflush(stderr);
+        }
+        return 3;
+    }
+    if (strcmp(what, "much") == 0) {
+        for (int i = 0; i < 300000; i++) putchar('a' + i % 26);
+        return 0;
+    }
+    if (strcmp(what, "input") == 0) return getchar() == EOF ? 7 : 8;
+    if (strcmp(what, "make") == 0) return file.write_all(str.from_c(argv[2]), "here") ? 0 : 1;
+    if (strcmp(what, "tick") == 0) {
+        tick(argv[2], 1000);
+        return 0;
+    }
+    if (strcmp(what, "few") == 0) {
+        tick(argv[2], 100);
+        return 0;
+    }
+    // starts another one that ticks; "leave": without std/process, and ends
+    // itself while that one runs on
+    #if !defined(_WIN32)
+    if (strcmp(what, "leave") == 0) {
+        if (fork() != 0) return 5;
+        tick(argv[2], 1000);
+        return 0;
+    }
+    #endif
+    process.Process p = process.start({str.from_c(argv[0]), "tick", str.from_c(argv[2])}, {.stays = true});
+    if (!p.on) return 1;
+    if (strcmp(what, "leave") == 0) return 5;
+    thread.sleep(20);
+    return 0;
+}
+
+// (two ways to say the same: Windows' C library makes \r\n)
+void show(const char *name, int code, const char out[..]) {
+    printf("%s: %d ", name, code);
+    for (size_t i = 0; i < out.len; i++) if (out[i] != '\r') putchar(out[i]);
+    printf("\n");
+}
+
+int main(int argc, char **argv) {
+    if (argc > 1) return child(argc, argv);
+    str.Str me = str.from_c(argv[0]);
+    str.Buf out = {};
+    defer out.free();
+
+    int code = process.run({me, "words", "a b", "", "say \"hi\"", "c:\\x\\", "\\\"", "$HOME %PATH% *", "'"}, &out);
+    show("words", code, out);
+    out.clear();
+    code = process.run({me, "both"}, &out);
+    show("together", code, out);
+    out.clear();
+    code = process.run({me, "both"}, &out, {.errors = process.NOWHERE});
+    show("only the output", code, out);
+    printf("nothing to read: %d\n", process.run({me, "input"}));
+    fflush(stdout);
+    code = process.run({me, "words", "shown"});
+    printf(" %d\n", code);
+
+    char buf[1000], said[..];
+    {
+        process.Process p = process.start({me, "both"}, {.errors = process.APART});
+        defer p.close();
+        code = p.wait();
+        code += p.wait();                        // (again: the same)
+        printf("apart: %d ", code);
+        while ((said = p.read(buf)).len) printf("%.*s", (int)said.len, said.ptr);
+        printf(" | ");
+        while ((said = p.read_errors(buf)).len) printf("%.*s", (int)said.len, said.ptr);
+        printf("\n");
+    }
+    {
+        // more than a pipe holds, read as it comes, never waiting
+        process.Process p = process.start({me, "much"});
+        defer p.close();
+        size_t n = 0, wrong = 0, asked = 0;
+        for (;;) {
+            bool done = p.ended(&code);
+            while ((said = p.read(buf)).len) {
+                for (size_t i = 0; i < said.len; i++) wrong += said[i] != (char)('a' + (n + i) % 26);
+                n += said.len;
+            }
+            if (done) break;
+            asked++;
+            thread.sleep(0.001);
+        }
+        printf("much: %zu, %zu wrong, code %d, asked while it ran %s\n", n, wrong, code, yes(asked > 0));
+        process.Process q = process.start({me, "much"});
+        defer q.close();
+        code = q.wait();
+        for (n = 0; (said = q.read(buf)).len;) n += said.len;
+        printf("much, waited for: %zu, code %d\n", n, code);
+    }
+
+    remove("process_made.txt");
+    file.make_folder("process_folder");
+    remove("process_folder/process_made.txt");
+    code = process.run({me, "make", "process_made.txt"}, NULL, {.folder = "process_folder"});
+    printf("in a folder: %d, made there %s, not here %s\n", code, yes(size_of("process_folder/process_made.txt") == 4),
+           yes(size_of("process_made.txt") < 0));
+    remove("process_folder/process_made.txt");
+
+    const char *t = "process_ticks.txt";
+    str.Str ticks = str.from_c(t);
+    for (int way = 0; way < 4; way++) {
+        remove(t);
+        const char word[..] = way == 0 ? "tick" : way == 3 ? "leave" : "start";
+        process.Process p = process.start({me, word, ticks});
+        defer p.close();
+        till_there(ticks);
+        bool ran = way == 3 ? p.wait() == 5 : !p.ended();
+        bool grew = grows(ticks);
+        if (way < 2) {
+            p.kill();
+            code = p.wait();
+        } else {
+            code = 0;
+            p.close();
+        }
+        printf("%s: as it should %s, wrote %s, ended %s", way == 0 ? "kill" : way == 1 ? "kill, one it started" :
+               way == 2 ? "close, one it started" : "close, one left by one that ended", yes(ran), yes(grew), yes(!grows(ticks)));
+        printf(way < 2 ? ", code %d\n" : "\n", code);
+    }
+    remove(t);
+    process.Process s = process.start({me, "few", ticks}, {.stays = true});
+    till_there(ticks);
+    s.close();
+    bool still = grows(ticks);
+    while (grows(ticks)) {}
+    printf("stays: closed, runs on %s; to its end %s\n", yes(still), yes(size_of(ticks) == 100));
+    remove(t);
+
+    process.Process no = process.start({"no-such-program-here", "x"});
+    defer no.close();
+    printf("not on %s (%s) %d %d\n", yes(!no.on), process.why(), no.ended(&code), no.wait());
+    printf("%d (%s)\n", process.run({"./no/such"}), process.why());
+    printf("%d (%s)\n", process.run({me, "words"}, NULL, {.folder = "no-folder"}), process.why());
+    printf("%d (%s)\n", process.run({""}), process.why());
+    return 0;
+}

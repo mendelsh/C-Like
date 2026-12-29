@@ -1,0 +1,705 @@
+// std/process: another program, started with its arguments (no shell reads
+// them: no quoting), looked at while it runs, never waited for unless asked.
+//
+//     #import std/process
+//
+//     process.Process p = process.start({"gcc", "-c", path}, {.folder = "build"});
+//     if (!p.on) printf("%s\n", process.why());     // no such program, no such folder, ...
+//     defer p.close();                              // ends it if it still runs
+//
+//     // now and then (each frame):
+//     int code;
+//     bool done = p.ended(&code);                   // (asked first: then the rest is read)
+//     char buf[4096], said[..];
+//     while ((said = p.read(buf)).len) ...          // what it wrote since: a part of buf
+//
+//     p.wait();                                     // till it ends: its exit code
+//     p.kill();                                     // it, and the programs it started
+//
+//     str.Buf out = {};                             // all in one: waits, all it wrote in out
+//     int code = process.run({"git", "status"}, &out);
+//     process.run({"git", "status"});               // (its output beside this program's)
+//
+// The program: a name (looked for in PATH), or a path if it has a / in it
+// (from this program's folder, also with .folder; on Windows the .exe may
+// be left out). Texts are UTF-8. It reads nothing (its input is empty).
+//
+// Its output: read it now and then: about 64 KB wait for you, then it
+// stops at its next write till you do. (wait and run read it.)
+//
+// Its exit code: 128 + the signal's number for one that a signal ended (a
+// crash, kill), as a shell says it; on Windows what Windows gives. 137: kill.
+//
+// A Process may be moved and copied (one of the copies closed). Several
+// threads: each its own Processes. On Windows (64-bit) a program also ends
+// when this one does, whatever way; on Linux and macOS only close and kill
+// end it (.stays: nothing does but kill). macOS: kill misses one that made
+// a group of its own (as those started with this module have). A .bat or
+// .cmd file needs its shell: {"cmd", "/c", ...}.
+#module process
+
+#define _GNU_SOURCE
+
+#import std/atomic
+#import std/file
+#import std/list
+#import std/mem
+#import std/str
+#import c
+#include <stdio.h>
+#include <string.h>
+#if defined(_WIN32) && !defined(_WIN64)
+#error "std/process: 64-bit Windows only"
+#endif
+#if !defined(_WIN32)
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <spawn.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
+/// Where what it writes goes.
+enum To {
+    READ,                        // to p.read
+    SHOWN,                       // where this program's goes (a terminal)
+    NOWHERE,
+    APART,                       // .errors only: to p.read_errors
+};
+
+/// How it is started (all may be left out).
+struct Options {
+    str.Str folder;              // the folder it runs in; empty: this program's
+    To output;
+    To errors;                   // READ: with the output, in the order written
+    bool stays;                  // it runs on when closed (an editor opened, a browser)
+};
+
+/// A program that was started. on: it was (and isn't closed).
+struct Process {
+    bool on;
+    bool stays, over;            // over: it ended, with code
+    int code;
+    int pid;
+#if defined(_WIN32)
+    void *handle, *job;
+    void *from[2];               // its output's and its errors' pipe; NULL: none, or done
+#else
+    int from[2];                 // -1: none, or done
+#endif
+    str.Buf kept[2];             // read while waiting, for p.read
+    size_t given[2];             // ... and the part of it that read gave
+};
+
+static {
+
+    char reason[400];
+
+    Process fail(const char *what, str.Str name) {
+        snprintf(reason, sizeof reason, "process.start: %s%.*s", what, (int)(name.len < 300 ? name.len : 300), name.ptr);
+        return (Process){};
+    }
+
+    // Windows' functions (kernel32's), as types (out of the #if: mem.load's
+    // versions name them)
+    typedef int (*CreatePipe_f)(void **, void **, void *, uint32_t);
+    typedef int (*SetHandleInformation_f)(void *, uint32_t, uint32_t);
+    typedef void *(*OpenFile_f)(const uint16_t *, uint32_t, uint32_t, void *, uint32_t, uint32_t, void *);
+    typedef void *(*GetStdHandle_f)(uint32_t);
+    typedef void *(*GetCurrentProcess_f)(void);
+    typedef int (*DuplicateHandle_f)(void *, void *, void *, void **, uint32_t, int, uint32_t);
+    typedef int (*AttributeList_f)(void *, uint32_t, uint32_t, size_t *);
+    typedef int (*SetAttribute_f)(void *, uint32_t, size_t, void *, size_t, void *, size_t *);
+    typedef void (*FreeAttributes_f)(void *);
+    typedef int (*CreateProcess_f)(const uint16_t *, uint16_t *, void *, void *, int, uint32_t, void *,
+                                   const uint16_t *, void *, void *);
+    typedef void *(*CreateJob_f)(void *, const uint16_t *);
+    typedef int (*SetJob_f)(void *, int, void *, uint32_t);
+    typedef int (*AssignJob_f)(void *, void *);
+    typedef uint32_t (*ResumeThread_f)(void *);
+    typedef int (*Terminate_f)(void *, uint32_t);
+    typedef uint32_t (*WaitForOne_f)(void *, uint32_t);
+    typedef int (*GetExitCode_f)(void *, uint32_t *);
+    typedef int (*Peek_f)(void *, void *, uint32_t, uint32_t *, uint32_t *, uint32_t *);
+    typedef int (*ReadFile_f)(void *, void *, uint32_t, uint32_t *, void *);
+    typedef int (*CloseIt_f)(void *);
+    typedef uint32_t (*LastError_f)(void);
+
+#if defined(_WIN32)
+
+    // (their import entries, linked into every program; no windows.h)
+    extern void *c.__imp_CreatePipe;
+    extern void *c.__imp_SetHandleInformation;
+    extern void *c.__imp_CreateFileW;
+    extern void *c.__imp_GetStdHandle;
+    extern void *c.__imp_GetCurrentProcess;
+    extern void *c.__imp_DuplicateHandle;
+    extern void *c.__imp_InitializeProcThreadAttributeList;
+    extern void *c.__imp_UpdateProcThreadAttribute;
+    extern void *c.__imp_DeleteProcThreadAttributeList;
+    extern void *c.__imp_CreateProcessW;
+    extern void *c.__imp_CreateJobObjectW;
+    extern void *c.__imp_SetInformationJobObject;
+    extern void *c.__imp_AssignProcessToJobObject;
+    extern void *c.__imp_ResumeThread;
+    extern void *c.__imp_TerminateJobObject;
+    extern void *c.__imp_TerminateProcess;
+    extern void *c.__imp_WaitForSingleObject;
+    extern void *c.__imp_GetExitCodeProcess;
+    extern void *c.__imp_PeekNamedPipe;
+    extern void *c.__imp_ReadFile;
+    extern void *c.__imp_CloseHandle;
+    extern void *c.__imp_GetLastError;
+
+    struct Security {            // SECURITY_ATTRIBUTES
+        uint32_t size;
+        void *about;
+        int inherited;
+    };
+
+    struct Startup {             // STARTUPINFOEXW
+        uint32_t size;
+        void *reserved, *desktop, *title;
+        uint32_t place[7], flags;
+        uint16_t show, more;
+        void *more_at;
+        void *in, *out, *err;
+        void *attributes;
+    };
+
+    struct Started {             // PROCESS_INFORMATION
+        void *process, *thread;
+        uint32_t pid, tid;
+    };
+
+    struct Limits {              // JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+        int64_t times[2];
+        uint32_t flags;
+        uint64_t rest[15];
+    };
+
+    _Static_assert(sizeof(Startup) == 112 && sizeof(Started) == 24 && sizeof(Limits) == 144, "Windows' structs");
+
+    void shut(void **h) {
+        CloseIt_f close_it = mem.load(&c.__imp_CloseHandle);
+        if (*h) close_it(*h);
+        *h = NULL;
+    }
+
+    // s as one argument in *line, as Windows programs take it apart
+    void quote(str.Buf *line, str.Str s) {
+        if (line.len) line.push(' ');
+        line.push('"');
+        size_t slashes = 0;
+        for (size_t i = 0; i < s.len; i++) {
+            if (s[i] == '"') for (size_t k = 0; k < slashes + 1; k++) line.push('\\');
+            slashes = s[i] == '\\' ? slashes + 1 : 0;
+            line.push(s[i]);
+        }
+        for (size_t k = 0; k < slashes; k++) line.push('\\');
+        line.push('"');
+    }
+
+    // The program's name as Windows wants it: \ in a path, .exe after it.
+    // false: a .bat or .cmd (Windows would give it to cmd.exe, which reads
+    // the arguments another way).
+    bool program_name(str.Str name, str.Buf *out) {
+        size_t last = 0;
+        for (size_t i = 0; i < name.len; i++) {
+            char ch = name[i] == '/' ? '\\' : name[i];
+            if (ch == '\\') last = i + 1;
+            out.push(ch);
+        }
+        str.Str file_name = name[last..];
+        while (file_name.len && (file_name[file_name.len - 1] == '.' || file_name[file_name.len - 1] == ' ')) file_name.len--;
+        if (last && str.find_char(file_name, '.') == str.NONE) out.add(".exe");
+        if (file_name.len < 4) return true;
+        char end[4];
+        for (int i = 0; i < 4; i++) {
+            char ch = file_name[file_name.len - 4 + (size_t)i];
+            end[i] = ch >= 'A' && ch <= 'Z' ? (char)(ch + 32) : ch;
+        }
+        return memcmp(end, ".bat", 4) != 0 && memcmp(end, ".cmd", 4) != 0;
+    }
+
+    // s in UTF-16, in new memory. NULL: it isn't UTF-8.
+    uint16_t *wide(str.Str s) {
+        uint16_t *w = mem.alloc(s.len + 1);
+        if (w && !str.utf16(s, w[0..s.len + 1]).ptr) {
+            mem.free(w);
+            return NULL;
+        }
+        return w;
+    }
+
+    // A handle the program gets: nothing to read, or nowhere to write.
+    void *nothing() {
+        OpenFile_f open_it = mem.load(&c.__imp_CreateFileW);
+        Security s = {sizeof(Security), NULL, 1};
+        uint16_t nul[4] = {'N', 'U', 'L', 0};
+        void *h = open_it(nul, 0xC0000000u, 0x3, &s, 3, 0x80, NULL);     // (read, write; shared; existing)
+        return h == (void *)(intptr_t)-1 ? NULL : h;
+    }
+
+    // This program's output (or errors), as one the other gets.
+    void *ours(uint32_t which) {
+        GetStdHandle_f std = mem.load(&c.__imp_GetStdHandle);
+        GetCurrentProcess_f me = mem.load(&c.__imp_GetCurrentProcess);
+        DuplicateHandle_f again = mem.load(&c.__imp_DuplicateHandle);
+        void *h = std(which), *mine = NULL;
+        if (!h || h == (void *)(intptr_t)-1 || !again(me(), h, me(), &mine, 0, 1, 2)) return nothing();
+        return mine;
+    }
+
+    // A pipe: what it writes into (the program's), what is read here.
+    void *new_pipe(void **from) {
+        CreatePipe_f make = mem.load(&c.__imp_CreatePipe);
+        SetHandleInformation_f set = mem.load(&c.__imp_SetHandleInformation);
+        Security s = {sizeof(Security), NULL, 1};
+        void *to = NULL;
+        if (!make(from, &to, &s, 65536)) {
+            *from = NULL;
+            return NULL;
+        }
+        set(*from, 1, 0);                        // (this end isn't the program's)
+        return to;
+    }
+
+    // Starts it with its three handles (each its own; errors: may be the
+    // output's). 0, or Windows' error.
+    uint32_t create(Process *p, uint16_t *line, const uint16_t *folder, void *in, void *out, void *err, bool shown) {
+        AttributeList_f list = mem.load(&c.__imp_InitializeProcThreadAttributeList);
+        SetAttribute_f set = mem.load(&c.__imp_UpdateProcThreadAttribute);
+        FreeAttributes_f done = mem.load(&c.__imp_DeleteProcThreadAttributeList);
+        CreateProcess_f make = mem.load(&c.__imp_CreateProcessW);
+        LastError_f last = mem.load(&c.__imp_GetLastError);
+        // it gets exactly these handles, not all that may be open now
+        void *gets[3] = {in, out, err};
+        size_t size = 0;
+        list(NULL, 1, 0, &size);
+        void *attributes = mem.alloc_bytes(size);
+        if (!attributes) return 8;
+        defer mem.free(attributes);
+        if (!list(attributes, 1, 0, &size)) return last();
+        defer done(attributes);
+        if (!set(attributes, 0, 0x20002, gets, (err == out ? 2 : 3) * sizeof(void *), NULL, NULL)) return last();
+        Startup s = {.size = sizeof(Startup), .flags = 0x100, .in = in, .out = out, .err = err, .attributes = attributes};
+        Started got = {};
+        // (its attributes; no console window of its own; not running yet)
+        uint32_t flags = 0x80000 | (shown ? 0 : 0x08000000) | 0x4;
+        if (!make(NULL, line, NULL, NULL, 1, flags, NULL, folder, &s, &got)) return last();
+        p.handle = got.process;
+        p.pid = (int)got.pid;
+        if (!p.stays) {
+            // a job: all that it starts is in it, and ends with it
+            CreateJob_f new_job = mem.load(&c.__imp_CreateJobObjectW);
+            SetJob_f limit = mem.load(&c.__imp_SetInformationJobObject);
+            AssignJob_f assign = mem.load(&c.__imp_AssignProcessToJobObject);
+            p.job = new_job(NULL, NULL);
+            Limits l = {.flags = 0x2000};
+            if (p.job && (!limit(p.job, 9, &l, sizeof l) || !assign(p.job, p.handle))) shut(&p.job);
+        }
+        ResumeThread_f go = mem.load(&c.__imp_ResumeThread);
+        go(got.thread);
+        shut(&got.thread);
+        return 0;
+    }
+
+    Process begin(const str.Str args[..], const Options *o) {
+        Process p = {.stays = o.stays};
+        str.Buf name = {}, line = {};
+        defer name.free();
+        defer line.free();
+        if (!program_name(args[0], &name)) return fail("a .bat or .cmd needs its shell ({\"cmd\", \"/c\", ...}): ", args[0]);
+        quote(&line, name);
+        for (size_t i = 1; i < args.len; i++) quote(&line, args[i]);
+        if (line.len > 32000) return fail("too many arguments for Windows: ", args[0]);
+        uint16_t *w = wide(line), *folder = o.folder.len ? wide(o.folder) : NULL;
+        defer mem.free(w);
+        defer mem.free(folder);
+        if (!w || (o.folder.len && !folder)) return fail("a text that isn't UTF-8: ", args[0]);
+
+        bool shown = o.output == SHOWN || o.errors == SHOWN;
+        void *in = nothing();
+        defer shut(&in);
+        void *out = o.output == READ ? new_pipe(&p.from[0]) : o.output == SHOWN ? ours((uint32_t)-11) : nothing();
+        defer shut(&out);
+        void *apart = o.errors == READ ? NULL : o.errors == APART ? new_pipe(&p.from[1]) :
+                      o.errors == SHOWN ? ours((uint32_t)-12) : nothing();
+        defer shut(&apart);
+        uint32_t bad = 8;
+        if (in && out && (apart || o.errors == READ)) bad = create(&p, w, folder, in, out, apart ? apart : out, shown);
+        if (bad) {
+            shut(&p.from[0]);
+            shut(&p.from[1]);
+            if (bad == 2 || bad == 3) return fail("there is no program ", args[0]);
+            char what[80];
+            snprintf(what, sizeof what, "Windows can't run it (error %u): ", (unsigned)bad);
+            return fail(what, args[0]);
+        }
+        p.on = true;
+        return p;
+    }
+
+    // What there is in pipe k now, into buf (none: 0).
+    size_t read_now(Process *p, int k, char buf[..]) {
+        if (!p.from[k] || !buf.len) return 0;
+        Peek_f peek = mem.load(&c.__imp_PeekNamedPipe);
+        ReadFile_f get = mem.load(&c.__imp_ReadFile);
+        uint32_t there = 0, got = 0;
+        if (!peek(p.from[k], NULL, 0, NULL, &there, NULL)) {     // (nobody writes any more)
+            shut(&p.from[k]);
+            return 0;
+        }
+        if (!there) return 0;
+        if (there > buf.len) there = (uint32_t)buf.len;
+        if (!get(p.from[k], buf.ptr, there, &got, NULL)) return 0;
+        return got;
+    }
+
+    bool look(Process *p) {
+        WaitForOne_f wait_for = mem.load(&c.__imp_WaitForSingleObject);
+        GetExitCode_f get = mem.load(&c.__imp_GetExitCodeProcess);
+        if (wait_for(p.handle, 0) != 0) return false;
+        uint32_t code = 0;
+        get(p.handle, &code);
+        p.code = (int)code;
+        return true;
+    }
+
+    // Till it ends, or writes, or a little time.
+    void rest(Process *p) {
+        WaitForOne_f wait_for = mem.load(&c.__imp_WaitForSingleObject);
+        wait_for(p.handle, p.from[0] || p.from[1] ? 5 : 0xFFFFFFFFu);
+    }
+
+    void end_it(Process *p) {
+        Terminate_f end_job = mem.load(&c.__imp_TerminateJobObject), end_one = mem.load(&c.__imp_TerminateProcess);
+        if (p.job) end_job(p.job, 137);
+        else if (!p.over) end_one(p.handle, 137);
+    }
+
+    void let_go(Process *p) {
+        shut(&p.from[0]);
+        shut(&p.from[1]);
+        shut(&p.job);                            // (what still runs in it ends)
+        shut(&p.handle);
+    }
+
+#else
+
+    // Programs that stay, closed while they ran: the system keeps a
+    // little of each till it's asked how it ended (at the next start).
+    int left[64];
+
+    void ask_left() {
+        for (int i = 0; i < 64; i++) {
+            int pid = atomic.swap(&left[i], 0);
+            if (pid && waitpid(pid, NULL, WNOHANG) == 0) atomic.store(&left[i], pid);
+        }
+    }
+
+    void shut(int *fd) {
+        if (*fd >= 0) c.close(*fd);
+        *fd = -1;
+    }
+
+    // A pipe, both ends this program's only (the program gets a copy),
+    // and none of 0, 1, 2 (if those were closed here).
+    bool new_pipe(int ends[2]) {
+        #if defined(__linux__)
+        if (pipe2(ends, O_CLOEXEC) != 0) return false;
+        #else
+        if (pipe(ends) != 0) return false;
+        #endif
+        for (int i = 0; i < 2; i++) {
+            if (ends[i] < 3) {
+                int up = fcntl(ends[i], F_DUPFD, 3);
+                c.close(ends[i]);
+                ends[i] = up;
+            }
+            if (ends[i] >= 0) fcntl(ends[i], F_SETFD, FD_CLOEXEC);
+        }
+        if (ends[0] < 0 || ends[1] < 0) {
+            shut(&ends[0]);
+            shut(&ends[1]);
+            return false;
+        }
+        fcntl(ends[0], F_SETFL, O_NONBLOCK);
+        return true;
+    }
+
+    Process begin(const str.Str args[..], const Options *o) {
+        ask_left();
+        Process p = {.stays = o.stays, .from = {-1, -1}};
+        str.Buf texts = {}, folder = {};         // (each with a 0 after it)
+        [size_t]list.List at = {};
+        [char *]list.List argv = {};
+        defer texts.free();
+        defer folder.free();
+        defer at.free();
+        defer argv.free();
+        for (size_t i = 0; i < args.len; i++) {
+            at.push(texts.len);
+            if (!i && o.folder.len && args[0][0] != '/' && str.find_char(args[0], '/') != str.NONE) {
+                char here[file.PATH_LEN];        // (a path from this program's folder, not .folder)
+                if (getcwd(here, sizeof here)) {
+                    texts.add(str.from_c(here));
+                    texts.push('/');
+                }
+            }
+            texts.add(args[i]);
+            texts.push('\0');
+        }
+        for (size_t i = 0; i < at.len; i++) {
+            char *a = texts.ptr + at[i];
+            argv.push(a);
+        }
+        char *end = NULL;
+        argv.push(end);
+
+        int out[2] = {-1, -1}, err[2] = {-1, -1};
+        if ((o.output == READ && !new_pipe(out)) || (o.errors == APART && !new_pipe(err))) {
+            shut(&out[0]);
+            shut(&out[1]);
+            return fail("no pipe for its output (too many files open?): ", args[0]);
+        }
+        posix_spawn_file_actions_t acts;
+        posix_spawn_file_actions_init(&acts);
+        defer posix_spawn_file_actions_destroy(&acts);
+        posix_spawn_file_actions_addopen(&acts, 0, "/dev/null", O_RDONLY, 0);
+        if (o.output == READ) posix_spawn_file_actions_adddup2(&acts, out[1], 1);
+        if (o.output == NOWHERE) posix_spawn_file_actions_addopen(&acts, 1, "/dev/null", O_WRONLY, 0);
+        if (o.errors == READ) posix_spawn_file_actions_adddup2(&acts, 1, 2);
+        if (o.errors == APART) posix_spawn_file_actions_adddup2(&acts, err[1], 2);
+        if (o.errors == NOWHERE) posix_spawn_file_actions_addopen(&acts, 2, "/dev/null", O_WRONLY, 0);
+        int bad = 0;
+        if (o.folder.len) {
+            #if defined(__linux__) || defined(__APPLE__) || defined(__FreeBSD__)
+            folder.add(o.folder);
+            bad = posix_spawn_file_actions_addchdir_np(&acts, folder.c());
+            #else
+            bad = ENOSYS;
+            #endif
+        }
+        // a group of its own (what it starts is in it: kill ends them all),
+        // and no signals blocked or ignored because this program does
+        posix_spawnattr_t how;
+        posix_spawnattr_init(&how);
+        defer posix_spawnattr_destroy(&how);
+        sigset_t none, usual;
+        sigemptyset(&none);
+        sigemptyset(&usual);
+        sigaddset(&usual, SIGPIPE);
+        posix_spawnattr_setpgroup(&how, 0);
+        posix_spawnattr_setsigmask(&how, &none);
+        posix_spawnattr_setsigdefault(&how, &usual);
+        posix_spawnattr_setflags(&how, POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF);
+        pid_t pid = 0;
+        if (!bad) bad = posix_spawnp(&pid, argv[0], &acts, &how, argv.ptr, c.environ);
+        shut(&out[1]);
+        shut(&err[1]);
+        if (bad) {
+            shut(&out[0]);
+            shut(&err[0]);
+            if (bad == ENOENT) return fail("there is no program ", args[0]);
+            char what[160];
+            snprintf(what, sizeof what, "it can't be run (%s): ", strerror(bad));
+            return fail(what, args[0]);
+        }
+        p.pid = (int)pid;
+        p.from[0] = out[0];
+        p.from[1] = err[0];
+        p.on = true;
+        return p;
+    }
+
+    size_t read_now(Process *p, int k, char buf[..]) {
+        if (p.from[k] < 0 || !buf.len) return 0;
+        for (;;) {
+            ssize_t n = c.read(p.from[k], buf.ptr, buf.len);
+            if (n > 0) return (size_t)n;
+            if (n < 0 && errno == EINTR) continue;
+            if (n < 0 && errno == EAGAIN) return 0;
+            shut(&p.from[k]);                    // (nobody writes any more)
+            return 0;
+        }
+    }
+
+    // Has it ended? (Asked so that the system keeps its number: kill and
+    // close still mean this one.)
+    bool look(Process *p) {
+        siginfo_t s;
+        memset(&s, 0, sizeof s);
+        int r;
+        while ((r = waitid(P_PID, (id_t)p.pid, &s, WEXITED | WNOHANG | WNOWAIT)) < 0 && errno == EINTR) {}
+        if (r < 0) {                             // (this program ignores SIGCHLD: not known)
+            p.code = -1;
+            return true;
+        }
+        if (!s.si_pid) return false;
+        p.code = s.si_code == CLD_EXITED ? s.si_status : 128 + s.si_status;
+        return true;
+    }
+
+    void rest(Process *p) {
+        struct pollfd f[2] = {{.fd = p.from[0], .events = POLLIN}, {.fd = p.from[1], .events = POLLIN}};
+        if (p.from[0] >= 0 || p.from[1] >= 0) {
+            poll(f, 2, 5);
+            return;
+        }
+        siginfo_t s;
+        waitid(P_PID, (id_t)p.pid, &s, WEXITED | WNOWAIT);
+    }
+
+    // pid's group ended, and on Linux what it started that has a group of
+    // its own (as this module's have), down the tree.
+    void end_tree(int pid, int deep) {
+        [int]list.List children = {};
+        defer children.free();
+        #if defined(__linux__)
+        char path[96];
+        snprintf(path, sizeof path, "/proc/%d/task", pid);
+        file.Folder tasks = file.open_folder(str.from_c(path));
+        defer tasks.close_folder();
+        file.Entry e;
+        while (deep < 50 && tasks.next(&e)) {
+            snprintf(path, sizeof path, "/proc/%d/task/%.*s/children", pid, (int)(e.name.len < 20 ? e.name.len : 20), e.name.ptr);
+            file.File f = file.open(str.from_c(path), "r");
+            if (!f) continue;
+            int child;
+            while (fscanf(f, "%d", &child) == 1) children.push(child);
+            f.close();
+        }
+        #endif
+        c.kill(-pid, SIGKILL);
+        if (deep) c.kill(pid, SIGKILL);
+        for (size_t i = 0; i < children.len; i++) end_tree(children[i], deep + 1);
+    }
+
+    void end_it(Process *p) {
+        end_tree(p.pid, 0);
+    }
+
+    void let_go(Process *p) {
+        shut(&p.from[0]);
+        shut(&p.from[1]);
+        if (!p.stays) {
+            end_it(p);                           // (what it started, too)
+            while (waitpid(p.pid, NULL, 0) < 0 && errno == EINTR) {}
+            return;
+        }
+        if (waitpid(p.pid, NULL, WNOHANG) != 0) return;
+        for (int i = 0; i < 64; i++) {
+            if (atomic.compare_swap(&left[i], 0, p.pid) == 0) return;
+        }
+    }
+
+#endif
+
+    // What it wrote, into buf: first what wait kept.
+    char[..] get(Process *p, int k, char buf[..]) {
+        if (!p.on) return buf[0..0];
+        str.Buf *kept = &p.kept[k];
+        size_t n = kept.len - p.given[k];
+        if (!n) return buf[0..read_now(p, k, buf)];
+        if (n > buf.len) n = buf.len;
+        if (n) memcpy(buf.ptr, kept.ptr + p.given[k], n);
+        p.given[k] += n;
+        if (p.given[k] == kept.len) {
+            kept.clear();
+            p.given[k] = 0;
+        }
+        return buf[0..n];
+    }
+
+    // What is in the pipes, kept for read (so it can go on writing).
+    void keep(Process *p) {
+        char buf[4096];
+        for (int k = 0; k < 2; k++) {
+            size_t n;
+            for (int i = 0; i < 64 && (n = read_now(p, k, buf)) > 0; i++) p.kept[k].add(buf[0..n]);
+        }
+    }
+
+}
+
+/// Why the last start (or run) couldn't.
+const char *why() {
+    return reason;
+}
+
+/// Starts program args[0] with the arguments after it. p.on false: it
+/// can't be (process.why()). defer p.close().
+Process start(const str.Str args[..], Options options = {}) {
+    reason[0] = '\0';
+    if (!args.len || !args[0].len) return fail("no program given", "");
+    for (size_t i = 0; i < args.len; i++) {
+        if (args[i].len && memchr(args[i].ptr, 0, args[i].len)) return fail("an argument with a 0 in it: ", args[0]);
+    }
+    if (options.folder.len && !file.is_folder(options.folder)) return fail("there is no folder ", options.folder);
+    return begin(args, &options);
+}
+
+/// Has it ended? Then its exit code is in *code. Doesn't wait. (There may
+/// still be something to read.)
+bool ended(Process *p, int *code = NULL) {
+    if (p.on && !p.over) p.over = look(p);
+    if (code) *code = p.on ? p.code : -1;
+    return !p.on || p.over;
+}
+
+/// Waits till it ends: its exit code. What it writes meanwhile is kept
+/// for read.
+int wait(Process *p) {
+    int code;
+    while (!p.ended(&code)) {
+        keep(p);
+        rest(p);
+    }
+    return code;
+}
+
+/// Ends it now, and the programs it started. (ended, wait: a moment later.)
+void kill(Process *p) {
+    if (p.on) end_it(p);
+}
+
+/// What it wrote since the last read (its errors too, if .errors is left
+/// out), as much as buf holds: that part of buf. Empty: nothing now.
+char[..] read(Process *p, char buf[..]) {
+    return get(p, 0, buf);
+}
+
+/// The same for its errors, with .errors = process.APART.
+char[..] read_errors(Process *p, char buf[..]) {
+    return get(p, 1, buf);
+}
+
+/// Everything given back. If it still runs it's ended, with the programs
+/// it started (not with .stays).
+void close(Process *p) {
+    if (!p.on) return;
+    let_go(p);
+    for (int k = 0; k < 2; k++) p.kept[k].free();
+    *p = (Process){};
+}
+
+/// Runs a program to its end: its exit code, -1 if it can't be started
+/// (process.why()). What it writes is added to *out; no out: it goes
+/// where options say, else where this program's does.
+int run(const str.Str args[..], str.Buf *out = NULL, Options options = {}) {
+    if (out) options.output = READ;
+    else if (options.output == READ) options.output = SHOWN;
+    options.stays = false;
+    Process p = start(args, options);
+    if (!p.on) return -1;
+    defer p.close();
+    int code = p.wait();
+    char buf[4096], said[..];
+    while (out && (said = p.read(buf)).len) out.add(said);
+    return code;
+}

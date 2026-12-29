@@ -295,6 +295,7 @@ an example. The comment at the top of each file in `std/` has the details.
 | [`str`](docs/std.md#str) | find, cut, trim and build text |
 | [`file`](docs/std.md#file) | read and write files, make folders |
 | [`watch`](docs/std.md#watch) | know when a file in a folder changes |
+| [`process`](docs/std.md#process) | start another program, read what it writes, end it |
 | [`json`](docs/std.md#json) | read and write JSON |
 | `zlib`, `sha256` | unpack zlib data; SHA-256 |
 
