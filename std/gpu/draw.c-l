@@ -571,8 +571,7 @@ static {
     // An indirect draw's stored slices' buffers into run (ind_buf, cnt_buf):
     // NULL, or why not.
     const char *indirect_buffers(Run *run) {
-        bool overlap;
-        int at = stored_at((void *)run.ind_ptr, run.ind_len, run.ind_stride, &overlap);
+        int at = stored_as(run.ind_ptr, run.ind_len);
         if (at < 0) {
             return "gpu.draw: its .indirect slice isn't stored (gpu.store it: a run fills it on the GPU)";
         }
@@ -583,7 +582,7 @@ static {
         run.ind_buf = stored[(size_t)at].on.buf;
         run.cnt_buf = 0;
         if (run.cnt_ptr) {
-            at = stored_at((void *)run.cnt_ptr, run.cnt_len, sizeof(uint32_t), &overlap);
+            at = stored_as(run.cnt_ptr, run.cnt_len);
             if (at < 0) return "gpu.draw: its .indirect_count slice isn't stored (gpu.store it)";
             run.cnt_buf = stored[(size_t)at].on.buf;
         }

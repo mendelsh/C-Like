@@ -1,0 +1,83 @@
+// needs: gpu
+// Many slices stored at once, stored and dropped in no order: each one is
+// found by its place and length alone (also next to others, and empty
+// ones between them), one sharing items with a stored one is refused.
+// Every answer is checked against a plain list of what is stored.
+#import std/gpu
+#import std/random
+#include <stdio.h>
+
+enum { ITEMS = 256, MOST = 64 };
+
+struct Held {
+    size_t from, len;
+    float value;                 // what its items were when stored
+};
+
+void add(size_t i, float a[..], float x) {
+    a[i] += x;
+}
+
+int main() {
+    defer gpu.close();
+    static float items[ITEMS];
+    Held held[MOST];
+    size_t n = 0, most = 0;
+    random.Rand r = random.seeded(7);
+    int stores = 0, refused = 0, drops = 0, wrong = 0;
+    for (int step = 0; step < 1500; step++) {
+        size_t from = r.below(ITEMS - 8), len = r.below(8);   // (0: an empty one)
+        size_t known = n;
+        if (n && r.below(3) == 0) {              // (one that is stored, again)
+            known = r.below(n);
+            from = held[known].from;
+            len = held[known].len;
+        }
+        float s[..] = items[from .. from + len];
+        bool shares = false;
+        known = n;
+        for (size_t i = 0; i < n; i++) {
+            Held h = held[i];
+            if (h.from == from && h.len == len) known = i;
+            else if (len && h.len && from < h.from + h.len && h.from < from + len) shares = true;
+        }
+        if (r.below(5) < 3 && (known < n || n < MOST)) {
+            float value = (float)step;
+            for (size_t i = 0; i < len; i++) s[i] = value;
+            bool ok = gpu.store(s), want = known < n || !shares;
+            if (ok != want) wrong++;
+            if (!want) {
+                refused++;
+                continue;
+            }
+            stores++;
+            if (known == n) n++;
+            held[known] = (Held){from, len, value};
+            if (n > most) most = n;
+        } else {
+            for (size_t i = 0; i < len; i++) s[i] = -1;
+            bool ok = gpu.load(s);
+            if (ok != (known < n)) wrong++;
+            for (size_t i = 0; i < len; i++) {
+                if (s[i] != (known < n ? held[known].value : -1.0f)) wrong++;
+            }
+            gpu.drop(s);                         // (not stored: nothing)
+            if (known < n) {
+                held[known] = held[--n];
+                drops++;
+            }
+        }
+    }
+    printf("stored %s, refused %s, dropped %s, %s at once; wrong answers: %d\n", stores > 300 ? "many" : "few",
+           refused > 100 ? "many" : "few", drops > 100 ? "many" : "few", most > 20 ? "many" : "few", wrong);
+    // the ones left: a run changes them there, in place
+    int bad = 0;
+    for (size_t i = 0; i < n; i++) {
+        float s[..] = items[held[i].from .. held[i].from + held[i].len];
+        if (!s.len) continue;
+        if (!gpu.run(s.len, add, {gpu.INDEX, s, 0.5f}) || !gpu.load(s)) bad++;
+        for (size_t k = 0; k < s.len; k++) bad += s[k] != held[i].value + 0.5f;
+    }
+    printf("the rest, changed there by runs: %s\n", bad ? "WRONG" : "right");
+    return 0;
+}

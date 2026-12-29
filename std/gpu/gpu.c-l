@@ -333,6 +333,7 @@ void close(void) {
     kept = list.free(kept);
     kept_bytes = 0;
     stored = list.free(stored);
+    stored_places = list.free(stored_places);
     gen++;
     instance = NULL;
     dev = NULL;

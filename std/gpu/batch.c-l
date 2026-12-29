@@ -200,18 +200,84 @@ static {
     typedef [Stored]list.List Storeds;
     Storeds stored;
 
-    // The stored slice that is (ptr, len), or -1; *overlap: one that
-    // shares items with it but isn't it.
-    int stored_at(void *ptr, size_t len, size_t size, bool *overlap) {
-        *overlap = false;
-        const unsigned char *lo = ptr, *hi = lo + len * size;
-        for (size_t i = 0; i < stored.len; i++) {
-            Stored *sd = &stored[i];
-            if (sd.ptr == ptr && sd.len == len) return (int)i;
-            const unsigned char *slo = sd.ptr, *shi = slo + sd.len * sd.size;
-            if (len && sd.len && lo < shi && slo < hi) *overlap = true;
+    // Where each stored slice is here, in order (by ptr, then len), so one
+    // is found by halving: each slice of each draw is looked up. Stored
+    // slices share no items (store_now refuses it), so only the ones next
+    // to a slice can share some with it.
+    struct StoredPlace {
+        uintptr_t ptr;
+        size_t len;
+        size_t bytes;                // its items' size here
+        size_t at;                   // stored[at]
+    };
+    typedef [StoredPlace]list.List StoredPlaces;
+    StoredPlaces stored_places;
+
+    // The first place not before (ptr, len) (stored_places.len: none).
+    size_t place_of(uintptr_t ptr, size_t len) {
+        size_t lo = 0, n = stored_places.len;
+        while (n) {
+            size_t half = n / 2;
+            const StoredPlace *p = &stored_places[lo + half];
+            if (p.ptr < ptr || (p.ptr == ptr && p.len < len)) {
+                lo += half + 1;
+                n -= half + 1;
+            } else {
+                n = half;
+            }
         }
+        return lo;
+    }
+
+    // The stored slice that is (ptr, len), or -1.
+    int stored_as(const void *ptr, size_t len) {
+        size_t k = place_of((uintptr_t)ptr, len);
+        if (k == stored_places.len) return -1;
+        const StoredPlace *p = &stored_places[k];
+        return p.ptr == (uintptr_t)ptr && p.len == len ? (int)p.at : -1;
+    }
+
+    // The same; *overlap: one that shares items with it but isn't it.
+    int stored_at(const void *ptr, size_t len, size_t size, bool *overlap) {
+        *overlap = false;
+        uintptr_t lo = (uintptr_t)ptr, hi = lo + len * size;
+        size_t k = place_of(lo, len);
+        if (k < stored_places.len && stored_places[k].ptr == lo && stored_places[k].len == len) {
+            return (int)stored_places[k].at;
+        }
+        if (!len) return -1;
+        size_t before = k, after = k;            // (the empty ones share nothing: past them)
+        while (before && !stored_places[before - 1].bytes) before--;
+        while (after < stored_places.len && !stored_places[after].bytes) after++;
+        *overlap = (before && stored_places[before - 1].ptr + stored_places[before - 1].bytes > lo) ||
+                   (after < stored_places.len && stored_places[after].ptr < hi);
         return -1;
+    }
+
+    // sd kept: its place in stored, or -1 (no memory).
+    int stored_add(Stored sd) {
+        size_t at = stored.len;
+        stored.push(sd);
+        if (stored.len == at) return -1;
+        size_t had = stored_places.len;
+        StoredPlace p = {(uintptr_t)sd.ptr, sd.len, sd.len * sd.size, at};
+        stored_places.insert(place_of(p.ptr, p.len), p);
+        if (stored_places.len == had) {
+            stored.len--;
+            return -1;
+        }
+        return (int)at;
+    }
+
+    // stored[at] forgotten (the last one takes its place).
+    void stored_remove(size_t at) {
+        stored_places.remove(place_of((uintptr_t)stored[at].ptr, stored[at].len));
+        size_t end = stored.len - 1;
+        if (at != end) {
+            stored[at] = stored[end];
+            stored_places[place_of((uintptr_t)stored[at].ptr, stored[at].len)].at = at;
+        }
+        stored.len--;
     }
 
     // One recorded gpu.add (or gpu.draw: draw.c-l).
@@ -415,8 +481,7 @@ static {
     // items with another one.
     int slot_for(State *st, const AnySlice *sv_in, const Param *pa) {
         const AnySlice *sv = sv_in;
-        bool overlap;
-        if (st.snapshot && pa.kind == 2 && sv_in.len && stored_at(sv_in.ptr, sv_in.len, pa.size, &overlap) < 0) {
+        if (st.snapshot && pa.kind == 2 && sv_in.len && stored_as(sv_in.ptr, sv_in.len) < 0) {
             // read now (the program may change it after): a copy of its own,
             // in a slot of its own (no other slice is it or shares its items);
             // the same as its last copy (unchanged since the draw before:

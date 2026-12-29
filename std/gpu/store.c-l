@@ -60,8 +60,12 @@ bool store_now(void *slice, size_t size, int conv, const Leaf *leaves, int nleav
             mem.free(sd.leaves);
             return false;
         }
-        stored.push(sd);
-        at = (int)stored.len - 1;
+        at = stored_add(sd);
+        if (at < 0) {
+            mem_put(&sd.on);
+            mem.free(sd.leaves);
+            return fail("no memory");
+        }
     }
     return stored_copy(&stored[(size_t)at], true);
 }
@@ -72,8 +76,7 @@ bool load_now(void *slice, size_t size, int conv, const Leaf *leaves, int nleave
     (void)nleaves;
     why_text[0] = '\0';
     AnySlice *sv = slice;
-    bool overlap;
-    int at = ready ? stored_at(sv.ptr, sv.len, size, &overlap) : -1;
+    int at = ready ? stored_as(sv.ptr, sv.len) : -1;
     if (at < 0) return fail("gpu.load: this slice isn't stored on the GPU (gpu.store it first)");
     if (stored[(size_t)at].size != size || stored[(size_t)at].conv != conv ||
         stored[(size_t)at].gpu_size != gpu_size) {
@@ -88,15 +91,14 @@ bool drop_now(void *slice, size_t size, int conv, const Leaf *leaves, int nleave
     (void)leaves;
     (void)nleaves;
     (void)gpu_size;
+    (void)size;
     why_text[0] = '\0';
     AnySlice *sv = slice;
-    bool overlap;
-    int at = ready ? stored_at(sv.ptr, sv.len, size, &overlap) : -1;
+    int at = ready ? stored_as(sv.ptr, sv.len) : -1;
     if (at < 0) return true;
     flush_textures();                            // (draws into targets reading it, sent first)
     later((Gone){.on = stored[(size_t)at].on}, false);   // (given back once the GPU is done with it)
     mem.free(stored[(size_t)at].leaves);
-    stored[(size_t)at] = stored[stored.len - 1];
-    stored.len--;
+    stored_remove((size_t)at);
     return true;
 }
