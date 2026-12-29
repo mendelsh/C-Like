@@ -99,6 +99,7 @@ struct File {
     [bool]list.List dead;      // per token: in an #if branch the C compiler
                                // skips, for certain (load's mark_dead);
                                // empty: none is
+    [bool]list.List unsure;    // per token: in one clc can't decide; the same
     [Import]list.List imports;
 
     // C headers: #include "x.h" (and <x.h>) lines are read too, only to
@@ -208,6 +209,7 @@ void free_file(File *f) {
     f.lead.free();
     f.hidden.free();
     f.dead.free();
+    f.unsure.free();
     for (size_t i = 0; i < f.imports.len; i++) f.imports[i].prefix.free();
     f.imports.free();
     f.headers.free();

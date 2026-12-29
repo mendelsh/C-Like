@@ -1,0 +1,55 @@
+// needs: gpu
+// #if in GPU code: the branch the C compiler reads is the one that runs
+// (statements, defers, a switch's cases, what the GPU can't do in a branch
+// left out), the same as on the CPU.
+#import std/gpu
+#include <stdio.h>
+
+#define HERE 1
+
+void branches(size_t i, int a[..], int x) {
+    #ifdef NOWHERE
+    a[i] = 1;
+    defer a[i] += 10;
+    printf("not on the GPU\n");
+    #else
+    a[i] = 2;
+    #endif
+    #if HERE > 0
+    int n = 100;
+    defer a[i] += n;
+    #elif HERE
+    float n = 5;
+    #endif
+    #ifndef HERE
+    return;
+    #endif
+    switch (x + (int)i) {
+    #ifdef NOWHERE
+    case 0:
+        a[i] += 5;
+        break;
+    #endif
+    case 1:
+        a[i] += 1000;
+        break;
+    #ifdef HERE
+    case 2:
+        a[i] += 2000;
+        break;
+    #endif
+    default:
+        a[i] += 3000;
+    }
+    if (i == 3) return;
+    a[i] += 10000;
+}
+
+int main(void) {
+    defer gpu.close();
+    int a[4] = {}, b[4] = {};
+    if (!gpu.run(4, branches, {gpu.INDEX, a, 0})) printf("%s\n", gpu.why());
+    for (size_t i = 0; i < 4; i++) branches(i, b, 0);
+    for (int i = 0; i < 4; i++) printf("%d %s\n", a[i], a[i] == b[i] ? "the same" : "DIFFERENT");
+    return 0;
+}

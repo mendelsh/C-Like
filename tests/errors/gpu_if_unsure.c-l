@@ -1,0 +1,9 @@
+// #if in GPU code that clc can't work out (a macro with arguments)
+#import std/gpu
+#define F(x) x
+void f(size_t i, int a[..]) {
+    #if F(1)
+    a[i] = 1;
+    #endif
+}
+int main(void) { int a[2]; gpu.run(2, f, {gpu.INDEX, a}); return 0; }

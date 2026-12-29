@@ -1,0 +1,2 @@
+tests/errors/gpu_if_unsure.c-l:6:5: error: can't run on the GPU: this is in an #if clc can't work out (GPU code is made by clc, so it has to know which branch is there)
+tests/errors/gpu_if_unsure.c-l:9:28: note: on the GPU because of this gpu.run: f

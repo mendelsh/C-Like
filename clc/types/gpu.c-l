@@ -382,8 +382,20 @@ static {
         gpu_generic = caller;
     }
 
+    // Is func in a branch of an #if the C compiler skips, or may?
+    bool in_skipped(const program.File *f, const ast.Node *func) {
+        size_t i = func.first;
+        return (i < f.dead.len && f.dead[i]) || (i < f.unsure.len && f.unsure[i]);
+    }
+
+    // Is n in a branch of an #if the C compiler skips? (Not in the GPU's
+    // code then either.)
+    bool left_out(const Typer *t, const ast.Node *n) {
+        return !t.all_there && n.first < t.f.dead.len && t.f.dead[n.first];
+    }
+
     void gpu_walk(GpuCheck *c, Typer *t, ast.Node *n) {
-        if (!n || c.failed) return;
+        if (!n || c.failed || left_out(t, n)) return;
         size_t mark = t.vars.len;
         program.File *g = t.f;
         switch (n.kind) {
@@ -496,6 +508,7 @@ static {
         defer t.vars.free();
         t.f = g;
         t.toks = g.tokens;
+        t.all_there = in_skipped(g, func);
         Type *ret = item_type(g, func, func.name, true);
         const char *p = gpu_type_problem(ret, false);
         if (p) {

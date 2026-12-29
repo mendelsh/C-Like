@@ -265,6 +265,8 @@ end of pass 1
 -1
 ```
 
+A defer inside an `#if` runs only if the C compiler reads that branch.
+
 `if (x) defer f();` is an error (the `if`'s statement is its own block,
 so it would run right away): write `defer if (x) f();`.
 

@@ -1210,9 +1210,10 @@ static {
         bool was_label = false;
         for (size_t k = 0; k < body.kids.len && !g.c.failed; k++) {
             ast.Node *c = body.kids[k];
-            bool is_label = c.kind == ast.CASE || c.kind == ast.DEFAULT;
+            bool is_label = (c.kind == ast.CASE || c.kind == ast.DEFAULT) && !left_out(t, c);
             at.push(!is_label ? 0 : was_label ? at[k - 1] : m.new_id());
             was_label = is_label;
+            if (!is_label) continue;
             if (c.kind == ast.DEFAULT) other = at[k];
             if (c.kind != ast.CASE) continue;
             spirv.Value x = m.convert(gc_expr(g, t, c.kids[0]), v.ty);
@@ -1255,7 +1256,12 @@ static {
 
     void gc_stmt(GpuCode *g, Typer *t, ast.Node *n) {
         spirv.Module *m = &g.m;
-        if (!n || g.c.failed) return;
+        if (!n || g.c.failed || left_out(t, n)) return;
+        if (!t.all_there && n.first < t.f.unsure.len && t.f.unsure[n.first]) {
+            gc_error(g, t.f, n.first, "this is in an #if clc can't work out (GPU code is made by clc, so it "
+                     "has to know which branch is there)");
+            return;
+        }
         if (m.fn.dead && n.kind != ast.DECL) return;     // (after a return, a break)
         switch (n.kind) {
         case ast.DECL:
@@ -2000,6 +2006,7 @@ static {
         defer t.vars.free();
         t.f = f;
         t.toks = f.tokens;
+        t.all_there = in_skipped(f, func);
         g.ret_type = gpu_type(item_type(f, func, func.name, true));
         spirv.Ty *ret = gc_type(g, f, func.name, g.ret_type);
         if (!ret) return none;

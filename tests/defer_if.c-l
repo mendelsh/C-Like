@@ -1,0 +1,178 @@
+// A defer in an #if: it runs if the C compiler reads that branch, and only
+// then (its variables are there only then too), however its block is left:
+// at the end, by return, break, continue, goto. A block that ends with a
+// return in a branch left out still runs its defers.
+#include <stdio.h>
+
+#define HERE 1
+
+void say(const char *s) {
+    printf("%s ", s);
+}
+
+void add(int *x) {
+    printf("%d ", *x);
+}
+
+void ends(void) {
+    defer say("always");
+    #ifdef NOWHERE
+    int line = 1;
+    defer add(&line);
+    #else
+    say("else");
+    #endif
+    #ifdef HERE
+    int other = 2;
+    defer add(&other);
+    #endif
+    say("end:");
+}
+
+int returns(int x) {
+    #if defined(NOWHERE)
+    int a = 1;
+    defer add(&a);
+    #elif defined(HERE)
+    int b = 2;
+    defer add(&b);
+    if (x == 1) return b;                    // (in the branch itself)
+    #else
+    int c = 3;
+    defer { add(&c); say("c"); }
+    #endif
+    defer say("last");
+    if (x == 2) return 20;
+    return 30;
+}
+
+void loops(void) {
+    for (int i = 0; i < 4; i++) {
+        #ifdef NOWHERE
+        int gone = i;
+        defer add(&gone);
+        #endif
+        #if HERE
+        #if HERE > 0
+        int twice = 2 * i;
+        defer add(&twice);
+        #endif
+        #endif
+        if (i == 1) continue;
+        if (i == 2) break;
+        say("body");
+    }
+}
+
+void left_out_return(void) {
+    defer say("still runs");
+    say("block:");
+    #ifdef NOWHERE
+    return;
+    #endif
+}
+
+int left_out_value(void) {
+    int n = 5;
+    {
+        defer n++;
+        #ifdef NOWHERE
+        return 1;
+        #endif
+    }
+    #ifdef HERE
+    return n;
+    #endif
+}
+
+void cases(int x) {
+    switch (x) {
+    case 0:
+        say("zero");
+        #ifdef HERE
+        defer say("here's");
+        #else
+        int no = 1;
+        defer add(&no);
+        #endif
+        #ifdef NOWHERE
+        defer say("left out");
+        #endif
+    case 1:
+        say("one");
+        break;
+    }
+}
+
+void jumps(void) {
+    {
+        #ifdef NOWHERE
+        int no = 1;
+        defer add(&no);
+        #else
+        int yes = 7;
+        defer add(&yes);
+        #endif
+        goto out;
+    }
+out:
+    say("out");
+}
+
+// a defer's own block with one in it, copied to two exits
+void inside(int x) {
+    defer {
+        #ifdef NOWHERE
+        int no = 1;
+        defer add(&no);
+        #else
+        int in = 8;
+        defer add(&in);
+        #endif
+        say("in the defer");
+    }
+    if (x) return;
+    say("on");
+}
+
+[T] T kept(T v) {
+    #ifdef NOWHERE
+    T no = v;
+    defer add(&no);
+    #else
+    T yes = v;
+    defer printf("(%d) ", (int)yes);
+    #endif
+    return v + 1;
+}
+
+#ifdef HERE
+void whole(void) {                           // (all of it in one #if)
+    defer say("whole");
+    say("the");
+}
+#endif
+
+int main(void) {
+    ends();
+    printf("\n");
+    for (int x = 1; x < 4; x++) printf("%d\n", returns(x));
+    loops();
+    printf("\n");
+    left_out_return();
+    printf("%d\n", left_out_value());
+    cases(0);
+    printf("| ");
+    cases(1);
+    printf("\n");
+    jumps();
+    printf("\n");
+    inside(1);
+    printf("| ");
+    inside(0);
+    printf("\n");
+    printf("%d %g\n", kept(3), kept(1.5));
+    whole();
+    printf("line %d\n", __LINE__);
+    return 0;
+}

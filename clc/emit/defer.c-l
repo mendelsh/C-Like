@@ -22,6 +22,11 @@
 // before the switch: a declaration inside it isn't run), and its copies
 // run only if the flag is set.
 //
+// A defer in an #if of its block is there only if the C compiler reads
+// that branch: a #define where it is, its copies in an #ifdef of that name
+// (#undef at the block's end). C decides, not clc: the output is also
+// compiled elsewhere.
+//
 // Not supported (an error): defer not directly inside { }, return / goto
 // / break / continue that jump out of the deferred code.
 #module emit
@@ -69,6 +74,47 @@ static {
         ast.Node *defer;
         const char *flag;
     };
+
+    // A defer in an #if: its copies are in #ifdef of this name.
+    struct InIf {
+        ast.Node *defer;
+        const char *name;
+    };
+
+    // Is token i in an #if that begins after token from?
+    bool in_if(Emitter *e, size_t from, size_t i) {
+        int depth = 0;
+        for (size_t k = from; k < i; k++) {
+            if (e.toks[k].kind != text.DIRECTIVE) continue;
+            str.Str t = e.toks[k].text;
+            size_t at = 0;
+            while (at < t.len && (t[at] == ' ' || t[at] == '\t' || t[at] == '#')) at++;
+            if (str.starts_with(t[at..], "if")) depth++;    // (#ifdef, #ifndef)
+            else if (str.starts_with(t[at..], "endif")) depth--;
+        }
+        return depth > 0;
+    }
+
+    const char *if_name_of(ast.Node *defer) {
+        for (size_t i = 0; i < in_ifs.len; i++) {
+            if (in_ifs[i].defer == defer) return in_ifs[i].name;
+        }
+        return NULL;
+    }
+
+    // (a few bytes, kept for the run)
+    const char *kept_name(const char *what, int n) {
+        char name[64];
+        snprintf(name, sizeof name, "%s%s_%d", PREFIX, what, n);
+        size_t len = strlen(name);
+        char *kept = malloc(len + 1);
+        if (!kept) {
+            fprintf(stderr, "clc: out of memory\n");
+            exit(1);
+        }
+        memcpy(kept, name, len + 1);
+        return kept;
+    }
 
     void collect_labels(Emitter *e, ast.Node *n, LabelAt *path) {
         if (n.kind == ast.BLOCK) {
@@ -145,7 +191,12 @@ static {
 
     // Writes one copy of the deferred statement.
     void emit_copy(Emitter *e, ast.Node *defer) {
-        const char *flag = flag_of(defer);
+        const char *flag = flag_of(defer), *name = if_name_of(defer);
+        if (name) {
+            e.out.add("\n#ifdef ");
+            e.out.add(str.from_c(name));
+            e.out.push('\n');
+        }
         if (flag) {                                // if it ran: if (cl_defer_1) { ... }
             e.out.add("if (");
             e.out.add(str.from_c(flag));
@@ -153,6 +204,7 @@ static {
         }
         emit_copy_body(e, defer);
         if (flag) e.out.push('}');
+        if (name) e.out.add("\n#endif\n");       // (a #line or a copy's next)
     }
 
     void emit_copy_body(Emitter *e, ast.Node *defer) {
@@ -290,14 +342,26 @@ static {
                 str.Str lt = e.toks[kid.last].text;
                 const char *end = lt.ptr + lt.len;
                 const char *flag = flag_of(kid);
-                if (flag) {                        // (a case after it: it ran)
-                    e.out.add(str.from_c(flag));
-                    e.out.add(" = 1;");
-                }
                 for (const char *c = e.pos; c < end; c++) {
                     if (*c == '\n') e.out.push('\n');
                 }
                 e.pos = end;
+                if (in_if(e, block.first, kid.first)) {
+                    const char *name = if_name_of(kid);
+                    if (!name) {                   // (had: in a defer's body, written again)
+                        name = kept_name("defer_in_if", (int)in_ifs.len + 1);
+                        InIf c = { kid, name };
+                        in_ifs.push(c);
+                    }
+                    e.out.add("\n#define ");
+                    e.out.add(str.from_c(name));
+                    e.out.add(" 1");
+                    add_line_mark(e, line_after(e, kid.last));
+                }
+                if (flag) {                        // (a case after it: it ran)
+                    e.out.add(str.from_c(flag));
+                    e.out.add(" = 1;");
+                }
             } else {
                 emit_stmt(e, kid, &s);
             }
@@ -305,11 +369,22 @@ static {
             last_stmt = kid;
         }
         // Everything up to the }, then the defers (unless the block ends
-        // with return / break / ..., which already ran them), then the }.
+        // with return / break / ..., which already ran them; one in an #if
+        // may not be there), then the }.
         copy_tokens(e, next, block.last);
-        if (has_defers_to_run(&s, JUMP_END_OF_BLOCK) && !(last_stmt && ends_with_jump(last_stmt))) {
+        if (has_defers_to_run(&s, JUMP_END_OF_BLOCK) &&
+            !(last_stmt && ends_with_jump(last_stmt) && !in_if(e, block.first, last_stmt.first))) {
             emit_defers(e, &s, JUMP_END_OF_BLOCK, line_after(e, block.last - 1));
         }
+        bool undefined = false;
+        for (size_t i = 0; i < s.defers.len; i++) {
+            const char *name = if_name_of(s.defers[i]);
+            if (!name) continue;
+            e.out.add("\n#undef ");
+            e.out.add(str.from_c(name));
+            undefined = true;
+        }
+        if (undefined) add_line_mark(e, line_after(e, block.last - 1));
         copy_tokens(e, block.last, block.last + 1);
     }
 
@@ -410,6 +485,8 @@ static {
         ast.Node *body = sw.kids.len > 1 ? sw.kids[1] : NULL;
         if (!body || body.kind != ast.BLOCK) return 0;
         size_t made = 0;
+        str.Buf unused = {};
+        defer unused.free();
         for (size_t i = 0; i < body.kids.len; i++) {
             if (body.kids[i].kind != ast.DEFER) continue;
             bool case_after = false;
@@ -417,12 +494,8 @@ static {
                 case_after = body.kids[k].kind == ast.CASE || body.kids[k].kind == ast.DEFAULT;
             }
             if (!case_after) continue;
-            char name[64];
-            snprintf(name, sizeof name, "%sdefer_%d", PREFIX, ++flag_count);
-            size_t len = strlen(name);
-            char *kept = malloc(len + 1);          // (a few bytes, kept for the run)
-            memcpy(kept, name, len + 1);
-            Flagged f = { body.kids[i], kept };
+            const char *name = kept_name("defer", ++flag_count);
+            Flagged f = { body.kids[i], name };
             flagged.push(f);
             if (made++ == 0) {
                 copy_to(e, e.toks[sw.first].text.ptr);
@@ -432,8 +505,14 @@ static {
             }
             e.out.add(str.from_c(name));
             e.out.add(" = 0");
+            if (in_if(e, body.first, body.kids[i].first)) {   // (maybe not there: no "unused" warning)
+                unused.add("(void)");
+                unused.add(str.from_c(name));
+                unused.add("; ");
+            }
         }
         if (made) e.out.add("; ");
+        e.out.add(unused);
         return made;
     }
 
@@ -488,16 +567,19 @@ static {
 }
 
 // The function's labels (emit_func_with_defer fills them), its defers
-// with flags, and a count for the flags' names.
+// with flags, a count for the flags' names, and the ones in an #if (named
+// from 1 in each function: #undef after each block).
 static [LabelAt]list.List labels;
 static [Flagged]list.List flagged;
 static int flag_count;
+static [InIf]list.List in_ifs;
 
 // Writes a function that uses defer.
 void emit_func_with_defer(Emitter *e, ast.Node *func) {
     ast.Node *body = func.kids[0];
     labels.clear();
     flagged.clear();
+    in_ifs.clear();
     LabelAt path = {};
     collect_labels(e, body, &path);
     emit_head(e, func, head_opts(e));

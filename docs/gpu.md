@@ -80,6 +80,9 @@ clc checks the function, and all the functions it calls, while it builds.
 
 In GPU code a `{ }` names its type: `(vec.vec3){1, 0, 0}`.
 
+An `#if` in GPU code works as in C. clc itself has to work it out, so one with
+a macro that takes arguments is an error.
+
 `double` and `int64_t` work where the GPU has them.
 
 `clc -print-spirv file.c-l` shows the code the GPU gets (SPIR-V, what Vulkan
