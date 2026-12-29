@@ -6,7 +6,8 @@
 // the tone map (more exposure: brighter; far past 1: near white), a shadow
 // (pbr.shadowed), a double-sided square seen from behind (lit as that
 // side; also mirrored, and its normals leaning), a normal map's bumps on a
-// mirrored uv and from behind. Drawn into pbr.begin's HDR target, then pbr.end onto
+// mirrored uv and from behind, a look with only_color (the picture its
+// stand-ins give; other maps given aren't read). Drawn into pbr.begin's HDR target, then pbr.end onto
 // a picture. Pixels are compared, not printed (GPUs round differently).
 #import std/gfx
 #import std/gfx/pbr
@@ -244,6 +245,25 @@ int main(void) {
         printf("bumps %s: along u to the %s, against v %s\n", views[i], lit[0][0] > lit[0][1] + 0.03f ? "right" : lit[0][0] < lit[0][1] - 0.03f ? "left" : "?",
                lit[1][0] > lit[1][1] + 0.03f ? "up" : lit[1][0] < lit[1][1] - 0.03f ? "down" : "?");
     }
+
+    // only_color: the picture white and flat stand-ins give (within the flat
+    // map's rounding), whatever the maps given are; without it they are read
+    static uint32_t want[W * H];
+    int most[2] = {0, 0};                                // (as only_color, not)
+    for (int k = 0; k < 3; k++) {                        // (stand-ins; only_color; not)
+        pbr.Look l = {{0.8f, 0.6f, 0.4f, 1}, 0.5f, 0.6f, 1, 1, {0.1f, 0, 0.1f}};
+        l.only_color = k == 1;
+        hdr = pbr.begin(&f, pic);
+        gfx.draw_mesh_with(hdr, &ball, &cam, here, pbr.shade, right, sky, cam.pos, l, white, k ? leans[0] : flat,
+                           k ? two : white, k ? two : white, k ? two : white, plain);
+        pbr.end(&f, pic, 1);
+        if (!k) mem.copy(want, px, W * H);
+        for (int i = 0; k && i < W * H * 4; i++) {
+            int d = (int)((uint8_t *)px)[i] - (int)((uint8_t *)want)[i];
+            most[k - 1] = math.max(most[k - 1], d < 0 ? -d : d);
+        }
+    }
+    printf("only a color: the same picture without its maps %d; read when not said %d\n", most[0] <= 4, most[1] > 20);
 
     // pbr.end's tone map in a program's own draw, into a batch: the same picture
     static uint32_t own[W * H];

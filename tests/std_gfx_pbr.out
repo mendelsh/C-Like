@@ -15,4 +15,5 @@ two sides: the front lit 1, from behind dark 1; double-sided lit the same 1, mir
 bumps as it is: along u to the right, against v up
 bumps uv mirrored: along u to the left, against v up
 bumps from behind: along u to the right, against v down
+only a color: the same picture without its maps 1; read when not said 1
 tone_map in a batch: 0 pixels not the same

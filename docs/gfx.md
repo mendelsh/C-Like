@@ -332,6 +332,11 @@ In your own code: `pbr.cell_of(view, pixel, world, eye)`.
 **Both sides**: a model's double-sided material (leaves, cloth, paper) is lit
 right from behind too. For a look of your own: `look.double_sided = 1`.
 
+**Only a color**: a model's part with no other textures than its color is drawn
+faster: `pbr.look_of(p)` sees it (`p.only_color()`), and the others aren't read.
+For a look of your own: `look.only_color = 1`; the textures you give in the
+others' places don't matter then.
+
 **Your own material**: `pbr.shade` is two steps. Take them apart and change
 what's between them:
 

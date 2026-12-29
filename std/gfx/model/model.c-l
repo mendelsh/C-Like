@@ -123,6 +123,7 @@ struct Material {
     // base color, normal, metallic-roughness, occlusion, emissive, in
     // that order (std/gfx/pbr's shade takes them: p.look.uvs)
     gfx.UV uvs[5];
+    gpu.Texture none[2];         // the stand-ins a texture the file hasn't is: white, a flat normal
 };
 
 struct Part {
@@ -475,7 +476,8 @@ Model of(const gltf.Model *g, Kind kind = SIMPLE, Settings set = {}) {
             Material *look = &part.look;
             *look = (Material){.normal_texture = flat, .metal_texture = white, .occlusion_texture = white,
                                .emissive_texture = white, .metallic = 1, .roughness = 1, .normal_scale = 1,
-                               .occlusion = 1, .alpha = gltf.OPAQUE, .alpha_cutoff = 0.5f};
+                               .occlusion = 1, .alpha = gltf.OPAQUE, .alpha_cutoff = 0.5f,
+                               .none = {white, flat}};
             if (p.material >= 0 && made) {
                 const gltf.Material *gm = &g.materials[(size_t)p.material];
                 gltf.TextureRef refs[5] = {gm.base_texture, gm.normal_texture, gm.metal_texture,
@@ -521,6 +523,16 @@ void update(Model *m, const gltf.Model *g) {
         p.visible = g.draws[(size_t)p.draw].visible;
         if (p.material >= 0 && (size_t)p.material < g.materials.len) factors(p, &g.materials[(size_t)p.material]);
     }
+}
+
+/// Whether p's look has no texture but its base color's: the others are
+/// stand-ins, so a paint function doesn't need to read them (std/gfx/pbr's
+/// don't: pbr.look_of(p) says so).
+bool only_color(const Part *p) {
+    const Material *l = &p.look;
+    uint32_t white = l.none[0].id, flat = l.none[1].id;
+    return white && l.metal_texture.id == white && l.occlusion_texture.id == white &&
+           l.emissive_texture.id == white && l.normal_texture.id == flat;
 }
 
 /// Frees m (its meshes' copies on the GPU too; g's arrays stay g's).

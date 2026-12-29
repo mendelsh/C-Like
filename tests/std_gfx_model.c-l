@@ -111,6 +111,7 @@ int main(void) {
     printf("FULL: textures %zu, normal flat %d, metal white %d, roughness %g, base made %d\n", m3.textures.len,
            k.normal_texture.id == m3.textures[1].id, k.metal_texture.id == m3.textures[0].id, k.roughness,
            m3.parts[0].base_texture.id != m3.textures[0].id);
+    printf("only a color: %d\n", m3.parts[0].only_color());
     model.Model m3b = model.of(&g2, model.FULL, {.aniso = 16});
     printf("FULL's aniso: %d by default, %d with {.aniso = 16}\n", m3.parts[0].base_texture.aniso,
            m3b.parts[0].base_texture.aniso);
@@ -261,6 +262,7 @@ int main(void) {
         vec.vec4 c = gpu.sample(read7[k], (vec.vec2){0.5f, 0.5f});
         printf("%s: %.0f %.0f %.0f %.0f\n", what7[k], c.x * 255, c.y * 255, c.z * 255, c.w * 255);
     }
+    printf("only a color: ones with maps %d %d\n", m7.parts[0].only_color(), m7.parts[1].only_color());
     // compressed by default (BC4, BC5, BC1 for what isn't a color); NONE: as read
     printf("formats: %d %d %d (BC4 BC5 BC1: %d %d %d)\n", gpu.format_of(read7[0]), gpu.format_of(read7[1]),
            gpu.format_of(read7[2]), gpu.BC4, gpu.BC5, gpu.BC1);
