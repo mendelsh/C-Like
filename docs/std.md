@@ -406,6 +406,9 @@ Good to know:
 - With `.stays = true` it runs on after `close` (to open an editor or a browser).
 - If your own program crashes: on Windows the other one ends too, on Linux and
   macOS it runs on.
+- The same with Ctrl+C in a terminal: on Linux and macOS it ends your program
+  only. To end the other one too, catch `SIGINT` and call
+  `kill(-p.pid, SIGTERM)` there (C's `kill`; the `-` means its whole group).
 - A `.bat` or `.cmd` file needs its shell: `{"cmd", "/c", "it.bat"}`.
 
 ```c
