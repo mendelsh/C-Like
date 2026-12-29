@@ -71,13 +71,13 @@ static {
         return i < w.f.replace.len ? w.f.replace[i] : NULL;
     }
 
-    bool is_field_call(Typer *w, ast.Node *n, const char *name) {
+    bool is_field_call(program.File *f, ast.Node *n, const char *name) {
         ast.Node *callee = n.kids[0];
         if (callee.kind != ast.NAME) return false;
-        str.Str ct = w.toks[callee.first].text;
+        str.Str ct = f.tokens[callee.first].text;
         str.Str nm = str.from_c(name);
         if (ct.len < nm.len || !str.eq(ct[ct.len - nm.len..], nm)) return false;   // (cheap first)
-        const char *c = module_c_name(w.f, callee.first);
+        const char *c = module_c_name(f, callee.first);
         return c && is_c_name(c, "std_field", nm);
     }
 
@@ -204,7 +204,7 @@ static {
 // field.ITER(thing, n, t, { block }): its block typed once per field
 // (IterUse in w.iters). false if n is not one.
 bool field_iter_call(Typer *w, ast.Node *n) {
-    if (!is_field_call(w, n, "ITER")) return false;
+    if (!is_field_call(w.f, n, "ITER")) return false;
     n.flags |= ast.ITERS | ast.FOLDS;
     if (w.print) return true;
     ast.Node *callee = n.kids[0];
@@ -265,7 +265,7 @@ bool field_iter_call(Typer *w, ast.Node *n) {
 // of the enum, c the constant (of the enum's type), #c its name. false if
 // n is not one.
 bool field_iter_enum_call(Typer *w, ast.Node *n) {
-    if (!is_field_call(w, n, "ITER_ENUM")) return false;
+    if (!is_field_call(w.f, n, "ITER_ENUM")) return false;
     n.flags |= ast.ITERS | ast.FOLDS;
     if (w.print) return true;
     ast.Node *callee = n.kids[0];
@@ -335,7 +335,7 @@ bool field_iter_enum_call(Typer *w, ast.Node *n) {
 // field.name(n, at) inside field.ITER: is this field the one named at?
 // Written as 1 or 0 (like type.kind). false if n is not one.
 bool field_name_call(Typer *w, ast.Node *n) {
-    if (!is_field_call(w, n, "name")) return false;
+    if (!is_field_call(w.f, n, "name")) return false;
     n.flags |= ast.FOLDS;
     if (w.print) return true;
     ast.Node *callee = n.kids[0];

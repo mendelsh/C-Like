@@ -9,7 +9,7 @@
     macro
 )
 
-// The whole file as text (with a '\0' after it), or NULL.
+// The whole file as text (with a '\0' after it; "\r\n" as "\n"), or NULL.
 char *read_file(const char *path, size_t *len) {
     FILE *f = fopen(path, "rb");
     if (!f) return NULL;
@@ -23,8 +23,13 @@ char *read_file(const char *path, size_t *len) {
         free(data);
         return NULL;
     }
-    data[size] = '\0';
-    *len = (size_t)size;
+    size_t n = 0;
+    for (size_t i = 0; i < (size_t)size; i++) {
+        if (data[i] == '\r' && i + 1 < (size_t)size && data[i + 1] == '\n') continue;
+        data[n++] = data[i];
+    }
+    data[n] = '\0';
+    *len = n;
     return data;
 }
 

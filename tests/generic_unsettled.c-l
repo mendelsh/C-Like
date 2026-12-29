@@ -1,0 +1,52 @@
+// A generic function called with its type written, [T]f(), where the type
+// is settled late: in a branch left out for this T (no copy is made for
+// it: words of a struct would be an error), and in a field.ITER's block
+// with the block's name for the field's type ([t]f()), also as a value,
+// with two types, calling itself, and in generics.
+#import std/field
+#import std/type
+#include <stdio.h>
+enum Color { RED, GREEN };
+struct Q { int a; Color c; };
+struct P { int x; double y; char z[3]; Q q; Q *at; };
+[T] size_t size(void) { return sizeof(T); }
+[T, U] size_t two(const T *a, U b) { (void)a; (void)b; return sizeof(T) * 100 + sizeof(U); }
+[E] void words(void) { field.ITER_ENUM(E, c, { printf("%s ", #c); }); }
+[S] int fields(void) {
+    int n = 0;
+    field.ITER(S, f, t, {
+        if (type.kind(t, struct)) n += [t]fields();
+        else if (type.kind(t, enum)) { [t]words(); n++; }
+        else n++;
+    });
+    return n;
+}
+[T] size_t both(T v) { return [T]size() + [T *]size(); }
+[S] void holds(const S *s) {
+    field.ITER(*s, f, t, {
+        size_t (*g)(void) = [t]size;
+        const t *p = &s.f;
+        printf("%s %zu %zu %zu; ", #f, g(), [t]both(s.f), [t, int]two(p, 1));
+    });
+    printf("\n");
+}
+[T] void concrete(T v) { (void)v; field.ITER(Q, f, t, { printf("%zu ", [t]size() + [T]size()); }); printf("\n"); }
+[T] void tell(const T *x) {
+    (void)x;
+    if (type.kind(T, enum)) { [T]words(); } else { printf("not an enum"); }
+    printf("\n");
+}
+
+int main(void) {
+    P p = {};
+    tell(&p);
+    tell(&p.q.c);
+    printf("%d fields\n", [P]fields());
+    Q q = {1, GREEN};
+    holds(&q);
+    concrete(2.5);
+    concrete('a');
+    field.ITER(P, n, t, { printf("%s %zu, ", #n, [t]size()); });
+    printf("\n");
+    return 0;
+}

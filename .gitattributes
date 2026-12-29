@@ -1,3 +1,8 @@
+# "\n" ends the lines on every system, Windows too
+* text=auto eol=lf
+# (this one tests the other kind)
+tests/crlf.c-l -text
+
 # How GitHub shows the files (nothing here changes a build).
 # c-like: its colors are C's
 *.c-l linguist-language=C

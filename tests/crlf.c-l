@@ -1,0 +1,26 @@
+// This file has Windows' line ends (CRLF, as git's core.autocrlf makes
+// them): a condition, a macro and a string that go on in the next line.
+#include <stdio.h>
+#define A 1
+#if A && \
+    !defined(NOPE)
+#define TWICE(x) \
+    ((x) * 2)
+#endif
+#if defined(NOPE) || \
+    A > 1
+#error "not here"
+#endif
+
+// a comment that goes on \
+   in the next line
+const char *s = "one \
+two";
+
+int main(void) {
+    /* and one of
+       two lines */
+    printf("%d %s %zu\n", TWICE(4), s, sizeof("a\
+b"));
+    return 0;
+}

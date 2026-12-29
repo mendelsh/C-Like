@@ -1395,6 +1395,28 @@ static {
         if (value) w.indent--;
     }
 
+    // [T]f typed in a version's body, or in one copy of a field.ITER's
+    // block ([t]f, t the field's type): its version made now that its types
+    // are known (so none for a branch left out); in a copy, written as it.
+    // (Elsewhere generic_versions made it.)
+    void instance_use(Typer *w, ast.Node *n) {
+        if (w.in_generic) {                          // (T open)
+            if (w.copy_texts) open_kind(w);
+            return;
+        }
+        if (!w.ver && !w.copy_texts) return;
+        program.File *owner;
+        ast.Node *def = generic_lookup(w.f, n.name, false, &owner);
+        Type *types[MAX_TYPE_PARAMS];
+        if (!def || !generic_instance_args(w.f, n, owner, def, types, NULL)) return;
+        for (size_t k = 0; k < def.names.len && k < MAX_TYPE_PARAMS; k++) types[k] = bound_type(w.f, types[k]);
+        const char *name = generic_version(gen_file(w), owner, def, types[0..def.names.len], gen_item(w));
+        if (!w.copy_texts) return;
+        tw_set(w, n.first, str.from_c(name));
+        for (size_t i = n.first + 1; i <= n.last; i++) tw_set(w, i, "");
+        n.flags |= ast.FOLDED;
+    }
+
     void visit_kids(Typer *w, ast.Node *n, size_t from) {
         for (size_t i = from; i < n.kids.len; i++) type_visit(w, n.kids[i]);
     }
@@ -1496,6 +1518,10 @@ static {
                 w.want_type.len = 0;
                 type_visit(w, n.kids[i]);
             }
+            return;
+        case ast.INSTANCE:                           // [T]max
+            visit_kids(w, n, 0);
+            if (!w.print) instance_use(w, n);
             return;
         case ast.MEMBER:
             type_visit(w, n.kids[0]);
@@ -1759,6 +1785,12 @@ static {
         return NULL;
     }
 
+}
+
+// Is each version of generic def (of file o) typed alone (type_version)?
+bool typed_alone(program.File *o, ast.Node *def) {
+    Snap *s = snap_of(o, def);
+    return s && s.open_ops && def.kids[0].kind == ast.FUNC && def.kids[0].kids.len;
 }
 
 // The default values a receiver call on a generic's T (file o, the

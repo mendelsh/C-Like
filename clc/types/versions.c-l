@@ -167,6 +167,7 @@ static {
                                    // name tokens): they hide a generic's name
         int in_function;
         int in_fields;             // reading a struct's fields (decl_use)
+        int in_iter;               // in a field.ITER's block: its [t]f are made per copy
     };
 
     char *keep_c(str.Str s) {
@@ -264,7 +265,7 @@ static {
         }
         n.flags |= ast.CLIKE;
         // (inside a generic: made per version, see generic_expand)
-        if (!w.in_generic && !w.failed) {
+        if (!w.in_generic && !w.in_iter && !w.failed) {
             generic_version(f, owner, g, types[0..g.names.len], w.item);
         }
     }
@@ -478,6 +479,13 @@ static {
                 for (size_t i = 1; i < n.kids.len; i++) walk_versions(w, n.kids[i]);
                 return;
             }
+            if (n.kids.len > 1 && (is_field_call(f, n, "ITER") || is_field_call(f, n, "ITER_ENUM"))) {
+                for (size_t i = 0; i + 1 < n.kids.len; i++) walk_versions(w, n.kids[i]);
+                w.in_iter++;
+                walk_versions(w, n.kids[n.kids.len - 1]);
+                w.in_iter--;
+                return;
+            }
             // gpu.run(n, f, { }), gpu.add(&b, n, f, { }), b.add(n, f, { }),
             // gpu.reduce(a, [float]f, &out), gpu.draw's two functions: a
             // generic f is the GPU's (its types from the { }, or written:
@@ -662,6 +670,7 @@ static {
         Types args;
         size_t item;
         str.Str before;              // this version's name
+        bool typed;                  // its body is typed for it: that makes its [T]f
         bool moved;
     };
 
@@ -692,6 +701,7 @@ static {
                 return;
             }
             if (n.kind == ast.INSTANCE) {            // [T]max: [int]max
+                if (x.typed) return;                 // (not one in a branch left out)
                 program.File *owner;
                 ast.Node *g = generic_lookup(x.o, n.name, false, &owner);
                 Type *types[MAX_TYPE_PARAMS];
@@ -1169,7 +1179,7 @@ bool generic_expand(program.File *f) {
         //    (a struct comes before what holds it: if one moved before
         //    place i, that one is looked at first)
         str.Str self = str.from_c(g.instances[i].name);
-        Expand x = { f, o, def, args, item, self, false };
+        Expand x = { f, o, def, args, item, self, typed_alone(o, def), false };
         expand_node(&x, def.kids[0]);
         for (size_t u = 0; u < og.inner_texts.len; u++) {     // and its texts'
             InnerText *it = &og.inner_texts[u];
