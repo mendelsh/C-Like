@@ -338,83 +338,91 @@ static CL_UNUSED_ void cl_module_std_heap_free(cl_module_std_heap_Heap *h, void 
 //     numbers    put_int, put_uint, put_float: into your own char[..], the
 //                part filled (nothing allocated; a Buf's add_int uses it)
 //     C          from_c (a C string -> Str), c (a Buf -> a C string)
+//     UTF-16     utf16 (into your own uint16_t[..]), add_utf16 (onto a Buf):
+//                Windows' own text; a Str is UTF-8
 //     output     print, println, write
 /* #module str */
-#line 40 "std/str.c-l"
-/* #import std/list */
-#line 41 "std/str.c-l"
-/* #import std/mem */
 #line 42 "std/str.c-l"
-#include <stdio.h>
+/* #import std/list */
 #line 43 "std/str.c-l"
-#include <stdlib.h>
+/* #import std/mem */
 #line 44 "std/str.c-l"
+#include <stdio.h>
+#line 45 "std/str.c-l"
+#include <stdlib.h>
+#line 46 "std/str.c-l"
 #include <string.h>
-#line 49 "std/str.c-l"
+#line 51 "std/str.c-l"
 // find and find_char: not there.
 #define cl_module_std_str_NONE SIZE_MAX
 typedef struct slice__const_char slice__const_char;
 typedef struct slice__char slice__char;
 typedef struct cl_module_std_list_Head__char__0__cl_module_std_heap_Heap cl_module_std_list_Head__char__0__cl_module_std_heap_Heap;
+typedef struct slice__uint16_t slice__uint16_t;
+typedef struct slice__const_uint16_t slice__const_uint16_t;
 
 #line 1 "<clc slices>"
     struct slice__const_char { const char *ptr; size_t len; };
-#line 46 "std/str.c-l"
+#line 48 "std/str.c-l"
 typedef slice__const_char cl_module_std_str_Str;
 #line 1 "<clc slices>"
     struct slice__char { char *ptr; size_t len; };
 #line 54 "std/list.c-l"
 typedef slice__char cl_module_std_list_List__char__0__cl_module_std_heap_Heap;
-#line 47 "std/str.c-l"
+#line 49 "std/str.c-l"
 typedef cl_module_std_list_List__char__0__cl_module_std_heap_Heap cl_module_std_str_Buf;
 #line 63 "std/list.c-l"
     struct cl_module_std_list_Head__char__0__cl_module_std_heap_Heap {
         size_t cap;
         
     };
+#line 1 "<clc slices>"
+    struct slice__uint16_t { uint16_t *ptr; size_t len; };
+#line 1 "<clc slices>"
+    struct slice__const_uint16_t { const uint16_t *ptr; size_t len; };
 #line 127 "std/mem.c-l"
     static CL_UNUSED_ inline _Bool cl_module_std_mem_same__char(const char *a, const char *b, size_t n);
-#line 54 "std/str.c-l"
+#line 56 "std/str.c-l"
 static CL_UNUSED_ inline bool cl_module_std_str_eq(cl_module_std_str_Str a, cl_module_std_str_Str b);
-#line 60 "std/str.c-l"
+#line 62 "std/str.c-l"
 static CL_UNUSED_ int cl_module_std_str_cmp(cl_module_std_str_Str a, cl_module_std_str_Str b);
 #line 8 "<clc slices>"
     slice__const_char slice_part__const_char(slice__const_char s, size_t lo, size_t hi);
-#line 67 "std/str.c-l"
+#line 69 "std/str.c-l"
 static CL_UNUSED_ inline bool cl_module_std_str_starts_with(cl_module_std_str_Str s, cl_module_std_str_Str start);
-#line 71 "std/str.c-l"
+#line 73 "std/str.c-l"
 static CL_UNUSED_ inline bool cl_module_std_str_ends_with(cl_module_std_str_Str s, cl_module_std_str_Str end);
-#line 78 "std/str.c-l"
+#line 80 "std/str.c-l"
 static CL_UNUSED_ size_t cl_module_std_str_find(cl_module_std_str_Str s, cl_module_std_str_Str part);
-#line 88 "std/str.c-l"
+#line 90 "std/str.c-l"
 static CL_UNUSED_ size_t cl_module_std_str_find_char(cl_module_std_str_Str s, char c);
-#line 93 "std/str.c-l"
+#line 95 "std/str.c-l"
 static CL_UNUSED_ bool cl_module_std_str_contains(cl_module_std_str_Str s, cl_module_std_str_Str part);
-#line 98 "std/str.c-l"
+#line 100 "std/str.c-l"
 static CL_UNUSED_ size_t cl_module_std_str_count(cl_module_std_str_Str s, cl_module_std_str_Str part);
-#line 112 "std/str.c-l"
+#line 114 "std/str.c-l"
     static CL_UNUSED_ inline bool cl_module_std_str_is_space(char c);
-#line 118 "std/str.c-l"
+#line 120 "std/str.c-l"
 static CL_UNUSED_ cl_module_std_str_Str cl_module_std_str_trim_start(cl_module_std_str_Str s);
-#line 124 "std/str.c-l"
+#line 126 "std/str.c-l"
 static CL_UNUSED_ cl_module_std_str_Str cl_module_std_str_trim_end(cl_module_std_str_Str s);
-#line 130 "std/str.c-l"
+#line 132 "std/str.c-l"
 static CL_UNUSED_ cl_module_std_str_Str cl_module_std_str_trim(cl_module_std_str_Str s);
-#line 136 "std/str.c-l"
+#line 138 "std/str.c-l"
 static CL_UNUSED_ bool cl_module_std_str_cut(cl_module_std_str_Str s, cl_module_std_str_Str sep, cl_module_std_str_Str *before, cl_module_std_str_Str *after);
-#line 153 "std/str.c-l"
+#line 155 "std/str.c-l"
 static CL_UNUSED_ bool cl_module_std_str_next(cl_module_std_str_Str *rest, cl_module_std_str_Str sep, cl_module_std_str_Str *part);
-#line 171 "std/str.c-l"
+#line 173 "std/str.c-l"
 static CL_UNUSED_ bool cl_module_std_str_to_int(cl_module_std_str_Str s, int64_t *out);
-#line 182 "std/str.c-l"
+#line 184 "std/str.c-l"
 static CL_UNUSED_ bool cl_module_std_str_to_uint(cl_module_std_str_Str s, uint64_t *out);
 #line 115 "std/mem.c-l"
     static CL_UNUSED_ inline void cl_module_std_mem_copy__char(char *to, const char *from, size_t n);
-#line 197 "std/str.c-l"
+#line 199 "std/str.c-l"
 static CL_UNUSED_ bool cl_module_std_str_to_float(cl_module_std_str_Str s, double *out);
-#line 211 "std/str.c-l"
+#line 213 "std/str.c-l"
 static CL_UNUSED_ void cl_module_std_str_lower(slice__char s);
-#line 217 "std/str.c-l"
+#line 219 "std/str.c-l"
 static CL_UNUSED_ void cl_module_std_str_upper(slice__char s);
 #line 228 "std/list.c-l"
 static CL_UNUSED_ cl_module_std_list_List__char__0__cl_module_std_heap_Heap cl_module_std_list_append__char__0__cl_module_std_heap_Heap(cl_module_std_list_List__char__0__cl_module_std_heap_Heap l, slice__const_char s);
@@ -428,57 +436,63 @@ static CL_UNUSED_ inline size_t cl_module_std_list_cap__char__0__cl_module_std_h
     static CL_UNUSED_ inline cl_module_std_list_Head__char__0__cl_module_std_heap_Heap *cl_module_std_list_head__char__0__cl_module_std_heap_Heap(char *items);
 #line 75 "std/list.c-l"
     static CL_UNUSED_ inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__char__0__cl_module_std_heap_Heap(cl_module_std_list_List__char__0__cl_module_std_heap_Heap l);
-#line 225 "std/str.c-l"
+#line 227 "std/str.c-l"
 static CL_UNUSED_ cl_module_std_str_Buf cl_module_std_str_add(cl_module_std_str_Buf b, cl_module_std_str_Str s);
 #line 165 "std/list.c-l"
 static CL_UNUSED_ inline cl_module_std_list_List__char__0__cl_module_std_heap_Heap cl_module_std_list_push__char__0__cl_module_std_heap_Heap(cl_module_std_list_List__char__0__cl_module_std_heap_Heap l, char x);
 #line 115 "std/list.c-l"
     static CL_UNUSED_ cl_module_std_list_COLD _Bool cl_module_std_list_grow_one__char__0__cl_module_std_heap_Heap(cl_module_std_list_List__char__0__cl_module_std_heap_Heap *l);
-#line 230 "std/str.c-l"
+#line 232 "std/str.c-l"
 static CL_UNUSED_ cl_module_std_str_Buf cl_module_std_str_add_char(cl_module_std_str_Buf b, char c);
 #line 3 "<clc slices>"
     slice__char slice_of__char(char *p, size_t n, size_t lo, size_t hi);
-#line 235 "std/str.c-l"
+#line 237 "std/str.c-l"
 static CL_UNUSED_ cl_module_std_str_Buf cl_module_std_str_add_int(cl_module_std_str_Buf b, int64_t n);
-#line 241 "std/str.c-l"
+#line 243 "std/str.c-l"
 static CL_UNUSED_ cl_module_std_str_Buf cl_module_std_str_add_uint(cl_module_std_str_Buf b, uint64_t n);
-#line 248 "std/str.c-l"
+#line 250 "std/str.c-l"
 static CL_UNUSED_ cl_module_std_str_Buf cl_module_std_str_add_float(cl_module_std_str_Buf b, double d);
-#line 257 "std/str.c-l"
+#line 259 "std/str.c-l"
 static CL_UNUSED_ cl_module_std_str_Str cl_module_std_str_put_int(slice__char buf, int64_t n);
-#line 263 "std/str.c-l"
+#line 265 "std/str.c-l"
 static CL_UNUSED_ cl_module_std_str_Str cl_module_std_str_put_uint(slice__char buf, uint64_t n);
-#line 270 "std/str.c-l"
+#line 272 "std/str.c-l"
 static CL_UNUSED_ cl_module_std_str_Str cl_module_std_str_put_float(slice__char buf, double d);
 #line 8 "<clc slices>"
     slice__char slice_part__char(slice__char s, size_t lo, size_t hi);
 #line 13 "<clc slices>"
     slice__const_char slice_const__char(slice__char s);
-#line 283 "std/str.c-l"
+#line 285 "std/str.c-l"
     static CL_UNUSED_ cl_module_std_str_Str cl_module_std_str_put_text(slice__char buf, const char *tmp, size_t len);
 #line 3 "<clc slices>"
     slice__const_char slice_of__const_char(const char *p, size_t n, size_t lo, size_t hi);
-#line 295 "std/str.c-l"
+#line 297 "std/str.c-l"
 static CL_UNUSED_ cl_module_std_str_Str cl_module_std_str_from_c(const char *p);
-#line 304 "std/str.c-l"
+#line 306 "std/str.c-l"
 static CL_UNUSED_ const char *cl_module_std_str_c(cl_module_std_str_Buf *b);
-#line 314 "std/str.c-l"
-static CL_UNUSED_ bool cl_module_std_str_write(FILE *f, cl_module_std_str_Str s);
+#line 8 "<clc slices>"
+    slice__uint16_t slice_part__uint16_t(slice__uint16_t s, size_t lo, size_t hi);
 #line 318 "std/str.c-l"
+static CL_UNUSED_ slice__uint16_t cl_module_std_str_utf16(cl_module_std_str_Str s, slice__uint16_t out);
+#line 347 "std/str.c-l"
+static CL_UNUSED_ cl_module_std_str_Buf cl_module_std_str_add_utf16(cl_module_std_str_Buf b, slice__const_uint16_t s);
+#line 367 "std/str.c-l"
+static CL_UNUSED_ bool cl_module_std_str_write(FILE *f, cl_module_std_str_Str s);
+#line 371 "std/str.c-l"
 static CL_UNUSED_ bool cl_module_std_str_print(cl_module_std_str_Str s);
-#line 322 "std/str.c-l"
+#line 375 "std/str.c-l"
 static CL_UNUSED_ bool cl_module_std_str_println(cl_module_std_str_Str s);
 #line 127 "std/mem.c-l"
     static CL_UNUSED_ inline _Bool cl_module_std_mem_same__char(const char *a, const char *b, size_t n) {
     return n == 0 || memcmp(a, b, n * sizeof(char)) == 0;
 }
-#line 52 "std/str.c-l"
+#line 54 "std/str.c-l"
 static CL_UNUSED_ // --- compare ---
 
 inline bool cl_module_std_str_eq(cl_module_std_str_Str a, cl_module_std_str_Str b) {
     return a.len == b.len && cl_module_std_mem_same__char(a.ptr, b.ptr, a.len);
 }
-#line 58 "std/str.c-l"
+#line 60 "std/str.c-l"
 static CL_UNUSED_ // < 0, 0 or > 0, like strcmp: by bytes, a shorter one first when the
 // start is the same.
 int cl_module_std_str_cmp(cl_module_std_str_Str a, cl_module_std_str_Str b) {
@@ -492,15 +506,15 @@ int cl_module_std_str_cmp(cl_module_std_str_Str a, cl_module_std_str_Str b) {
     if (hi == SIZE_MAX) hi = s.len;
     return (slice__const_char){ lo ? s.ptr + lo : s.ptr, hi - lo };
 }
-#line 67 "std/str.c-l"
+#line 69 "std/str.c-l"
 static CL_UNUSED_ inline bool cl_module_std_str_starts_with(cl_module_std_str_Str s, cl_module_std_str_Str start) {
     return s.len >= start.len && cl_module_std_str_eq(slice_part__const_char(s, 0, start.len), start);
 }
-#line 71 "std/str.c-l"
+#line 73 "std/str.c-l"
 static CL_UNUSED_ inline bool cl_module_std_str_ends_with(cl_module_std_str_Str s, cl_module_std_str_Str end) {
     return s.len >= end.len && cl_module_std_str_eq(slice_part__const_char(s, s.len - end.len, SIZE_MAX), end);
 }
-#line 75 "std/str.c-l"
+#line 77 "std/str.c-l"
 static CL_UNUSED_ // --- search ---
 
 // Where `part` first starts in s, or str.NONE.
@@ -512,17 +526,17 @@ size_t cl_module_std_str_find(cl_module_std_str_Str s, cl_module_std_str_Str par
     }
     return SIZE_MAX;
 }
-#line 87 "std/str.c-l"
+#line 89 "std/str.c-l"
 static CL_UNUSED_ // Where c first is in s, or str.NONE.
 size_t cl_module_std_str_find_char(cl_module_std_str_Str s, char c) {
     const char *p = s.len ? memchr(s.ptr, c, s.len) : NULL;
     return p ? (size_t)(p - s.ptr) : SIZE_MAX;
 }
-#line 93 "std/str.c-l"
+#line 95 "std/str.c-l"
 static CL_UNUSED_ bool cl_module_std_str_contains(cl_module_std_str_Str s, cl_module_std_str_Str part) {
     return cl_module_std_str_find(s, part) != SIZE_MAX;
 }
-#line 97 "std/str.c-l"
+#line 99 "std/str.c-l"
 static CL_UNUSED_ // How many times `part` is in s (not overlapping).
 size_t cl_module_std_str_count(cl_module_std_str_Str s, cl_module_std_str_Str part) {
     if (part.len == 0) return 0;
@@ -533,27 +547,27 @@ size_t cl_module_std_str_count(cl_module_std_str_Str s, cl_module_std_str_Str pa
     }
     return n;
 }
-#line 112 "std/str.c-l"
+#line 114 "std/str.c-l"
     static CL_UNUSED_ inline bool cl_module_std_str_is_space(char c) {
         return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
     }
-#line 118 "std/str.c-l"
+#line 120 "std/str.c-l"
 static CL_UNUSED_ cl_module_std_str_Str cl_module_std_str_trim_start(cl_module_std_str_Str s) {
     size_t i = 0;
     while (i < s.len && cl_module_std_str_is_space(s.ptr[i])) i++;
     return slice_part__const_char(s, i, SIZE_MAX);
 }
-#line 124 "std/str.c-l"
+#line 126 "std/str.c-l"
 static CL_UNUSED_ cl_module_std_str_Str cl_module_std_str_trim_end(cl_module_std_str_Str s) {
     size_t n = s.len;
     while (n > 0 && cl_module_std_str_is_space(s.ptr[n - 1])) n--;
     return slice_part__const_char(s, 0, n);
 }
-#line 130 "std/str.c-l"
+#line 132 "std/str.c-l"
 static CL_UNUSED_ cl_module_std_str_Str cl_module_std_str_trim(cl_module_std_str_Str s) {
     return cl_module_std_str_trim_end(cl_module_std_str_trim_start(s));
 }
-#line 134 "std/str.c-l"
+#line 136 "std/str.c-l"
 static CL_UNUSED_ // s cut at the first sep: what is before it and after it. false (and
 // *before is s, *after empty) if sep is not there.
 bool cl_module_std_str_cut(cl_module_std_str_Str s, cl_module_std_str_Str sep, cl_module_std_str_Str *before, cl_module_std_str_Str *after) {
@@ -567,7 +581,7 @@ bool cl_module_std_str_cut(cl_module_std_str_Str s, cl_module_std_str_Str sep, c
     *after = slice_part__const_char(s, at + sep.len, SIZE_MAX);
     return true;
 }
-#line 148 "std/str.c-l"
+#line 150 "std/str.c-l"
 static CL_UNUSED_ // Split in a loop: each call takes the next part of *rest up to sep into
 // *part. false when there is nothing left.
 //
@@ -586,7 +600,7 @@ bool cl_module_std_str_next(cl_module_std_str_Str *rest, cl_module_std_str_Str s
     *rest = slice_part__const_char((*rest), at + sep.len, SIZE_MAX);
     return true;
 }
-#line 167 "std/str.c-l"
+#line 169 "std/str.c-l"
 static CL_UNUSED_ // --- numbers ---
 
 // A whole number: optional - or +, digits (no spaces). false if s is not
@@ -600,7 +614,7 @@ bool cl_module_std_str_to_int(cl_module_std_str_Str s, int64_t *out) {
     *out = neg ? (int64_t)(0 - u) : (int64_t)u;
     return true;
 }
-#line 181 "std/str.c-l"
+#line 183 "std/str.c-l"
 static CL_UNUSED_ // Digits only (no sign, no spaces). false if s is not one or it doesn't fit.
 bool cl_module_std_str_to_uint(cl_module_std_str_Str s, uint64_t *out) {
     if (s.len == 0) return false;
@@ -618,7 +632,7 @@ bool cl_module_std_str_to_uint(cl_module_std_str_Str s, uint64_t *out) {
     static CL_UNUSED_ inline void cl_module_std_mem_copy__char(char *to, const char *from, size_t n) {
     if (n) memcpy(to, from, n * sizeof(char));
 }
-#line 195 "std/str.c-l"
+#line 197 "std/str.c-l"
 static CL_UNUSED_ // A number like 1.5, -2e3, 7 (what C's strtod takes, all of s, at most
 // 127 chars).
 bool cl_module_std_str_to_float(cl_module_std_str_Str s, double *out) {
@@ -632,7 +646,7 @@ bool cl_module_std_str_to_float(cl_module_std_str_Str s, double *out) {
     *out = d;
     return true;
 }
-#line 209 "std/str.c-l"
+#line 211 "std/str.c-l"
 static CL_UNUSED_ // --- change (ASCII letters only) ---
 
 void cl_module_std_str_lower(slice__char s) {
@@ -640,7 +654,7 @@ void cl_module_std_str_lower(slice__char s) {
         if (s.ptr[i] >= 'A' && s.ptr[i] <= 'Z') s.ptr[i] += 'a' - 'A';
     }
 }
-#line 217 "std/str.c-l"
+#line 219 "std/str.c-l"
 static CL_UNUSED_ void cl_module_std_str_upper(slice__char s) {
     for (size_t i = 0; i < s.len; i++) {
         if (s.ptr[i] >= 'a' && s.ptr[i] <= 'z') s.ptr[i] -= 'a' - 'A';
@@ -695,7 +709,7 @@ static CL_UNUSED_ inline size_t cl_module_std_list_cap__char__0__cl_module_std_h
     static CL_UNUSED_ inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__char__0__cl_module_std_heap_Heap(cl_module_std_list_List__char__0__cl_module_std_heap_Heap l) {
         return l.ptr ? ((cl_module_std_heap_Heap *)0) : NULL;
     }
-#line 223 "std/str.c-l"
+#line 225 "std/str.c-l"
 static CL_UNUSED_ // --- build (each gives the Buf back: b.add("x"); is b = add(b, "x");) ---
 
 cl_module_std_str_Buf cl_module_std_str_add(cl_module_std_str_Buf b, cl_module_std_str_Str s) {
@@ -713,7 +727,7 @@ static CL_UNUSED_ inline cl_module_std_list_List__char__0__cl_module_std_heap_He
         *l = cl_module_std_list_reserve__char__0__cl_module_std_heap_Heap(*l, l->len + 1);
         return l->len < cl_module_std_list_cap__char__0__cl_module_std_heap_Heap(*l);
     }
-#line 230 "std/str.c-l"
+#line 232 "std/str.c-l"
 static CL_UNUSED_ cl_module_std_str_Buf cl_module_std_str_add_char(cl_module_std_str_Buf b, char c) {
     b = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(b, c);
     return b;
@@ -723,26 +737,26 @@ static CL_UNUSED_ cl_module_std_str_Buf cl_module_std_str_add_char(cl_module_std
     if (hi == SIZE_MAX) hi = n;
     return (slice__char){ lo ? p + lo : p, hi - lo };
 }
-#line 235 "std/str.c-l"
+#line 237 "std/str.c-l"
 static CL_UNUSED_ cl_module_std_str_Buf cl_module_std_str_add_int(cl_module_std_str_Buf b, int64_t n) {
     char tmp[24];
     b = cl_module_std_list_append__char__0__cl_module_std_heap_Heap(b, cl_module_std_str_put_int(slice_of__char(tmp, sizeof(tmp) / sizeof(tmp)[0], 0, SIZE_MAX), n));
     return b;
 }
-#line 241 "std/str.c-l"
+#line 243 "std/str.c-l"
 static CL_UNUSED_ cl_module_std_str_Buf cl_module_std_str_add_uint(cl_module_std_str_Buf b, uint64_t n) {
     char tmp[24];
     b = cl_module_std_list_append__char__0__cl_module_std_heap_Heap(b, cl_module_std_str_put_uint(slice_of__char(tmp, sizeof(tmp) / sizeof(tmp)[0], 0, SIZE_MAX), n));
     return b;
 }
-#line 247 "std/str.c-l"
+#line 249 "std/str.c-l"
 static CL_UNUSED_ // The shortest text that reads back as the same double.
 cl_module_std_str_Buf cl_module_std_str_add_float(cl_module_std_str_Buf b, double d) {
     char tmp[32];
     b = cl_module_std_list_append__char__0__cl_module_std_heap_Heap(b, cl_module_std_str_put_float(slice_of__char(tmp, sizeof(tmp) / sizeof(tmp)[0], 0, SIZE_MAX), d));
     return b;
 }
-#line 254 "std/str.c-l"
+#line 256 "std/str.c-l"
 static CL_UNUSED_ // --- numbers into your memory (nothing allocated): the part of buf that
 // was filled, or empty if it doesn't fit (24 chars always do; floats 32)
 
@@ -751,13 +765,13 @@ cl_module_std_str_Str cl_module_std_str_put_int(slice__char buf, int64_t n) {
     int len = snprintf(tmp, sizeof tmp, "%lld", (long long)n);
     return cl_module_std_str_put_text(buf, tmp, (size_t)len);
 }
-#line 263 "std/str.c-l"
+#line 265 "std/str.c-l"
 static CL_UNUSED_ cl_module_std_str_Str cl_module_std_str_put_uint(slice__char buf, uint64_t n) {
     char tmp[24];
     int len = snprintf(tmp, sizeof tmp, "%llu", (unsigned long long)n);
     return cl_module_std_str_put_text(buf, tmp, (size_t)len);
 }
-#line 269 "std/str.c-l"
+#line 271 "std/str.c-l"
 static CL_UNUSED_ // The shortest text that reads back as the same double (%.17g at most).
 cl_module_std_str_Str cl_module_std_str_put_float(slice__char buf, double d) {
     char tmp[32];
@@ -777,7 +791,7 @@ cl_module_std_str_Str cl_module_std_str_put_float(slice__char buf, double d) {
     slice__const_char slice_const__char(slice__char s) {
     return (slice__const_char){ s.ptr, s.len };
 }
-#line 282 "std/str.c-l"
+#line 284 "std/str.c-l"
     // len chars of tmp into buf: the part filled (empty if too small)
     static CL_UNUSED_ cl_module_std_str_Str cl_module_std_str_put_text(slice__char buf, const char *tmp, size_t len) {
         cl_module_std_str_Str none = { 0, 0 };
@@ -790,7 +804,7 @@ cl_module_std_str_Str cl_module_std_str_put_float(slice__char buf, double d) {
     if (hi == SIZE_MAX) hi = n;
     return (slice__const_char){ lo ? p + lo : p, hi - lo };
 }
-#line 292 "std/str.c-l"
+#line 294 "std/str.c-l"
 static CL_UNUSED_ // --- C strings ---
 
 // A C string from C code as a Str (its '\0' not in it; NULL: empty).
@@ -799,7 +813,7 @@ cl_module_std_str_Str cl_module_std_str_from_c(const char *p) {
     if (p) s = slice_of__const_char(p, SIZE_MAX, 0, strlen(p));
     return s;
 }
-#line 301 "std/str.c-l"
+#line 303 "std/str.c-l"
 static CL_UNUSED_ // b's text as a C string (for C functions like fopen): a '\0' after its
 // last char, not counted in b.len. NULL if there is no memory. (It is no
 // good after b changes.)
@@ -809,18 +823,74 @@ const char *cl_module_std_str_c(cl_module_std_str_Buf *b) {
     b->ptr[b->len] = '\0';
     return b->ptr;
 }
-#line 311 "std/str.c-l"
+#line 8 "<clc slices>"
+    slice__uint16_t slice_part__uint16_t(slice__uint16_t s, size_t lo, size_t hi) {
+    if (hi == SIZE_MAX) hi = s.len;
+    return (slice__uint16_t){ lo ? s.ptr + lo : s.ptr, hi - lo };
+}
+#line 313 "std/str.c-l"
+static CL_UNUSED_ // --- UTF-16 (Windows' names and text) ---
+
+// UTF-8 s as UTF-16 in out, a 0 after it: the part of out it is in. ptr
+// NULL: it doesn't fit, or s isn't UTF-8. (Half a pair alone, which a
+// Windows file name can have, goes there and back too.)
+slice__uint16_t cl_module_std_str_utf16(cl_module_std_str_Str s, slice__uint16_t out) {
+    slice__uint16_t none = { 0, 0 };
+    size_t n = 0;
+    for (size_t i = 0; i < s.len;) {
+        uint32_t b = (unsigned char)s.ptr[i++];
+        int more = b < 0x80 ? 0 : b < 0xc2 ? -1 : b < 0xe0 ? 1 : b < 0xf0 ? 2 : b < 0xf5 ? 3 : -1;
+        if (more < 0 || s.len - i < (size_t)more) return none;
+        uint32_t cp = more == 0 ? b : b & (0x3fu >> more);
+        for (int k = 0; k < more; k++) {
+            uint32_t next = (unsigned char)s.ptr[i++];
+            if ((next & 0xc0) != 0x80) return none;
+            cp = cp << 6 | (next & 0x3f);
+        }
+        if ((more == 2 && cp < 0x800) || (more == 3 && (cp < 0x10000 || cp > 0x10ffff))) return none;
+        size_t units = cp < 0x10000 ? 1 : 2;
+        if (out.len < n + units + 1) return none;
+        if (units == 2) {
+            cp -= 0x10000;
+            out.ptr[n++] = (uint16_t)(0xd800 | cp >> 10);
+            cp = 0xdc00 | (cp & 0x3ff);
+        }
+        out.ptr[n++] = (uint16_t)cp;
+    }
+    if (out.len <= n) return none;
+    out.ptr[n] = 0;
+    return slice_part__uint16_t(out, 0, n);
+}
+#line 346 "std/str.c-l"
+static CL_UNUSED_ // UTF-16 s added to b, as UTF-8.
+cl_module_std_str_Buf cl_module_std_str_add_utf16(cl_module_std_str_Buf b, slice__const_uint16_t s) {
+    for (size_t i = 0; i < s.len; i++) {
+        uint32_t cp = s.ptr[i];
+        if (cp >= 0xd800 && cp < 0xdc00 && i + 1 < s.len && s.ptr[i + 1] >= 0xdc00 && s.ptr[i + 1] < 0xe000) {
+            cp = 0x10000 + ((cp - 0xd800) << 10) + (s.ptr[++i] - 0xdc00u);
+        }
+        if (cp < 0x80) {
+            b = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(b, (char)cp);
+            continue;
+        }
+        int more = cp < 0x800 ? 1 : cp < 0x10000 ? 2 : 3;
+        b = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(b, (char)(0xff00u >> (more + 1) | cp >> 6 * more));   // (0xc0, 0xe0, 0xf0)
+        while (more--) b = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(b, (char)(0x80 | (cp >> 6 * more & 0x3f)));
+    }
+    return b;
+}
+#line 364 "std/str.c-l"
 static CL_UNUSED_ // --- output ---
 
 // s to file f. false if it couldn't all be written.
 bool cl_module_std_str_write(FILE *f, cl_module_std_str_Str s) {
     return s.len == 0 || fwrite(s.ptr, 1, s.len, f) == s.len;
 }
-#line 318 "std/str.c-l"
+#line 371 "std/str.c-l"
 static CL_UNUSED_ bool cl_module_std_str_print(cl_module_std_str_Str s) {
     return cl_module_std_str_write(stdout, s);
 }
-#line 322 "std/str.c-l"
+#line 375 "std/str.c-l"
 static CL_UNUSED_ bool cl_module_std_str_println(cl_module_std_str_Str s) {
     return cl_module_std_str_write(stdout, s) && fputc('\n', stdout) != EOF;
 }
@@ -6799,85 +6869,148 @@ return cl_24926735146765970685_ret; }
 //     char path[file.PATH_LEN];                       // where a user's settings go:
 //     char mine[..] = file.config_folder(path, "my-game");   // ~/.config/my-game (made)
 //
+//     file.Folder in = file.open_folder("models");    // what is in a folder
+//     file.Entry e;
+//     while (in.next(&e)) ...                         // e.name; e.folder: it's one too
+//     in.close_folder();
+//
 // A File is C's FILE * (with receivers), so C code can use it too.
 // Paths and modes are strings (a literal works); at most 4095 chars.
 // A file is bytes, the same on every system: open adds the 'b' (on
 // Windows C's text mode would make \n \r\n); line() drops a '\r'.
+// Paths are UTF-8, on Windows too (as std/dialog and std/window give them;
+// one that isn't UTF-8 is taken there as C's fopen takes it).
 /* #module file */
-#line 36 "std/file.c-l"
+#line 43 "std/file.c-l"
 // MSVC calls fopen "unsafe" (warning C4996: use fopen_s); it is C's own.
 
-#line 39 "std/file.c-l"
-/* #import std/str */
-#line 40 "std/file.c-l"
-/* #import std/mem */
-#line 41 "std/file.c-l"
-/* #import c */
-#line 42 "std/file.c-l"
-#include <stdio.h>
-#line 43 "std/file.c-l"
-#include <stdlib.h>
-#line 44 "std/file.c-l"
-#include <string.h>
-#line 45 "std/file.c-l"
-#if defined(_WIN32)
 #line 46 "std/file.c-l"
-#include <direct.h>
+/* #import std/str */
 #line 47 "std/file.c-l"
-#endif
+/* #import std/mem */
 #line 48 "std/file.c-l"
-#include <sys/types.h>
+/* #import c */
 #line 49 "std/file.c-l"
-#include <sys/stat.h>
+#include <stdio.h>
+#line 50 "std/file.c-l"
+#include <stdlib.h>
+#line 51 "std/file.c-l"
+#include <string.h>
+#line 52 "std/file.c-l"
+#if defined(_WIN32)
 #line 53 "std/file.c-l"
+#include <direct.h>
+#line 54 "std/file.c-l"
+#include <io.h>
+#line 55 "std/file.c-l"
+#include <wchar.h>
+#line 56 "std/file.c-l"
+#else
+#line 57 "std/file.c-l"
+#include <dirent.h>
+#line 58 "std/file.c-l"
+#endif
+#line 59 "std/file.c-l"
+#include <sys/types.h>
+#line 60 "std/file.c-l"
+#include <sys/stat.h>
+#line 84 "std/file.c-l"
 /// A path's most bytes, its '\0' too.
 #define cl_module_std_file_PATH_LEN 4096
+typedef struct cl_module_std_file_Folder cl_module_std_file_Folder;
+typedef struct cl_module_std_file_Entry cl_module_std_file_Entry;
 
-#line 51 "std/file.c-l"
+#line 62 "std/file.c-l"
 typedef FILE *cl_module_std_file_File;
-#line 60 "std/file.c-l"
+#line 64 "std/file.c-l"
+/// A folder being read (open_folder): not open if it can't be.
+struct cl_module_std_file_Folder {
+    bool open;
+#if defined(_WIN32)
+    intptr_t find;
+    struct _wfinddata64_t found;   // the next one (more: there is one)
+    bool more;
+    cl_module_std_str_Buf name;
+#else
+    DIR *dir;
+#endif
+};
+#line 77 "std/file.c-l"
+/// One thing in a folder: its name alone (UTF-8, a '\0' after it; until the
+/// next one), and whether it is a folder (or a link to one).
+struct cl_module_std_file_Entry {
+    cl_module_std_str_Str name;
+    bool folder;
+};
+#line 100 "std/file.c-l"
+#if defined(_WIN32)
+#line 112 "std/file.c-l"
+#endif
+#line 91 "std/file.c-l"
     static CL_UNUSED_ size_t cl_module_std_file_c_text(slice__const_char s, char *buf, size_t size);
-#line 70 "std/file.c-l"
+#line 3 "<clc slices>"
+    slice__uint16_t slice_of__uint16_t(uint16_t *p, size_t n, size_t lo, size_t hi);
+#line 100 "std/file.c-l"
+#if defined(_WIN32)
+#line 102 "std/file.c-l"
+    static CL_UNUSED_ const wchar_t *cl_module_std_file_wide_of(const char *p, slice__uint16_t wide);
+#line 107 "std/file.c-l"
+    static CL_UNUSED_ bool cl_module_std_file_stat_of(const char *p, struct _stat64 *st);
+#line 112 "std/file.c-l"
+#endif
+#line 115 "std/file.c-l"
     static CL_UNUSED_ bool cl_module_std_file_seek_to(cl_module_std_file_File f, int64_t at, int from);
-#line 78 "std/file.c-l"
+#line 123 "std/file.c-l"
     static CL_UNUSED_ int64_t cl_module_std_file_place(cl_module_std_file_File f);
 #line 119 "std/mem.c-l"
     static CL_UNUSED_ inline void cl_module_std_mem_move__char(char *to, const char *from, size_t n);
-#line 91 "std/file.c-l"
+#line 136 "std/file.c-l"
 static CL_UNUSED_ cl_module_std_file_File cl_module_std_file_open(slice__const_char path, slice__const_char mode);
-#line 105 "std/file.c-l"
+#line 155 "std/file.c-l"
 static CL_UNUSED_ bool cl_module_std_file_close(cl_module_std_file_File f);
-#line 111 "std/file.c-l"
+#line 161 "std/file.c-l"
 static CL_UNUSED_ slice__char cl_module_std_file_read(cl_module_std_file_File f, slice__char buf);
-#line 117 "std/file.c-l"
+#line 167 "std/file.c-l"
 static CL_UNUSED_ bool cl_module_std_file_seek(cl_module_std_file_File f, int64_t at);
-#line 123 "std/file.c-l"
+#line 173 "std/file.c-l"
 static CL_UNUSED_ int64_t cl_module_std_file_size(cl_module_std_file_File f);
-#line 131 "std/file.c-l"
+#line 181 "std/file.c-l"
 static CL_UNUSED_ _Bool cl_module_std_file_write(cl_module_std_file_File f, slice__const_char s);
 #line 173 "std/list.c-l"
 static CL_UNUSED_ cl_module_std_list_List__char__0__cl_module_std_heap_Heap cl_module_std_list_pop__char__0__cl_module_std_heap_Heap(cl_module_std_list_List__char__0__cl_module_std_heap_Heap l, char *out);
 #line 122 "std/list.c-l"
     static CL_UNUSED_ inline cl_module_std_list_List__char__0__cl_module_std_heap_Heap cl_module_std_list_after_take__char__0__cl_module_std_heap_Heap(cl_module_std_list_List__char__0__cl_module_std_heap_Heap l);
-#line 137 "std/file.c-l"
+#line 187 "std/file.c-l"
 static CL_UNUSED_ bool cl_module_std_file_line(cl_module_std_file_File f, cl_module_std_str_Buf *out);
-#line 153 "std/file.c-l"
+#line 203 "std/file.c-l"
 static CL_UNUSED_ _Bool cl_module_std_file_line_into(cl_module_std_file_File f, slice__char buf, cl_module_std_str_Str *part);
 #line 46 "std/mem.c-l"
     static CL_UNUSED_ char *cl_module_std_mem_alloc__char(size_t n);
 #line 58 "std/mem.c-l"
     static CL_UNUSED_ char *cl_module_std_mem_grow__char(char *p, size_t n);
-#line 170 "std/file.c-l"
+#line 220 "std/file.c-l"
 static CL_UNUSED_ slice__char cl_module_std_file_read_all(slice__const_char path);
-#line 202 "std/file.c-l"
+#line 252 "std/file.c-l"
 static CL_UNUSED_ _Bool cl_module_std_file_write_all(slice__const_char path, slice__const_char data);
-#line 210 "std/file.c-l"
+#line 260 "std/file.c-l"
 static CL_UNUSED_ _Bool cl_module_std_file_is_folder(slice__const_char path);
-#line 224 "std/file.c-l"
+#line 274 "std/file.c-l"
 static CL_UNUSED_ _Bool cl_module_std_file_make_folder(slice__const_char path);
-#line 251 "std/file.c-l"
+#line 302 "std/file.c-l"
+static CL_UNUSED_ cl_module_std_file_Folder cl_module_std_file_open_folder(slice__const_char path);
+#line 3 "<clc slices>"
+    slice__const_uint16_t slice_of__const_uint16_t(const uint16_t *p, size_t n, size_t lo, size_t hi);
+#line 323 "std/file.c-l"
+static CL_UNUSED_ bool cl_module_std_file_next(cl_module_std_file_Folder *f, cl_module_std_file_Entry *out);
+#line 352 "std/file.c-l"
+static CL_UNUSED_ void cl_module_std_file_close_folder(cl_module_std_file_Folder *f);
+#line 367 "std/file.c-l"
 static CL_UNUSED_ slice__char cl_module_std_file_config_folder(slice__char buf, slice__const_char app);
-#line 58 "std/file.c-l"
+#line 100 "std/file.c-l"
+#if defined(_WIN32)
+#line 112 "std/file.c-l"
+#endif
+#line 89 "std/file.c-l"
     // s up to its first '\0' (a char buffer snprintf filled can be given as
     // it is) with a '\0' after it, in buf: its length, or size if it doesn't fit
     static CL_UNUSED_ size_t cl_module_std_file_c_text(slice__const_char s, char *buf, size_t size) {
@@ -6888,7 +7021,12 @@ static CL_UNUSED_ slice__char cl_module_std_file_config_folder(slice__char buf, 
         buf[len] = '\0';
         return len;
     }
-#line 69 "std/file.c-l"
+#line 3 "<clc slices>"
+    slice__uint16_t slice_of__uint16_t(uint16_t *p, size_t n, size_t lo, size_t hi) {
+    if (hi == SIZE_MAX) hi = n;
+    return (slice__uint16_t){ lo ? p + lo : p, hi - lo };
+}
+#line 114 "std/file.c-l"
     // C's fseek and ftell, past 2 GB on Windows too (its long is 32 bits).
     static CL_UNUSED_ bool cl_module_std_file_seek_to(cl_module_std_file_File f, int64_t at, int from) {
 #if defined(_WIN32)
@@ -6897,7 +7035,7 @@ static CL_UNUSED_ slice__char cl_module_std_file_config_folder(slice__char buf, 
         return (long)at == at && fseek(f, (long)at, from) == 0;
 #endif
     }
-#line 78 "std/file.c-l"
+#line 123 "std/file.c-l"
     static CL_UNUSED_ int64_t cl_module_std_file_place(cl_module_std_file_File f) {
 #if defined(_WIN32)
         return _ftelli64(f);
@@ -6909,7 +7047,7 @@ static CL_UNUSED_ slice__char cl_module_std_file_config_folder(slice__char buf, 
     static CL_UNUSED_ inline void cl_module_std_mem_move__char(char *to, const char *from, size_t n) {
     if (n) memmove(to, from, n * sizeof(char));
 }
-#line 88 "std/file.c-l"
+#line 133 "std/file.c-l"
 static CL_UNUSED_ // mode: like C's fopen ("r", "w", "a", "r+", ...). NULL if it can't. A
 // file is always bytes: the 'b' is added if it isn't there (on Windows
 // C's text mode would write \n as \r\n, and read it back as \n).
@@ -6923,26 +7061,31 @@ cl_module_std_file_File cl_module_std_file_open(slice__const_char path, slice__c
         cl_module_std_mem_move__char(m + at + 1, m + at, len - at + 1);
         m[at] = 'b';
     }
+#if defined(_WIN32)
+    uint16_t wide[4096], wide_mode[16];
+    const wchar_t *w = cl_module_std_file_wide_of(p, slice_of__uint16_t(wide, sizeof(wide) / sizeof(wide)[0], 0, SIZE_MAX)), *wm = cl_module_std_file_wide_of(m, slice_of__uint16_t(wide_mode, sizeof(wide_mode) / sizeof(wide_mode)[0], 0, SIZE_MAX));
+    if (w && wm) return _wfopen(w, wm);
+#endif
     return fopen(p, m);
 }
-#line 104 "std/file.c-l"
+#line 154 "std/file.c-l"
 static CL_UNUSED_ // false if what was written couldn't all be saved.
 bool cl_module_std_file_close(cl_module_std_file_File f) {
     return f && fclose(f) == 0;
 }
-#line 109 "std/file.c-l"
+#line 159 "std/file.c-l"
 static CL_UNUSED_ // Up to buf.len bytes into buf: the part filled (empty at the end, or on
 // an error).
 slice__char cl_module_std_file_read(cl_module_std_file_File f, slice__char buf) {
     size_t n = buf.len ? fread(buf.ptr, 1, buf.len, f) : 0;
     return slice_part__char(buf, 0, n);
 }
-#line 116 "std/file.c-l"
+#line 166 "std/file.c-l"
 static CL_UNUSED_ // The next read (or write) at byte at of the file. false if it can't.
 bool cl_module_std_file_seek(cl_module_std_file_File f, int64_t at) {
     return cl_module_std_file_seek_to(f, at, SEEK_SET);
 }
-#line 121 "std/file.c-l"
+#line 171 "std/file.c-l"
 static CL_UNUSED_ // How many bytes the file has (-1: it can't say: a pipe). The next read is
 // where it was.
 int64_t cl_module_std_file_size(cl_module_std_file_File f) {
@@ -6951,7 +7094,7 @@ int64_t cl_module_std_file_size(cl_module_std_file_File f) {
     int64_t n = cl_module_std_file_place(f);
     return cl_module_std_file_seek_to(f, was, SEEK_SET) ? n : -1;
 }
-#line 130 "std/file.c-l"
+#line 180 "std/file.c-l"
 static CL_UNUSED_ // false if it couldn't all be written.
 _Bool cl_module_std_file_write(cl_module_std_file_File f, slice__const_char s) {
     return s.len == 0 || fwrite(s.ptr, 1, s.len, f) == s.len;
@@ -6977,7 +7120,7 @@ static CL_UNUSED_ cl_module_std_list_List__char__0__cl_module_std_heap_Heap cl_m
         }
         return l;
     }
-#line 135 "std/file.c-l"
+#line 185 "std/file.c-l"
 static CL_UNUSED_ // The next line into *out (its old text is replaced; no '\n', and no
 // '\r' before it). false at the end (when nothing is left).
 bool cl_module_std_file_line(cl_module_std_file_File f, cl_module_std_str_Buf *out) {
@@ -6992,7 +7135,7 @@ bool cl_module_std_file_line(cl_module_std_file_File f, cl_module_std_str_Buf *o
     if (out->len > 0 && (*out).ptr[out->len - 1] == '\r') *(out) = cl_module_std_list_pop__char__0__cl_module_std_heap_Heap(*out, NULL);
     return any;
 }
-#line 150 "std/file.c-l"
+#line 200 "std/file.c-l"
 static CL_UNUSED_ // The next line into buf: *part is the part of buf it is in (no '\n'). false
 // at the end, or if the line doesn't fit (then *part is what fit, and the
 // rest of the line is skipped).
@@ -7020,7 +7163,7 @@ _Bool cl_module_std_file_line_into(cl_module_std_file_File f, slice__char buf, c
     if (!cl_module_std_mem_fits(n, sizeof(char))) return NULL;
     return (char *)realloc(p, n ? n * sizeof(char) : 1);
 }
-#line 168 "std/file.c-l"
+#line 218 "std/file.c-l"
 static CL_UNUSED_ // All of a file. Free it with mem.free(data.ptr). ptr NULL if it can't
 // be read.
 slice__char cl_module_std_file_read_all(slice__const_char path) {
@@ -7053,7 +7196,7 @@ slice__char cl_module_std_file_read_all(slice__const_char path) {
     data = slice_of__char(p, SIZE_MAX, 0, len);
     return data;
 }
-#line 201 "std/file.c-l"
+#line 251 "std/file.c-l"
 static CL_UNUSED_ // data as the whole file at path (made or replaced). false if it can't.
 _Bool cl_module_std_file_write_all(slice__const_char path, slice__const_char data) {
     cl_module_std_file_File f = cl_module_std_file_open(path, slice_of__const_char("wb", sizeof("wb") - 1, 0, SIZE_MAX));
@@ -7061,20 +7204,20 @@ _Bool cl_module_std_file_write_all(slice__const_char path, slice__const_char dat
     bool ok = cl_module_std_file_write(f, data);
     return cl_module_std_file_close(f) && ok;
 }
-#line 209 "std/file.c-l"
+#line 259 "std/file.c-l"
 static CL_UNUSED_ /// Is there a folder at path?
 _Bool cl_module_std_file_is_folder(slice__const_char path) {
     char p[4096];
     if (cl_module_std_file_c_text(path, p, sizeof p) == sizeof p) return false;
 #if defined(_WIN32)
     struct _stat64 st;
-    return _stat64(p, &st) == 0 && (st.st_mode & _S_IFDIR) != 0;
+    return cl_module_std_file_stat_of(p, &st) && (st.st_mode & _S_IFDIR) != 0;
 #else
     struct stat st;
     return stat(p, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR;
 #endif
 }
-#line 222 "std/file.c-l"
+#line 272 "std/file.c-l"
 static CL_UNUSED_ /// The folder path, made if it isn't there, and the ones it is in too.
 /// true: it's there (also if it was). false if it can't.
 _Bool cl_module_std_file_make_folder(slice__const_char path) {
@@ -7090,7 +7233,10 @@ _Bool cl_module_std_file_make_folder(slice__const_char path) {
         char was = p[i];
         p[i] = '\0';
 #if defined(_WIN32)
-        _mkdir(p);                               // (there already, or a drive: C:)
+        uint16_t wide[4096];
+        const wchar_t *w = cl_module_std_file_wide_of(p, slice_of__uint16_t(wide, sizeof(wide) / sizeof(wide)[0], 0, SIZE_MAX));
+        if (w) _wmkdir(w);                       // (there already, or a drive: C:)
+        else _mkdir(p);
 #else
         mkdir(p, 0777);
 #endif
@@ -7098,7 +7244,75 @@ _Bool cl_module_std_file_make_folder(slice__const_char path) {
     }
     return cl_module_std_file_is_folder(path);
 }
-#line 246 "std/file.c-l"
+#line 299 "std/file.c-l"
+static CL_UNUSED_ /// What is in the folder at path, for next: files and folders, in the
+/// system's order (none), without "." and "..". One that can't be read:
+/// .open is false, and next gives nothing. close_folder it after.
+cl_module_std_file_Folder cl_module_std_file_open_folder(slice__const_char path) {
+    cl_module_std_file_Folder f = {};
+    char p[4096];
+    size_t len = cl_module_std_file_c_text(path, p, sizeof p - 2);
+    if (len == 0 || len == sizeof p - 2) return f;
+#if defined(_WIN32)
+    if (p[len - 1] != '/' && p[len - 1] != '\\') p[len++] = '/';
+    p[len++] = '*';
+    p[len] = '\0';
+    uint16_t wide[4096];
+    const wchar_t *w = cl_module_std_file_wide_of(p, slice_of__uint16_t(wide, sizeof(wide) / sizeof(wide)[0], 0, SIZE_MAX));
+    f.find = w ? _wfindfirst64(w, &f.found) : -1;
+    f.open = f.more = f.find != -1;
+#else
+    f.dir = opendir(p);
+    f.open = f.dir != NULL;
+#endif
+    return f;
+}
+#line 3 "<clc slices>"
+    slice__const_uint16_t slice_of__const_uint16_t(const uint16_t *p, size_t n, size_t lo, size_t hi) {
+    if (hi == SIZE_MAX) hi = n;
+    return (slice__const_uint16_t){ lo ? p + lo : p, hi - lo };
+}
+#line 322 "std/file.c-l"
+static CL_UNUSED_ /// The next thing in the folder, into *out; false: no more.
+bool cl_module_std_file_next(cl_module_std_file_Folder *f, cl_module_std_file_Entry *out) {
+#if defined(_WIN32)
+    while (f->more) {
+        const uint16_t *name = (const uint16_t *)f->found.name;
+        size_t len = wcslen(f->found.name);
+        bool self = name[0] == '.' && (len == 1 || (len == 2 && name[1] == '.'));
+        f->name = cl_module_std_list_clear__char__0__cl_module_std_heap_Heap(f->name);
+        f->name = cl_module_std_str_add_utf16(f->name, slice_of__const_uint16_t(name, SIZE_MAX, 0, len));
+        out->folder = (f->found.attrib & _A_SUBDIR) != 0;
+        f->more = _wfindnext64(f->find, &f->found) == 0;
+        if (self || !cl_module_std_str_c(&(f->name))) continue;
+        out->name = slice_const__char(slice_part__char(f->name, 0, f->name.len));
+        return true;
+    }
+    return false;
+#else
+    struct dirent *e;
+    while (f->open && (e = readdir(f->dir)) != NULL) {
+        if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
+        struct stat st;                          // (a link: what it leads to)
+        out->folder = fstatat(dirfd(f->dir), e->d_name, &st, 0) == 0 && (st.st_mode & S_IFMT) == S_IFDIR;
+        out->name = cl_module_std_str_from_c(e->d_name);
+        return true;
+    }
+    return false;
+#endif
+}
+#line 351 "std/file.c-l"
+static CL_UNUSED_ /// Ends the reading of f (one that isn't open: nothing).
+void cl_module_std_file_close_folder(cl_module_std_file_Folder *f) {
+#if defined(_WIN32)
+    if (f->open) _findclose(f->find);
+    f->name = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(f->name);
+#else
+    if (f->open) closedir(f->dir);
+#endif
+    *f = (cl_module_std_file_Folder){};
+}
+#line 362 "std/file.c-l"
 static CL_UNUSED_ /// The folder for app's settings, this user's: app's own in
 /// $XDG_CONFIG_HOME or ~/.config (Linux), ~/Library/Application Support
 /// (macOS), %APPDATA% (Windows), made if it isn't there. The part of buf
@@ -7109,8 +7323,12 @@ slice__char cl_module_std_file_config_folder(slice__char buf, slice__const_char 
     char name[4096];
     if (cl_module_std_file_c_text(app, name, sizeof name) == sizeof name) return none;
     const char *in = "", *home;
+    cl_module_std_str_Buf wide_text = { 0, 0 };
+
 #if defined(_WIN32)
-    home = getenv("APPDATA");
+    const wchar_t *wide_home = _wgetenv(L"APPDATA");
+    if (wide_home) wide_text = cl_module_std_str_add_utf16(wide_text, slice_of__const_uint16_t(((const uint16_t *)wide_home), SIZE_MAX, 0, wcslen(wide_home)));
+    home = cl_module_std_str_c(&wide_text);
 #elif defined(__APPLE__)
     home = getenv("HOME");
     in = "/Library/Application Support";
@@ -7121,11 +7339,39 @@ slice__char cl_module_std_file_config_folder(slice__char buf, slice__const_char 
         in = "/.config";
     }
 #endif
-    if (!home || !home[0]) return none;
+    if (!home || !home[0]) { slice__char cl_24926735146765970685_ret = (none);
+#line 373 "std/file.c-l"
+          wide_text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(wide_text);
+#line 388 "std/file.c-l"
+return cl_24926735146765970685_ret; }
     int n = snprintf(buf.ptr, buf.len, "%s%s%s%s", home, in, name[0] ? "/" : "", name);
-    if (n < 0 || (size_t)n >= buf.len || !cl_module_std_file_make_folder(slice_const__char(slice_part__char(buf, 0, (size_t)n)))) return none;
-    return slice_part__char(buf, 0, (size_t)n);
+    if (n < 0 || (size_t)n >= buf.len || !cl_module_std_file_make_folder(slice_const__char(slice_part__char(buf, 0, (size_t)n)))) { slice__char cl_24926735146765970685_ret = (none);
+#line 373 "std/file.c-l"
+          wide_text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(wide_text);
+#line 390 "std/file.c-l"
+return cl_24926735146765970685_ret; }
+    { slice__char cl_24926735146765970685_ret = (slice_part__char(buf, 0, (size_t)n));
+#line 373 "std/file.c-l"
+          wide_text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(wide_text);
+#line 391 "std/file.c-l"
+return cl_24926735146765970685_ret; }
 }
+#line 100 "std/file.c-l"
+#if defined(_WIN32)
+#line 101 "std/file.c-l"
+    // p for Windows' own functions, in wide; NULL: it isn't UTF-8
+    static CL_UNUSED_ const wchar_t *cl_module_std_file_wide_of(const char *p, slice__uint16_t wide) {
+        return (const wchar_t *)cl_module_std_str_utf16(cl_module_std_str_from_c(p), wide).ptr;
+    }
+#line 106 "std/file.c-l"
+    // p as Windows' stat has it
+    static CL_UNUSED_ bool cl_module_std_file_stat_of(const char *p, struct _stat64 *st) {
+        uint16_t wide[4096];
+        const wchar_t *w = cl_module_std_file_wide_of(p, slice_of__uint16_t(wide, sizeof(wide) / sizeof(wide)[0], 0, SIZE_MAX));
+        return (w ? _wstat64(w, st) : _stat64(p, st)) == 0;
+    }
+#line 112 "std/file.c-l"
+#endif
 
 #line 1 "std/sort.c-l"
 // std/sort: sorting and searching slices (and lists: a list is a slice).

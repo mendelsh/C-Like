@@ -82,5 +82,24 @@ int main(void) {
     str.Str k = other;
     printf("%d\n", *m.get_ptr(&k));
     m.free();
+
+    // UTF-16 and back: 1 to 4 bytes a letter, half a pair alone; no room; not UTF-8
+    uint16_t wide[16];
+    str.Buf back = {};
+    const char *texts[6] = {"", "az", "\xc3\xa9\xdf\xbf", "\xe0\xa0\x80\xef\xbf\xbf", "\xf0\x90\x80\x80\xf0\x9f\x98\x80\xf4\x8f\xbf\xbf", "\xed\xa0\x80z"};
+    for (int i = 0; i < 6; i++) {
+        uint16_t w[..] = str.utf16(str.from_c(texts[i]), wide);
+        for (size_t j = 0; j < w.len; j++) printf("%04x ", w[j]);
+        back.clear();
+        back.add_utf16(w);
+        printf("(%zu, 0 after %d, back %d)\n", w.len, w.ptr && w.ptr[w.len] == 0, str.eq(back, str.from_c(texts[i])));
+    }
+    back.free();
+    printf("no room: %d %d %d, just fits: %d\n", str.utf16("abc", wide[0..3]).ptr == NULL,
+           str.utf16("\xf0\x9f\x98\x80", wide[0..2]).ptr == NULL, str.utf16("", wide[0..0]).ptr == NULL,
+           str.utf16("\xf0\x9f\x98\x80", wide[0..3]).ptr != NULL);
+    const char *bad[8] = {"\xe9", "a\x80", "\xc0\x80", "\xe0\x80\x80", "\xf0\x80\x80\x80", "\xf4\x90\x80\x80", "\xf8", "\xe9z!"};
+    for (int i = 0; i < 8; i++) printf("%d ", str.utf16(str.from_c(bad[i]), wide).ptr == NULL);
+    printf("not UTF-8\n");
     return 0;
 }

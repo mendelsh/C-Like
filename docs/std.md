@@ -230,6 +230,7 @@ allocate.
 | change | `lower(s)`, `upper(s)` (ASCII, in place on a `char[..]`) |
 | build | `b.add(s)`, `b.add_char(c)`, `b.add_int(n)`, `b.add_uint(n)`, `b.add_float(d)`, `b.push(c)`, `b.free()` |
 | into your buffer | `put_int(buf, n)`, `put_uint`, `put_float`: return the filled part |
+| UTF-16 | `str.utf16(s, out)`: `s` in your `uint16_t[..]`, a 0 after it (`.ptr` NULL: no room, or not UTF-8); `b.add_utf16(w)`: back, onto a Buf |
 | C | `str.from_c(p)` (C string → Str), `b.c()` (Buf → C string, adds a `'\0'` past len) |
 | output | `str.print(s)`, `str.println(s)`, `str.write(FILE *, s)` |
 
@@ -274,6 +275,34 @@ Print a `Str` with C: `printf("%.*s", (int)s.len, s.ptr)`.
 | `file.is_folder(path)` | is there one |
 | `file.make_folder(path)` | made if it isn't there, with the ones it is in; false: it can't |
 | `char dir[..] = file.config_folder(buf, "my-game")` | where a user's settings go, made: `~/.config/my-game`, `%APPDATA%\my-game` on Windows (`char buf[file.PATH_LEN]`; `dir.ptr` NULL: none) |
+| `file.Folder in = file.open_folder(path)` | what is in a folder, for `next` (`in.open` false: it can't be read); `defer in.close_folder();` |
+| `in.next(&e)` | the next one, a `file.Entry` (false: no more): `e.name` (alone, without the folder's; until the next `next`), `e.folder`; in no order |
+
+Paths are UTF-8, on Windows too.
+
+```c
+#include <stdio.h>
+#import std/file
+
+int main(void) {
+    file.make_folder("things/more");
+    file.write_all("things/a.txt", "hello");
+
+    file.Folder in = file.open_folder("things");
+    defer in.close_folder();
+    file.Entry e;
+    int files = 0, folders = 0;
+    while (in.next(&e)) {                    // e.name: "a.txt", "more"
+        if (e.folder) folders++;
+        else files++;
+    }
+    printf("%d file, %d folder\n", files, folders);
+    return 0;
+}
+```
+```output
+1 file, 1 folder
+```
 
 ## watch
 

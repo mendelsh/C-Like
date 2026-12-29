@@ -1,9 +1,23 @@
-// std/file: whole files, chunks, lines (into a list, or your memory).
+// std/file: whole files, chunks, lines (into a list, or your memory);
+// folders made and read, names in any language.
 #include <stdio.h>
+#if defined(_WIN32)
+#include <direct.h>
+#include <wchar.h>
+#endif
 
 #import std/file
 #import std/str
 #import std/mem
+
+// C's remove, for a UTF-8 name on Windows too
+void gone(const char *path) {
+#if defined(_WIN32)
+    uint16_t wide[256];
+    if (str.utf16(str.from_c(path), wide).ptr && (_wremove((wchar_t *)wide) == 0 || _wrmdir((wchar_t *)wide) == 0)) return;
+#endif
+    remove(path);
+}
 
 int main(void) {
     const char path[..] = "build/std_file_test.txt";
@@ -83,5 +97,58 @@ int main(void) {
     char where[file.PATH_LEN], tiny[4];
     char mine[..] = file.config_folder(where, "");
     printf("%d %d\n", mine.ptr && file.is_folder(mine), file.config_folder(tiny, "app").ptr == NULL);
+
+    // what is in a folder: each name once, folders said, names in any language,
+    // each one opened by the name it was given with
+    const char in[..] = "build/std_file_list";
+    const char *names[5] = {"plain.txt", "caf\xc3\xa9 \xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d.txt", "\xf0\x9f\x98\x80.txt", ".hidden", "sub \xd7\x90"};
+    char at[300];
+    file.make_folder(in);
+    for (int i = 0; i < 5; i++) {
+        snprintf(at, sizeof at, "build/std_file_list/%s", names[i]);
+        if (i == 4 ? !file.make_folder(at) : !file.write_all(at, str.from_c(names[i]))) printf("can't make %d\n", i);
+    }
+    for (int round = 0; round < 2; round++) {        // (the path with and without its '/')
+        file.Folder f2 = file.open_folder(round ? "build/std_file_list/" : in);
+        defer f2.close_folder();
+        file.Entry e;
+        int seen[5] = {}, other = 0, wrong = 0;
+        while (f2.next(&e)) {
+            int which = -1;
+            for (int i = 0; i < 5; i++) {
+                if (str.eq(e.name, str.from_c(names[i]))) which = i;
+            }
+            if (which < 0) {
+                other++;
+                continue;
+            }
+            seen[which]++;
+            if (e.folder != (which == 4) || e.name.ptr[e.name.len] != '\0') wrong++;
+            snprintf(at, sizeof at, "build/std_file_list/%s", e.name.ptr);
+            if (file.is_folder(at) != e.folder) wrong++;
+            if (e.folder) continue;
+            char text[..] = file.read_all(at);
+            if (!str.eq(text, e.name)) wrong++;
+            mem.free(text.ptr);
+        }
+        printf("listed %d %d %d %d %d, others %d, wrong %d, more %d\n", seen[0], seen[1], seen[2], seen[3], seen[4],
+               other, wrong, f2.next(&e));
+    }
+    snprintf(at, sizeof at, "build/std_file_list/%s", names[4]);
+    const char *cant[4] = {at, "build/std_file_list/plain.txt", "build/no such folder", ""};
+    for (int i = 0; i < 4; i++) {                    // (an empty one, a file, none, "")
+        file.Folder f2 = file.open_folder(str.from_c(cant[i]));
+        file.Entry e;
+        printf("%s %d ", f2.open ? "open" : "not open", f2.next(&e));
+        f2.close_folder();
+        f2.close_folder();                           // (again: nothing)
+    }
+    printf("\n");
+    for (int i = 0; i < 5; i++) {
+        snprintf(at, sizeof at, "build/std_file_list/%s", names[i]);
+        gone(at);
+    }
+    gone("build/std_file_list");
+    printf("%d\n", file.is_folder(in));
     return 0;
 }

@@ -34,6 +34,8 @@
 //     numbers    put_int, put_uint, put_float: into your own char[..], the
 //                part filled (nothing allocated; a Buf's add_int uses it)
 //     C          from_c (a C string -> Str), c (a Buf -> a C string)
+//     UTF-16     utf16 (into your own uint16_t[..]), add_utf16 (onto a Buf):
+//                Windows' own text; a Str is UTF-8
 //     output     print, println, write
 #module str
 
@@ -306,6 +308,57 @@ const char *c(Buf *b) {
     if (b.cap() < b.len + 1) return NULL;
     b.ptr[b.len] = '\0';
     return b.ptr;
+}
+
+// --- UTF-16 (Windows' names and text) ---
+
+// UTF-8 s as UTF-16 in out, a 0 after it: the part of out it is in. ptr
+// NULL: it doesn't fit, or s isn't UTF-8. (Half a pair alone, which a
+// Windows file name can have, goes there and back too.)
+uint16_t[..] utf16(Str s, uint16_t out[..]) {
+    uint16_t none[..] = {};
+    size_t n = 0;
+    for (size_t i = 0; i < s.len;) {
+        uint32_t b = (unsigned char)s[i++];
+        int more = b < 0x80 ? 0 : b < 0xc2 ? -1 : b < 0xe0 ? 1 : b < 0xf0 ? 2 : b < 0xf5 ? 3 : -1;
+        if (more < 0 || s.len - i < (size_t)more) return none;
+        uint32_t cp = more == 0 ? b : b & (0x3fu >> more);
+        for (int k = 0; k < more; k++) {
+            uint32_t next = (unsigned char)s[i++];
+            if ((next & 0xc0) != 0x80) return none;
+            cp = cp << 6 | (next & 0x3f);
+        }
+        if ((more == 2 && cp < 0x800) || (more == 3 && (cp < 0x10000 || cp > 0x10ffff))) return none;
+        size_t units = cp < 0x10000 ? 1 : 2;
+        if (out.len < n + units + 1) return none;
+        if (units == 2) {
+            cp -= 0x10000;
+            out[n++] = (uint16_t)(0xd800 | cp >> 10);
+            cp = 0xdc00 | (cp & 0x3ff);
+        }
+        out[n++] = (uint16_t)cp;
+    }
+    if (out.len <= n) return none;
+    out[n] = 0;
+    return out[0..n];
+}
+
+// UTF-16 s added to b, as UTF-8.
+Buf add_utf16(Buf b, const uint16_t s[..]) {
+    for (size_t i = 0; i < s.len; i++) {
+        uint32_t cp = s[i];
+        if (cp >= 0xd800 && cp < 0xdc00 && i + 1 < s.len && s[i + 1] >= 0xdc00 && s[i + 1] < 0xe000) {
+            cp = 0x10000 + ((cp - 0xd800) << 10) + (s[++i] - 0xdc00u);
+        }
+        if (cp < 0x80) {
+            b.push((char)cp);
+            continue;
+        }
+        int more = cp < 0x800 ? 1 : cp < 0x10000 ? 2 : 3;
+        b.push((char)(0xff00u >> (more + 1) | cp >> 6 * more));   // (0xc0, 0xe0, 0xf0)
+        while (more--) b.push((char)(0x80 | (cp >> 6 * more & 0x3f)));
+    }
+    return b;
 }
 
 // --- output ---

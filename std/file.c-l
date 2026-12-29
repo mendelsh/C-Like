@@ -27,10 +27,17 @@
 //     char path[file.PATH_LEN];                       // where a user's settings go:
 //     char mine[..] = file.config_folder(path, "my-game");   // ~/.config/my-game (made)
 //
+//     file.Folder in = file.open_folder("models");    // what is in a folder
+//     file.Entry e;
+//     while (in.next(&e)) ...                         // e.name; e.folder: it's one too
+//     in.close_folder();
+//
 // A File is C's FILE * (with receivers), so C code can use it too.
 // Paths and modes are strings (a literal works); at most 4095 chars.
 // A file is bytes, the same on every system: open adds the 'b' (on
 // Windows C's text mode would make \n \r\n); line() drops a '\r'.
+// Paths are UTF-8, on Windows too (as std/dialog and std/window give them;
+// one that isn't UTF-8 is taken there as C's fopen takes it).
 #module file
 
 // MSVC calls fopen "unsafe" (warning C4996: use fopen_s); it is C's own.
@@ -44,11 +51,35 @@
 #include <string.h>
 #if defined(_WIN32)
 #include <direct.h>
+#include <io.h>
+#include <wchar.h>
+#else
+#include <dirent.h>
 #endif
 #include <sys/types.h>
 #include <sys/stat.h>
 
 typedef FILE *File;
+
+/// A folder being read (open_folder): not open if it can't be.
+struct Folder {
+    bool open;
+#if defined(_WIN32)
+    intptr_t find;
+    struct _wfinddata64_t found;   // the next one (more: there is one)
+    bool more;
+    str.Buf name;
+#else
+    DIR *dir;
+#endif
+};
+
+/// One thing in a folder: its name alone (UTF-8, a '\0' after it; until the
+/// next one), and whether it is a folder (or a link to one).
+struct Entry {
+    str.Str name;
+    bool folder;
+};
 
 /// A path's most bytes, its '\0' too.
 #define PATH_LEN 4096
@@ -65,6 +96,20 @@ static {
         buf[len] = '\0';
         return len;
     }
+
+#if defined(_WIN32)
+    // p for Windows' own functions, in wide; NULL: it isn't UTF-8
+    const wchar_t *wide_of(const char *p, uint16_t wide[..]) {
+        return (const wchar_t *)str.utf16(str.from_c(p), wide).ptr;
+    }
+
+    // p as Windows' stat has it
+    bool stat_of(const char *p, struct _stat64 *st) {
+        uint16_t wide[PATH_LEN];
+        const wchar_t *w = wide_of(p, wide);
+        return (w ? _wstat64(w, st) : _stat64(p, st)) == 0;
+    }
+#endif
 
     // C's fseek and ftell, past 2 GB on Windows too (its long is 32 bits).
     bool seek_to(File f, int64_t at, int from) {
@@ -98,6 +143,11 @@ File open(const char path[..], const char mode[..]) {
         mem.move(m + at + 1, m + at, len - at + 1);
         m[at] = 'b';
     }
+#if defined(_WIN32)
+    uint16_t wide[PATH_LEN], wide_mode[16];
+    const wchar_t *w = wide_of(p, wide), *wm = wide_of(m, wide_mode);
+    if (w && wm) return _wfopen(w, wm);
+#endif
     return c.fopen(p, m);
 }
 
@@ -212,7 +262,7 @@ bool is_folder(const char path[..]) {
     if (c_text(path, p, sizeof p) == sizeof p) return false;
 #if defined(_WIN32)
     struct _stat64 st;
-    return _stat64(p, &st) == 0 && (st.st_mode & _S_IFDIR) != 0;
+    return stat_of(p, &st) && (st.st_mode & _S_IFDIR) != 0;
 #else
     struct stat st;
     return c.stat(p, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR;
@@ -234,13 +284,79 @@ bool make_folder(const char path[..]) {
         char was = p[i];
         p[i] = '\0';
 #if defined(_WIN32)
-        _mkdir(p);                               // (there already, or a drive: C:)
+        uint16_t wide[PATH_LEN];
+        const wchar_t *w = wide_of(p, wide);
+        if (w) _wmkdir(w);                       // (there already, or a drive: C:)
+        else _mkdir(p);
 #else
         c.mkdir(p, 0777);
 #endif
         p[i] = was;
     }
     return is_folder(path);
+}
+
+/// What is in the folder at path, for next: files and folders, in the
+/// system's order (none), without "." and "..". One that can't be read:
+/// .open is false, and next gives nothing. close_folder it after.
+Folder open_folder(const char path[..]) {
+    Folder f = {};
+    char p[PATH_LEN];
+    size_t len = c_text(path, p, sizeof p - 2);
+    if (len == 0 || len == sizeof p - 2) return f;
+#if defined(_WIN32)
+    if (p[len - 1] != '/' && p[len - 1] != '\\') p[len++] = '/';
+    p[len++] = '*';
+    p[len] = '\0';
+    uint16_t wide[PATH_LEN];
+    const wchar_t *w = wide_of(p, wide);
+    f.find = w ? _wfindfirst64(w, &f.found) : -1;
+    f.open = f.more = f.find != -1;
+#else
+    f.dir = opendir(p);
+    f.open = f.dir != NULL;
+#endif
+    return f;
+}
+
+/// The next thing in the folder, into *out; false: no more.
+bool next(Folder *f, Entry *out) {
+#if defined(_WIN32)
+    while (f.more) {
+        const uint16_t *name = (const uint16_t *)f.found.name;
+        size_t len = wcslen(f.found.name);
+        bool self = name[0] == '.' && (len == 1 || (len == 2 && name[1] == '.'));
+        f.name.clear();
+        f.name.add_utf16(name[0..len]);
+        out.folder = (f.found.attrib & _A_SUBDIR) != 0;
+        f.more = _wfindnext64(f.find, &f.found) == 0;
+        if (self || !f.name.c()) continue;
+        out.name = f.name[0..f.name.len];
+        return true;
+    }
+    return false;
+#else
+    struct dirent *e;
+    while (f.open && (e = readdir(f.dir)) != NULL) {
+        if (strcmp(e.d_name, ".") == 0 || strcmp(e.d_name, "..") == 0) continue;
+        struct stat st;                          // (a link: what it leads to)
+        out.folder = fstatat(dirfd(f.dir), e.d_name, &st, 0) == 0 && (st.st_mode & S_IFMT) == S_IFDIR;
+        out.name = str.from_c(e.d_name);
+        return true;
+    }
+    return false;
+#endif
+}
+
+/// Ends the reading of f (one that isn't open: nothing).
+void close_folder(Folder *f) {
+#if defined(_WIN32)
+    if (f.open) _findclose(f.find);
+    f.name.free();
+#else
+    if (f.open) closedir(f.dir);
+#endif
+    *f = (Folder){};
 }
 
 /// The folder for app's settings, this user's: app's own in
@@ -253,8 +369,12 @@ char[..] config_folder(char buf[..], const char app[..]) {
     char name[PATH_LEN];
     if (c_text(app, name, sizeof name) == sizeof name) return none;
     const char *in = "", *home;
+    str.Buf wide_text = {};                      // (Windows': its UTF-8)
+    defer wide_text.free();
 #if defined(_WIN32)
-    home = getenv("APPDATA");
+    const wchar_t *wide_home = _wgetenv(L"APPDATA");
+    if (wide_home) wide_text.add_utf16(((const uint16_t *)wide_home)[0..wcslen(wide_home)]);
+    home = wide_text.c();
 #elif defined(__APPLE__)
     home = getenv("HOME");
     in = "/Library/Application Support";

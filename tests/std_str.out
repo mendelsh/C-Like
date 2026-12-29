@@ -12,3 +12,11 @@ COUNT: -42 7, 0.1! 18
 -1234567 2.5
 0
 2
+(0, 0 after 1, back 1)
+0061 007a (2, 0 after 1, back 1)
+00e9 07ff (2, 0 after 1, back 1)
+0800 ffff (2, 0 after 1, back 1)
+d800 dc00 d83d de00 dbff dfff (6, 0 after 1, back 1)
+d800 007a (2, 0 after 1, back 1)
+no room: 1 1 1, just fits: 1
+1 1 1 1 1 1 1 1 not UTF-8
