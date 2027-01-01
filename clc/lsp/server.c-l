@@ -2,13 +2,17 @@
 // a name is declared, what can be written here), over the input and output
 // (clc -lsp): JSON messages, as the Language Server Protocol has them.
 //
-// The server only talks and keeps the texts of the open files. For each
-// question it starts a clc (work.c-l) with them, and gives its answer on;
-// so an error in there can't end the server, and an old question can be
-// dropped at once. One request is our own, for tests: clc/idle is answered
-// (null) when there is nothing left to do, and what comes after it waits
-// till then. At most two run: one that checks the texts, one for
-// what the user waits for.
+// The server only talks. It keeps the texts of the open files and, for each,
+// a small table of what its names are (table.c-l): hover and definition are
+// answered from it at once. All else a clc of its own finds out (work.c-l),
+// so an error in there can't end the server, an old question can be dropped
+// at once, and the program read takes no memory afterwards. At most two run:
+// one that reads the texts for errors and the table, or checks them with the
+// C compiler; one for what the user waits for (completion, references).
+//
+// Two requests are our own, for tests: clc/idle is answered (null) when there
+// is nothing left to do, and what comes after it waits till then; clc/tables
+// says which files have a table, and the bytes of all.
 #module lsp
 
 #import std/str
@@ -26,6 +30,7 @@
 static {
 
     #define WAIT_MS 150          // no check while the user is typing
+    #define TABLES_KB 32768      // all tables together (the option tablesKB of initialize)
 
     // The protocol's numbers.
     enum { ERROR_PARSE = -32700, ERROR_METHOD = -32601, ERROR_CANCELLED = -32800 };
@@ -34,7 +39,8 @@ static {
     struct Document {
         str.Buf uri, path, text;
         long long version;
-        bool names_due;          // to be read for errors, at time due
+        Table table;
+        bool names_due;          // to be read for errors and the table, at time due
         bool check_due;          // ... and then checked by the C compiler
         double due;
         [str.Buf]list.List files;    // what it was made of when last checked
@@ -56,6 +62,7 @@ static {
         Request request;         // (ask)
         str.Buf path;            // (check)
         bool full;
+        bool said;               // (check) its errors are shown, the table is still to come
     };
 
     struct Server {
@@ -66,6 +73,7 @@ static {
         [Request]list.List asked;
         Worker check, ask;
         unsigned jobs;
+        size_t tables_most;      // bytes
         bool utf8;
         str.Buf idle;            // clc/idle's id, as JSON, while it waits
         bool shut, over;
@@ -122,6 +130,7 @@ static {
         d.uri.free();
         d.path.free();
         d.text.free();
+        free_table(&d.table);
         free_all(&d.files);
         free_all(&d.shown);
         d.files.free();
@@ -193,20 +202,23 @@ static {
 
     // v: an answer's {path, line, col, len}.
     void write_location(Server *s, json.Writer *w, const json.Value *v) {
+        write_place_in(s, w, v.get("path").string(""), (unsigned)v.get("line").integer(1),
+                       (unsigned)v.get("col").integer(1), (size_t)v.get("len").integer(0));
+    }
+
+    void write_place_in(Server *s, json.Writer *w, str.Str path, unsigned line, unsigned col, size_t len) {
         str.Buf uri = {}, own = {};
         defer {
             uri.free();
             own.free();
         }
-        str.Str path = v.get("path").string("");
         str.Str src = text_at(s, path, &own);
         add_uri(s, path, &uri);
         w.object();
         w.key("uri");
         w.string(uri);
         w.key("range");
-        write_range(s, w, src, (unsigned)v.get("line").integer(1), (unsigned)v.get("col").integer(1),
-                    (size_t)v.get("len").integer(0));
+        write_range(s, w, src, line, col, len);
         w.end();
     }
 
@@ -367,6 +379,7 @@ static {
         args.push(option);
         args.push(w.job);
         w.out.clear();
+        w.said = false;
         w.p = process.start(args, {.errors = process.NOWHERE});
     }
 
@@ -392,30 +405,94 @@ static {
         return done;
     }
 
-    void check_ended(Server *s) {
+    // The errors a check says (its first line), as soon as they are there.
+    void show_said(Server *s) {
         Worker *w = &s.check;
-        stop(w);
+        size_t end = str.find_char(w.out, '\n');
         Document *d = document_at(s, w.path);
-        json.Doc doc = json.parse(w.out);
+        if (w.said || end == str.NONE || !d) return;
+        w.said = true;
+        json.Doc doc = json.parse(w.out[0..end]);
         defer doc.free();
-        if (!d) return;
-        if (!w.full) d.names_due = false;
-        else d.check_due = false;
-        if (!doc.ok) return;                         // (that clc crashed: what was shown stays)
-        bool errors = has_errors(doc.root);
+        if (!doc.ok) return;
         if (!w.full) {
-            if (!errors) return;                     // (the C compiler's stay till its check)
+            if (!has_errors(doc.root)) return;       // (the C compiler's stay till its check)
             d.check_due = false;
         }
         show_errors(s, d, doc.root);
     }
 
-    // The next document to check, or NULL.
+    // (that clc crashed: what was shown stays, and the table)
+    void check_ended(Server *s) {
+        Worker *w = &s.check;
+        stop(w);
+        show_said(s);
+        Document *d = document_at(s, w.path);
+        if (!d) return;
+        if (w.full) {
+            d.check_due = false;
+            return;
+        }
+        d.names_due = false;
+        size_t end = str.find_char(w.out, '\n');
+        Table t = {};
+        if (end != str.NONE && read_table(w.out[end + 1..], &t)) {
+            free_table(&d.table);
+            d.table = t;
+        }
+        w.out.free();
+        answer_waiting(s, d);
+        keep_to_limit(s, d);
+    }
+
+    // Drops tables till all together are small enough, the one that answered
+    // longest ago first, d's last.
+    void keep_to_limit(Server *s, Document *d) {
+        for (;;) {
+            size_t bytes = 0;
+            Document *oldest = NULL;
+            for (size_t i = 0; i < s.docs.len; i++) {
+                Document *a = &s.docs[i];
+                if (!a.table.made) continue;
+                bytes += table_bytes(&a.table);
+                if (!oldest || oldest == d || (a != d && a.table.used < oldest.table.used)) oldest = a;
+            }
+            if (bytes <= s.tables_most || !oldest) return;
+            free_table(&oldest.table);
+        }
+    }
+
+    // Does a question wait for the table of the file at path?
+    bool is_waited_for(Server *s, str.Str path) {
+        for (size_t i = 0; i < s.asked.len; i++) {
+            if (from_table(s.asked[i].method) && str.eq(s.asked[i].path, path)) return true;
+        }
+        return false;
+    }
+
+    // How soon d has to be looked at: what the user waits for, then the names
+    // of a file (quick), then the C compiler's check. 0: not.
+    int urgency(Server *s, const Document *d) {
+        if (d.names_due) return is_waited_for(s, d.path) ? 3 : 2;
+        return d.check_due ? 1 : 0;
+    }
+
+    // The next document to check (or the one whose time comes next), or NULL.
     Document *next_due(Server *s) {
         Document *best = NULL;
+        double now = os.now_ms();
         for (size_t i = 0; i < s.docs.len; i++) {
             Document *d = &s.docs[i];
-            if ((d.names_due || d.check_due) && (!best || d.due < best.due)) best = d;
+            if (!urgency(s, d)) continue;
+            bool ready = d.due <= now, best_ready = best && best.due <= now;
+            bool sooner = !best || (ready && !best_ready);
+            if (best && ready && best_ready) {
+                int a = urgency(s, d), b = urgency(s, best);
+                sooner = a > b || (a == b && d.due < best.due);
+            } else if (best && !ready && !best_ready) {
+                sooner = d.due < best.due;
+            }
+            if (sooner) best = d;
         }
         return best;
     }
@@ -431,8 +508,8 @@ static {
 
     const char *kind_of(str.Str method) {
         static const struct { str.Str method; const char *kind; } kinds[] = {
-            {"textDocument/hover", "hover"},
-            {"textDocument/definition", "definition"},
+            {"textDocument/hover", "names"},             // (from the table)
+            {"textDocument/definition", "names"},
             {"textDocument/references", "references"},
             {"textDocument/completion", "complete"},
             {"textDocument/documentSymbol", "symbols"},
@@ -441,6 +518,60 @@ static {
             if (str.eq(kinds[i].method, method)) return kinds[i].kind;
         }
         return NULL;
+    }
+
+    // Is a question of this kind answered from the table?
+    bool from_table(str.Str method) {
+        return str.eq(method, "textDocument/hover") || str.eq(method, "textDocument/definition");
+    }
+
+    // Answers r from d's table (none: nothing is known).
+    void answer_from_table(Server *s, const Request *r, Document *d) {
+        str.Buf b = {};
+        defer b.free();
+        json.Writer w = json.writer(&b);
+        Table *t = &d.table;
+        t.used = os.now_ms();
+        const Name *n = name_in(t, d.text, r.line, r.col);
+        const Thing *a = n ? &t.things[n.thing] : NULL;
+        if (!a) {
+            w.null();
+        } else if (str.eq(r.method, "textDocument/hover")) {
+            str.Str code = t.text[a.start..a.start + a.code];
+            str.Str comment = t.text[a.start + a.code..a.start + a.code + a.comment];
+            if (a.edited) w.null();
+            else write_hover(s, &w, d, n, code, comment);
+        } else if (a.path == NO_PATH || !is_there(s, t, a, line_of(d.text, n.line)[n.col - 1..n.col - 1 + n.len])) {
+            w.null();
+        } else {
+            write_place_in(s, &w, t.paths[a.path], a.line, a.col, a.len);
+        }
+        answer(r.id, b);
+    }
+
+    // Is a's name still where it was declared? (Its file may be another one
+    // now, changed by another program.)
+    bool is_there(Server *s, const Table *t, const Thing *a, str.Str name) {
+        if (!a.len) return true;
+        str.Buf own = {};
+        defer own.free();
+        str.Str l = line_of(text_at(s, t.paths[a.path], &own), a.line);
+        size_t start = a.col - 1;
+        return start + a.len <= l.len && str.eq(l[start..start + a.len], name);
+    }
+
+    // d was read: what waited for its table.
+    void answer_waiting(Server *s, Document *d) {
+        for (size_t i = 0; i < s.asked.len;) {
+            Request *r = &s.asked[i];
+            if (!from_table(r.method) || !str.eq(r.path, d.path)) {
+                i++;
+                continue;
+            }
+            answer_from_table(s, r, d);
+            free_request(r);
+            s.asked.remove(i);
+        }
     }
 
     void ask_ended(Server *s) {
@@ -453,27 +584,20 @@ static {
         json.Writer j = json.writer(&b);
         const json.Value *root = doc.ok ? doc.root : NULL;
         str.Str method = w.request.method;
-        if (str.eq(method, "textDocument/hover")) write_hover(s, &j, &w.request, root);
-        else if (str.eq(method, "textDocument/completion")) write_completion(&j, root);
+        if (str.eq(method, "textDocument/completion")) write_completion(&j, root);
         else if (str.eq(method, "textDocument/documentSymbol")) write_symbols(s, &j, &w.request, root);
-        else if (str.eq(method, "textDocument/references")) write_references(s, &j, root);
-        else if (root.get("path")) write_location(s, &j, root);
-        else j.null();
+        else write_references(s, &j, root);
         answer(w.request.id, b);
         free_request(&w.request);
     }
 
-    void write_hover(Server *s, json.Writer *w, const Request *r, const json.Value *root) {
-        str.Str code = root.get("code").string(""), comment = root.get("comment").string("");
+    void write_hover(Server *s, json.Writer *w, const Document *d, const Name *n, str.Str code, str.Str comment) {
         if (!code.len && !comment.len) {
             w.null();
             return;
         }
-        str.Buf b = {}, own = {};
-        defer {
-            b.free();
-            own.free();
-        }
+        str.Buf b = {};
+        defer b.free();
         if (code.len) {
             b.add("```c-like\n");
             b.add(code);
@@ -494,8 +618,7 @@ static {
         w.string(b);
         w.end();
         w.key("range");
-        write_range(s, w, text_at(s, r.path, &own), (unsigned)root.get("line").integer(1),
-                    (unsigned)root.get("col").integer(1), (size_t)root.get("len").integer(0));
+        write_range(s, w, d.text, n.line, n.col, n.len);
         w.end();
     }
 
@@ -602,6 +725,8 @@ static {
         for (size_t i = 0; i < encodings.count(); i++) {
             if (str.eq(encodings.at(i).string(""), "utf-8")) s.utf8 = true;
         }
+        long long most = params.get("initializationOptions").get("tablesKB").integer(TABLES_KB);
+        s.tables_most = (size_t)(most > 0 ? most : 0) * 1024;
         str.Buf b = {};
         defer b.free();
         b.add("{\"capabilities\":{\"positionEncoding\":");
@@ -636,11 +761,25 @@ static {
     void changed(Server *s, Document *d, const json.Value *params) {
         json.Value *changes = params.get("contentChanges");
         if (!changes.count()) return;
+        str.Str text = changes.at(changes.count() - 1).get("text").string("");
+        Edit e;
+        if (edit_between(d.text, text, &e)) {
+            for (size_t i = 0; i < s.docs.len; i++) move_table(&s.docs[i].table, d.path, &e, &s.docs[i] == d);
+        }
         d.text.clear();
-        d.text.add(changes.at(changes.count() - 1).get("text").string(""));
+        d.text.add(text);
         d.version = params.get("textDocument").get("version").integer(d.version);
         look_soon(d, WAIT_MS);
-        if (s.check.p.on && str.eq(s.check.path, d.path)) stop(&s.check);
+        if (!s.check.p.on) return;
+        if (str.eq(s.check.path, d.path)) {
+            stop(&s.check);
+        } else if (!s.check.full) {
+            // (the table being made of another file would have the places of
+            // before this edit)
+            Document *other = document_at(s, s.check.path);
+            stop(&s.check);
+            if (other) other.due = d.due;
+        }
     }
 
     // The file at path was written: the open ones made with it are checked
@@ -665,6 +804,8 @@ static {
         str.Buf path = {};
         defer path.free();
         path.add(d.path);
+        free_table(&d.table);
+        answer_waiting(s, d);
         free_document(d);
         s.docs.remove(at);
         saved(s, path);                              // (what is on the disk counts now)
@@ -701,7 +842,48 @@ static {
         r.line = (unsigned)at.get("line").integer(0) + 1;
         size_t units = (size_t)at.get("character").integer(0);
         r.col = (unsigned)bytes_of(line_of(d.text, r.line), units, s.utf8) + 1;
+        if (from_table(method)) {
+            if (d.table.made) {
+                answer_from_table(s, &r, d);
+                free_request(&r);
+                return;
+            }
+            forget_older(s, method);
+        }
         s.asked.push(r);
+    }
+
+    // A new question for a table: the one of its kind that waits isn't
+    // waited for any more (the mouse has moved).
+    void forget_older(Server *s, str.Str method) {
+        for (size_t i = 0; i < s.asked.len; i++) {
+            if (!str.eq(s.asked[i].method, method)) continue;
+            answer(s.asked[i].id, "null");
+            free_request(&s.asked[i]);
+            s.asked.remove(i);
+            return;
+        }
+    }
+
+    // Which files have a table, and how big all are.
+    void answer_tables(Server *s, str.Str id) {
+        str.Buf b = {};
+        defer b.free();
+        json.Writer w = json.writer(&b);
+        size_t bytes = 0;
+        w.object();
+        w.key("files");
+        w.array();
+        for (size_t i = 0; i < s.docs.len; i++) {
+            if (!s.docs[i].table.made) continue;
+            bytes += table_bytes(&s.docs[i].table);
+            w.string(s.docs[i].uri);
+        }
+        w.end();
+        w.key("bytes");
+        w.number(bytes);
+        w.end();
+        answer(id, b);
     }
 
     void handle(Server *s, const json.Value *m) {
@@ -738,6 +920,8 @@ static {
             cancel(s, id_text(params));
         } else if (str.eq(method, "clc/idle")) {
             s.idle.add(id);
+        } else if (str.eq(method, "clc/tables")) {
+            answer_tables(s, id);
         } else if (kind_of(method)) {
             ask(s, id, method, params);
         } else if (request) {
@@ -789,23 +973,47 @@ static {
         return !s.check.p.on && !s.ask.p.on && !s.asked.len && !next_due(s);
     }
 
+    // The files whose table is waited for are to be read (a table is gone if
+    // all were too big).
+    void read_for_tables(Server *s) {
+        for (size_t i = 0; i < s.asked.len; i++) {
+            Document *d = from_table(s.asked[i].method) ? document_at(s, s.asked[i].path) : NULL;
+            if (!d || d.names_due) continue;
+            d.names_due = true;
+            d.due = os.now_ms();
+        }
+    }
+
+    // The question to answer next by a clc: the newest. NONE: none.
+    size_t next_asked(Server *s) {
+        for (size_t i = s.asked.len; i > 0; i--) {
+            if (!from_table(s.asked[i - 1].method)) return i - 1;
+        }
+        return str.NONE;
+    }
+
     // Starts what there is to do and nobody does.
     void start_work(Server *s) {
-        if (!s.ask.p.on && s.asked.len) {
-            Request r = s.asked[0];
-            s.asked.remove(0);
+        size_t next = next_asked(s);
+        if (!s.ask.p.on && next != str.NONE) {
+            Request r = s.asked[next];
+            s.asked.remove(next);
             s.ask.request = r;
             start(s, &s.ask, kind_of(r.method), r.path, r.line, r.col);
             if (!s.ask.p.on) ask_ended(s);
         }
+        read_for_tables(s);
         Document *d = next_due(s);
-        if (!s.check.p.on && d && d.due <= os.now_ms()) {
-            s.check.full = !d.names_due;
-            s.check.path.clear();
-            s.check.path.add(d.path);
-            start(s, &s.check, s.check.full ? "check" : "names", d.path, 1, 1);
-            if (!s.check.p.on) d.names_due = d.check_due = false;
-        }
+        if (!d || d.due > os.now_ms()) return;
+        // (the C compiler's check takes long: the names of another file don't
+        // wait for it; it is started again after them)
+        if (s.check.p.on && s.check.full && d.names_due) stop(&s.check);
+        if (s.check.p.on) return;
+        s.check.full = !d.names_due;
+        s.check.path.clear();
+        s.check.path.add(d.path);
+        start(s, &s.check, s.check.full ? "check" : "names", d.path, 1, 1);
+        if (!s.check.p.on) check_ended(s);
     }
 
     // How long nothing can happen but a message.
@@ -843,7 +1051,11 @@ int serve(str.Str exe, str.Str args[..]) {
             s.in.add(part);
             read_messages(&s, &message);
         }
-        if (s.check.p.on && ended(&s.check)) check_ended(&s);
+        if (s.check.p.on) {
+            bool done = ended(&s.check);
+            show_said(&s);
+            if (done) check_ended(&s);
+        }
         if (s.ask.p.on && ended(&s.ask)) ask_ended(&s);
     }
     stop(&s.check);

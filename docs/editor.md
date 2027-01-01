@@ -64,5 +64,13 @@ extensions. Keep this folder where it is: Zed uses it in place.
   in the system's own headers.
 - A generic is checked by the C compiler only where it is used: an error in a
   generic's body that nobody calls isn't shown.
-- Each question is answered by a `clc` of its own, so a mistake in your text
-  can't stop the server. Its files are in `clc`'s cache folder while it works.
+- Hover and go to definition are answered at once, from a small table the
+  server keeps of each open file. It is made when the file is opened and again
+  after each edit; in between, the old one answers, and what you just changed
+  has no answer. Closing a file frees its table. All tables together take at
+  most 32 MB: then the one not used the longest is dropped, and made again when
+  it is needed. Another limit, in KB, is `tablesKB` in the editor's
+  `initializationOptions`.
+- All else (errors, completion, references) is found out by a `clc` of its own,
+  so a mistake in your text can't stop the server, and the program it read takes
+  no memory afterwards. Its files are in `clc`'s cache folder while it works.

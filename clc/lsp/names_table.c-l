@@ -1,0 +1,222 @@
+// The table of a file: what each of its names is and where that is
+// declared, all of them from one reading of the program. The server keeps it
+// (table.c-l) and answers hover and definition from it, with no clc started.
+//
+// Written as text, lines of three kinds (numbers in decimal):
+//
+//     p PATH                                     a file, numbered from 0
+//     t FILE LINE COL LEN CODE COMMENT           something declared, numbered
+//                                                from 0; its declaration and its
+//                                                comment (so many bytes) follow
+//     n LINE COL LEN THING                       a name of the file, in order
+//
+// and "end" last. FILE is -1 if it isn't declared in a text; LEN 0: a file's
+// start.
+#module lsp
+
+#import std/str
+#import std/list
+#import std/map
+#import std/sort
+#import text
+#import ast
+#import program
+#import types
+
+static {
+
+    // What a name is, to describe it once.
+    struct Declared {
+        program.File *file;
+        size_t def;
+        int what;
+    };
+
+    struct Maker {
+        Job *j;
+        [str.Str, size_t]map.Map *paths;
+        [str.Str, size_t]map.Map *things;            // by their text
+        [Declared, str.Str]map.Map *comments;
+        [str.Str, size_t]map.Map *macros;            // NAME, list.NAME -> its thing, or NONE
+        [Name]list.List names;
+    };
+
+    bool is_before(const Name *a, const Name *b) {
+        return a.line < b.line || (a.line == b.line && a.col < b.col);
+    }
+
+    str.Str kept(Maker *m, str.Str s) {
+        return program.keep(m.j.prog, s)[0..s.len];
+    }
+
+    long long path_number(Maker *m, program.File *f) {
+        str.Str path = f.real_path.len ? f.real_path : f.path;
+        size_t *had = m.paths.at(&path);
+        if (had) return (long long)*had;
+        size_t n = m.paths.count;
+        str.Str own = kept(m, path);
+        m.paths.add(&own, &n);
+        m.j.out.add("p ");
+        m.j.out.add(path);
+        m.j.out.push('\n');
+        return (long long)n;
+    }
+
+    str.Str comment_for(Maker *m, const types.Use *u) {
+        if (!u.file) return "";
+        Declared d = {u.file, u.def, u.what};
+        str.Str *had = m.comments.at(&d);
+        if (had) return *had;
+        str.Buf b = {};
+        defer b.free();
+        comment_of(u, &b);
+        str.Str own = kept(m, b);
+        m.comments.add(&d, &own);
+        return own;
+    }
+
+    // The number of what u is, written if it is new.
+    size_t thing_of(Maker *m, const types.Use *u) {
+        str.Buf b = {}, code = {};
+        defer {
+            b.free();
+            code.free();
+        }
+        unsigned line = 0, col = 0;
+        bool there = declared_at(u, &line, &col);
+        str.Str comment = comment_for(m, u);
+        describe(u, true, &code);
+        b.add("t ");
+        b.add_int(there ? path_number(m, u.file) : -1);
+        size_t numbers[..] = {line, col, !there || u.def == ast.NO_TOKEN ? 0 : u.name.len, code.len, comment.len};
+        for (size_t i = 0; i < numbers.len; i++) {
+            b.push(' ');
+            b.add_uint(numbers[i]);
+        }
+        b.push('\n');
+        b.add(code);
+        b.add(comment);
+        str.Str text = b;
+        size_t *had = m.things.at(&text);
+        if (had) return *had;
+        size_t n = m.things.count;
+        str.Str own = kept(m, text);
+        m.things.add(&own, &n);
+        m.j.out.add(text);
+        m.j.out.push('\n');
+        return n;
+    }
+
+    // The names clc's reading leaves (their tokens are gone): macros, also
+    // in the lines that start with #. The words of f's text (not in
+    // comments and strings) where no name is yet.
+    void add_macros(Maker *m, program.File *f) {
+        const Written *src = written(f);
+        size_t known = m.names.len, at = 0;          // (sorted)
+        bool comment = false;
+        for (unsigned n = 1; n <= src.starts.len; n++) {
+            str.Str line = src.line(n);
+            for (size_t i = 0; i < line.len;) {
+                if (comment) {
+                    comment = !str.starts_with(line[i..], "*/");
+                    i += comment ? 1 : 2;
+                    continue;
+                }
+                if (str.starts_with(line[i..], "//")) break;
+                if (str.starts_with(line[i..], "/*")) {
+                    comment = true;
+                    i += 2;
+                    continue;
+                }
+                if (line[i] == '"' || line[i] == '\'') {
+                    char quote = line[i++];
+                    while (i < line.len && line[i] != quote) i += line[i] == '\\' ? 2 : 1;
+                    i++;
+                    continue;
+                }
+                size_t end = word_end(line, i);
+                size_t start = i;
+                i = end;
+                if (!is_word(line[start]) || (line[start] >= '0' && line[start] <= '9')) continue;
+                unsigned col = (unsigned)start + 1;
+                while (at < known && (m.names[at].line < n || (m.names[at].line == n &&
+                                      m.names[at].col + m.names[at].len <= col))) at++;
+                if (at < known && m.names[at].line == n && m.names[at].col <= col) continue;
+                add_macro_name(m, f, line, start, end, n);
+            }
+        }
+    }
+
+    // line[start..end] may be a macro's name: list.NAME, NAME.
+    void add_macro_name(Maker *m, program.File *f, str.Str line, size_t start, size_t end, unsigned n) {
+        size_t p = start;
+        if (p > 1 && line[p - 1] == '.') {
+            p--;
+            while (p > 0 && is_word(line[p - 1])) p--;
+        }
+        str.Str whole = line[p..end];
+        size_t thing = str.NONE, *had = m.macros.at(&whole);
+        if (had) {
+            thing = *had;
+        } else {
+            types.Use u = {};
+            if (types.look_macro(f, p < start ? line[p..start - 1] : "", line[start..end], &u)) {
+                u.name = line[start..end];
+                thing = thing_of(m, &u);
+            }
+            m.macros.add(&whole, &thing);            // (written's text stays)
+        }
+        if (thing != str.NONE) m.names.push({n, (unsigned)start + 1, (unsigned)(end - start), (unsigned)thing});
+    }
+
+    // The table of j's file, to the output.
+    void write_table(Job *j) {
+        program.File *f = j.file;
+        Maker m = {j, map.create_map(), map.create_map(), map.create_map(), map.create_map()};
+        defer {
+            m.paths.free();
+            m.things.free();
+            m.comments.free();
+            m.macros.free();
+            m.names.free();
+        }
+        if (f && f.tokens.len) {
+            types.Looked l = types.look(f);
+            for (size_t i = 0; i < l.uses.len; i++) {
+                const types.Use *u = &l.uses[i];
+                const text.Token *t = &f.tokens[u.tok];
+                unsigned col = t.col + (unsigned)u.from;
+                if (!u.name.len || !is_written(f, t.line, col, u.name)) continue;
+                m.names.push({t.line, col, (unsigned)u.name.len, (unsigned)i});
+            }
+            // (the last one said of a place counts)
+            [Name, is_before_or_first]sort.sort(m.names[0..]);
+            size_t n = 0;
+            for (size_t i = 0; i < m.names.len; i++) {
+                Name a = m.names[i];
+                if (i + 1 < m.names.len && m.names[i + 1].line == a.line && m.names[i + 1].col == a.col) continue;
+                a.thing = (unsigned)thing_of(&m, &l.uses[a.thing]);
+                m.names[n++] = a;
+            }
+            m.names.len = n;
+            add_macros(&m, f);
+            [Name, is_before]sort.sort(m.names[0..]);
+        }
+        for (size_t i = 0; i < m.names.len; i++) {
+            const Name *a = &m.names[i];
+            size_t numbers[..] = {a.line, a.col, a.len, a.thing};
+            j.out.push('n');
+            for (size_t k = 0; k < numbers.len; k++) {
+                j.out.push(' ');
+                j.out.add_uint(numbers[k]);
+            }
+            j.out.push('\n');
+        }
+        j.out.add("end\n");
+    }
+
+    bool is_before_or_first(const Name *a, const Name *b) {
+        return is_before(a, b) || (a.line == b.line && a.col == b.col && a.thing < b.thing);
+    }
+
+}

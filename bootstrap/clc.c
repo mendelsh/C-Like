@@ -64693,6 +64693,159 @@ void cl_module_std_thread_parallel_for(cl_module_std_thread_Pool *p, int items, 
 #line 224 "std/thread.c-l"
 #endif
 
+#line 1 "std/stable_list.c-l"
+// std/stable_list: a growing list whose items never move: a pointer to an
+// item stays good while the list grows ({} is an empty list). (Mendel's
+// design.)
+//
+//     #import std/stable_list
+//
+//     [int]stable_list.List l = {};
+//     l.push(5);
+//     int *p = l.at(0);            // stays good after more pushes
+//     l.get(0), l.len
+//     int x;
+//     l.pop(&x);                   // (nothing if empty)
+//     l.free();                    // frees it (empty again; twice is fine)
+//
+// Also: set, last, drop (n items from the end), clear (keeps the memory),
+// add (one more item, not set yet: its pointer), cap (how many fit before
+// it asks for memory), init (memory for that many in one piece, before the
+// first push).
+//
+// Its items are in blocks of 8, 16, 32, ..., never copied: a block is added
+// when the last one is full. An item is found in a few instructions (the
+// math is below), more than a list's l[i]. To go over all of them, block
+// after block is as fast as an array:
+//
+//     for (size_t b = 0; b < l.used_blocks(); b++) {
+//         int part[..] = l.block(b);
+//         for (size_t i = 0; i < part.len; i++) sum += part[i];
+//     }
+//
+// To save an item's place, a handle is faster to read by than its index: a
+// size_t with the block's number in its top bits.
+//
+//     size_t h = l.handle(i);
+//     int *p = l.at_handle(h);     // l.index(h) == i
+//
+// Measured, 8-byte items, ns each: at random 1.7 of 10,000 (0.7 by handle;
+// a list's l[i] 0.5) and 13.7 of 4 million (9.4; 7.2); in order 1.5 (0.5
+// by blocks; a list 0.6 to 0.7).
+//
+// Settings: ALLOC, where the memory comes from (l.allocator: std/heap,
+// std/arena), and HANDLE_BITS, how many low bits of a handle are used (40:
+// it can be saved in 5 bytes, up to 34 billion items):
+//
+//     [int, HANDLE_BITS = 40]stable_list.List l = {};
+//
+// Room for 2^51 items (134 million in a 32-bit program). The list is a
+// struct of about 420 bytes (where its blocks are): its functions take it
+// by pointer (l.push(5) gives the & itself). Unlike std/list it isn't a
+// slice: no l[i], use l.get(i) or l.at(i). Dropped items keep their blocks
+// (clear too) until free.
+
+
+    /*
+     *   
+     *  we want to get random access to the elements in the list (in O(1) time complexity).
+     *  for that, we need to calculate which block contains the element at the given index,
+     *  and the local index within that block. we will call those block_index and local_index respectively.
+     *  for example, if we want to access an element k, we need to find block_index and local_index,
+     *  so we can access the element as segments[block_index][local_index].
+     *
+     *  here I will calculate it mathematically:
+     *
+     *      Let A be the geometric series a, 2a, 2^2 * a, ...
+     *      from the formula of the sum of a geometric series, we will get:
+     *
+     *          S_i = a(q^i - 1) / (q - 1)
+     *
+     *      where S_i is the sum of the first i terms, a is the first term, q is the common ratio, and i is the number of terms.
+     *
+     *      ->  S_i = a(2^i - 1)
+     *
+     *      which means, block i contains positions [a(2^i - 1), a(2^(i+1) - 1) - 1].
+     *      so, for k (0 indexed) in block i, k in [a(2^i - 1), a(2^(i+1) - 1) - 1],
+     *
+     *      ->  a(2^i - 1) <= k < a(2^(i+1) - 1)
+     *      ->  2^i - 1 <= k/a < 2^(i+1) - 1
+     *      ->  2^i <= k/a + 1 < 2^(i+1)
+     *      ->  i <= log2(k/a + 1) < i + 1
+     *       
+     *      therefore, i = floor(log2(k/a + 1))
+     *      in other words: 
+     *       
+     *          block_index = floor(log2(k/block_initial_capacity + 1)).
+     *      ->  local_index = k - block_initial_capacity * (2^block_index - 1)
+     *
+     *  that is a division (a shift), a + 1, a log2 and a multiplication. less of it:
+     *  add a to all sides of a(2^i - 1) <= k < a(2^(i+1) - 1), and call n = k + a:
+     *
+     *      ->  a * 2^i <= n < a * 2^(i+1)
+     *
+     *      with a = 2^s:
+     *
+     *      ->  2^(i+s) <= n < 2^(i+s+1)
+     *      ->  i = floor(log2(n)) - s              (the top bit of n)
+     *      ->  local_index = k - a(2^i - 1) = n - a * 2^i
+     *
+     *      so the item is at block[i] + n - a * 2^i = (block[i] - a * 2^i) + n.
+     *      block[i] - a * 2^i is known when the block is made, so that is what is
+     *      saved (from[i], a number: it can be outside of the block, which a
+     *      pointer may not), and
+     *
+     *          item k = from[i] + n
+     *
+     *  a is always 8, so s is a constant. init(cap) makes the first blocks as one
+     *  piece of memory: blocks 0 to b - 1 together are 8(2^b - 1) items in a row,
+     *  so all of them have the same from.
+     */
+
+/* #module stable_list */
+#line 113 "std/stable_list.c-l"
+/* #import std/bits */
+#line 114 "std/stable_list.c-l"
+/* #import std/heap */
+#line 116 "std/stable_list.c-l"
+#if defined(__linux__)
+#line 117 "std/stable_list.c-l"
+#include <sys/mman.h>
+#line 118 "std/stable_list.c-l"
+#endif
+#line 122 "std/stable_list.c-l"
+    #define cl_module_std_stable_list_FIRST_BIT 3 // the first block: 2^3 items
+#line 123 "std/stable_list.c-l"
+    #define cl_module_std_stable_list_FIRST ((size_t)1 << cl_module_std_stable_list_FIRST_BIT)
+#line 124 "std/stable_list.c-l"
+    #define cl_module_std_stable_list_BITS (HANDLE_BITS < sizeof(size_t) * 8 ? HANDLE_BITS : sizeof(size_t) * 8)
+#line 125 "std/stable_list.c-l"
+    #define cl_module_std_stable_list_N_BITS (cl_module_std_stable_list_BITS - (cl_module_std_stable_list_BITS > 40 ? 6 : 5)) // of a handle, for n. the rest: the block
+#line 126 "std/stable_list.c-l"
+    #define cl_module_std_stable_list_MAX_BLOCKS (cl_module_std_stable_list_N_BITS - cl_module_std_stable_list_FIRST_BIT < 48 ? cl_module_std_stable_list_N_BITS - cl_module_std_stable_list_FIRST_BIT : 48)
+#line 127 "std/stable_list.c-l"
+    #define cl_module_std_stable_list_HUGE_FROM ((size_t)4 << 20) // from this size a block asks for huge pages (2 MB: fewer slow lookups of addresses)
+#line 128 "std/stable_list.c-l"
+    #define cl_module_std_stable_list_N_MASK (((size_t)1 << cl_module_std_stable_list_N_BITS) - 1)
+#line 130 "std/stable_list.c-l"
+#if defined(__GNUC__) || defined(__clang__)
+#line 131 "std/stable_list.c-l"
+    #define cl_module_std_stable_list_COLD __attribute__((noinline, cold))
+#line 132 "std/stable_list.c-l"
+#else
+#line 133 "std/stable_list.c-l"
+    #define cl_module_std_stable_list_COLD
+#line 134 "std/stable_list.c-l"
+#endif
+
+#line 265 "std/stable_list.c-l"
+    static CL_UNUSED_ inline size_t cl_module_std_stable_list_first_of(size_t b);
+#line 264 "std/stable_list.c-l"
+    // how many items are before block b
+    static CL_UNUSED_ inline size_t cl_module_std_stable_list_first_of(size_t b) {
+        return (((size_t)1 << 3) << b) - ((size_t)1 << 3);
+    }
+
 #line 1 "clc/lsp/c_errors.c-l"
 // The C compiler's errors (-fsyntax-only: nothing is built), at their
 // place in the C-Like files. Its own columns are the C's that clc wrote,
@@ -64754,17 +64907,47 @@ void cl_module_std_thread_parallel_for(cl_module_std_thread_Pool *p, int items, 
 #line 5 "clc/lsp/describe.c-l"
 /* #import std/str */
 #line 6 "clc/lsp/describe.c-l"
-/* #import std/mem */
-#line 7 "clc/lsp/describe.c-l"
 /* #import text */
-#line 8 "clc/lsp/describe.c-l"
+#line 7 "clc/lsp/describe.c-l"
 /* #import ast */
-#line 9 "clc/lsp/describe.c-l"
+#line 8 "clc/lsp/describe.c-l"
 /* #import program */
-#line 10 "clc/lsp/describe.c-l"
+#line 9 "clc/lsp/describe.c-l"
 /* #import types */
-#line 14 "clc/lsp/describe.c-l"
+#line 13 "clc/lsp/describe.c-l"
     #define cl_module_lsp_MOST_LINES 40        // of a struct shown
+#line 1 "clc/lsp/names_table.c-l"
+// The table of a file: what each of its names is and where that is
+// declared, all of them from one reading of the program. The server keeps it
+// (table.c-l) and answers hover and definition from it, with no clc started.
+//
+// Written as text, lines of three kinds (numbers in decimal):
+//
+//     p PATH                                     a file, numbered from 0
+//     t FILE LINE COL LEN CODE COMMENT           something declared, numbered
+//                                                from 0; its declaration and its
+//                                                comment (so many bytes) follow
+//     n LINE COL LEN THING                       a name of the file, in order
+//
+// and "end" last. FILE is -1 if it isn't declared in a text; LEN 0: a file's
+// start.
+/* #module lsp */
+#line 17 "clc/lsp/names_table.c-l"
+/* #import std/str */
+#line 18 "clc/lsp/names_table.c-l"
+/* #import std/list */
+#line 19 "clc/lsp/names_table.c-l"
+/* #import std/map */
+#line 20 "clc/lsp/names_table.c-l"
+/* #import std/sort */
+#line 21 "clc/lsp/names_table.c-l"
+/* #import text */
+#line 22 "clc/lsp/names_table.c-l"
+/* #import ast */
+#line 23 "clc/lsp/names_table.c-l"
+/* #import program */
+#line 24 "clc/lsp/names_table.c-l"
+/* #import types */
 #line 1 "clc/lsp/place.c-l"
 // Places in a text, as clc says them (line and column from 1, the column
 // in bytes) and as the protocol does (from 0, the column in UTF-16 units,
@@ -64778,96 +64961,146 @@ void cl_module_std_thread_parallel_for(cl_module_std_thread_Pool *p, int items, 
 // a name is declared, what can be written here), over the input and output
 // (clc -lsp): JSON messages, as the Language Server Protocol has them.
 //
-// The server only talks and keeps the texts of the open files. For each
-// question it starts a clc (work.c-l) with them, and gives its answer on;
-// so an error in there can't end the server, and an old question can be
-// dropped at once. One request is our own, for tests: clc/idle is answered
-// (null) when there is nothing left to do, and what comes after it waits
-// till then. At most two run: one that checks the texts, one for
-// what the user waits for.
+// The server only talks. It keeps the texts of the open files and, for each,
+// a small table of what its names are (table.c-l): hover and definition are
+// answered from it at once. All else a clc of its own finds out (work.c-l),
+// so an error in there can't end the server, an old question can be dropped
+// at once, and the program read takes no memory afterwards. At most two run:
+// one that reads the texts for errors and the table, or checks them with the
+// C compiler; one for what the user waits for (completion, references).
+//
+// Two requests are our own, for tests: clc/idle is answered (null) when there
+// is nothing left to do, and what comes after it waits till then; clc/tables
+// says which files have a table, and the bytes of all.
 /* #module lsp */
-#line 14 "clc/lsp/server.c-l"
-/* #import std/str */
-#line 15 "clc/lsp/server.c-l"
-/* #import std/list */
-#line 16 "clc/lsp/server.c-l"
-/* #import std/json */
-#line 17 "clc/lsp/server.c-l"
-/* #import std/file */
 #line 18 "clc/lsp/server.c-l"
-/* #import std/mem */
+/* #import std/str */
 #line 19 "clc/lsp/server.c-l"
-/* #import std/process */
+/* #import std/list */
 #line 20 "clc/lsp/server.c-l"
-/* #import std/thread */
+/* #import std/json */
 #line 21 "clc/lsp/server.c-l"
-/* #import os */
+/* #import std/file */
 #line 22 "clc/lsp/server.c-l"
-/* #import platform */
+/* #import std/mem */
 #line 23 "clc/lsp/server.c-l"
-#include <stdio.h>
+/* #import std/process */
 #line 24 "clc/lsp/server.c-l"
-#include <stdlib.h>
+/* #import std/thread */
+#line 25 "clc/lsp/server.c-l"
+/* #import os */
+#line 26 "clc/lsp/server.c-l"
+/* #import platform */
+#line 27 "clc/lsp/server.c-l"
+#include <stdio.h>
 #line 28 "clc/lsp/server.c-l"
+#include <stdlib.h>
+#line 32 "clc/lsp/server.c-l"
     #define cl_module_lsp_WAIT_MS 150          // no check while the user is typing
+#line 33 "clc/lsp/server.c-l"
+    #define cl_module_lsp_TABLES_KB 32768      // all tables together (the option tablesKB of initialize)
+#line 1 "clc/lsp/table.c-l"
+// What the server keeps of an open file: the table a clc made of it
+// (names_table.c-l), for hover and definition. It is small (some hundred
+// bytes a name that is declared, 16 for each place it is used at), and
+// nothing else of the program is kept.
+//
+// After an edit its places are moved with the text (Edit), so that it can
+// still answer until the next one is there; what the edit touched is no
+// longer in it.
+/* #module lsp */
+#line 11 "clc/lsp/table.c-l"
+/* #import std/str */
+#line 12 "clc/lsp/table.c-l"
+/* #import std/list */
+#line 30 "clc/lsp/table.c-l"
+    #define cl_module_lsp_NO_PATH 0xffffffffu
 #line 1 "clc/lsp/work.c-l"
 // One question about a program, answered by a clc of its own: clc keeps
 // what it knows in globals and ends with the process, so the server
 // (server.c-l) starts a fresh one for each.
 //
-//     clc -lsp-work JOB       JOB: a file, {"kind": "hover", "path": "/a/b.c-l",
+//     clc -lsp-work JOB       JOB: a file, {"kind": "complete", "path": "/a/b.c-l",
 //                             "line": 3, "col": 7, "unsaved": [{"path", "text"}]}
 //
 // The answer is JSON on the output. Lines and columns are clc's: from 1,
 // in bytes. The kinds:
-//     names     the errors clc finds by reading (fast)
+//     names     the errors clc finds by reading (fast); after that line, the
+//               table of what the file's names are (names_table.c-l)
 //     check     all others: types, and the C compiler's
-//     hover, definition, references, complete, symbols
+//     references, complete, symbols
 /* #module lsp */
-#line 15 "clc/lsp/work.c-l"
-/* #import std/str */
 #line 16 "clc/lsp/work.c-l"
-/* #import std/list */
+/* #import std/str */
 #line 17 "clc/lsp/work.c-l"
-/* #import std/json */
+/* #import std/list */
 #line 18 "clc/lsp/work.c-l"
-/* #import std/file */
+/* #import std/json */
 #line 19 "clc/lsp/work.c-l"
-/* #import std/mem */
+/* #import std/file */
 #line 20 "clc/lsp/work.c-l"
-/* #import diag */
+/* #import std/mem */
 #line 21 "clc/lsp/work.c-l"
-/* #import text */
+/* #import diag */
 #line 22 "clc/lsp/work.c-l"
-/* #import ast */
+/* #import text */
 #line 23 "clc/lsp/work.c-l"
-/* #import names */
+/* #import ast */
 #line 24 "clc/lsp/work.c-l"
-/* #import program */
+/* #import names */
 #line 25 "clc/lsp/work.c-l"
-/* #import types */
+/* #import program */
 #line 26 "clc/lsp/work.c-l"
-/* #import load */
+/* #import types */
 #line 27 "clc/lsp/work.c-l"
-/* #import os */
+/* #import load */
 #line 28 "clc/lsp/work.c-l"
+/* #import os */
+#line 29 "clc/lsp/work.c-l"
 #include <stdio.h>
+#line 1 "clc/lsp/written.c-l"
+// The texts of a program's files as they are written, each read once and
+// kept, with where its lines start.
+/* #module lsp */
+#line 5 "clc/lsp/written.c-l"
+/* #import std/str */
+#line 6 "clc/lsp/written.c-l"
+/* #import std/list */
+#line 7 "clc/lsp/written.c-l"
+/* #import std/stable_list */
+#line 8 "clc/lsp/written.c-l"
+/* #import program */
 typedef struct cl_module_lsp_From cl_module_lsp_From;
 typedef struct cl_module_lsp_CText cl_module_lsp_CText;
 typedef struct cl_module_lsp_Said cl_module_lsp_Said;
+typedef struct cl_module_lsp_Declared cl_module_lsp_Declared;
+typedef struct cl_module_lsp_Maker cl_module_lsp_Maker;
 typedef struct cl_module_lsp_Document cl_module_lsp_Document;
 typedef struct cl_module_lsp_Request cl_module_lsp_Request;
 typedef struct cl_module_lsp_Worker cl_module_lsp_Worker;
 typedef struct cl_module_lsp_Server cl_module_lsp_Server;
+typedef struct cl_module_lsp_Name cl_module_lsp_Name;
+typedef struct cl_module_lsp_Thing cl_module_lsp_Thing;
+typedef struct cl_module_lsp_Table cl_module_lsp_Table;
+typedef struct cl_module_lsp_Place cl_module_lsp_Place;
+typedef struct cl_module_lsp_Edit cl_module_lsp_Edit;
 typedef struct cl_module_lsp_Job cl_module_lsp_Job;
 typedef struct cl_module_lsp_At cl_module_lsp_At;
+typedef struct cl_module_lsp_Written cl_module_lsp_Written;
 typedef struct slice__cl_module_lsp_From slice__cl_module_lsp_From;
 typedef struct cl_module_std_list_Head__cl_module_lsp_From__0__cl_module_std_heap_Heap cl_module_std_list_Head__cl_module_lsp_From__0__cl_module_std_heap_Heap;
 typedef struct cl_module_std_list_Head__cl_module_program_Unsaved__0__cl_module_std_heap_Heap cl_module_std_list_Head__cl_module_program_Unsaved__0__cl_module_std_heap_Heap;
+typedef struct cl_module_std_map_Pair__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap cl_module_std_map_Pair__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap;
+typedef struct cl_module_std_map_Map__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap cl_module_std_map_Map__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap;
+typedef struct slice__cl_module_lsp_Name slice__cl_module_lsp_Name;
+typedef struct cl_module_std_list_Head__cl_module_lsp_Name__0__cl_module_std_heap_Heap cl_module_std_list_Head__cl_module_lsp_Name__0__cl_module_std_heap_Heap;
 typedef struct slice__cl_module_lsp_Document slice__cl_module_lsp_Document;
 typedef struct slice__cl_module_lsp_Request slice__cl_module_lsp_Request;
-typedef struct cl_module_std_list_Head__cl_module_lsp_Document__0__cl_module_std_heap_Heap cl_module_std_list_Head__cl_module_lsp_Document__0__cl_module_std_heap_Heap;
 typedef struct cl_module_std_list_Head__cl_module_lsp_Request__0__cl_module_std_heap_Heap cl_module_std_list_Head__cl_module_lsp_Request__0__cl_module_std_heap_Heap;
+typedef struct cl_module_std_list_Head__cl_module_lsp_Document__0__cl_module_std_heap_Heap cl_module_std_list_Head__cl_module_lsp_Document__0__cl_module_std_heap_Heap;
+typedef struct slice__cl_module_lsp_Thing slice__cl_module_lsp_Thing;
+typedef struct cl_module_std_list_Head__cl_module_lsp_Thing__0__cl_module_std_heap_Heap cl_module_std_list_Head__cl_module_lsp_Thing__0__cl_module_std_heap_Heap;
+typedef struct cl_module_std_stable_list_List__cl_module_lsp_Written__cl_module_std_heap_Heap__64 cl_module_std_stable_list_List__cl_module_lsp_Written__cl_module_std_heap_Heap__64;
 
 #line 21 "clc/lsp/c_errors.c-l"
     // A line of the C: where it is from.
@@ -64904,21 +65137,49 @@ typedef slice__cl_module_lsp_From cl_module_std_list_List__cl_module_lsp_From__0
         size_t cap;
         
     };
-#line 30 "clc/lsp/server.c-l"
+#line 28 "clc/lsp/names_table.c-l"
+    // What a name is, to describe it once.
+    struct cl_module_lsp_Declared {
+        cl_module_program_File *file;
+        size_t def;
+        int what;
+    };
+#line 91 "std/map.c-l"
+    struct cl_module_std_map_Pair__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap {
+        cl_module_lsp_Declared key;
+        cl_module_std_str_Str value;
+    };
+#line 105 "std/map.c-l"
+struct cl_module_std_map_Map__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap {
+    cl_module_std_map_Chunk *table;                // the block: the chunks, the hashes (KEEPS), the pairs
+    uint64_t *hashes;
+    cl_module_std_map_Pair__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap *pairs;                 // chunk i's: from i * PLACES
+    size_t mask;                 // how many chunks - 1
+    size_t count, capacity;      // capacity: how many keys, before it has to grow
+    
+};
+#line 1 "<clc slices>"
+    struct slice__cl_module_lsp_Name { cl_module_lsp_Name *ptr; size_t len; };
+#line 54 "std/list.c-l"
+typedef slice__cl_module_lsp_Name cl_module_std_list_List__cl_module_lsp_Name__0__cl_module_std_heap_Heap;
+#line 35 "clc/lsp/names_table.c-l"
+    struct cl_module_lsp_Maker {
+        cl_module_lsp_Job *j;
+        cl_module_std_map_Map__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *paths;
+        cl_module_std_map_Map__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *things;            // by their text
+        cl_module_std_map_Map__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap *comments;
+        cl_module_std_map_Map__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *macros;            // NAME, list.NAME -> its thing, or NONE
+        cl_module_std_list_List__cl_module_lsp_Name__0__cl_module_std_heap_Heap names;
+    };
+#line 63 "std/list.c-l"
+    struct cl_module_std_list_Head__cl_module_lsp_Name__0__cl_module_std_heap_Heap {
+        size_t cap;
+        
+    };
+#line 35 "clc/lsp/server.c-l"
     // The protocol's numbers.
     enum { cl_module_lsp_ERROR_PARSE = -32700, cl_module_lsp_ERROR_METHOD = -32601, cl_module_lsp_ERROR_CANCELLED = -32800 };
-#line 33 "clc/lsp/server.c-l"
-    // An open file.
-    struct cl_module_lsp_Document {
-        cl_module_std_str_Buf uri, path, text;
-        long long version;
-        bool names_due;          // to be read for errors, at time due
-        bool check_due;          // ... and then checked by the C compiler
-        double due;
-        cl_module_std_list_List__cl_module_std_str_Buf__0__cl_module_std_heap_Heap files;    // what it was made of when last checked
-        cl_module_std_list_List__cl_module_std_str_Buf__0__cl_module_std_heap_Heap shown;    // other files its check found errors in
-    };
-#line 44 "clc/lsp/server.c-l"
+#line 50 "clc/lsp/server.c-l"
     // A question of the editor's.
     struct cl_module_lsp_Request {
         cl_module_std_str_Buf id;              // as JSON
@@ -64926,7 +65187,7 @@ typedef slice__cl_module_lsp_From cl_module_std_list_List__cl_module_lsp_From__0
         unsigned line, col;
         bool declaration;        // (references: with where it is declared)
     };
-#line 52 "clc/lsp/server.c-l"
+#line 58 "clc/lsp/server.c-l"
     // A clc that is answering.
     struct cl_module_lsp_Worker {
         cl_module_std_process_Process p;
@@ -64934,6 +65195,7 @@ typedef slice__cl_module_lsp_From cl_module_std_list_List__cl_module_lsp_From__0
         cl_module_lsp_Request request;         // (ask)
         cl_module_std_str_Buf path;            // (check)
         bool full;
+        bool said;               // (check) its errors are shown, the table is still to come
     };
 #line 1 "<clc slices>"
     struct slice__cl_module_lsp_Document { cl_module_lsp_Document *ptr; size_t len; };
@@ -64943,7 +65205,7 @@ typedef slice__cl_module_lsp_Document cl_module_std_list_List__cl_module_lsp_Doc
     struct slice__cl_module_lsp_Request { cl_module_lsp_Request *ptr; size_t len; };
 #line 54 "std/list.c-l"
 typedef slice__cl_module_lsp_Request cl_module_std_list_List__cl_module_lsp_Request__0__cl_module_std_heap_Heap;
-#line 61 "clc/lsp/server.c-l"
+#line 68 "clc/lsp/server.c-l"
     struct cl_module_lsp_Server {
         cl_module_std_str_Buf in;
         cl_module_std_str_Buf exe;
@@ -64952,13 +65214,19 @@ typedef slice__cl_module_lsp_Request cl_module_std_list_List__cl_module_lsp_Requ
         cl_module_std_list_List__cl_module_lsp_Request__0__cl_module_std_heap_Heap asked;
         cl_module_lsp_Worker check, ask;
         unsigned jobs;
+        size_t tables_most;      // bytes
         bool utf8;
         cl_module_std_str_Buf idle;            // clc/idle's id, as JSON, while it waits
         bool shut, over;
     };
-#line 433 "clc/lsp/server.c-l"
-        static const struct { cl_module_std_str_Str method; const char *kind; } cl_module_lsp_kinds__in_kind_of[] = { {{ "textDocument/hover", sizeof("textDocument/hover") - 1 }, "hover"}, {{ "textDocument/definition", sizeof("textDocument/definition") - 1 }, "definition"}, {{ "textDocument/references", sizeof("textDocument/references") - 1 }, "references"}, {{ "textDocument/completion", sizeof("textDocument/completion") - 1 }, "complete"}, {{ "textDocument/documentSymbol", sizeof("textDocument/documentSymbol") - 1 }, "symbols"}, };
-#line 509 "clc/lsp/server.c-l"
+#line 510 "clc/lsp/server.c-l"
+        static const struct { cl_module_std_str_Str method; const char *kind; } cl_module_lsp_kinds__in_kind_of[] = { {{ "textDocument/hover", sizeof("textDocument/hover") - 1 }, "names"}, {{ "textDocument/definition", sizeof("textDocument/definition") - 1 }, "names"}, {{ "textDocument/references", sizeof("textDocument/references") - 1 }, "references"}, {{ "textDocument/completion", sizeof("textDocument/completion") - 1 }, "complete"}, {{ "textDocument/documentSymbol", sizeof("textDocument/documentSymbol") - 1 }, "symbols"}, };
+#line 63 "std/list.c-l"
+    struct cl_module_std_list_Head__cl_module_lsp_Request__0__cl_module_std_heap_Heap {
+        size_t cap;
+        
+    };
+#line 632 "clc/lsp/server.c-l"
     // The protocol's numbers of our kinds: as a completion, as a symbol.
     static const struct { cl_module_std_str_Str kind; int item, symbol; } cl_module_lsp_numbers__in_kind_numbers[] = { {{ "variable", sizeof("variable") - 1 }, 6, 13}, {{ "function", sizeof("function") - 1 }, 3, 12}, {{ "type", sizeof("type") - 1 }, 22, 23}, {{ "field", sizeof("field") - 1 }, 5, 8}, {{ "constant", sizeof("constant") - 1 }, 20, 22}, {{ "macro", sizeof("macro") - 1 }, 21, 14}, {{ "module", sizeof("module") - 1 }, 9, 2}, {{ "folder", sizeof("folder") - 1 }, 19, 4}, {{ "keyword", sizeof("keyword") - 1 }, 14, 13}, };
 #line 63 "std/list.c-l"
@@ -64966,12 +65234,61 @@ typedef slice__cl_module_lsp_Request cl_module_std_list_List__cl_module_lsp_Requ
         size_t cap;
         
     };
+#line 16 "clc/lsp/table.c-l"
+    // A place a name is at (line and column from 1, in bytes).
+    struct cl_module_lsp_Name {
+        unsigned line, col, len;
+        unsigned thing;
+    };
+#line 22 "clc/lsp/table.c-l"
+    // Something declared.
+    struct cl_module_lsp_Thing {
+        unsigned path;           // in Table.paths, or NO_PATH
+        unsigned line, col, len; // len 0: the file's start
+        unsigned start, code, comment;   // Table.text[start..]: so many bytes of each
+        bool edited;             // its declaration was: what was said of it is old
+    };
+#line 1 "<clc slices>"
+    struct slice__cl_module_lsp_Thing { cl_module_lsp_Thing *ptr; size_t len; };
+#line 54 "std/list.c-l"
+typedef slice__cl_module_lsp_Thing cl_module_std_list_List__cl_module_lsp_Thing__0__cl_module_std_heap_Heap;
+#line 32 "clc/lsp/table.c-l"
+    struct cl_module_lsp_Table {
+        bool made;
+        double used;             // when it last answered
+        cl_module_std_list_List__cl_module_std_str_Buf__0__cl_module_std_heap_Heap paths;
+        cl_module_std_list_List__cl_module_lsp_Thing__0__cl_module_std_heap_Heap things;
+        cl_module_std_list_List__cl_module_lsp_Name__0__cl_module_std_heap_Heap names;   // in order
+        cl_module_std_str_Buf text;
+    };
+#line 38 "clc/lsp/server.c-l"
+    // An open file.
+    struct cl_module_lsp_Document {
+        cl_module_std_str_Buf uri, path, text;
+        long long version;
+        cl_module_lsp_Table table;
+        bool names_due;          // to be read for errors and the table, at time due
+        bool check_due;          // ... and then checked by the C compiler
+        double due;
+        cl_module_std_list_List__cl_module_std_str_Buf__0__cl_module_std_heap_Heap files;    // what it was made of when last checked
+        cl_module_std_list_List__cl_module_std_str_Buf__0__cl_module_std_heap_Heap shown;    // other files its check found errors in
+    };
 #line 63 "std/list.c-l"
-    struct cl_module_std_list_Head__cl_module_lsp_Request__0__cl_module_std_heap_Heap {
+    struct cl_module_std_list_Head__cl_module_lsp_Thing__0__cl_module_std_heap_Heap {
         size_t cap;
         
     };
-#line 30 "clc/lsp/work.c-l"
+#line 138 "clc/lsp/table.c-l"
+    // --- edits ---
+
+    struct cl_module_lsp_Place { unsigned line, col; };
+#line 142 "clc/lsp/table.c-l"
+    // One piece of a text that another takes the place of.
+    struct cl_module_lsp_Edit {
+        cl_module_lsp_Place from;              // the same in both
+        cl_module_lsp_Place old_end, new_end;
+    };
+#line 31 "clc/lsp/work.c-l"
 struct cl_module_lsp_Job {
     cl_module_std_str_Str kind, path;
     unsigned line, col;
@@ -64982,7 +65299,7 @@ struct cl_module_lsp_Job {
     cl_module_std_str_Buf out;
     cl_module_std_json_Writer w;
 };
-#line 195 "clc/lsp/work.c-l"
+#line 202 "clc/lsp/work.c-l"
     // --- the place asked about ---
 
     // The name at the place asked about.
@@ -64991,6 +65308,22 @@ struct cl_module_lsp_Job {
         cl_module_types_Use use;
         unsigned line, col;      // where it starts
     };
+#line 12 "clc/lsp/written.c-l"
+    struct cl_module_lsp_Written {
+        cl_module_program_File *file;
+        cl_module_std_str_Str src;
+        cl_module_std_list_List__size_t__0__cl_module_std_heap_Heap starts;    // of its lines
+    };
+#line 138 "std/stable_list.c-l"
+struct cl_module_std_stable_list_List__cl_module_lsp_Written__cl_module_std_heap_Heap__64 {
+    size_t len;
+    cl_module_lsp_Written *next;          // where the next push goes
+    cl_module_lsp_Written *end;           // the end of the block of next
+    
+    uint32_t blocks;  // how many blocks were made
+    uint32_t joined;  // how many of them are one piece of memory (see init)
+    uintptr_t from[((((64) < sizeof(size_t) * 8 ? (64) : sizeof(size_t) * 8) - (((64) < sizeof(size_t) * 8 ? (64) : sizeof(size_t) * 8) > 40 ? 6 : 5)) - 3 < 48 ? (((64) < sizeof(size_t) * 8 ? (64) : sizeof(size_t) * 8) - (((64) < sizeof(size_t) * 8 ? (64) : sizeof(size_t) * 8) > 40 ? 6 : 5)) - 3 : 48)];
+};
 #line 33 "clc/lsp/c_errors.c-l"
     static size_t cl_module_lsp_file_number(cl_module_lsp_CText *c, cl_module_std_str_Str path);
 #line 44 "clc/lsp/c_errors.c-l"
@@ -65081,38 +65414,158 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_program_Unsaved__0__cl_modu
     static CL_UNUSED_ void cl_module_std_json_add_number__unsigned_int(cl_module_std_str_Buf *out, unsigned int x);
 #line 259 "clc/lsp/complete.c-l"
     static void cl_module_lsp_do_symbols(cl_module_lsp_Job *j);
-#line 17 "clc/lsp/describe.c-l"
+#line 16 "clc/lsp/describe.c-l"
     static cl_module_ast_Node *cl_module_lsp_item_of(cl_module_program_File *f, size_t tok);
-#line 26 "clc/lsp/describe.c-l"
+#line 25 "clc/lsp/describe.c-l"
     static void cl_module_lsp_add_tokens(cl_module_program_File *f, size_t first, size_t end, cl_module_std_str_Buf *out);
-#line 44 "clc/lsp/describe.c-l"
+#line 43 "clc/lsp/describe.c-l"
     static void cl_module_lsp_add_lines(cl_module_program_File *f, unsigned first, unsigned last, cl_module_std_str_Buf *out);
-#line 62 "clc/lsp/describe.c-l"
+#line 60 "clc/lsp/describe.c-l"
     static bool cl_module_lsp_is_function(cl_module_ast_Node *item);
-#line 69 "clc/lsp/describe.c-l"
+#line 67 "clc/lsp/describe.c-l"
     static void cl_module_lsp_add_statement(cl_module_program_File *f, size_t tok, cl_module_std_str_Buf *out);
-#line 92 "clc/lsp/describe.c-l"
+#line 90 "clc/lsp/describe.c-l"
     static void cl_module_lsp_add_head(cl_module_program_File *f, cl_module_ast_Node *item, cl_module_std_str_Buf *out);
-#line 115 "clc/lsp/describe.c-l"
+#line 113 "clc/lsp/describe.c-l"
     static void cl_module_lsp_describe(const cl_module_types_Use *u, bool whole, cl_module_std_str_Buf *out);
-#line 122 "clc/lsp/describe.c-l"
+#line 120 "clc/lsp/describe.c-l"
     static void cl_module_lsp_written_names(cl_module_std_str_Buf *b);
-#line 134 "clc/lsp/describe.c-l"
+#line 132 "clc/lsp/describe.c-l"
     static void cl_module_lsp_add_description(const cl_module_types_Use *u, bool whole, cl_module_std_str_Buf *out);
-#line 192 "clc/lsp/describe.c-l"
+#line 190 "clc/lsp/describe.c-l"
     static void cl_module_lsp_add_macro(cl_module_program_File *f, size_t tok, cl_module_std_str_Buf *out);
-#line 208 "clc/lsp/describe.c-l"
+#line 205 "clc/lsp/describe.c-l"
     static size_t cl_module_lsp_comment_start(cl_module_std_str_Str line);
-#line 223 "clc/lsp/describe.c-l"
+#line 220 "clc/lsp/describe.c-l"
     static bool cl_module_lsp_is_comment(cl_module_std_str_Str line);
-#line 228 "clc/lsp/describe.c-l"
+#line 225 "clc/lsp/describe.c-l"
     static void cl_module_lsp_add_comment_line(cl_module_std_str_Str line, cl_module_std_str_Buf *out);
-#line 237 "clc/lsp/describe.c-l"
-    static void cl_module_lsp_comment_above(cl_module_std_str_Str src, unsigned n, cl_module_std_str_Buf *out);
-#line 259 "clc/lsp/describe.c-l"
-    static void cl_module_lsp_comment_beside(cl_module_std_str_Str src, unsigned n, cl_module_std_str_Buf *out);
-#line 271 "clc/lsp/describe.c-l"
+#line 234 "clc/lsp/describe.c-l"
+    static void cl_module_lsp_comment_above(const cl_module_lsp_Written *src, unsigned n, cl_module_std_str_Buf *out);
+#line 256 "clc/lsp/describe.c-l"
+    static void cl_module_lsp_comment_beside(const cl_module_lsp_Written *src, unsigned n, cl_module_std_str_Buf *out);
+#line 268 "clc/lsp/describe.c-l"
     static void cl_module_lsp_comment_of(const cl_module_types_Use *u, cl_module_std_str_Buf *out);
+#line 44 "clc/lsp/names_table.c-l"
+    static bool cl_module_lsp_is_before(const cl_module_lsp_Name *a, const cl_module_lsp_Name *b);
+#line 48 "clc/lsp/names_table.c-l"
+    static cl_module_std_str_Str cl_module_lsp_kept(cl_module_lsp_Maker *m, cl_module_std_str_Str s);
+#line 204 "std/map.c-l"
+static CL_UNUSED_ _Bool cl_module_std_map_add__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *map, const cl_module_std_str_Str *key, const size_t *value);
+#line 52 "clc/lsp/names_table.c-l"
+    static long long cl_module_lsp_path_number(cl_module_lsp_Maker *m, cl_module_program_File *f);
+#line 141 "std/map.c-l"
+static CL_UNUSED_ inline cl_module_std_str_Str *cl_module_std_map_at__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(const cl_module_std_map_Map__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap *map, const cl_module_lsp_Declared *key);
+#line 204 "std/map.c-l"
+static CL_UNUSED_ _Bool cl_module_std_map_add__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap *map, const cl_module_lsp_Declared *key, const cl_module_std_str_Str *value);
+#line 290 "std/map.c-l"
+    static CL_UNUSED_ inline uint64_t cl_module_std_map_get_hash__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(const cl_module_lsp_Declared *key);
+#line 318 "std/map.c-l"
+    static CL_UNUSED_ inline size_t cl_module_std_map_find__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(const cl_module_std_map_Map__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap *map, const cl_module_lsp_Declared *key, uint64_t h);
+#line 257 "std/map.c-l"
+    static CL_UNUSED_ inline size_t cl_module_std_map_place__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap *map, const cl_module_lsp_Declared *key, _Bool *found);
+#line 359 "std/map.c-l"
+    static CL_UNUSED_ _Bool cl_module_std_map_new_table__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap *map, size_t cap);
+#line 382 "std/map.c-l"
+    static CL_UNUSED_ void cl_module_std_map_free_table__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap *map);
+#line 283 "std/map.c-l"
+    static CL_UNUSED_ cl_module_std_map_APART unsigned long long cl_module_std_map_hash_apart__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(const void *key);
+#line 298 "std/hash.c-l"
+    static CL_UNUSED_ uint64_t cl_module_std_hash_of__cl_module_lsp_Declared(const cl_module_lsp_Declared *x);
+#line 303 "std/hash.c-l"
+    static CL_UNUSED_ _Bool cl_module_std_hash_eq__cl_module_lsp_Declared(const cl_module_lsp_Declared *a, const cl_module_lsp_Declared *b);
+#line 388 "std/map.c-l"
+    static CL_UNUSED_ cl_module_std_map_COLD _Bool cl_module_std_map_grow__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap *map);
+#line 349 "std/map.c-l"
+    static CL_UNUSED_ inline size_t cl_module_std_map_places__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(const cl_module_std_map_Map__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap *map);
+#line 334 "std/map.c-l"
+    static CL_UNUSED_ inline size_t cl_module_std_map_put__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap *map, uint64_t h);
+#line 262 "std/hash.c-l"
+    static CL_UNUSED_ uint64_t cl_module_std_hash_of_seed__cl_module_lsp_Declared(const cl_module_lsp_Declared *x, uint64_t seed);
+#line 332 "std/hash.c-l"
+    static CL_UNUSED_ _Bool cl_module_std_hash_eq_value__cl_module_program_File_p(cl_module_program_File *a, cl_module_program_File *b);
+#line 332 "std/hash.c-l"
+    static CL_UNUSED_ _Bool cl_module_std_hash_eq_value__size_t(size_t a, size_t b);
+#line 332 "std/hash.c-l"
+    static CL_UNUSED_ _Bool cl_module_std_hash_eq_value__int(int a, int b);
+#line 211 "std/hash.c-l"
+        static CL_UNUSED_ inline size_t cl_module_std_hash_block_size__cl_module_lsp_Declared(const cl_module_lsp_Declared *x);
+#line 293 "std/hash.c-l"
+    static CL_UNUSED_ uint64_t cl_module_std_hash_of_value__cl_module_program_File_p(cl_module_program_File *v, uint64_t seed);
+#line 293 "std/hash.c-l"
+    static CL_UNUSED_ uint64_t cl_module_std_hash_of_value__int(int v, uint64_t seed);
+#line 303 "std/hash.c-l"
+    static CL_UNUSED_ _Bool cl_module_std_hash_eq__cl_module_program_File_p(cl_module_program_File *const *a, cl_module_program_File *const *b);
+#line 303 "std/hash.c-l"
+    static CL_UNUSED_ _Bool cl_module_std_hash_eq__size_t(const size_t *a, const size_t *b);
+#line 303 "std/hash.c-l"
+    static CL_UNUSED_ _Bool cl_module_std_hash_eq__int(const int *a, const int *b);
+#line 235 "std/hash.c-l"
+        static CL_UNUSED_ inline size_t cl_module_std_hash_number_size__cl_module_program_File_p(cl_module_program_File *ones, cl_module_program_File *sevens);
+#line 235 "std/hash.c-l"
+        static CL_UNUSED_ inline size_t cl_module_std_hash_number_size__int(int ones, int sevens);
+#line 262 "std/hash.c-l"
+    static CL_UNUSED_ uint64_t cl_module_std_hash_of_seed__cl_module_program_File_p(cl_module_program_File *const *x, uint64_t seed);
+#line 262 "std/hash.c-l"
+    static CL_UNUSED_ uint64_t cl_module_std_hash_of_seed__int(const int *x, uint64_t seed);
+#line 65 "clc/lsp/names_table.c-l"
+    static cl_module_std_str_Str cl_module_lsp_comment_for(cl_module_lsp_Maker *m, const cl_module_types_Use *u);
+#line 79 "clc/lsp/names_table.c-l"
+    static size_t cl_module_lsp_thing_of(cl_module_lsp_Maker *m, const cl_module_types_Use *u);
+#line 113 "clc/lsp/names_table.c-l"
+    static void cl_module_lsp_add_macros(cl_module_lsp_Maker *m, cl_module_program_File *f);
+#line 165 "std/list.c-l"
+static CL_UNUSED_ inline cl_module_std_list_List__cl_module_lsp_Name__0__cl_module_std_heap_Heap cl_module_std_list_push__cl_module_lsp_Name__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Name__0__cl_module_std_heap_Heap l, cl_module_lsp_Name x);
+#line 138 "std/list.c-l"
+static CL_UNUSED_ inline size_t cl_module_std_list_cap__cl_module_lsp_Name__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Name__0__cl_module_std_heap_Heap l);
+#line 115 "std/list.c-l"
+    static CL_UNUSED_ cl_module_std_list_COLD _Bool cl_module_std_list_grow_one__cl_module_lsp_Name__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Name__0__cl_module_std_heap_Heap *l);
+#line 75 "std/list.c-l"
+    static CL_UNUSED_ inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_lsp_Name__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Name__0__cl_module_std_heap_Heap l);
+#line 71 "std/list.c-l"
+    static CL_UNUSED_ inline cl_module_std_list_Head__cl_module_lsp_Name__0__cl_module_std_heap_Heap *cl_module_std_list_head__cl_module_lsp_Name__0__cl_module_std_heap_Heap(cl_module_lsp_Name *items);
+#line 156 "std/list.c-l"
+static CL_UNUSED_ cl_module_std_list_List__cl_module_lsp_Name__0__cl_module_std_heap_Heap cl_module_std_list_reserve__cl_module_lsp_Name__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Name__0__cl_module_std_heap_Heap l, size_t n);
+#line 82 "std/list.c-l"
+    static CL_UNUSED_ cl_module_std_list_List__cl_module_lsp_Name__0__cl_module_std_heap_Heap cl_module_std_list_set_cap__cl_module_lsp_Name__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Name__0__cl_module_std_heap_Heap l, size_t n);
+#line 151 "clc/lsp/names_table.c-l"
+    static void cl_module_lsp_add_macro_name(cl_module_lsp_Maker *m, cl_module_program_File *f, cl_module_std_str_Str line, size_t start, size_t end, unsigned n);
+#line 176 "std/sort.c-l"
+                    static CL_UNUSED_ void cl_module_std_sort_sort__cl_module_lsp_Name__is_before_or_first(slice__cl_module_lsp_Name s);
+#line 176 "std/sort.c-l"
+                    static CL_UNUSED_ void cl_module_std_sort_sort__cl_module_lsp_Name__is_before(slice__cl_module_lsp_Name s);
+#line 115 "std/map.c-l"
+static CL_UNUSED_ cl_module_std_map_Map__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap *cl_module_std_map_create_map__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(size_t cap, cl_module_std_heap_Heap *a);
+#line 126 "std/map.c-l"
+static CL_UNUSED_ void cl_module_std_map_free__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap *map);
+#line 261 "std/list.c-l"
+static CL_UNUSED_ cl_module_std_list_List__cl_module_lsp_Name__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_lsp_Name__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Name__0__cl_module_std_heap_Heap l);
+#line 8 "<clc slices>"
+    slice__cl_module_lsp_Name slice_part__cl_module_lsp_Name(slice__cl_module_lsp_Name s, size_t lo, size_t hi);
+#line 139 "std/sort.c-l"
+              static CL_UNUSED_ void cl_module_std_sort_intro__cl_module_lsp_Name__is_before_or_first(cl_module_lsp_Name *p, size_t n, int depth);
+#line 139 "std/sort.c-l"
+              static CL_UNUSED_ void cl_module_std_sort_intro__cl_module_lsp_Name__is_before(cl_module_lsp_Name *p, size_t n, int depth);
+#line 130 "std/sort.c-l"
+              static CL_UNUSED_ void cl_module_std_sort_heapsort__cl_module_lsp_Name__is_before_or_first(cl_module_lsp_Name *p, size_t n);
+#line 101 "std/sort.c-l"
+        static CL_UNUSED_ inline void cl_module_std_sort_swap__cl_module_lsp_Name(cl_module_lsp_Name *a, cl_module_lsp_Name *b);
+#line 107 "std/sort.c-l"
+              static CL_UNUSED_ void cl_module_std_sort_insertion__cl_module_lsp_Name__is_before_or_first(cl_module_lsp_Name *p, size_t n);
+#line 130 "std/sort.c-l"
+              static CL_UNUSED_ void cl_module_std_sort_heapsort__cl_module_lsp_Name__is_before(cl_module_lsp_Name *p, size_t n);
+#line 107 "std/sort.c-l"
+              static CL_UNUSED_ void cl_module_std_sort_insertion__cl_module_lsp_Name__is_before(cl_module_lsp_Name *p, size_t n);
+#line 353 "std/map.c-l"
+    static CL_UNUSED_ inline size_t cl_module_std_map_block_size__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(size_t places);
+#line 119 "std/sort.c-l"
+              static CL_UNUSED_ void cl_module_std_sort_sift_down__cl_module_lsp_Name__is_before_or_first(cl_module_lsp_Name *p, size_t at, size_t n);
+#line 119 "std/sort.c-l"
+              static CL_UNUSED_ void cl_module_std_sort_sift_down__cl_module_lsp_Name__is_before(cl_module_lsp_Name *p, size_t at, size_t n);
+#line 173 "clc/lsp/names_table.c-l"
+    static void cl_module_lsp_write_table(cl_module_lsp_Job *j);
+#line 218 "clc/lsp/names_table.c-l"
+    static bool cl_module_lsp_is_before_or_first(const cl_module_lsp_Name *a, const cl_module_lsp_Name *b);
 #line 12 "clc/lsp/place.c-l"
     static cl_module_std_str_Str cl_module_lsp_line_of(cl_module_std_str_Str text, unsigned n);
 #line 26 "clc/lsp/place.c-l"
@@ -65135,83 +65588,115 @@ static CL_UNUSED_ cl_module_std_list_List__char__0__cl_module_std_heap_Heap cl_m
     static bool cl_module_lsp_path_of_uri(cl_module_std_str_Str uri, cl_module_std_str_Buf *out);
 #line 107 "clc/lsp/place.c-l"
     static void cl_module_lsp_uri_of_path(cl_module_std_str_Str path, cl_module_std_str_Buf *out);
-#line 76 "clc/lsp/server.c-l"
+#line 84 "clc/lsp/server.c-l"
     static void cl_module_lsp_send(cl_module_std_str_Str message);
-#line 83 "clc/lsp/server.c-l"
+#line 91 "clc/lsp/server.c-l"
     static void cl_module_lsp_answer(cl_module_std_str_Str id, cl_module_std_str_Str result);
-#line 94 "clc/lsp/server.c-l"
+#line 102 "clc/lsp/server.c-l"
     static void cl_module_lsp_answer_error(cl_module_std_str_Str id, int code, cl_module_std_str_Str msg);
-#line 109 "clc/lsp/server.c-l"
+#line 117 "clc/lsp/server.c-l"
     static cl_module_lsp_Document *cl_module_lsp_document_at(cl_module_lsp_Server *s, cl_module_std_str_Str path);
 #line 248 "std/list.c-l"
 static CL_UNUSED_ inline cl_module_std_list_List__cl_module_std_str_Buf__0__cl_module_std_heap_Heap cl_module_std_list_clear__cl_module_std_str_Buf__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_std_str_Buf__0__cl_module_std_heap_Heap l);
-#line 116 "clc/lsp/server.c-l"
+#line 124 "clc/lsp/server.c-l"
     static void cl_module_lsp_free_all(cl_module_std_list_List__cl_module_std_str_Buf__0__cl_module_std_heap_Heap *l);
-#line 121 "clc/lsp/server.c-l"
+#line 129 "clc/lsp/server.c-l"
     static void cl_module_lsp_free_document(cl_module_lsp_Document *d);
-#line 131 "clc/lsp/server.c-l"
+#line 140 "clc/lsp/server.c-l"
     static void cl_module_lsp_look_soon(cl_module_lsp_Document *d, double ms);
-#line 139 "clc/lsp/server.c-l"
+#line 148 "clc/lsp/server.c-l"
     static cl_module_std_str_Str cl_module_lsp_text_at(cl_module_lsp_Server *s, cl_module_std_str_Str path, cl_module_std_str_Buf *own);
-#line 150 "clc/lsp/server.c-l"
+#line 159 "clc/lsp/server.c-l"
     static bool cl_module_lsp_real_path_of_uri(cl_module_std_str_Str uri, cl_module_std_str_Buf *out);
 #line 619 "std/json.c-l"
     static CL_UNUSED_ void cl_module_std_json_number__size_t(cl_module_std_json_Writer *w, size_t x);
 #line 562 "std/json.c-l"
     static CL_UNUSED_ void cl_module_std_json_add_number__size_t(cl_module_std_str_Buf *out, size_t x);
-#line 163 "clc/lsp/server.c-l"
+#line 172 "clc/lsp/server.c-l"
     static void cl_module_lsp_write_position(cl_module_std_json_Writer *w, unsigned line, size_t units);
-#line 174 "clc/lsp/server.c-l"
+#line 183 "clc/lsp/server.c-l"
     static void cl_module_lsp_write_range(cl_module_lsp_Server *s, cl_module_std_json_Writer *w, cl_module_std_str_Str src, unsigned line, unsigned col, size_t len);
-#line 195 "clc/lsp/server.c-l"
+#line 204 "clc/lsp/server.c-l"
     static void cl_module_lsp_write_location(cl_module_lsp_Server *s, cl_module_std_json_Writer *w, const cl_module_std_json_Value *v);
-#line 214 "clc/lsp/server.c-l"
+#line 209 "clc/lsp/server.c-l"
+    static void cl_module_lsp_write_place_in(cl_module_lsp_Server *s, cl_module_std_json_Writer *w, cl_module_std_str_Str path, unsigned line, unsigned col, size_t len);
+#line 226 "clc/lsp/server.c-l"
     static void cl_module_lsp_add_uri(cl_module_lsp_Server *s, cl_module_std_str_Str path, cl_module_std_str_Buf *out);
-#line 222 "clc/lsp/server.c-l"
+#line 234 "clc/lsp/server.c-l"
     static bool cl_module_lsp_is_note(const cl_module_std_json_Value *n);
 #line 619 "std/json.c-l"
     static CL_UNUSED_ void cl_module_std_json_number__long_long(cl_module_std_json_Writer *w, long long x);
 #line 562 "std/json.c-l"
     static CL_UNUSED_ void cl_module_std_json_add_number__long_long(cl_module_std_str_Buf *out, long long x);
-#line 227 "clc/lsp/server.c-l"
+#line 239 "clc/lsp/server.c-l"
     static void cl_module_lsp_publish(cl_module_lsp_Server *s, cl_module_std_str_Str path, const cl_module_std_json_Value *notes);
-#line 287 "clc/lsp/server.c-l"
+#line 299 "clc/lsp/server.c-l"
     static void cl_module_lsp_show_errors(cl_module_lsp_Server *s, cl_module_lsp_Document *d, const cl_module_std_json_Value *root);
-#line 320 "clc/lsp/server.c-l"
+#line 332 "clc/lsp/server.c-l"
     static bool cl_module_lsp_has_errors(const cl_module_std_json_Value *root);
 #line 228 "std/list.c-l"
 static CL_UNUSED_ cl_module_std_list_List__cl_module_std_str_Str__0__cl_module_std_heap_Heap cl_module_std_list_append__cl_module_std_str_Str__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_std_str_Str__0__cl_module_std_heap_Heap l, slice__const_cl_module_std_str_Str s);
 #line 115 "std/mem.c-l"
     static CL_UNUSED_ inline void cl_module_std_mem_copy__cl_module_std_str_Str(cl_module_std_str_Str *to, const cl_module_std_str_Str *from, size_t n);
-#line 331 "clc/lsp/server.c-l"
+#line 343 "clc/lsp/server.c-l"
     static void cl_module_lsp_start(cl_module_lsp_Server *s, cl_module_lsp_Worker *w, const char *kind, cl_module_std_str_Str path, unsigned line, unsigned col);
-#line 374 "clc/lsp/server.c-l"
+#line 387 "clc/lsp/server.c-l"
     static void cl_module_lsp_stop(cl_module_lsp_Worker *w);
-#line 388 "clc/lsp/server.c-l"
+#line 401 "clc/lsp/server.c-l"
     static bool cl_module_lsp_ended(cl_module_lsp_Worker *w);
-#line 395 "clc/lsp/server.c-l"
+#line 409 "clc/lsp/server.c-l"
+    static void cl_module_lsp_show_said(cl_module_lsp_Server *s);
+#line 426 "clc/lsp/server.c-l"
     static void cl_module_lsp_check_ended(cl_module_lsp_Server *s);
-#line 414 "clc/lsp/server.c-l"
-    static cl_module_lsp_Document *cl_module_lsp_next_due(cl_module_lsp_Server *s);
-#line 425 "clc/lsp/server.c-l"
-    static void cl_module_lsp_free_request(cl_module_lsp_Request *r);
-#line 432 "clc/lsp/server.c-l"
-    static const char *cl_module_lsp_kind_of(cl_module_std_str_Str method);
-#line 446 "clc/lsp/server.c-l"
-    static void cl_module_lsp_ask_ended(cl_module_lsp_Server *s);
+#line 450 "clc/lsp/server.c-l"
+    static void cl_module_lsp_keep_to_limit(cl_module_lsp_Server *s, cl_module_lsp_Document *d);
 #line 466 "clc/lsp/server.c-l"
-    static void cl_module_lsp_write_hover(cl_module_lsp_Server *s, cl_module_std_json_Writer *w, const cl_module_lsp_Request *r, const cl_module_std_json_Value *root);
+    static bool cl_module_lsp_is_waited_for(cl_module_lsp_Server *s, cl_module_std_str_Str path);
+#line 475 "clc/lsp/server.c-l"
+    static int cl_module_lsp_urgency(cl_module_lsp_Server *s, const cl_module_lsp_Document *d);
+#line 481 "clc/lsp/server.c-l"
+    static cl_module_lsp_Document *cl_module_lsp_next_due(cl_module_lsp_Server *s);
 #line 502 "clc/lsp/server.c-l"
-    static void cl_module_lsp_write_references(cl_module_lsp_Server *s, cl_module_std_json_Writer *w, const cl_module_std_json_Value *root);
-#line 510 "clc/lsp/server.c-l"
-    static void cl_module_lsp_kind_numbers(cl_module_std_str_Str kind, int *item, int *symbol);
+    static void cl_module_lsp_free_request(cl_module_lsp_Request *r);
+#line 509 "clc/lsp/server.c-l"
+    static const char *cl_module_lsp_kind_of(cl_module_std_str_Str method);
 #line 524 "clc/lsp/server.c-l"
-    static void cl_module_lsp_write_completion(cl_module_std_json_Writer *w, const cl_module_std_json_Value *root);
-#line 557 "clc/lsp/server.c-l"
-    static void cl_module_lsp_write_symbols(cl_module_lsp_Server *s, cl_module_std_json_Writer *w, const cl_module_lsp_Request *r, const cl_module_std_json_Value *root);
+    static bool cl_module_lsp_from_table(cl_module_std_str_Str method);
+#line 529 "clc/lsp/server.c-l"
+    static void cl_module_lsp_answer_from_table(cl_module_lsp_Server *s, const cl_module_lsp_Request *r, cl_module_lsp_Document *d);
+#line 554 "clc/lsp/server.c-l"
+    static bool cl_module_lsp_is_there(cl_module_lsp_Server *s, const cl_module_lsp_Table *t, const cl_module_lsp_Thing *a, cl_module_std_str_Str name);
+#line 207 "std/list.c-l"
+static CL_UNUSED_ cl_module_std_list_List__cl_module_lsp_Request__0__cl_module_std_heap_Heap cl_module_std_list_remove__cl_module_lsp_Request__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Request__0__cl_module_std_heap_Heap l, size_t i, cl_module_lsp_Request *out);
+#line 119 "std/mem.c-l"
+    static CL_UNUSED_ inline void cl_module_std_mem_move__cl_module_lsp_Request(cl_module_lsp_Request *to, const cl_module_lsp_Request *from, size_t n);
+#line 122 "std/list.c-l"
+    static CL_UNUSED_ inline cl_module_std_list_List__cl_module_lsp_Request__0__cl_module_std_heap_Heap cl_module_std_list_after_take__cl_module_lsp_Request__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Request__0__cl_module_std_heap_Heap l);
+#line 138 "std/list.c-l"
+static CL_UNUSED_ inline size_t cl_module_std_list_cap__cl_module_lsp_Request__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Request__0__cl_module_std_heap_Heap l);
+#line 82 "std/list.c-l"
+    static CL_UNUSED_ cl_module_std_list_List__cl_module_lsp_Request__0__cl_module_std_heap_Heap cl_module_std_list_set_cap__cl_module_lsp_Request__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Request__0__cl_module_std_heap_Heap l, size_t n);
+#line 71 "std/list.c-l"
+    static CL_UNUSED_ inline cl_module_std_list_Head__cl_module_lsp_Request__0__cl_module_std_heap_Heap *cl_module_std_list_head__cl_module_lsp_Request__0__cl_module_std_heap_Heap(cl_module_lsp_Request *items);
+#line 75 "std/list.c-l"
+    static CL_UNUSED_ inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_lsp_Request__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Request__0__cl_module_std_heap_Heap l);
+#line 564 "clc/lsp/server.c-l"
+    static void cl_module_lsp_answer_waiting(cl_module_lsp_Server *s, cl_module_lsp_Document *d);
+#line 577 "clc/lsp/server.c-l"
+    static void cl_module_lsp_ask_ended(cl_module_lsp_Server *s);
 #line 594 "clc/lsp/server.c-l"
+    static void cl_module_lsp_write_hover(cl_module_lsp_Server *s, cl_module_std_json_Writer *w, const cl_module_lsp_Document *d, const cl_module_lsp_Name *n, cl_module_std_str_Str code, cl_module_std_str_Str comment);
+#line 625 "clc/lsp/server.c-l"
+    static void cl_module_lsp_write_references(cl_module_lsp_Server *s, cl_module_std_json_Writer *w, const cl_module_std_json_Value *root);
+#line 633 "clc/lsp/server.c-l"
+    static void cl_module_lsp_kind_numbers(cl_module_std_str_Str kind, int *item, int *symbol);
+#line 647 "clc/lsp/server.c-l"
+    static void cl_module_lsp_write_completion(cl_module_std_json_Writer *w, const cl_module_std_json_Value *root);
+#line 680 "clc/lsp/server.c-l"
+    static void cl_module_lsp_write_symbols(cl_module_lsp_Server *s, cl_module_std_json_Writer *w, const cl_module_lsp_Request *r, const cl_module_std_json_Value *root);
+#line 717 "clc/lsp/server.c-l"
     static void cl_module_lsp_id_of(const cl_module_std_json_Value *v, cl_module_std_str_Buf *out);
-#line 600 "clc/lsp/server.c-l"
+#line 723 "clc/lsp/server.c-l"
     static void cl_module_lsp_initialize(cl_module_lsp_Server *s, cl_module_std_str_Str id, const cl_module_std_json_Value *params);
 #line 165 "std/list.c-l"
 static CL_UNUSED_ inline cl_module_std_list_List__cl_module_lsp_Document__0__cl_module_std_heap_Heap cl_module_std_list_push__cl_module_lsp_Document__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Document__0__cl_module_std_heap_Heap l, cl_module_lsp_Document x);
@@ -65227,11 +65712,11 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_lsp_Document__0__cl_module_
     static CL_UNUSED_ cl_module_std_list_List__cl_module_lsp_Document__0__cl_module_std_heap_Heap cl_module_std_list_set_cap__cl_module_lsp_Document__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Document__0__cl_module_std_heap_Heap l, size_t n);
 #line 75 "std/list.c-l"
     static CL_UNUSED_ inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_lsp_Document__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Document__0__cl_module_std_heap_Heap l);
-#line 617 "clc/lsp/server.c-l"
+#line 742 "clc/lsp/server.c-l"
     static void cl_module_lsp_opened(cl_module_lsp_Server *s, const cl_module_std_json_Value *doc);
-#line 636 "clc/lsp/server.c-l"
+#line 761 "clc/lsp/server.c-l"
     static void cl_module_lsp_changed(cl_module_lsp_Server *s, cl_module_lsp_Document *d, const cl_module_std_json_Value *params);
-#line 648 "clc/lsp/server.c-l"
+#line 787 "clc/lsp/server.c-l"
     static void cl_module_lsp_saved(cl_module_lsp_Server *s, cl_module_std_str_Str path);
 #line 207 "std/list.c-l"
 static CL_UNUSED_ cl_module_std_list_List__cl_module_lsp_Document__0__cl_module_std_heap_Heap cl_module_std_list_remove__cl_module_lsp_Document__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Document__0__cl_module_std_heap_Heap l, size_t i, cl_module_lsp_Document *out);
@@ -65239,23 +65724,9 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_lsp_Document__0__cl_module_
     static CL_UNUSED_ inline void cl_module_std_mem_move__cl_module_lsp_Document(cl_module_lsp_Document *to, const cl_module_lsp_Document *from, size_t n);
 #line 122 "std/list.c-l"
     static CL_UNUSED_ inline cl_module_std_list_List__cl_module_lsp_Document__0__cl_module_std_heap_Heap cl_module_std_list_after_take__cl_module_lsp_Document__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Document__0__cl_module_std_heap_Heap l);
-#line 660 "clc/lsp/server.c-l"
+#line 799 "clc/lsp/server.c-l"
     static void cl_module_lsp_closed(cl_module_lsp_Server *s, cl_module_lsp_Document *d);
-#line 207 "std/list.c-l"
-static CL_UNUSED_ cl_module_std_list_List__cl_module_lsp_Request__0__cl_module_std_heap_Heap cl_module_std_list_remove__cl_module_lsp_Request__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Request__0__cl_module_std_heap_Heap l, size_t i, cl_module_lsp_Request *out);
-#line 119 "std/mem.c-l"
-    static CL_UNUSED_ inline void cl_module_std_mem_move__cl_module_lsp_Request(cl_module_lsp_Request *to, const cl_module_lsp_Request *from, size_t n);
-#line 122 "std/list.c-l"
-    static CL_UNUSED_ inline cl_module_std_list_List__cl_module_lsp_Request__0__cl_module_std_heap_Heap cl_module_std_list_after_take__cl_module_lsp_Request__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Request__0__cl_module_std_heap_Heap l);
-#line 138 "std/list.c-l"
-static CL_UNUSED_ inline size_t cl_module_std_list_cap__cl_module_lsp_Request__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Request__0__cl_module_std_heap_Heap l);
-#line 82 "std/list.c-l"
-    static CL_UNUSED_ cl_module_std_list_List__cl_module_lsp_Request__0__cl_module_std_heap_Heap cl_module_std_list_set_cap__cl_module_lsp_Request__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Request__0__cl_module_std_heap_Heap l, size_t n);
-#line 71 "std/list.c-l"
-    static CL_UNUSED_ inline cl_module_std_list_Head__cl_module_lsp_Request__0__cl_module_std_heap_Heap *cl_module_std_list_head__cl_module_lsp_Request__0__cl_module_std_heap_Heap(cl_module_lsp_Request *items);
-#line 75 "std/list.c-l"
-    static CL_UNUSED_ inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_lsp_Request__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Request__0__cl_module_std_heap_Heap l);
-#line 673 "clc/lsp/server.c-l"
+#line 814 "clc/lsp/server.c-l"
     static void cl_module_lsp_cancel(cl_module_lsp_Server *s, cl_module_std_str_Str id);
 #line 165 "std/list.c-l"
 static CL_UNUSED_ inline cl_module_std_list_List__cl_module_lsp_Request__0__cl_module_std_heap_Heap cl_module_std_list_push__cl_module_lsp_Request__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Request__0__cl_module_std_heap_Heap l, cl_module_lsp_Request x);
@@ -65263,66 +65734,132 @@ static CL_UNUSED_ inline cl_module_std_list_List__cl_module_lsp_Request__0__cl_m
     static CL_UNUSED_ cl_module_std_list_COLD _Bool cl_module_std_list_grow_one__cl_module_lsp_Request__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Request__0__cl_module_std_heap_Heap *l);
 #line 156 "std/list.c-l"
 static CL_UNUSED_ cl_module_std_list_List__cl_module_lsp_Request__0__cl_module_std_heap_Heap cl_module_std_list_reserve__cl_module_lsp_Request__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Request__0__cl_module_std_heap_Heap l, size_t n);
-#line 689 "clc/lsp/server.c-l"
+#line 830 "clc/lsp/server.c-l"
     static void cl_module_lsp_ask(cl_module_lsp_Server *s, cl_module_std_str_Str id, cl_module_std_str_Str method, const cl_module_std_json_Value *params);
-#line 707 "clc/lsp/server.c-l"
+#line 858 "clc/lsp/server.c-l"
+    static void cl_module_lsp_forget_older(cl_module_lsp_Server *s, cl_module_std_str_Str method);
+#line 869 "clc/lsp/server.c-l"
+    static void cl_module_lsp_answer_tables(cl_module_lsp_Server *s, cl_module_std_str_Str id);
+#line 889 "clc/lsp/server.c-l"
     static void cl_module_lsp_handle(cl_module_lsp_Server *s, const cl_module_std_json_Value *m);
-#line 748 "clc/lsp/server.c-l"
+#line 932 "clc/lsp/server.c-l"
     static cl_module_std_str_Str cl_module_lsp_id_text(const cl_module_std_json_Value *params);
-#line 756 "clc/lsp/server.c-l"
+#line 940 "clc/lsp/server.c-l"
     static bool cl_module_lsp_next_message(cl_module_lsp_Server *s, cl_module_std_str_Buf *out);
-#line 779 "clc/lsp/server.c-l"
+#line 963 "clc/lsp/server.c-l"
     static void cl_module_lsp_read_messages(cl_module_lsp_Server *s, cl_module_std_str_Buf *message);
-#line 788 "clc/lsp/server.c-l"
+#line 972 "clc/lsp/server.c-l"
     static bool cl_module_lsp_is_idle(cl_module_lsp_Server *s);
-#line 793 "clc/lsp/server.c-l"
+#line 978 "clc/lsp/server.c-l"
+    static void cl_module_lsp_read_for_tables(cl_module_lsp_Server *s);
+#line 988 "clc/lsp/server.c-l"
+    static size_t cl_module_lsp_next_asked(cl_module_lsp_Server *s);
+#line 996 "clc/lsp/server.c-l"
     static void cl_module_lsp_start_work(cl_module_lsp_Server *s);
-#line 812 "clc/lsp/server.c-l"
+#line 1020 "clc/lsp/server.c-l"
     static int cl_module_lsp_idle_ms(cl_module_lsp_Server *s);
-#line 824 "clc/lsp/server.c-l"
+#line 1032 "clc/lsp/server.c-l"
 static CL_UNUSED_ int cl_module_lsp_serve(cl_module_std_str_Str exe, slice__cl_module_std_str_Str args);
-#line 44 "clc/lsp/work.c-l"
+#line 261 "std/list.c-l"
+static CL_UNUSED_ cl_module_std_list_List__cl_module_lsp_Thing__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_lsp_Thing__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Thing__0__cl_module_std_heap_Heap l);
+#line 138 "std/list.c-l"
+static CL_UNUSED_ inline size_t cl_module_std_list_cap__cl_module_lsp_Thing__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Thing__0__cl_module_std_heap_Heap l);
+#line 75 "std/list.c-l"
+    static CL_UNUSED_ inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_lsp_Thing__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Thing__0__cl_module_std_heap_Heap l);
+#line 71 "std/list.c-l"
+    static CL_UNUSED_ inline cl_module_std_list_Head__cl_module_lsp_Thing__0__cl_module_std_heap_Heap *cl_module_std_list_head__cl_module_lsp_Thing__0__cl_module_std_heap_Heap(cl_module_lsp_Thing *items);
+#line 41 "clc/lsp/table.c-l"
+    static void cl_module_lsp_free_table(cl_module_lsp_Table *t);
+#line 50 "clc/lsp/table.c-l"
+    static size_t cl_module_lsp_table_bytes(const cl_module_lsp_Table *t);
+#line 58 "clc/lsp/table.c-l"
+    static unsigned cl_module_lsp_next_number(cl_module_std_str_Str *s);
+#line 165 "std/list.c-l"
+static CL_UNUSED_ inline cl_module_std_list_List__cl_module_lsp_Thing__0__cl_module_std_heap_Heap cl_module_std_list_push__cl_module_lsp_Thing__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Thing__0__cl_module_std_heap_Heap l, cl_module_lsp_Thing x);
+#line 254 "std/list.c-l"
+static CL_UNUSED_ cl_module_std_list_List__cl_module_std_str_Buf__0__cl_module_std_heap_Heap cl_module_std_list_shrink__cl_module_std_str_Buf__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_std_str_Buf__0__cl_module_std_heap_Heap l);
+#line 254 "std/list.c-l"
+static CL_UNUSED_ cl_module_std_list_List__cl_module_lsp_Thing__0__cl_module_std_heap_Heap cl_module_std_list_shrink__cl_module_lsp_Thing__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Thing__0__cl_module_std_heap_Heap l);
+#line 254 "std/list.c-l"
+static CL_UNUSED_ cl_module_std_list_List__cl_module_lsp_Name__0__cl_module_std_heap_Heap cl_module_std_list_shrink__cl_module_lsp_Name__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Name__0__cl_module_std_heap_Heap l);
+#line 254 "std/list.c-l"
+static CL_UNUSED_ cl_module_std_list_List__char__0__cl_module_std_heap_Heap cl_module_std_list_shrink__char__0__cl_module_std_heap_Heap(cl_module_std_list_List__char__0__cl_module_std_heap_Heap l);
+#line 115 "std/list.c-l"
+    static CL_UNUSED_ cl_module_std_list_COLD _Bool cl_module_std_list_grow_one__cl_module_lsp_Thing__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Thing__0__cl_module_std_heap_Heap *l);
+#line 82 "std/list.c-l"
+    static CL_UNUSED_ cl_module_std_list_List__cl_module_lsp_Thing__0__cl_module_std_heap_Heap cl_module_std_list_set_cap__cl_module_lsp_Thing__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Thing__0__cl_module_std_heap_Heap l, size_t n);
+#line 156 "std/list.c-l"
+static CL_UNUSED_ cl_module_std_list_List__cl_module_lsp_Thing__0__cl_module_std_heap_Heap cl_module_std_list_reserve__cl_module_lsp_Thing__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Thing__0__cl_module_std_heap_Heap l, size_t n);
+#line 71 "clc/lsp/table.c-l"
+    static bool cl_module_lsp_read_table(cl_module_std_str_Str s, cl_module_lsp_Table *t);
+#line 119 "clc/lsp/table.c-l"
+    static const cl_module_lsp_Name *cl_module_lsp_name_in(const cl_module_lsp_Table *t, cl_module_std_str_Str text, unsigned line, unsigned col);
+#line 148 "clc/lsp/table.c-l"
+    static bool cl_module_lsp_is_earlier(cl_module_lsp_Place a, cl_module_lsp_Place b);
+#line 150 "clc/lsp/table.c-l"
+    static cl_module_lsp_Place cl_module_lsp_place_at(cl_module_std_str_Str text, size_t at);
+#line 164 "clc/lsp/table.c-l"
+    static bool cl_module_lsp_edit_between(cl_module_std_str_Str a, cl_module_std_str_Str b, cl_module_lsp_Edit *e);
+#line 174 "clc/lsp/table.c-l"
+    static bool cl_module_lsp_move_place(const cl_module_lsp_Edit *e, unsigned *line, unsigned *col, unsigned len);
+#line 185 "clc/lsp/table.c-l"
+    static void cl_module_lsp_move_table(cl_module_lsp_Table *t, cl_module_std_str_Str path, const cl_module_lsp_Edit *e, bool own);
+#line 45 "clc/lsp/work.c-l"
     static cl_module_std_str_Str cl_module_lsp_module_name(cl_module_std_str_Str text);
-#line 55 "clc/lsp/work.c-l"
+#line 56 "clc/lsp/work.c-l"
     static cl_module_std_str_Str cl_module_lsp_module_of_file(cl_module_std_str_Str path, cl_module_std_str_Buf *name);
-#line 66 "clc/lsp/work.c-l"
+#line 67 "clc/lsp/work.c-l"
     static bool cl_module_lsp_find_target(cl_module_std_str_Str path, cl_module_std_str_Buf *out);
-#line 101 "clc/lsp/work.c-l"
+#line 102 "clc/lsp/work.c-l"
     static bool cl_module_lsp_load_it(cl_module_lsp_Job *j);
-#line 115 "clc/lsp/work.c-l"
+#line 116 "clc/lsp/work.c-l"
     static const char *cl_module_lsp_level_name(cl_module_diag_Level level);
-#line 119 "clc/lsp/work.c-l"
+#line 120 "clc/lsp/work.c-l"
     static void cl_module_lsp_write_note(cl_module_lsp_Job *j, cl_module_std_str_Str path, unsigned line, unsigned col, const char *level, cl_module_std_str_Str msg, bool c);
-#line 139 "clc/lsp/work.c-l"
+#line 140 "clc/lsp/work.c-l"
     static void cl_module_lsp_full_path(cl_module_lsp_Job *j, cl_module_std_str_Str path, cl_module_std_str_Buf *out);
-#line 147 "clc/lsp/work.c-l"
+#line 148 "clc/lsp/work.c-l"
     static void cl_module_lsp_write_diags(cl_module_lsp_Job *j, const cl_module_diag_Diags *d);
-#line 172 "clc/lsp/work.c-l"
+#line 173 "clc/lsp/work.c-l"
     static void cl_module_lsp_write_files(cl_module_lsp_Job *j);
-#line 182 "clc/lsp/work.c-l"
+#line 183 "clc/lsp/work.c-l"
     static void cl_module_lsp_do_errors(cl_module_lsp_Job *j, bool full);
-#line 205 "clc/lsp/work.c-l"
+#line 212 "clc/lsp/work.c-l"
     static cl_module_lsp_At cl_module_lsp_name_at(cl_module_lsp_Job *j, const cl_module_types_Looked *l);
-#line 243 "clc/lsp/work.c-l"
+#line 248 "clc/lsp/work.c-l"
     static cl_module_std_str_Str cl_module_lsp_keep(cl_module_std_str_Str s);
-#line 250 "clc/lsp/work.c-l"
-    static bool cl_module_lsp_is_written(cl_module_program_File *f, unsigned line, unsigned col, cl_module_std_str_Str name);
-#line 271 "clc/lsp/work.c-l"
+#line 256 "clc/lsp/work.c-l"
     static bool cl_module_lsp_declared_at(const cl_module_types_Use *u, unsigned *line, unsigned *col);
-#line 288 "clc/lsp/work.c-l"
+#line 273 "clc/lsp/work.c-l"
     static void cl_module_lsp_write_place(cl_module_lsp_Job *j, cl_module_program_File *f, unsigned line, unsigned col, size_t len);
-#line 299 "clc/lsp/work.c-l"
-    static void cl_module_lsp_do_definition(cl_module_lsp_Job *j, const cl_module_types_Looked *l);
-#line 311 "clc/lsp/work.c-l"
+#line 286 "clc/lsp/work.c-l"
     static void cl_module_lsp_do_references(cl_module_lsp_Job *j, const cl_module_types_Looked *l);
-#line 338 "clc/lsp/work.c-l"
-    static void cl_module_lsp_do_hover(cl_module_lsp_Job *j, const cl_module_types_Looked *l);
-#line 363 "clc/lsp/work.c-l"
+#line 314 "clc/lsp/work.c-l"
     static void cl_module_lsp_do_look(cl_module_lsp_Job *j);
-#line 376 "clc/lsp/work.c-l"
+#line 325 "clc/lsp/work.c-l"
     static bool cl_module_lsp_read_job(cl_module_lsp_Job *j, cl_module_std_str_Str path, cl_module_std_json_Doc *doc);
-#line 400 "clc/lsp/work.c-l"
+#line 349 "clc/lsp/work.c-l"
 static CL_UNUSED_ int cl_module_lsp_work(cl_module_program_Program *prog, cl_module_std_str_Str job_path, const char *c_flags);
+#line 181 "std/stable_list.c-l"
+static CL_UNUSED_ inline cl_module_lsp_Written *cl_module_std_stable_list_at__cl_module_lsp_Written__cl_module_std_heap_Heap__64(const cl_module_std_stable_list_List__cl_module_lsp_Written__cl_module_std_heap_Heap__64 *l, size_t i);
+#line 165 "std/stable_list.c-l"
+static CL_UNUSED_ inline _Bool cl_module_std_stable_list_push__cl_module_lsp_Written__cl_module_std_heap_Heap__64(cl_module_std_stable_list_List__cl_module_lsp_Written__cl_module_std_heap_Heap__64 *l, cl_module_lsp_Written x);
+#line 90 "std/bits.c-l"
+    static CL_UNUSED_ inline int cl_module_std_bits_msb__size_t(size_t x);
+#line 293 "std/stable_list.c-l"
+    static CL_UNUSED_ cl_module_std_stable_list_COLD _Bool cl_module_std_stable_list_next_block__cl_module_lsp_Written__cl_module_std_heap_Heap__64(cl_module_std_stable_list_List__cl_module_lsp_Written__cl_module_std_heap_Heap__64 *l);
+#line 150 "std/stable_list.c-l"
+static CL_UNUSED_ _Bool cl_module_std_stable_list_init__cl_module_lsp_Written__cl_module_std_heap_Heap__64(cl_module_std_stable_list_List__cl_module_lsp_Written__cl_module_std_heap_Heap__64 *l, size_t cap);
+#line 269 "std/stable_list.c-l"
+    static CL_UNUSED_ cl_module_lsp_Written *cl_module_std_stable_list_new_block__cl_module_lsp_Written__cl_module_std_heap_Heap__64(cl_module_std_stable_list_List__cl_module_lsp_Written__cl_module_std_heap_Heap__64 *l, size_t items);
+#line 284 "std/stable_list.c-l"
+    static CL_UNUSED_ void cl_module_std_stable_list_go_to_end__cl_module_lsp_Written__cl_module_std_heap_Heap__64(cl_module_std_stable_list_List__cl_module_lsp_Written__cl_module_std_heap_Heap__64 *l);
+#line 19 "clc/lsp/written.c-l"
+    static const cl_module_lsp_Written *cl_module_lsp_written(cl_module_program_File *f);
+#line 42 "clc/lsp/written.c-l"
+    static cl_module_std_str_Str cl_module_lsp_line(const cl_module_lsp_Written *w, unsigned n);
+#line 49 "clc/lsp/written.c-l"
+    static bool cl_module_lsp_is_written(cl_module_program_File *f, unsigned line, unsigned col, cl_module_std_str_Str name);
 #line 19 "clc/lsp/complete.c-l"
     static const cl_module_std_str_Str cl_module_lsp_keywords[] = {
         { "auto", sizeof("auto") - 1 }, { "bool", sizeof("bool") - 1 }, { "break", sizeof("break") - 1 }, { "case", sizeof("case") - 1 }, { "char", sizeof("char") - 1 }, { "const", sizeof("const") - 1 }, { "continue", sizeof("continue") - 1 }, { "default", sizeof("default") - 1 }, { "defer", sizeof("defer") - 1 }, { "do", sizeof("do") - 1 }, { "double", sizeof("double") - 1 },
@@ -66120,7 +66657,7 @@ return cl_24926735146765970685_ret; }
         cl_module_std_json_end(&(j->w));
         cl_module_std_json_end(&(j->w));
     }
-#line 16 "clc/lsp/describe.c-l"
+#line 15 "clc/lsp/describe.c-l"
     // The top-level item of f that token tok is in, or NULL.
     static cl_module_ast_Node *cl_module_lsp_item_of(cl_module_program_File *f, size_t tok) {
         for (size_t i = 0; f->tree && i < f->tree->kids.len; i++) {
@@ -66129,7 +66666,7 @@ return cl_24926735146765970685_ret; }
         }
         return NULL;
     }
-#line 25 "clc/lsp/describe.c-l"
+#line 24 "clc/lsp/describe.c-l"
     // Tokens first .. end-1 of f, spaced as they were written.
     static void cl_module_lsp_add_tokens(cl_module_program_File *f, size_t first, size_t end, cl_module_std_str_Buf *out) {
         for (size_t i = first; i < end; i++) {
@@ -66146,36 +66683,31 @@ return cl_24926735146765970685_ret; }
             *(out) = cl_module_std_str_add(*out, word);
         }
     }
-#line 42 "clc/lsp/describe.c-l"
+#line 41 "clc/lsp/describe.c-l"
     // Lines first .. last of f as they are written (at most MOST_LINES),
     // without the first one's indentation.
     static void cl_module_lsp_add_lines(cl_module_program_File *f, unsigned first, unsigned last, cl_module_std_str_Buf *out) {
-        slice__char src = cl_module_program_written_text(slice_const__char(f->path));
-
-        cl_module_std_str_Str line = cl_module_lsp_line_of(slice_const__char(src), first);
+        const cl_module_lsp_Written *src = cl_module_lsp_written(f);
+        cl_module_std_str_Str line = cl_module_lsp_line(src, first);
         size_t indent = line.len - cl_module_std_str_trim_start(line).len;
         for (unsigned n = first; n <= last; n++) {
             if (n - first == 40) {
                 *(out) = cl_module_std_str_add(*out, slice_of__const_char("...\n", sizeof("...\n") - 1, 0, SIZE_MAX));
                 break;
             }
-            line = cl_module_lsp_line_of(slice_const__char(src), n);
+            line = cl_module_lsp_line(src, n);
             size_t has = line.len - cl_module_std_str_trim_start(line).len;
             *(out) = cl_module_std_str_add(*out, cl_module_std_str_trim_end(slice_part__const_char(line, has < indent ? has : indent, SIZE_MAX)));
             *(out) = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(*out, '\n');
         }
         out->len--;
-#line 46 "clc/lsp/describe.c-l"
-              cl_module_std_mem_free(src.ptr);
-#line 59 "clc/lsp/describe.c-l"
-
     }
-#line 62 "clc/lsp/describe.c-l"
+#line 60 "clc/lsp/describe.c-l"
     static bool cl_module_lsp_is_function(cl_module_ast_Node *item) {
         if (item->kind == cl_module_ast_GENERIC_DEF && item->kids.len) item = item->kids.ptr[0];
         return item->kind == cl_module_ast_FUNC;
     }
-#line 67 "clc/lsp/describe.c-l"
+#line 65 "clc/lsp/describe.c-l"
     // The declaration in a function that declares the type at token tok: from
     // its typedef, or the struct, union or enum right before it.
     static void cl_module_lsp_add_statement(cl_module_program_File *f, size_t tok, cl_module_std_str_Buf *out) {
@@ -66199,7 +66731,7 @@ return cl_24926735146765970685_ret; }
         }
         cl_module_lsp_add_tokens(f, first, end, out);
     }
-#line 91 "clc/lsp/describe.c-l"
+#line 89 "clc/lsp/describe.c-l"
     // A function's head: everything before its { } or its ;.
     static void cl_module_lsp_add_head(cl_module_program_File *f, cl_module_ast_Node *item, cl_module_std_str_Buf *out) {
         cl_module_ast_Node *func = item->kind == cl_module_ast_GENERIC_DEF && item->kids.len ? item->kids.ptr[0] : item;
@@ -66222,13 +66754,13 @@ return cl_24926735146765970685_ret; }
         if (first < end) cl_module_lsp_add_tokens(f, first, end, out);
         while (out->len && (*out).ptr[out->len - 1] == ' ') out->len--;
     }
-#line 114 "clc/lsp/describe.c-l"
+#line 112 "clc/lsp/describe.c-l"
     // What u is, as C-Like writes it. whole: a struct with its fields.
     static void cl_module_lsp_describe(const cl_module_types_Use *u, bool whole, cl_module_std_str_Buf *out) {
         cl_module_lsp_add_description(u, whole, out);
         cl_module_lsp_written_names(out);
     }
-#line 120 "clc/lsp/describe.c-l"
+#line 118 "clc/lsp/describe.c-l"
     // The names clc gives to what is declared in a function (Spot__in_go) as
     // they were written (Spot), in b.
     static void cl_module_lsp_written_names(cl_module_std_str_Buf *b) {
@@ -66242,7 +66774,7 @@ return cl_24926735146765970685_ret; }
         }
         b->len = n;
     }
-#line 134 "clc/lsp/describe.c-l"
+#line 132 "clc/lsp/describe.c-l"
     static void cl_module_lsp_add_description(const cl_module_types_Use *u, bool whole, cl_module_std_str_Buf *out) {
         cl_module_program_File *f = u->file;
         cl_module_ast_Node *item = f && u->def != SIZE_MAX ? cl_module_lsp_item_of(f, u->def) : NULL;
@@ -66299,25 +66831,20 @@ return cl_24926735146765970685_ret; }
             return;
         }
     }
-#line 191 "clc/lsp/describe.c-l"
+#line 189 "clc/lsp/describe.c-l"
     // The #define (or #macro ... #endmacro) at token tok.
     static void cl_module_lsp_add_macro(cl_module_program_File *f, size_t tok, cl_module_std_str_Buf *out) {
         unsigned first = f->tokens.ptr[tok].line, last = first;
-        slice__char src = cl_module_program_written_text(slice_const__char(f->path));
-
-        bool block = cl_module_std_str_starts_with(cl_module_std_str_trim_start(cl_module_lsp_line_of(slice_const__char(src), first)), slice_of__const_char("#macro", sizeof("#macro") - 1, 0, SIZE_MAX));
+        const cl_module_lsp_Written *src = cl_module_lsp_written(f);
+        bool block = cl_module_std_str_starts_with(cl_module_std_str_trim_start(cl_module_lsp_line(src, first)), slice_of__const_char("#macro", sizeof("#macro") - 1, 0, SIZE_MAX));
         while (last - first < 40) {
-            cl_module_std_str_Str line = cl_module_std_str_trim(cl_module_lsp_line_of(slice_const__char(src), last));
+            cl_module_std_str_Str line = cl_module_std_str_trim(cl_module_lsp_line(src, last));
             if (block ? cl_module_std_str_starts_with(line, slice_of__const_char("#endmacro", sizeof("#endmacro") - 1, 0, SIZE_MAX)) : !cl_module_std_str_ends_with(line, slice_of__const_char("\\", sizeof("\\") - 1, 0, SIZE_MAX))) break;
             last++;
         }
         cl_module_lsp_add_lines(f, first, last, out);
-#line 195 "clc/lsp/describe.c-l"
-              cl_module_std_mem_free(src.ptr);
-#line 202 "clc/lsp/describe.c-l"
-
     }
-#line 205 "clc/lsp/describe.c-l"
+#line 202 "clc/lsp/describe.c-l"
     // --- comments ---
 
     // Where a // comment starts in line, or NONE (not in a string).
@@ -66335,11 +66862,11 @@ return cl_24926735146765970685_ret; }
         }
         return SIZE_MAX;
     }
-#line 223 "clc/lsp/describe.c-l"
+#line 220 "clc/lsp/describe.c-l"
     static bool cl_module_lsp_is_comment(cl_module_std_str_Str line) {
         return cl_module_std_str_starts_with(cl_module_std_str_trim_start(line), slice_of__const_char("//", sizeof("//") - 1, 0, SIZE_MAX));
     }
-#line 227 "clc/lsp/describe.c-l"
+#line 224 "clc/lsp/describe.c-l"
     // A comment line's text: without // (or ///) and one space.
     static void cl_module_lsp_add_comment_line(cl_module_std_str_Str line, cl_module_std_str_Buf *out) {
         cl_module_std_str_Str s = slice_part__const_char(line, cl_module_lsp_comment_start(line) + 2, SIZE_MAX);
@@ -66348,16 +66875,16 @@ return cl_24926735146765970685_ret; }
         *(out) = cl_module_std_str_add(*out, cl_module_std_str_trim_end(s));
         *(out) = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(*out, '\n');
     }
-#line 236 "clc/lsp/describe.c-l"
+#line 233 "clc/lsp/describe.c-l"
     // The comment in the lines right above line n.
-    static void cl_module_lsp_comment_above(cl_module_std_str_Str src, unsigned n, cl_module_std_str_Buf *out) {
+    static void cl_module_lsp_comment_above(const cl_module_lsp_Written *src, unsigned n, cl_module_std_str_Buf *out) {
         if (n < 2) return;
-        cl_module_std_str_Str line = cl_module_std_str_trim(cl_module_lsp_line_of(src, n - 1));
+        cl_module_std_str_Str line = cl_module_std_str_trim(cl_module_lsp_line(src, n - 1));
         if (cl_module_std_str_ends_with(line, slice_of__const_char("*/", sizeof("*/") - 1, 0, SIZE_MAX))) {
             unsigned first = n - 1;
-            while (first > 1 && !cl_module_std_str_contains(cl_module_lsp_line_of(src, first), slice_of__const_char("/*", sizeof("/*") - 1, 0, SIZE_MAX))) first--;
+            while (first > 1 && !cl_module_std_str_contains(cl_module_lsp_line(src, first), slice_of__const_char("/*", sizeof("/*") - 1, 0, SIZE_MAX))) first--;
             for (unsigned k = first; k < n; k++) {
-                cl_module_std_str_Str s = cl_module_std_str_trim(cl_module_lsp_line_of(src, k));
+                cl_module_std_str_Str s = cl_module_std_str_trim(cl_module_lsp_line(src, k));
                 if (cl_module_std_str_starts_with(s, slice_of__const_char("/*", sizeof("/*") - 1, 0, SIZE_MAX))) s = cl_module_std_str_trim_start(slice_part__const_char(s, 2, SIZE_MAX));
                 else if (cl_module_std_str_starts_with(s, slice_of__const_char("*", sizeof("*") - 1, 0, SIZE_MAX)) && !cl_module_std_str_starts_with(s, slice_of__const_char("*/", sizeof("*/") - 1, 0, SIZE_MAX))) s = cl_module_std_str_trim_start(slice_part__const_char(s, 1, SIZE_MAX));
                 if (cl_module_std_str_ends_with(s, slice_of__const_char("*/", sizeof("*/") - 1, 0, SIZE_MAX))) s = cl_module_std_str_trim_end(slice_part__const_char(s, 0, s.len - 2));
@@ -66367,35 +66894,33 @@ return cl_24926735146765970685_ret; }
             return;
         }
         unsigned first = n;
-        while (first > 1 && cl_module_lsp_is_comment(cl_module_lsp_line_of(src, first - 1))) first--;
-        for (unsigned k = first; k < n; k++) cl_module_lsp_add_comment_line(cl_module_lsp_line_of(src, k), out);
+        while (first > 1 && cl_module_lsp_is_comment(cl_module_lsp_line(src, first - 1))) first--;
+        for (unsigned k = first; k < n; k++) cl_module_lsp_add_comment_line(cl_module_lsp_line(src, k), out);
     }
-#line 258 "clc/lsp/describe.c-l"
+#line 255 "clc/lsp/describe.c-l"
     // The one after the code of line n, and its next lines.
-    static void cl_module_lsp_comment_beside(cl_module_std_str_Str src, unsigned n, cl_module_std_str_Buf *out) {
-        cl_module_std_str_Str line = cl_module_lsp_line_of(src, n);
+    static void cl_module_lsp_comment_beside(const cl_module_lsp_Written *src, unsigned n, cl_module_std_str_Buf *out) {
+        cl_module_std_str_Str line = cl_module_lsp_line(src, n);
         if (cl_module_lsp_is_comment(line) || cl_module_lsp_comment_start(line) == SIZE_MAX) return;
         size_t at = cl_module_lsp_comment_start(line);
         cl_module_lsp_add_comment_line(line, out);
-        for (unsigned k = n + 1; cl_module_lsp_is_comment(cl_module_lsp_line_of(src, k)); k++) {
-            if (cl_module_lsp_comment_start(cl_module_lsp_line_of(src, k)) != at) break;     // (the next field's)
-            cl_module_lsp_add_comment_line(cl_module_lsp_line_of(src, k), out);
+        for (unsigned k = n + 1; cl_module_lsp_is_comment(cl_module_lsp_line(src, k)); k++) {
+            if (cl_module_lsp_comment_start(cl_module_lsp_line(src, k)) != at) break;     // (the next field's)
+            cl_module_lsp_add_comment_line(cl_module_lsp_line(src, k), out);
         }
     }
-#line 270 "clc/lsp/describe.c-l"
+#line 267 "clc/lsp/describe.c-l"
     // The comment written at what u is, into *out.
     static void cl_module_lsp_comment_of(const cl_module_types_Use *u, cl_module_std_str_Buf *out) {
         if (!u->file) return;
-        slice__char src = cl_module_program_written_text(slice_const__char(u->file->path));
-        if (!src.ptr) return;
-
+        const cl_module_lsp_Written *src = cl_module_lsp_written(u->file);
         if (u->what == cl_module_types_LOOK_MODULE) {           // the file's first lines
-            for (unsigned k = 1; cl_module_lsp_is_comment(cl_module_lsp_line_of(slice_const__char(src), k)); k++) {
+            for (unsigned k = 1; cl_module_lsp_is_comment(cl_module_lsp_line(src, k)); k++) {
                 if (k > 40) {
                     *(out) = cl_module_std_str_add(*out, slice_of__const_char("...", sizeof("...") - 1, 0, SIZE_MAX));
                     break;
                 }
-                cl_module_lsp_add_comment_line(cl_module_lsp_line_of(slice_const__char(src), k), out);
+                cl_module_lsp_add_comment_line(cl_module_lsp_line(src, k), out);
             }
         } else if (u->def != SIZE_MAX && u->what != cl_module_types_LOOK_TYPE_NAME) {
             const cl_module_text_Token *t = &u->file->tokens.ptr[u->def];
@@ -66405,17 +66930,907 @@ return cl_24926735146765970685_ret; }
                           (u->what == cl_module_types_LOOK_TYPE && item && cl_module_lsp_is_function(item));
             unsigned line = item && !inside ? u->file->tokens.ptr[item->first].line : t->line;
             if (u->what == cl_module_types_LOOK_MACRO) line = t->line;
-            if (inside) cl_module_lsp_comment_beside(slice_const__char(src), line, out);
+            if (inside) cl_module_lsp_comment_beside(src, line, out);
             // (a parameter: not its function's)
             bool head = u->what == cl_module_types_LOOK_VARIABLE && inside && line == u->file->tokens.ptr[item->first].line;
-            if (!out->len && !head) cl_module_lsp_comment_above(slice_const__char(src), line, out);
-            if (!out->len && !inside) cl_module_lsp_comment_beside(slice_const__char(src), line, out);
+            if (!out->len && !head) cl_module_lsp_comment_above(src, line, out);
+            if (!out->len && !inside) cl_module_lsp_comment_beside(src, line, out);
         }
         while (out->len && (*out).ptr[out->len - 1] == '\n') *(out) = cl_module_std_list_pop__char__0__cl_module_std_heap_Heap(*out, NULL);
-#line 275 "clc/lsp/describe.c-l"
-              cl_module_std_mem_free(src.ptr);
-#line 298 "clc/lsp/describe.c-l"
+    }
+#line 44 "clc/lsp/names_table.c-l"
+    static bool cl_module_lsp_is_before(const cl_module_lsp_Name *a, const cl_module_lsp_Name *b) {
+        return a->line < b->line || (a->line == b->line && a->col < b->col);
+    }
+#line 48 "clc/lsp/names_table.c-l"
+    static cl_module_std_str_Str cl_module_lsp_kept(cl_module_lsp_Maker *m, cl_module_std_str_Str s) {
+        return slice_const__char(slice_of__char(cl_module_program_keep(m->j->prog, s), SIZE_MAX, 0, s.len));
+    }
+#line 204 "std/map.c-l"
+static CL_UNUSED_ _Bool cl_module_std_map_add__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *map, const cl_module_std_str_Str *key, const size_t *value) {
+    if (!map) return false;
+    bool found;
+    size_t i = cl_module_std_map_place__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(map, key, &found);
+    if (found || i == ((size_t)-1)) return false;
+    map->pairs[i].key = *key;
+    map->pairs[i].value = *value;
+    return true;
+}
+#line 52 "clc/lsp/names_table.c-l"
+    static long long cl_module_lsp_path_number(cl_module_lsp_Maker *m, cl_module_program_File *f) {
+        cl_module_std_str_Str path = f->real_path.len ? slice_const__char(f->real_path) : slice_const__char(f->path);
+        size_t *had = cl_module_std_map_at__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(m->paths, &path);
+        if (had) return (long long)*had;
+        size_t n = m->paths->count;
+        cl_module_std_str_Str own = cl_module_lsp_kept(m, path);
+        cl_module_std_map_add__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(m->paths, &own, &n);
+        m->j->out = cl_module_std_str_add(m->j->out, slice_of__const_char("p ", sizeof("p ") - 1, 0, SIZE_MAX));
+        m->j->out = cl_module_std_str_add(m->j->out, path);
+        m->j->out = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(m->j->out, '\n');
+        return (long long)n;
+    }
+#line 141 "std/map.c-l"
+static CL_UNUSED_ inline cl_module_std_str_Str *cl_module_std_map_at__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(const cl_module_std_map_Map__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap *map, const cl_module_lsp_Declared *key) {
+    if (!map) return NULL;
+    size_t i = cl_module_std_map_find__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(map, key, cl_module_std_map_get_hash__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(key));
+    return i == ((size_t)-1) ? NULL : &map->pairs[i].value;
+}
+#line 204 "std/map.c-l"
+static CL_UNUSED_ _Bool cl_module_std_map_add__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap *map, const cl_module_lsp_Declared *key, const cl_module_std_str_Str *value) {
+    if (!map) return false;
+    bool found;
+    size_t i = cl_module_std_map_place__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(map, key, &found);
+    if (found || i == ((size_t)-1)) return false;
+    map->pairs[i].key = *key;
+    map->pairs[i].value = *value;
+    return true;
+}
+#line 290 "std/map.c-l"
+    static CL_UNUSED_ inline uint64_t cl_module_std_map_get_hash__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(const cl_module_lsp_Declared *key) {
+        uint64_t h = 0 || 1 ? cl_module_std_map_hash_apart__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(key) : cl_module_std_hash_of__cl_module_lsp_Declared(key);
+        uint64_t (*hash_func)(const cl_module_lsp_Declared *) = cl_module_std_hash_of__cl_module_lsp_Declared;
+        if (hash_func != cl_module_std_hash_of__cl_module_lsp_Declared) {
+            h *= 0x9E3779B97F4A7C15ull;
+            h ^= h >> 32;
+        }
+        return h;
+    }
+#line 318 "std/map.c-l"
+    static CL_UNUSED_ inline size_t cl_module_std_map_find__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(const cl_module_std_map_Map__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap *map, const cl_module_lsp_Declared *key, uint64_t h) {
+        const cl_module_std_map_Chunk *t = map->table;
+        uint8_t fp = cl_module_std_map_fp_of(h);
+        size_t mask = map->mask, i = h & mask;
+        for (size_t step = 1;; step++) {
+            for (uint32_t m = cl_module_std_map_match(&t[i], fp); m; m &= m - 1) {
+                size_t at = i * 14 + cl_module_std_bits_lsb__uint32_t(m);
+                if (cl_module_std_hash_eq__cl_module_lsp_Declared(&map->pairs[at].key, key)) return at;
+            }
+            if (!t[i].passed || step > mask) return ((size_t)-1);
+            i = (i + step) & mask; // 1, 2, 3 ... chunks forward: gets to all of them
+        }
+        return ((size_t)-1);
+    }
+#line 257 "std/map.c-l"
+    static CL_UNUSED_ inline size_t cl_module_std_map_place__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap *map, const cl_module_lsp_Declared *key, _Bool *found) {
+        uint64_t h = cl_module_std_map_get_hash__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(key);
+        size_t i = cl_module_std_map_find__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(map, key, h);
+        *found = i != ((size_t)-1);
+        if (*found) return i;
+        // (no memory to grow: it still works until every place is taken, slower)
+        if (map->count >= map->capacity && !cl_module_std_map_grow__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(map) && map->count == cl_module_std_map_places__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(map)) return ((size_t)-1);
+        map->count++;
+        i = cl_module_std_map_put__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(map, h);
+        if ((0 || 0)) {}
+        return i;
+    }
+#line 359 "std/map.c-l"
+    static CL_UNUSED_ _Bool cl_module_std_map_new_table__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap *map, size_t cap) {
+        size_t len = cap <= 14 ? 1 : cl_module_std_bits_next_pow2__size_t((cap - 1) / 12 + 1);
+        cap = len > 1 ? len * 12 : cap <= 4 && sizeof(cl_module_std_map_Pair__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap) > 32 ? 4 : 14;
+        size_t places = len > 1 ? len * 14 : cap;
+        char *block = cl_module_std_heap_alloc(((cl_module_std_heap_Heap *)0), cl_module_std_map_block_size__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(places));
+        if (!block) return false;
+#if defined(MADV_HUGEPAGE)
+        size_t size = cl_module_std_map_block_size__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(places);
+        // a big table: huge pages, if the system has them (only advice)
+        if (size >= (size_t)4 << 20) {
+            uintptr_t from = ((uintptr_t)block + 4095) & ~(uintptr_t)4095; // whole pages
+            madvise((void *)from, ((uintptr_t)block + size - from) & ~(size_t)4095, MADV_HUGEPAGE);
+        }
+#endif
+        map->table = (cl_module_std_map_Chunk *)block;
+        map->hashes = (uint64_t *)(map->table + len);
+        map->pairs = (cl_module_std_map_Pair__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap *)(map->hashes + ((0 || 0) ? places : 0));
+        map->mask = len - 1;
+        map->capacity = cap;
+        cl_module_std_mem_set_zero__cl_module_std_map_Chunk(map->table, len);
+        return true;
+    }
+#line 382 "std/map.c-l"
+    static CL_UNUSED_ void cl_module_std_map_free_table__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap *map) {
+        if (map->capacity) cl_module_std_heap_free(((cl_module_std_heap_Heap *)0), map->table, cl_module_std_map_block_size__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(cl_module_std_map_places__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(map)));
+    }
+#line 283 "std/map.c-l"
+    static CL_UNUSED_ cl_module_std_map_APART unsigned long long cl_module_std_map_hash_apart__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(const void *key) {
+        return cl_module_std_hash_of__cl_module_lsp_Declared((const cl_module_lsp_Declared *)key);
+    }
+#line 298 "std/hash.c-l"
+    static CL_UNUSED_ uint64_t cl_module_std_hash_of__cl_module_lsp_Declared(const cl_module_lsp_Declared *x) {
+    return cl_module_std_hash_of_seed__cl_module_lsp_Declared(x, 0);
+}
+#line 303 "std/hash.c-l"
+    static CL_UNUSED_ _Bool cl_module_std_hash_eq__cl_module_lsp_Declared(const cl_module_lsp_Declared *a, const cl_module_lsp_Declared *b) {
+    if (1) {
+        (void)a;                                 // (a struct with no fields)
+        (void)b;
+        {
+#line 307 "std/hash.c-l"
+{
+            if (0) {
 
+} else if (!cl_module_std_hash_eq_value__cl_module_program_File_p(a->file, b->file)) {
+                return false;
+            }
+        }
+#line 307 "std/hash.c-l"
+{
+            if (0) {
+
+} else if (!cl_module_std_hash_eq_value__size_t(a->def, b->def)) {
+                return false;
+            }
+        }
+#line 307 "std/hash.c-l"
+{
+            if (0) {
+
+} else if (!cl_module_std_hash_eq_value__int(a->what, b->what)) {
+                return false;
+            }
+        }}
+#line 313 "std/hash.c-l"
+;
+        return true;
+    } else {
+
+
+
+
+
+
+
+
+
+
+
+
+}
+}
+#line 388 "std/map.c-l"
+    static CL_UNUSED_ cl_module_std_map_COLD _Bool cl_module_std_map_grow__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap *map) {
+        cl_module_std_map_Map__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap old = *map;
+        if (!cl_module_std_map_new_table__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(map, old.capacity + 1)) return false;
+        for (size_t i = 0; i <= old.mask; i++) {
+            for (uint32_t m = cl_module_std_map_match(&old.table[i], 0) ^ ((1u << 14) - 1); m; m &= m - 1) {
+                size_t from = i * 14 + cl_module_std_bits_lsb__uint32_t(m);
+                uint64_t h = (0 || 0) ? old.hashes[from] : cl_module_std_map_get_hash__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(&old.pairs[from].key);
+                size_t to = cl_module_std_map_put__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(map, h);
+                map->pairs[to] = old.pairs[from];
+                if ((0 || 0)) {}
+            }
+        }
+        cl_module_std_map_free_table__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(&old);
+        return true;
+    }
+#line 349 "std/map.c-l"
+    static CL_UNUSED_ inline size_t cl_module_std_map_places__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(const cl_module_std_map_Map__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap *map) {
+        return map->mask ? (map->mask + 1) * 14 : map->capacity;
+    }
+#line 334 "std/map.c-l"
+    static CL_UNUSED_ inline size_t cl_module_std_map_put__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap *map, uint64_t h) {
+        cl_module_std_map_Chunk *t = map->table;
+        size_t mask = map->mask, i = h & mask;
+        uint32_t m;
+        for (size_t step = 1; !(m = cl_module_std_map_match(&t[i], 0)); step++) {
+            if (t[i].passed != 0xFFFF) t[i].passed++;
+            i = (i + step) & mask;
+        }
+        size_t j = cl_module_std_bits_lsb__uint32_t(m);
+        t[i].fps[j] = cl_module_std_map_fp_of(h);
+        return i * 14 + j;
+    }
+#line 262 "std/hash.c-l"
+    static CL_UNUSED_ uint64_t cl_module_std_hash_of_seed__cl_module_lsp_Declared(const cl_module_lsp_Declared *x, uint64_t seed) {
+    if (1) {
+        // (up to 16 bytes: a mix per field is as fast)
+        if (sizeof(cl_module_lsp_Declared) > 16 && cl_module_std_hash_block_size__cl_module_lsp_Declared(x)) return cl_module_std_hash_bytes(x, sizeof(cl_module_lsp_Declared), seed);
+        (void)x;                                 // (a struct with no fields)
+        {
+#line 267 "std/hash.c-l"
+{
+            if (0) {}   // (an array)
+            else seed = cl_module_std_hash_of_value__cl_module_program_File_p(x->file, seed);     // (a bit-field has no address)
+        }
+#line 267 "std/hash.c-l"
+{
+            if (0) {}   // (an array)
+            else seed = cl_module_std_hash_of_value__size_t(x->def, seed);     // (a bit-field has no address)
+        }
+#line 267 "std/hash.c-l"
+{
+            if (0) {}   // (an array)
+            else seed = cl_module_std_hash_of_value__int(x->what, seed);     // (a bit-field has no address)
+        }}
+#line 270 "std/hash.c-l"
+;
+        return seed;
+    } else {
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+}
+}
+#line 332 "std/hash.c-l"
+    static CL_UNUSED_ _Bool cl_module_std_hash_eq_value__cl_module_program_File_p(cl_module_program_File *a, cl_module_program_File *b) {
+    return cl_module_std_hash_eq__cl_module_program_File_p(&a, &b);
+}
+#line 332 "std/hash.c-l"
+    static CL_UNUSED_ _Bool cl_module_std_hash_eq_value__size_t(size_t a, size_t b) {
+    return cl_module_std_hash_eq__size_t(&a, &b);
+}
+#line 332 "std/hash.c-l"
+    static CL_UNUSED_ _Bool cl_module_std_hash_eq_value__int(int a, int b) {
+    return cl_module_std_hash_eq__int(&a, &b);
+}
+#line 211 "std/hash.c-l"
+        static CL_UNUSED_ inline size_t cl_module_std_hash_block_size__cl_module_lsp_Declared(const cl_module_lsp_Declared *x) {
+        (void)x;
+        if (1) {
+            // (a bit-field has no sizeof: found by what it reads as)
+            cl_module_lsp_Declared ones = {}; cl_module_lsp_Declared sevens = {};            // (set, for clang: its fields may be const)
+            cl_module_std_mem_set_bytes(&ones, 0xff, sizeof(cl_module_lsp_Declared));
+            cl_module_std_mem_set_bytes(&sevens, 0x7f, sizeof(cl_module_lsp_Declared));
+            size_t size = 0;
+            {
+#line 219 "std/hash.c-l"
+{
+                if (0) {}
+                else if (0) {}
+                else size += cl_module_std_hash_number_size__cl_module_program_File_p(ones.file, sevens.file);
+            }
+#line 219 "std/hash.c-l"
+{
+                if (0) {}
+                else if (0) {}
+                else size += cl_module_std_hash_number_size__size_t(ones.def, sevens.def);
+            }
+#line 219 "std/hash.c-l"
+{
+                if (0) {}
+                else if (0) {}
+                else size += cl_module_std_hash_number_size__int(ones.what, sevens.what);
+            }}
+#line 223 "std/hash.c-l"
+;
+            return size == sizeof(cl_module_lsp_Declared) ? size : 0;
+        } else {
+
+
+
+}
+    }
+#line 293 "std/hash.c-l"
+    static CL_UNUSED_ uint64_t cl_module_std_hash_of_value__cl_module_program_File_p(cl_module_program_File *v, uint64_t seed) {
+    return cl_module_std_hash_of_seed__cl_module_program_File_p(&v, seed);
+}
+#line 293 "std/hash.c-l"
+    static CL_UNUSED_ uint64_t cl_module_std_hash_of_value__int(int v, uint64_t seed) {
+    return cl_module_std_hash_of_seed__int(&v, seed);
+}
+#line 303 "std/hash.c-l"
+    static CL_UNUSED_ _Bool cl_module_std_hash_eq__cl_module_program_File_p(cl_module_program_File *const *a, cl_module_program_File *const *b) {
+    if (0) {
+
+
+
+
+
+
+
+
+
+
+} else if (0) {
+
+
+
+} else if (0) {
+
+} else if (0) {
+
+} else if (1) {
+        if (0 || 0) {}   // C strings
+        return *a == *b;
+    } else {
+
+}
+}
+#line 303 "std/hash.c-l"
+    static CL_UNUSED_ _Bool cl_module_std_hash_eq__size_t(const size_t *a, const size_t *b) {
+    if (0) {
+
+
+
+
+
+
+
+
+
+
+} else if (0) {
+
+
+
+} else if (0) {
+
+} else if (0) {
+
+} else if (0) {
+
+
+} else {
+        return *a == *b;
+    }
+}
+#line 303 "std/hash.c-l"
+    static CL_UNUSED_ _Bool cl_module_std_hash_eq__int(const int *a, const int *b) {
+    if (0) {
+
+
+
+
+
+
+
+
+
+
+} else if (0) {
+
+
+
+} else if (0) {
+
+} else if (0) {
+
+} else if (0) {
+
+
+} else {
+        return *a == *b;
+    }
+}
+#line 235 "std/hash.c-l"
+        static CL_UNUSED_ inline size_t cl_module_std_hash_number_size__cl_module_program_File_p(cl_module_program_File *ones, cl_module_program_File *sevens) {
+        if (0 || 0 || 1) {
+            (void)ones;
+            (void)sevens;
+            return 0;
+        } else {
+
+
+
+
+}
+    }
+#line 235 "std/hash.c-l"
+        static CL_UNUSED_ inline size_t cl_module_std_hash_number_size__int(int ones, int sevens) {
+        if (0 || 0 || 0) {
+
+
+
+} else {
+            int a; int b;
+            cl_module_std_mem_set_bytes(&a, 0xff, sizeof(int));
+            cl_module_std_mem_set_bytes(&b, 0x7f, sizeof(int));
+            return (int)0.5 == 0 && ones == a && sevens == b ? sizeof(int) : 0;
+        }
+    }
+#line 262 "std/hash.c-l"
+    static CL_UNUSED_ uint64_t cl_module_std_hash_of_seed__cl_module_program_File_p(cl_module_program_File *const *x, uint64_t seed) {
+    if (0) {
+
+
+
+
+
+
+
+
+} else if (0) {
+
+
+
+} else if (0) {
+
+} else if (0) {
+
+} else if (1) {
+        if (0 || 0) {}   // a C string
+        return cl_module_std_hash_u64((uint64_t)(uintptr_t)*x, seed);
+    } else {
+
+
+
+
+
+}
+}
+#line 262 "std/hash.c-l"
+    static CL_UNUSED_ uint64_t cl_module_std_hash_of_seed__int(const int *x, uint64_t seed) {
+    if (0) {
+
+
+
+
+
+
+
+
+} else if (0) {
+
+
+
+} else if (0) {
+
+} else if (0) {
+
+} else if (0) {
+
+
+} else if (0) {
+
+} else if ((int)0.5 != 0) {                    // a float (0.0 and -0.0 the same)
+        return cl_module_std_hash_u64(cl_module_std_hash_float_bits((double)*x), seed);
+    } else {                                     // an integer, an enum
+        return cl_module_std_hash_u64((uint64_t)*x, seed);
+    }
+}
+#line 65 "clc/lsp/names_table.c-l"
+    static cl_module_std_str_Str cl_module_lsp_comment_for(cl_module_lsp_Maker *m, const cl_module_types_Use *u) {
+        if (!u->file) return slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX);
+        cl_module_lsp_Declared d = {u->file, u->def, u->what};
+        cl_module_std_str_Str *had = cl_module_std_map_at__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(m->comments, &d);
+        if (had) return *had;
+        cl_module_std_str_Buf b = { 0, 0 };
+
+        cl_module_lsp_comment_of(u, &b);
+        cl_module_std_str_Str own = cl_module_lsp_kept(m, slice_const__char(b));
+        cl_module_std_map_add__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(m->comments, &d, &own);
+        { cl_module_std_str_Str cl_24926735146765970685_ret = (own);
+#line 71 "clc/lsp/names_table.c-l"
+              b = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(b);
+#line 75 "clc/lsp/names_table.c-l"
+return cl_24926735146765970685_ret; }
+    }
+#line 78 "clc/lsp/names_table.c-l"
+    // The number of what u is, written if it is new.
+    static size_t cl_module_lsp_thing_of(cl_module_lsp_Maker *m, const cl_module_types_Use *u) {
+        cl_module_std_str_Buf b = { 0, 0 }, code = { 0, 0 };
+
+
+
+
+        unsigned line = 0, col = 0;
+        bool there = cl_module_lsp_declared_at(u, &line, &col);
+        cl_module_std_str_Str comment = cl_module_lsp_comment_for(m, u);
+        cl_module_lsp_describe(u, true, &code);
+        b = cl_module_std_str_add(b, slice_of__const_char("t ", sizeof("t ") - 1, 0, SIZE_MAX));
+        b = cl_module_std_str_add_int(b, there ? cl_module_lsp_path_number(m, u->file) : -1);
+        slice__size_t numbers = { (size_t[]){line, col, !there || u->def == SIZE_MAX ? 0 : u->name.len, code.len, comment.len}, 5 };
+        for (size_t i = 0; i < numbers.len; i++) {
+            b = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(b, ' ');
+            b = cl_module_std_str_add_uint(b, numbers.ptr[i]);
+        }
+        b = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(b, '\n');
+        b = cl_module_std_str_add(b, slice_const__char(code));
+        b = cl_module_std_str_add(b, comment);
+        cl_module_std_str_Str text = slice_const__char(b);
+        size_t *had = cl_module_std_map_at__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(m->things, &text);
+        if (had) { size_t cl_24926735146765970685_ret = (*had);
+#line 81 "clc/lsp/names_table.c-l"
+              {
+            b = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(b);
+            code = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(code);
+        }
+#line 101 "clc/lsp/names_table.c-l"
+return cl_24926735146765970685_ret; }
+        size_t n = m->things->count;
+        cl_module_std_str_Str own = cl_module_lsp_kept(m, text);
+        cl_module_std_map_add__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(m->things, &own, &n);
+        m->j->out = cl_module_std_str_add(m->j->out, text);
+        m->j->out = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(m->j->out, '\n');
+        { size_t cl_24926735146765970685_ret = (n);
+#line 81 "clc/lsp/names_table.c-l"
+              {
+            b = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(b);
+            code = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(code);
+        }
+#line 107 "clc/lsp/names_table.c-l"
+return cl_24926735146765970685_ret; }
+    }
+#line 110 "clc/lsp/names_table.c-l"
+    // The names clc's reading leaves (their tokens are gone): macros, also
+    // in the lines that start with #. The words of f's text (not in
+    // comments and strings) where no name is yet.
+    static void cl_module_lsp_add_macros(cl_module_lsp_Maker *m, cl_module_program_File *f) {
+        const cl_module_lsp_Written *src = cl_module_lsp_written(f);
+        size_t known = m->names.len, at = 0;          // (sorted)
+        bool comment = false;
+        for (unsigned n = 1; n <= src->starts.len; n++) {
+            cl_module_std_str_Str line = cl_module_lsp_line(src, n);
+            for (size_t i = 0; i < line.len;) {
+                if (comment) {
+                    comment = !cl_module_std_str_starts_with(slice_part__const_char(line, i, SIZE_MAX), slice_of__const_char("*/", sizeof("*/") - 1, 0, SIZE_MAX));
+                    i += comment ? 1 : 2;
+                    continue;
+                }
+                if (cl_module_std_str_starts_with(slice_part__const_char(line, i, SIZE_MAX), slice_of__const_char("//", sizeof("//") - 1, 0, SIZE_MAX))) break;
+                if (cl_module_std_str_starts_with(slice_part__const_char(line, i, SIZE_MAX), slice_of__const_char("/*", sizeof("/*") - 1, 0, SIZE_MAX))) {
+                    comment = true;
+                    i += 2;
+                    continue;
+                }
+                if (line.ptr[i] == '"' || line.ptr[i] == '\'') {
+                    char quote = line.ptr[i++];
+                    while (i < line.len && line.ptr[i] != quote) i += line.ptr[i] == '\\' ? 2 : 1;
+                    i++;
+                    continue;
+                }
+                size_t end = cl_module_lsp_word_end(line, i);
+                size_t start = i;
+                i = end;
+                if (!cl_module_lsp_is_word(line.ptr[start]) || (line.ptr[start] >= '0' && line.ptr[start] <= '9')) continue;
+                unsigned col = (unsigned)start + 1;
+                while (at < known && (m->names.ptr[at].line < n || (m->names.ptr[at].line == n &&
+                                      m->names.ptr[at].col + m->names.ptr[at].len <= col))) at++;
+                if (at < known && m->names.ptr[at].line == n && m->names.ptr[at].col <= col) continue;
+                cl_module_lsp_add_macro_name(m, f, line, start, end, n);
+            }
+        }
+    }
+#line 165 "std/list.c-l"
+static CL_UNUSED_ inline cl_module_std_list_List__cl_module_lsp_Name__0__cl_module_std_heap_Heap cl_module_std_list_push__cl_module_lsp_Name__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Name__0__cl_module_std_heap_Heap l, cl_module_lsp_Name x) {
+    if (cl_module_std_list_RARELY(l.len == cl_module_std_list_cap__cl_module_lsp_Name__0__cl_module_std_heap_Heap(l)) && !cl_module_std_list_grow_one__cl_module_lsp_Name__0__cl_module_std_heap_Heap(&l)) return l;   // no memory
+    l.ptr[l.len++] = x;
+    return l;
+}
+#line 138 "std/list.c-l"
+static CL_UNUSED_ inline size_t cl_module_std_list_cap__cl_module_lsp_Name__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Name__0__cl_module_std_heap_Heap l) {
+    return l.ptr ? cl_module_std_list_head__cl_module_lsp_Name__0__cl_module_std_heap_Heap(l.ptr)->cap : 0;
+}
+#line 115 "std/list.c-l"
+    static CL_UNUSED_ cl_module_std_list_COLD _Bool cl_module_std_list_grow_one__cl_module_lsp_Name__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Name__0__cl_module_std_heap_Heap *l) {
+        *l = cl_module_std_list_reserve__cl_module_lsp_Name__0__cl_module_std_heap_Heap(*l, l->len + 1);
+        return l->len < cl_module_std_list_cap__cl_module_lsp_Name__0__cl_module_std_heap_Heap(*l);
+    }
+#line 75 "std/list.c-l"
+    static CL_UNUSED_ inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_lsp_Name__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Name__0__cl_module_std_heap_Heap l) {
+        return l.ptr ? ((cl_module_std_heap_Heap *)0) : NULL;
+    }
+#line 71 "std/list.c-l"
+    static CL_UNUSED_ inline cl_module_std_list_Head__cl_module_lsp_Name__0__cl_module_std_heap_Heap *cl_module_std_list_head__cl_module_lsp_Name__0__cl_module_std_heap_Heap(cl_module_lsp_Name *items) {
+        return (cl_module_std_list_Head__cl_module_lsp_Name__0__cl_module_std_heap_Heap *)((char *)items - ((sizeof(cl_module_std_list_Head__cl_module_lsp_Name__0__cl_module_std_heap_Heap) + (alignof(cl_module_lsp_Name) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Name) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_lsp_Name) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Name) : 2 * sizeof(size_t)) * (alignof(cl_module_lsp_Name) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Name) : 2 * sizeof(size_t))));
+    }
+#line 156 "std/list.c-l"
+static CL_UNUSED_ cl_module_std_list_List__cl_module_lsp_Name__0__cl_module_std_heap_Heap cl_module_std_list_reserve__cl_module_lsp_Name__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Name__0__cl_module_std_heap_Heap l, size_t n) {
+    size_t c = cl_module_std_list_cap__cl_module_lsp_Name__0__cl_module_std_heap_Heap(l);
+    if (n <= c) return l;
+    if (!c) c = 8;
+    while (c < n) c = c > SIZE_MAX / 2 ? n : c * 2;
+    l = cl_module_std_list_set_cap__cl_module_lsp_Name__0__cl_module_std_heap_Heap(l, c);
+    return l;
+}
+#line 82 "std/list.c-l"
+    static CL_UNUSED_ cl_module_std_list_List__cl_module_lsp_Name__0__cl_module_std_heap_Heap cl_module_std_list_set_cap__cl_module_lsp_Name__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Name__0__cl_module_std_heap_Heap l, size_t n) {
+        cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__cl_module_lsp_Name__0__cl_module_std_heap_Heap(l);
+        char *block = l.ptr ? (char *)cl_module_std_list_head__cl_module_lsp_Name__0__cl_module_std_heap_Heap(l.ptr) : NULL;
+        size_t old = l.ptr ? ((sizeof(cl_module_std_list_Head__cl_module_lsp_Name__0__cl_module_std_heap_Heap) + (alignof(cl_module_lsp_Name) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Name) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_lsp_Name) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Name) : 2 * sizeof(size_t)) * (alignof(cl_module_lsp_Name) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Name) : 2 * sizeof(size_t))) + cl_module_std_list_cap__cl_module_lsp_Name__0__cl_module_std_heap_Heap(l) * sizeof(cl_module_lsp_Name) : 0;
+        if (n == 0 && !a) {
+            if (block) cl_module_std_heap_free(a, block, old);
+            l.ptr = NULL;
+            return l;
+        }
+        if (n > (SIZE_MAX - ((sizeof(cl_module_std_list_Head__cl_module_lsp_Name__0__cl_module_std_heap_Heap) + (alignof(cl_module_lsp_Name) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Name) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_lsp_Name) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Name) : 2 * sizeof(size_t)) * (alignof(cl_module_lsp_Name) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Name) : 2 * sizeof(size_t)))) / sizeof(cl_module_lsp_Name)) return l;
+        char *bigger = cl_module_std_heap_grow(a, block, old, ((sizeof(cl_module_std_list_Head__cl_module_lsp_Name__0__cl_module_std_heap_Heap) + (alignof(cl_module_lsp_Name) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Name) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_lsp_Name) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Name) : 2 * sizeof(size_t)) * (alignof(cl_module_lsp_Name) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Name) : 2 * sizeof(size_t))) + n * sizeof(cl_module_lsp_Name));
+        if (!bigger) return l;
+        cl_module_std_list_Head__cl_module_lsp_Name__0__cl_module_std_heap_Heap *h = (cl_module_std_list_Head__cl_module_lsp_Name__0__cl_module_std_heap_Heap *)bigger;
+        h->cap = n;
+        (void)(a);
+        l.ptr = (cl_module_lsp_Name *)(bigger + ((sizeof(cl_module_std_list_Head__cl_module_lsp_Name__0__cl_module_std_heap_Heap) + (alignof(cl_module_lsp_Name) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Name) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_lsp_Name) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Name) : 2 * sizeof(size_t)) * (alignof(cl_module_lsp_Name) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Name) : 2 * sizeof(size_t))));
+        return l;
+    }
+#line 150 "clc/lsp/names_table.c-l"
+    // line[start..end] may be a macro's name: list.NAME, NAME.
+    static void cl_module_lsp_add_macro_name(cl_module_lsp_Maker *m, cl_module_program_File *f, cl_module_std_str_Str line, size_t start, size_t end, unsigned n) {
+        size_t p = start;
+        if (p > 1 && line.ptr[p - 1] == '.') {
+            p--;
+            while (p > 0 && cl_module_lsp_is_word(line.ptr[p - 1])) p--;
+        }
+        cl_module_std_str_Str whole = slice_part__const_char(line, p, end);
+        size_t thing = SIZE_MAX, *had = cl_module_std_map_at__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(m->macros, &whole);
+        if (had) {
+            thing = *had;
+        } else {
+            cl_module_types_Use u = {};
+            if (cl_module_types_look_macro(f, p < start ? slice_part__const_char(line, p, start - 1) : slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX), slice_part__const_char(line, start, end), &u)) {
+                u.name = slice_part__const_char(line, start, end);
+                thing = cl_module_lsp_thing_of(m, &u);
+            }
+            cl_module_std_map_add__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(m->macros, &whole, &thing);            // (written's text stays)
+        }
+        if (thing != SIZE_MAX) m->names = cl_module_std_list_push__cl_module_lsp_Name__0__cl_module_std_heap_Heap(m->names, (cl_module_lsp_Name){n, (unsigned)start + 1, (unsigned)(end - start), (unsigned)thing});
+    }
+#line 176 "std/sort.c-l"
+                    static CL_UNUSED_ void cl_module_std_sort_sort__cl_module_lsp_Name__is_before_or_first(slice__cl_module_lsp_Name s) {
+    int depth = 0;
+    for (size_t n = s.len; n > 1; n >>= 1) depth += 2;
+    cl_module_std_sort_intro__cl_module_lsp_Name__is_before_or_first(s.ptr, s.len, depth);
+}
+#line 176 "std/sort.c-l"
+                    static CL_UNUSED_ void cl_module_std_sort_sort__cl_module_lsp_Name__is_before(slice__cl_module_lsp_Name s) {
+    int depth = 0;
+    for (size_t n = s.len; n > 1; n >>= 1) depth += 2;
+    cl_module_std_sort_intro__cl_module_lsp_Name__is_before(s.ptr, s.len, depth);
+}
+#line 115 "std/map.c-l"
+static CL_UNUSED_ cl_module_std_map_Map__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap *cl_module_std_map_create_map__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(size_t cap, cl_module_std_heap_Heap *a) {
+    cl_module_std_map_Map__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap *map = cl_module_std_heap_alloc(a, sizeof(cl_module_std_map_Map__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap));
+    if (!map) return NULL;
+    *map = (cl_module_std_map_Map__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap){.table = &cl_module_std_map_nothing,};
+    if (cap && !cl_module_std_map_new_table__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(map, cap)) {
+        cl_module_std_heap_free(a, map, sizeof(cl_module_std_map_Map__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap));
+        return NULL;
+    }
+    return map;
+}
+#line 126 "std/map.c-l"
+static CL_UNUSED_ void cl_module_std_map_free__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap *map) {
+    if (!map) return;
+    cl_module_std_map_free_table__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(map);
+    cl_module_std_heap_free(((cl_module_std_heap_Heap *)0), map, sizeof(cl_module_std_map_Map__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap));
+}
+#line 261 "std/list.c-l"
+static CL_UNUSED_ cl_module_std_list_List__cl_module_lsp_Name__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_lsp_Name__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Name__0__cl_module_std_heap_Heap l) {
+    if (l.ptr) {
+        cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__cl_module_lsp_Name__0__cl_module_std_heap_Heap(l);
+        cl_module_std_heap_free(a, (char *)cl_module_std_list_head__cl_module_lsp_Name__0__cl_module_std_heap_Heap(l.ptr), ((sizeof(cl_module_std_list_Head__cl_module_lsp_Name__0__cl_module_std_heap_Heap) + (alignof(cl_module_lsp_Name) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Name) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_lsp_Name) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Name) : 2 * sizeof(size_t)) * (alignof(cl_module_lsp_Name) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Name) : 2 * sizeof(size_t))) + cl_module_std_list_cap__cl_module_lsp_Name__0__cl_module_std_heap_Heap(l) * sizeof(cl_module_lsp_Name));
+    }
+    l.ptr = NULL;
+    l.len = 0;
+    return l;
+}
+#line 8 "<clc slices>"
+    slice__cl_module_lsp_Name slice_part__cl_module_lsp_Name(slice__cl_module_lsp_Name s, size_t lo, size_t hi) {
+    if (hi == SIZE_MAX) hi = s.len;
+    return (slice__cl_module_lsp_Name){ lo ? s.ptr + lo : s.ptr, hi - lo };
+}
+#line 139 "std/sort.c-l"
+              static CL_UNUSED_ void cl_module_std_sort_intro__cl_module_lsp_Name__is_before_or_first(cl_module_lsp_Name *p, size_t n, int depth) {
+        while (n > 16) {
+            if (depth-- == 0) {
+                cl_module_std_sort_heapsort__cl_module_lsp_Name__is_before_or_first(p, n);
+                return;
+            }
+            // the median of the first, middle and last to p[0]
+            size_t m = n / 2;
+            if (cl_module_lsp_is_before_or_first(&p[m], &p[0])) cl_module_std_sort_swap__cl_module_lsp_Name(&p[m], &p[0]);
+            if (cl_module_lsp_is_before_or_first(&p[n - 1], &p[0])) cl_module_std_sort_swap__cl_module_lsp_Name(&p[n - 1], &p[0]);
+            if (cl_module_lsp_is_before_or_first(&p[n - 1], &p[m])) cl_module_std_sort_swap__cl_module_lsp_Name(&p[n - 1], &p[m]);
+            cl_module_std_sort_swap__cl_module_lsp_Name(&p[0], &p[m]);               // the pivot at p[0]
+            size_t i = 1, j = n - 1;
+            for (;;) {
+                while (i <= j && cl_module_lsp_is_before_or_first(&p[i], &p[0])) i++;
+                while (j >= i && cl_module_lsp_is_before_or_first(&p[0], &p[j])) j--;
+                if (i >= j) break;
+                cl_module_std_sort_swap__cl_module_lsp_Name(&p[i], &p[j]);
+                i++;
+                j--;
+            }
+            cl_module_std_sort_swap__cl_module_lsp_Name(&p[0], &p[j]);
+            // the smaller side first (as a call), the bigger one here
+            if (j < n - j - 1) {
+                cl_module_std_sort_intro__cl_module_lsp_Name__is_before_or_first(p, j, depth);
+                p += j + 1;
+                n -= j + 1;
+            } else {
+                cl_module_std_sort_intro__cl_module_lsp_Name__is_before_or_first(p + j + 1, n - j - 1, depth);
+                n = j;
+            }
+        }
+        cl_module_std_sort_insertion__cl_module_lsp_Name__is_before_or_first(p, n);
+    }
+#line 139 "std/sort.c-l"
+              static CL_UNUSED_ void cl_module_std_sort_intro__cl_module_lsp_Name__is_before(cl_module_lsp_Name *p, size_t n, int depth) {
+        while (n > 16) {
+            if (depth-- == 0) {
+                cl_module_std_sort_heapsort__cl_module_lsp_Name__is_before(p, n);
+                return;
+            }
+            // the median of the first, middle and last to p[0]
+            size_t m = n / 2;
+            if (cl_module_lsp_is_before(&p[m], &p[0])) cl_module_std_sort_swap__cl_module_lsp_Name(&p[m], &p[0]);
+            if (cl_module_lsp_is_before(&p[n - 1], &p[0])) cl_module_std_sort_swap__cl_module_lsp_Name(&p[n - 1], &p[0]);
+            if (cl_module_lsp_is_before(&p[n - 1], &p[m])) cl_module_std_sort_swap__cl_module_lsp_Name(&p[n - 1], &p[m]);
+            cl_module_std_sort_swap__cl_module_lsp_Name(&p[0], &p[m]);               // the pivot at p[0]
+            size_t i = 1, j = n - 1;
+            for (;;) {
+                while (i <= j && cl_module_lsp_is_before(&p[i], &p[0])) i++;
+                while (j >= i && cl_module_lsp_is_before(&p[0], &p[j])) j--;
+                if (i >= j) break;
+                cl_module_std_sort_swap__cl_module_lsp_Name(&p[i], &p[j]);
+                i++;
+                j--;
+            }
+            cl_module_std_sort_swap__cl_module_lsp_Name(&p[0], &p[j]);
+            // the smaller side first (as a call), the bigger one here
+            if (j < n - j - 1) {
+                cl_module_std_sort_intro__cl_module_lsp_Name__is_before(p, j, depth);
+                p += j + 1;
+                n -= j + 1;
+            } else {
+                cl_module_std_sort_intro__cl_module_lsp_Name__is_before(p + j + 1, n - j - 1, depth);
+                n = j;
+            }
+        }
+        cl_module_std_sort_insertion__cl_module_lsp_Name__is_before(p, n);
+    }
+#line 130 "std/sort.c-l"
+              static CL_UNUSED_ void cl_module_std_sort_heapsort__cl_module_lsp_Name__is_before_or_first(cl_module_lsp_Name *p, size_t n) {
+        for (size_t i = n / 2; i > 0; i--) cl_module_std_sort_sift_down__cl_module_lsp_Name__is_before_or_first(p, i - 1, n);
+        for (size_t end = n; end > 1; end--) {
+            cl_module_std_sort_swap__cl_module_lsp_Name(&p[0], &p[end - 1]);
+            cl_module_std_sort_sift_down__cl_module_lsp_Name__is_before_or_first(p, 0, end - 1);
+        }
+    }
+#line 101 "std/sort.c-l"
+        static CL_UNUSED_ inline void cl_module_std_sort_swap__cl_module_lsp_Name(cl_module_lsp_Name *a, cl_module_lsp_Name *b) {
+        cl_module_lsp_Name t = *a;
+        *a = *b;
+        *b = t;
+    }
+#line 107 "std/sort.c-l"
+              static CL_UNUSED_ void cl_module_std_sort_insertion__cl_module_lsp_Name__is_before_or_first(cl_module_lsp_Name *p, size_t n) {
+        for (size_t i = 1; i < n; i++) {
+            cl_module_lsp_Name x = p[i];
+            size_t j = i;
+            while (j > 0 && cl_module_lsp_is_before_or_first(&x, &p[j - 1])) {
+                p[j] = p[j - 1];
+                j--;
+            }
+            p[j] = x;
+        }
+    }
+#line 130 "std/sort.c-l"
+              static CL_UNUSED_ void cl_module_std_sort_heapsort__cl_module_lsp_Name__is_before(cl_module_lsp_Name *p, size_t n) {
+        for (size_t i = n / 2; i > 0; i--) cl_module_std_sort_sift_down__cl_module_lsp_Name__is_before(p, i - 1, n);
+        for (size_t end = n; end > 1; end--) {
+            cl_module_std_sort_swap__cl_module_lsp_Name(&p[0], &p[end - 1]);
+            cl_module_std_sort_sift_down__cl_module_lsp_Name__is_before(p, 0, end - 1);
+        }
+    }
+#line 107 "std/sort.c-l"
+              static CL_UNUSED_ void cl_module_std_sort_insertion__cl_module_lsp_Name__is_before(cl_module_lsp_Name *p, size_t n) {
+        for (size_t i = 1; i < n; i++) {
+            cl_module_lsp_Name x = p[i];
+            size_t j = i;
+            while (j > 0 && cl_module_lsp_is_before(&x, &p[j - 1])) {
+                p[j] = p[j - 1];
+                j--;
+            }
+            p[j] = x;
+        }
+    }
+#line 353 "std/map.c-l"
+    static CL_UNUSED_ inline size_t cl_module_std_map_block_size__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(size_t places) {
+        return (places + 14 - 1) / 14 * sizeof(cl_module_std_map_Chunk) + places * (sizeof(cl_module_std_map_Pair__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap) + ((0 || 0) ? sizeof(uint64_t) : 0));
+    }
+#line 119 "std/sort.c-l"
+              static CL_UNUSED_ void cl_module_std_sort_sift_down__cl_module_lsp_Name__is_before_or_first(cl_module_lsp_Name *p, size_t at, size_t n) {
+        for (;;) {
+            size_t big = at, l = 2 * at + 1, r = l + 1;
+            if (l < n && cl_module_lsp_is_before_or_first(&p[big], &p[l])) big = l;
+            if (r < n && cl_module_lsp_is_before_or_first(&p[big], &p[r])) big = r;
+            if (big == at) return;
+            cl_module_std_sort_swap__cl_module_lsp_Name(&p[at], &p[big]);
+            at = big;
+        }
+    }
+#line 119 "std/sort.c-l"
+              static CL_UNUSED_ void cl_module_std_sort_sift_down__cl_module_lsp_Name__is_before(cl_module_lsp_Name *p, size_t at, size_t n) {
+        for (;;) {
+            size_t big = at, l = 2 * at + 1, r = l + 1;
+            if (l < n && cl_module_lsp_is_before(&p[big], &p[l])) big = l;
+            if (r < n && cl_module_lsp_is_before(&p[big], &p[r])) big = r;
+            if (big == at) return;
+            cl_module_std_sort_swap__cl_module_lsp_Name(&p[at], &p[big]);
+            at = big;
+        }
+    }
+#line 172 "clc/lsp/names_table.c-l"
+    // The table of j's file, to the output.
+    static void cl_module_lsp_write_table(cl_module_lsp_Job *j) {
+        cl_module_program_File *f = j->file;
+        cl_module_lsp_Maker m = {j, cl_module_std_map_create_map__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(0, NULL), cl_module_std_map_create_map__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(0, NULL), cl_module_std_map_create_map__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(0, NULL), cl_module_std_map_create_map__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(0, NULL)};
+
+
+
+
+
+
+
+        if (f && f->tokens.len) {
+            cl_module_types_Looked l = cl_module_types_look(f);
+            for (size_t i = 0; i < l.uses.len; i++) {
+                const cl_module_types_Use *u = &l.uses.ptr[i];
+                const cl_module_text_Token *t = &f->tokens.ptr[u->tok];
+                unsigned col = t->col + (unsigned)u->from;
+                if (!u->name.len || !cl_module_lsp_is_written(f, t->line, col, u->name)) continue;
+                m.names = cl_module_std_list_push__cl_module_lsp_Name__0__cl_module_std_heap_Heap(m.names, (cl_module_lsp_Name){t->line, col, (unsigned)u->name.len, (unsigned)i});
+            }
+            // (the last one said of a place counts)
+            cl_module_std_sort_sort__cl_module_lsp_Name__is_before_or_first(slice_part__cl_module_lsp_Name(m.names, 0, SIZE_MAX));
+            size_t n = 0;
+            for (size_t i = 0; i < m.names.len; i++) {
+                cl_module_lsp_Name a = m.names.ptr[i];
+                if (i + 1 < m.names.len && m.names.ptr[i + 1].line == a.line && m.names.ptr[i + 1].col == a.col) continue;
+                a.thing = (unsigned)cl_module_lsp_thing_of(&m, &l.uses.ptr[a.thing]);
+                m.names.ptr[n++] = a;
+            }
+            m.names.len = n;
+            cl_module_lsp_add_macros(&m, f);
+            cl_module_std_sort_sort__cl_module_lsp_Name__is_before(slice_part__cl_module_lsp_Name(m.names, 0, SIZE_MAX));
+        }
+        for (size_t i = 0; i < m.names.len; i++) {
+            const cl_module_lsp_Name *a = &m.names.ptr[i];
+            slice__size_t numbers = { (size_t[]){a->line, a->col, a->len, a->thing}, 4 };
+            j->out = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(j->out, 'n');
+            for (size_t k = 0; k < numbers.len; k++) {
+                j->out = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(j->out, ' ');
+                j->out = cl_module_std_str_add_uint(j->out, numbers.ptr[k]);
+            }
+            j->out = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(j->out, '\n');
+        }
+        j->out = cl_module_std_str_add(j->out, slice_of__const_char("end\n", sizeof("end\n") - 1, 0, SIZE_MAX));
+#line 176 "clc/lsp/names_table.c-l"
+              {
+            cl_module_std_map_free__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(m.paths);
+            cl_module_std_map_free__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(m.things);
+            cl_module_std_map_free__cl_module_lsp_Declared__cl_module_std_str_Str__hash_eq_cl_module_lsp_Declared__hash_of_cl_module_lsp_Declared__cl_module_std_heap_Heap(m.comments);
+            cl_module_std_map_free__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(m.macros);
+            m.names = cl_module_std_list_free__cl_module_lsp_Name__0__cl_module_std_heap_Heap(m.names);
+        }
+#line 215 "clc/lsp/names_table.c-l"
+
+    }
+#line 218 "clc/lsp/names_table.c-l"
+    static bool cl_module_lsp_is_before_or_first(const cl_module_lsp_Name *a, const cl_module_lsp_Name *b) {
+        return cl_module_lsp_is_before(a, b) || (a->line == b->line && a->col == b->col && a->thing < b->thing);
     }
 #line 11 "clc/lsp/place.c-l"
     // Line n (from 1) of text, without its end; empty if there is none.
@@ -66538,7 +67953,7 @@ static CL_UNUSED_ cl_module_std_list_List__char__0__cl_module_std_heap_Heap cl_m
             *(out) = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(*out, digits[(unsigned char)c & 15]);
         }
     }
-#line 74 "clc/lsp/server.c-l"
+#line 82 "clc/lsp/server.c-l"
     // --- messages out ---
 
     static void cl_module_lsp_send(cl_module_std_str_Str message) {
@@ -66546,7 +67961,7 @@ static CL_UNUSED_ cl_module_std_list_List__char__0__cl_module_std_heap_Heap cl_m
         cl_module_std_str_write(stdout, message);
         fflush(stdout);
     }
-#line 82 "clc/lsp/server.c-l"
+#line 90 "clc/lsp/server.c-l"
     // The answer to question id: result, JSON.
     static void cl_module_lsp_answer(cl_module_std_str_Str id, cl_module_std_str_Str result) {
         cl_module_std_str_Buf b = { 0, 0 };
@@ -66557,12 +67972,12 @@ static CL_UNUSED_ cl_module_std_list_List__char__0__cl_module_std_heap_Heap cl_m
         b = cl_module_std_str_add(b, result);
         b = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(b, '}');
         cl_module_lsp_send(slice_const__char(b));
-#line 85 "clc/lsp/server.c-l"
+#line 93 "clc/lsp/server.c-l"
               b = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(b);
-#line 91 "clc/lsp/server.c-l"
+#line 99 "clc/lsp/server.c-l"
 
     }
-#line 94 "clc/lsp/server.c-l"
+#line 102 "clc/lsp/server.c-l"
     static void cl_module_lsp_answer_error(cl_module_std_str_Str id, int code, cl_module_std_str_Str msg) {
         cl_module_std_str_Buf b = { 0, 0 };
 
@@ -66574,12 +67989,12 @@ static CL_UNUSED_ cl_module_std_list_List__char__0__cl_module_std_heap_Heap cl_m
         cl_module_std_json_add_text(&b, msg);
         b = cl_module_std_str_add(b, slice_of__const_char("}}", sizeof("}}") - 1, 0, SIZE_MAX));
         cl_module_lsp_send(slice_const__char(b));
-#line 96 "clc/lsp/server.c-l"
-              b = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(b);
 #line 104 "clc/lsp/server.c-l"
+              b = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(b);
+#line 112 "clc/lsp/server.c-l"
 
     }
-#line 107 "clc/lsp/server.c-l"
+#line 115 "clc/lsp/server.c-l"
     // --- documents ---
 
     static cl_module_lsp_Document *cl_module_lsp_document_at(cl_module_lsp_Server *s, cl_module_std_str_Str path) {
@@ -66593,28 +68008,29 @@ static CL_UNUSED_ inline cl_module_std_list_List__cl_module_std_str_Buf__0__cl_m
     l.len = 0;
     return l;
 }
-#line 116 "clc/lsp/server.c-l"
+#line 124 "clc/lsp/server.c-l"
     static void cl_module_lsp_free_all(cl_module_std_list_List__cl_module_std_str_Buf__0__cl_module_std_heap_Heap *l) {
         for (size_t i = 0; i < l->len; i++) (*l).ptr[i] = cl_module_std_list_free__char__0__cl_module_std_heap_Heap((*l).ptr[i]);
         *(l) = cl_module_std_list_clear__cl_module_std_str_Buf__0__cl_module_std_heap_Heap(*l);
     }
-#line 121 "clc/lsp/server.c-l"
+#line 129 "clc/lsp/server.c-l"
     static void cl_module_lsp_free_document(cl_module_lsp_Document *d) {
         d->uri = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(d->uri);
         d->path = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(d->path);
         d->text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(d->text);
+        cl_module_lsp_free_table(&d->table);
         cl_module_lsp_free_all(&d->files);
         cl_module_lsp_free_all(&d->shown);
         d->files = cl_module_std_list_free__cl_module_std_str_Buf__0__cl_module_std_heap_Heap(d->files);
         d->shown = cl_module_std_list_free__cl_module_std_str_Buf__0__cl_module_std_heap_Heap(d->shown);
     }
-#line 131 "clc/lsp/server.c-l"
+#line 140 "clc/lsp/server.c-l"
     static void cl_module_lsp_look_soon(cl_module_lsp_Document *d, double ms) {
         d->names_due = true;
         d->check_due = true;
         d->due = cl_module_os_now_ms() + ms;
     }
-#line 137 "clc/lsp/server.c-l"
+#line 146 "clc/lsp/server.c-l"
     // The text of the file at path: as it is open, or on the disk. Into
     // *own if it had to be read.
     static cl_module_std_str_Str cl_module_lsp_text_at(cl_module_lsp_Server *s, cl_module_std_str_Str path, cl_module_std_str_Buf *own) {
@@ -66626,24 +68042,24 @@ static CL_UNUSED_ inline cl_module_std_list_List__cl_module_std_str_Buf__0__cl_m
         cl_module_std_mem_free(src.ptr);
         return slice_const__char(*own);
     }
-#line 149 "clc/lsp/server.c-l"
+#line 158 "clc/lsp/server.c-l"
     // A file's path as clc has it: links followed.
     static bool cl_module_lsp_real_path_of_uri(cl_module_std_str_Str uri, cl_module_std_str_Buf *out) {
         cl_module_std_str_Buf path = { 0, 0 };
 
         if (!cl_module_lsp_path_of_uri(uri, &path)) { bool cl_24926735146765970685_ret = (false);
-#line 152 "clc/lsp/server.c-l"
+#line 161 "clc/lsp/server.c-l"
               path = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(path);
-#line 153 "clc/lsp/server.c-l"
+#line 162 "clc/lsp/server.c-l"
 return cl_24926735146765970685_ret; }
         if (!cl_module_os_real_path(slice_const__char(path), out)) {              // (not saved yet)
             *(out) = cl_module_std_list_clear__char__0__cl_module_std_heap_Heap(*out);
             *(out) = cl_module_std_str_add(*out, slice_const__char(path));
         }
         { bool cl_24926735146765970685_ret = (true);
-#line 152 "clc/lsp/server.c-l"
+#line 161 "clc/lsp/server.c-l"
               path = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(path);
-#line 158 "clc/lsp/server.c-l"
+#line 167 "clc/lsp/server.c-l"
 return cl_24926735146765970685_ret; }
     }
 #line 619 "std/json.c-l"
@@ -66666,7 +68082,7 @@ return cl_24926735146765970685_ret; }
         *(out) = cl_module_std_str_add(*out, slice_const__char(slice_of__char(text, sizeof(text) / sizeof(text)[0], 0, (size_t)n)));
     }
 }
-#line 161 "clc/lsp/server.c-l"
+#line 170 "clc/lsp/server.c-l"
     // --- places, as the protocol writes them ---
 
     static void cl_module_lsp_write_position(cl_module_std_json_Writer *w, unsigned line, size_t units) {
@@ -66677,7 +68093,7 @@ return cl_24926735146765970685_ret; }
         cl_module_std_json_number__size_t(w, units);
         cl_module_std_json_end(w);
     }
-#line 172 "clc/lsp/server.c-l"
+#line 181 "clc/lsp/server.c-l"
     // line, col: clc's (from 1); len in bytes, 0: the name there; col 0:
     // the whole line.
     static void cl_module_lsp_write_range(cl_module_lsp_Server *s, cl_module_std_json_Writer *w, cl_module_std_str_Str src, unsigned line, unsigned col, size_t len) {
@@ -66699,40 +68115,43 @@ return cl_24926735146765970685_ret; }
         cl_module_lsp_write_position(w, line - 1, cl_module_lsp_units_of(l, to, s->utf8));
         cl_module_std_json_end(w);
     }
-#line 194 "clc/lsp/server.c-l"
+#line 203 "clc/lsp/server.c-l"
     // v: an answer's {path, line, col, len}.
     static void cl_module_lsp_write_location(cl_module_lsp_Server *s, cl_module_std_json_Writer *w, const cl_module_std_json_Value *v) {
+        cl_module_lsp_write_place_in(s, w, cl_module_std_json_string__Value(cl_module_std_json_get(v, slice_of__const_char("path", sizeof("path") - 1, 0, SIZE_MAX)), slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX)), (unsigned)cl_module_std_json_integer(cl_module_std_json_get(v, slice_of__const_char("line", sizeof("line") - 1, 0, SIZE_MAX)), 1),
+                       (unsigned)cl_module_std_json_integer(cl_module_std_json_get(v, slice_of__const_char("col", sizeof("col") - 1, 0, SIZE_MAX)), 1), (size_t)cl_module_std_json_integer(cl_module_std_json_get(v, slice_of__const_char("len", sizeof("len") - 1, 0, SIZE_MAX)), 0));
+    }
+#line 209 "clc/lsp/server.c-l"
+    static void cl_module_lsp_write_place_in(cl_module_lsp_Server *s, cl_module_std_json_Writer *w, cl_module_std_str_Str path, unsigned line, unsigned col, size_t len) {
         cl_module_std_str_Buf uri = { 0, 0 }, own = { 0, 0 };
 
 
 
 
-        cl_module_std_str_Str path = cl_module_std_json_string__Value(cl_module_std_json_get(v, slice_of__const_char("path", sizeof("path") - 1, 0, SIZE_MAX)), slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX));
         cl_module_std_str_Str src = cl_module_lsp_text_at(s, path, &own);
         cl_module_lsp_add_uri(s, path, &uri);
         cl_module_std_json_object(w);
         cl_module_std_json_key(w, slice_of__const_char("uri", sizeof("uri") - 1, 0, SIZE_MAX));
         cl_module_std_json_string__Writer(w, slice_const__char(uri));
         cl_module_std_json_key(w, slice_of__const_char("range", sizeof("range") - 1, 0, SIZE_MAX));
-        cl_module_lsp_write_range(s, w, src, (unsigned)cl_module_std_json_integer(cl_module_std_json_get(v, slice_of__const_char("line", sizeof("line") - 1, 0, SIZE_MAX)), 1), (unsigned)cl_module_std_json_integer(cl_module_std_json_get(v, slice_of__const_char("col", sizeof("col") - 1, 0, SIZE_MAX)), 1),
-                    (size_t)cl_module_std_json_integer(cl_module_std_json_get(v, slice_of__const_char("len", sizeof("len") - 1, 0, SIZE_MAX)), 0));
+        cl_module_lsp_write_range(s, w, src, line, col, len);
         cl_module_std_json_end(w);
-#line 197 "clc/lsp/server.c-l"
+#line 211 "clc/lsp/server.c-l"
               {
             uri = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(uri);
             own = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(own);
         }
-#line 210 "clc/lsp/server.c-l"
+#line 222 "clc/lsp/server.c-l"
 
     }
-#line 213 "clc/lsp/server.c-l"
+#line 225 "clc/lsp/server.c-l"
     // path's URI: the editor's own for an open file.
     static void cl_module_lsp_add_uri(cl_module_lsp_Server *s, cl_module_std_str_Str path, cl_module_std_str_Buf *out) {
         cl_module_lsp_Document *d = cl_module_lsp_document_at(s, path);
         if (d) *(out) = cl_module_std_str_add(*out, slice_const__char(d->uri));
         else cl_module_lsp_uri_of_path(path, out);
     }
-#line 220 "clc/lsp/server.c-l"
+#line 232 "clc/lsp/server.c-l"
     // --- errors ---
 
     static bool cl_module_lsp_is_note(const cl_module_std_json_Value *n) {
@@ -66758,7 +68177,7 @@ return cl_24926735146765970685_ret; }
         *(out) = cl_module_std_str_add(*out, slice_const__char(slice_of__char(text, sizeof(text) / sizeof(text)[0], 0, (size_t)n)));
     }
 }
-#line 226 "clc/lsp/server.c-l"
+#line 238 "clc/lsp/server.c-l"
     // The errors in notes that are in the file at path, to the editor.
     static void cl_module_lsp_publish(cl_module_lsp_Server *s, cl_module_std_str_Str path, const cl_module_std_json_Value *notes) {
         cl_module_std_str_Buf b = { 0, 0 }, uri = { 0, 0 }, own = { 0, 0 };
@@ -66817,16 +68236,16 @@ return cl_24926735146765970685_ret; }
         cl_module_std_json_end(&w);
         cl_module_std_json_end(&w);
         cl_module_lsp_send(slice_const__char(b));
-#line 229 "clc/lsp/server.c-l"
+#line 241 "clc/lsp/server.c-l"
               {
             b = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(b);
             uri = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(uri);
             own = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(own);
         }
-#line 283 "clc/lsp/server.c-l"
+#line 295 "clc/lsp/server.c-l"
 
     }
-#line 286 "clc/lsp/server.c-l"
+#line 298 "clc/lsp/server.c-l"
     // What the check of the file at path says.
     static void cl_module_lsp_show_errors(cl_module_lsp_Server *s, cl_module_lsp_Document *d, const cl_module_std_json_Value *root) {
         cl_module_std_json_Value *notes = cl_module_std_json_get(root, slice_of__const_char("notes", sizeof("notes") - 1, 0, SIZE_MAX));
@@ -66860,7 +68279,7 @@ return cl_24926735146765970685_ret; }
             d->files = cl_module_std_list_push__cl_module_std_str_Buf__0__cl_module_std_heap_Heap(d->files, b);
         }
     }
-#line 320 "clc/lsp/server.c-l"
+#line 332 "clc/lsp/server.c-l"
     static bool cl_module_lsp_has_errors(const cl_module_std_json_Value *root) {
         cl_module_std_json_Value *notes = cl_module_std_json_get(root, slice_of__const_char("notes", sizeof("notes") - 1, 0, SIZE_MAX));
         for (size_t i = 0; i < cl_module_std_json_count(notes); i++) {
@@ -66881,7 +68300,7 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_std_str_Str__0__cl_module_s
     static CL_UNUSED_ inline void cl_module_std_mem_copy__cl_module_std_str_Str(cl_module_std_str_Str *to, const cl_module_std_str_Str *from, size_t n) {
     if (n) memcpy(to, from, n * sizeof(cl_module_std_str_Str));
 }
-#line 328 "clc/lsp/server.c-l"
+#line 340 "clc/lsp/server.c-l"
     // --- the clc that answers ---
 
     // Starts one: kind (see work.c-l) about path.
@@ -66924,15 +68343,16 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_std_str_Str__0__cl_module_s
         args = cl_module_std_list_push__cl_module_std_str_Str__0__cl_module_std_heap_Heap(args, option);
         args = cl_module_std_list_push__cl_module_std_str_Str__0__cl_module_std_heap_Heap(args, slice_const__char(w->job));
         w->out = cl_module_std_list_clear__char__0__cl_module_std_heap_Heap(w->out);
+        w->said = false;
         w->p = cl_module_std_process_start(slice_const__cl_module_std_str_Str(args), (cl_module_std_process_Options){.errors = cl_module_std_process_NOWHERE});
-#line 363 "clc/lsp/server.c-l"
+#line 375 "clc/lsp/server.c-l"
               args = cl_module_std_list_free__cl_module_std_str_Str__0__cl_module_std_heap_Heap(args);
-#line 333 "clc/lsp/server.c-l"
+#line 345 "clc/lsp/server.c-l"
               b = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(b);
-#line 370 "clc/lsp/server.c-l"
+#line 383 "clc/lsp/server.c-l"
 
     }
-#line 373 "clc/lsp/server.c-l"
+#line 386 "clc/lsp/server.c-l"
     // Ends w (if it runs) and removes its files.
     static void cl_module_lsp_stop(cl_module_lsp_Worker *w) {
         if (!w->p.on) return;
@@ -66946,7 +68366,7 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_std_str_Str__0__cl_module_s
         }
         w->job = cl_module_std_list_clear__char__0__cl_module_std_heap_Heap(w->job);
     }
-#line 387 "clc/lsp/server.c-l"
+#line 400 "clc/lsp/server.c-l"
     // Has w ended? Its answer is then in w.out.
     static bool cl_module_lsp_ended(cl_module_lsp_Worker *w) {
         bool done = cl_module_std_process_ended(&(w->p), NULL);
@@ -66954,51 +68374,111 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_std_str_Str__0__cl_module_s
         while ((part = cl_module_std_process_read(&(w->p), slice_of__char(buf, sizeof(buf) / sizeof(buf)[0], 0, SIZE_MAX))).len) w->out = cl_module_std_str_add(w->out, slice_const__char(part));
         return done;
     }
-#line 395 "clc/lsp/server.c-l"
-    static void cl_module_lsp_check_ended(cl_module_lsp_Server *s) {
+#line 408 "clc/lsp/server.c-l"
+    // The errors a check says (its first line), as soon as they are there.
+    static void cl_module_lsp_show_said(cl_module_lsp_Server *s) {
         cl_module_lsp_Worker *w = &s->check;
-        cl_module_lsp_stop(w);
+        size_t end = cl_module_std_str_find_char(slice_const__char(w->out), '\n');
         cl_module_lsp_Document *d = cl_module_lsp_document_at(s, slice_const__char(w->path));
-        cl_module_std_json_Doc doc = cl_module_std_json_parse(slice_const__char(w->out));
+        if (w->said || end == SIZE_MAX || !d) return;
+        w->said = true;
+        cl_module_std_json_Doc doc = cl_module_std_json_parse(slice_const__char(slice_part__char(w->out, 0, end)));
 
-        if (!d) {
-#line 400 "clc/lsp/server.c-l"
-              cl_module_std_json_free(&doc);
-#line 401 "clc/lsp/server.c-l"
-return; }
-        if (!w->full) d->names_due = false;
-        else d->check_due = false;
         if (!doc.ok) {
-#line 400 "clc/lsp/server.c-l"
+#line 416 "clc/lsp/server.c-l"
               cl_module_std_json_free(&doc);
-#line 404 "clc/lsp/server.c-l"
-return; }                         // (that clc crashed: what was shown stays)
-        bool errors = cl_module_lsp_has_errors(doc.root);
+#line 417 "clc/lsp/server.c-l"
+return; }
         if (!w->full) {
-            if (!errors) {
-#line 400 "clc/lsp/server.c-l"
+            if (!cl_module_lsp_has_errors(doc.root)) {
+#line 416 "clc/lsp/server.c-l"
               cl_module_std_json_free(&doc);
-#line 407 "clc/lsp/server.c-l"
-return; }                     // (the C compiler's stay till its check)
+#line 419 "clc/lsp/server.c-l"
+return; }       // (the C compiler's stay till its check)
             d->check_due = false;
         }
         cl_module_lsp_show_errors(s, d, doc.root);
-#line 400 "clc/lsp/server.c-l"
+#line 416 "clc/lsp/server.c-l"
               cl_module_std_json_free(&doc);
-#line 410 "clc/lsp/server.c-l"
+#line 422 "clc/lsp/server.c-l"
 
     }
-#line 413 "clc/lsp/server.c-l"
-    // The next document to check, or NULL.
+#line 425 "clc/lsp/server.c-l"
+    // (that clc crashed: what was shown stays, and the table)
+    static void cl_module_lsp_check_ended(cl_module_lsp_Server *s) {
+        cl_module_lsp_Worker *w = &s->check;
+        cl_module_lsp_stop(w);
+        cl_module_lsp_show_said(s);
+        cl_module_lsp_Document *d = cl_module_lsp_document_at(s, slice_const__char(w->path));
+        if (!d) return;
+        if (w->full) {
+            d->check_due = false;
+            return;
+        }
+        d->names_due = false;
+        size_t end = cl_module_std_str_find_char(slice_const__char(w->out), '\n');
+        cl_module_lsp_Table t = {};
+        if (end != SIZE_MAX && cl_module_lsp_read_table(slice_const__char(slice_part__char(w->out, end + 1, SIZE_MAX)), &t)) {
+            cl_module_lsp_free_table(&d->table);
+            d->table = t;
+        }
+        w->out = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(w->out);
+        cl_module_lsp_answer_waiting(s, d);
+        cl_module_lsp_keep_to_limit(s, d);
+    }
+#line 448 "clc/lsp/server.c-l"
+    // Drops tables till all together are small enough, the one that answered
+    // longest ago first, d's last.
+    static void cl_module_lsp_keep_to_limit(cl_module_lsp_Server *s, cl_module_lsp_Document *d) {
+        for (;;) {
+            size_t bytes = 0;
+            cl_module_lsp_Document *oldest = NULL;
+            for (size_t i = 0; i < s->docs.len; i++) {
+                cl_module_lsp_Document *a = &s->docs.ptr[i];
+                if (!a->table.made) continue;
+                bytes += cl_module_lsp_table_bytes(&a->table);
+                if (!oldest || oldest == d || (a != d && a->table.used < oldest->table.used)) oldest = a;
+            }
+            if (bytes <= s->tables_most || !oldest) return;
+            cl_module_lsp_free_table(&oldest->table);
+        }
+    }
+#line 465 "clc/lsp/server.c-l"
+    // Does a question wait for the table of the file at path?
+    static bool cl_module_lsp_is_waited_for(cl_module_lsp_Server *s, cl_module_std_str_Str path) {
+        for (size_t i = 0; i < s->asked.len; i++) {
+            if (cl_module_lsp_from_table(slice_const__char(s->asked.ptr[i].method)) && cl_module_std_str_eq(slice_const__char(s->asked.ptr[i].path), path)) return true;
+        }
+        return false;
+    }
+#line 473 "clc/lsp/server.c-l"
+    // How soon d has to be looked at: what the user waits for, then the names
+    // of a file (quick), then the C compiler's check. 0: not.
+    static int cl_module_lsp_urgency(cl_module_lsp_Server *s, const cl_module_lsp_Document *d) {
+        if (d->names_due) return cl_module_lsp_is_waited_for(s, slice_const__char(d->path)) ? 3 : 2;
+        return d->check_due ? 1 : 0;
+    }
+#line 480 "clc/lsp/server.c-l"
+    // The next document to check (or the one whose time comes next), or NULL.
     static cl_module_lsp_Document *cl_module_lsp_next_due(cl_module_lsp_Server *s) {
         cl_module_lsp_Document *best = NULL;
+        double now = cl_module_os_now_ms();
         for (size_t i = 0; i < s->docs.len; i++) {
             cl_module_lsp_Document *d = &s->docs.ptr[i];
-            if ((d->names_due || d->check_due) && (!best || d->due < best->due)) best = d;
+            if (!cl_module_lsp_urgency(s, d)) continue;
+            bool ready = d->due <= now, best_ready = best && best->due <= now;
+            bool sooner = !best || (ready && !best_ready);
+            if (best && ready && best_ready) {
+                int a = cl_module_lsp_urgency(s, d), b = cl_module_lsp_urgency(s, best);
+                sooner = a > b || (a == b && d->due < best->due);
+            } else if (best && !ready && !best_ready) {
+                sooner = d->due < best->due;
+            }
+            if (sooner) best = d;
         }
         return best;
     }
-#line 423 "clc/lsp/server.c-l"
+#line 500 "clc/lsp/server.c-l"
     // --- answers ---
 
     static void cl_module_lsp_free_request(cl_module_lsp_Request *r) {
@@ -67007,7 +68487,7 @@ return; }                     // (the C compiler's stay till its check)
         r->path = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(r->path);
         *r = (cl_module_lsp_Request){};
     }
-#line 432 "clc/lsp/server.c-l"
+#line 509 "clc/lsp/server.c-l"
     static const char *cl_module_lsp_kind_of(cl_module_std_str_Str method) {
         
 
@@ -67021,337 +68501,53 @@ return; }                     // (the C compiler's stay till its check)
         }
         return NULL;
     }
-#line 446 "clc/lsp/server.c-l"
-    static void cl_module_lsp_ask_ended(cl_module_lsp_Server *s) {
-        cl_module_lsp_Worker *w = &s->ask;
-        cl_module_lsp_stop(w);
-        cl_module_std_json_Doc doc = cl_module_std_json_parse(slice_const__char(w->out));
-
+#line 523 "clc/lsp/server.c-l"
+    // Is a question of this kind answered from the table?
+    static bool cl_module_lsp_from_table(cl_module_std_str_Str method) {
+        return cl_module_std_str_eq(method, slice_of__const_char("textDocument/hover", sizeof("textDocument/hover") - 1, 0, SIZE_MAX)) || cl_module_std_str_eq(method, slice_of__const_char("textDocument/definition", sizeof("textDocument/definition") - 1, 0, SIZE_MAX));
+    }
+#line 528 "clc/lsp/server.c-l"
+    // Answers r from d's table (none: nothing is known).
+    static void cl_module_lsp_answer_from_table(cl_module_lsp_Server *s, const cl_module_lsp_Request *r, cl_module_lsp_Document *d) {
         cl_module_std_str_Buf b = { 0, 0 };
 
-        cl_module_std_json_Writer j = cl_module_std_json_writer(&b, 0);
-        const cl_module_std_json_Value *root = doc.ok ? doc.root : NULL;
-        cl_module_std_str_Str method = slice_const__char(w->request.method);
-        if (cl_module_std_str_eq(method, slice_of__const_char("textDocument/hover", sizeof("textDocument/hover") - 1, 0, SIZE_MAX))) cl_module_lsp_write_hover(s, &j, &w->request, root);
-        else if (cl_module_std_str_eq(method, slice_of__const_char("textDocument/completion", sizeof("textDocument/completion") - 1, 0, SIZE_MAX))) cl_module_lsp_write_completion(&j, root);
-        else if (cl_module_std_str_eq(method, slice_of__const_char("textDocument/documentSymbol", sizeof("textDocument/documentSymbol") - 1, 0, SIZE_MAX))) cl_module_lsp_write_symbols(s, &j, &w->request, root);
-        else if (cl_module_std_str_eq(method, slice_of__const_char("textDocument/references", sizeof("textDocument/references") - 1, 0, SIZE_MAX))) cl_module_lsp_write_references(s, &j, root);
-        else if (cl_module_std_json_get(root, slice_of__const_char("path", sizeof("path") - 1, 0, SIZE_MAX))) cl_module_lsp_write_location(s, &j, root);
-        else cl_module_std_json_null(&j);
-        cl_module_lsp_answer(slice_const__char(w->request.id), slice_const__char(b));
-        cl_module_lsp_free_request(&w->request);
-#line 452 "clc/lsp/server.c-l"
+        cl_module_std_json_Writer w = cl_module_std_json_writer(&b, 0);
+        cl_module_lsp_Table *t = &d->table;
+        t->used = cl_module_os_now_ms();
+        const cl_module_lsp_Name *n = cl_module_lsp_name_in(t, slice_const__char(d->text), r->line, r->col);
+        const cl_module_lsp_Thing *a = n ? &t->things.ptr[n->thing] : NULL;
+        if (!a) {
+            cl_module_std_json_null(&w);
+        } else if (cl_module_std_str_eq(slice_const__char(r->method), slice_of__const_char("textDocument/hover", sizeof("textDocument/hover") - 1, 0, SIZE_MAX))) {
+            cl_module_std_str_Str code = slice_const__char(slice_part__char(t->text, a->start, a->start + a->code));
+            cl_module_std_str_Str comment = slice_const__char(slice_part__char(t->text, a->start + a->code, a->start + a->code + a->comment));
+            if (a->edited) cl_module_std_json_null(&w);
+            else cl_module_lsp_write_hover(s, &w, d, n, code, comment);
+        } else if (a->path == 0xffffffffu || !cl_module_lsp_is_there(s, t, a, slice_part__const_char(cl_module_lsp_line_of(slice_const__char(d->text), n->line), n->col - 1, n->col - 1 + n->len))) {
+            cl_module_std_json_null(&w);
+        } else {
+            cl_module_lsp_write_place_in(s, &w, slice_const__char(t->paths.ptr[a->path]), a->line, a->col, a->len);
+        }
+        cl_module_lsp_answer(slice_const__char(r->id), slice_const__char(b));
+#line 531 "clc/lsp/server.c-l"
               b = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(b);
-#line 450 "clc/lsp/server.c-l"
-              cl_module_std_json_free(&doc);
-#line 463 "clc/lsp/server.c-l"
+#line 549 "clc/lsp/server.c-l"
 
     }
-#line 466 "clc/lsp/server.c-l"
-    static void cl_module_lsp_write_hover(cl_module_lsp_Server *s, cl_module_std_json_Writer *w, const cl_module_lsp_Request *r, const cl_module_std_json_Value *root) {
-        cl_module_std_str_Str code = cl_module_std_json_string__Value(cl_module_std_json_get(root, slice_of__const_char("code", sizeof("code") - 1, 0, SIZE_MAX)), slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX)), comment = cl_module_std_json_string__Value(cl_module_std_json_get(root, slice_of__const_char("comment", sizeof("comment") - 1, 0, SIZE_MAX)), slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX));
-        if (!code.len && !comment.len) {
-            cl_module_std_json_null(w);
-            return;
-        }
-        cl_module_std_str_Buf b = { 0, 0 }, own = { 0, 0 };
-
-
-
-
-        if (code.len) {
-            b = cl_module_std_str_add(b, slice_of__const_char("```c-like\n", sizeof("```c-like\n") - 1, 0, SIZE_MAX));
-            b = cl_module_std_str_add(b, code);
-            b = cl_module_std_str_add(b, slice_of__const_char("\n```\n", sizeof("\n```\n") - 1, 0, SIZE_MAX));
-        }
-        if (comment.len) {                           // (as it is written: its columns count)
-            if (code.len) b = cl_module_std_str_add(b, slice_of__const_char("\n", sizeof("\n") - 1, 0, SIZE_MAX));
-            b = cl_module_std_str_add(b, slice_of__const_char("```text\n", sizeof("```text\n") - 1, 0, SIZE_MAX));
-            b = cl_module_std_str_add(b, comment);
-            b = cl_module_std_str_add(b, slice_of__const_char("\n```\n", sizeof("\n```\n") - 1, 0, SIZE_MAX));
-        }
-        cl_module_std_json_object(w);
-        cl_module_std_json_key(w, slice_of__const_char("contents", sizeof("contents") - 1, 0, SIZE_MAX));
-        cl_module_std_json_object(w);
-        cl_module_std_json_key(w, slice_of__const_char("kind", sizeof("kind") - 1, 0, SIZE_MAX));
-        cl_module_std_json_string__Writer(w, slice_of__const_char("markdown", sizeof("markdown") - 1, 0, SIZE_MAX));
-        cl_module_std_json_key(w, slice_of__const_char("value", sizeof("value") - 1, 0, SIZE_MAX));
-        cl_module_std_json_string__Writer(w, slice_const__char(b));
-        cl_module_std_json_end(w);
-        cl_module_std_json_key(w, slice_of__const_char("range", sizeof("range") - 1, 0, SIZE_MAX));
-        cl_module_lsp_write_range(s, w, cl_module_lsp_text_at(s, slice_const__char(r->path), &own), (unsigned)cl_module_std_json_integer(cl_module_std_json_get(root, slice_of__const_char("line", sizeof("line") - 1, 0, SIZE_MAX)), 1),
-                    (unsigned)cl_module_std_json_integer(cl_module_std_json_get(root, slice_of__const_char("col", sizeof("col") - 1, 0, SIZE_MAX)), 1), (size_t)cl_module_std_json_integer(cl_module_std_json_get(root, slice_of__const_char("len", sizeof("len") - 1, 0, SIZE_MAX)), 0));
-        cl_module_std_json_end(w);
-#line 473 "clc/lsp/server.c-l"
-              {
-            b = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(b);
-            own = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(own);
-        }
-#line 499 "clc/lsp/server.c-l"
-
-    }
-#line 502 "clc/lsp/server.c-l"
-    static void cl_module_lsp_write_references(cl_module_lsp_Server *s, cl_module_std_json_Writer *w, const cl_module_std_json_Value *root) {
-        cl_module_std_json_Value *places = cl_module_std_json_get(root, slice_of__const_char("places", sizeof("places") - 1, 0, SIZE_MAX));
-        cl_module_std_json_array(w);
-        for (size_t i = 0; i < cl_module_std_json_count(places); i++) cl_module_lsp_write_location(s, w, cl_module_std_json_at(places, i));
-        cl_module_std_json_end(w);
-    }
-#line 510 "clc/lsp/server.c-l"
-    static void cl_module_lsp_kind_numbers(cl_module_std_str_Str kind, int *item, int *symbol) {
-        
-
-
-;
-        *item = 1;
-        *symbol = 13;
-        for (size_t i = 0; i < (sizeof(cl_module_lsp_numbers__in_kind_numbers) / sizeof(cl_module_lsp_numbers__in_kind_numbers)[0]); i++) {
-            if (!cl_module_std_str_eq(cl_module_lsp_numbers__in_kind_numbers[i].kind, kind)) continue;
-            *item = cl_module_lsp_numbers__in_kind_numbers[i].item;
-            *symbol = cl_module_lsp_numbers__in_kind_numbers[i].symbol;
-        }
-    }
-#line 524 "clc/lsp/server.c-l"
-    static void cl_module_lsp_write_completion(cl_module_std_json_Writer *w, const cl_module_std_json_Value *root) {
-        cl_module_std_json_Value *items = cl_module_std_json_get(root, slice_of__const_char("items", sizeof("items") - 1, 0, SIZE_MAX));
-        cl_module_std_str_Buf sort = { 0, 0 };
-
-        cl_module_std_json_object(w);
-        cl_module_std_json_key(w, slice_of__const_char("isIncomplete", sizeof("isIncomplete") - 1, 0, SIZE_MAX));
-        cl_module_std_json_boolean__Writer(w, false);
-        cl_module_std_json_key(w, slice_of__const_char("items", sizeof("items") - 1, 0, SIZE_MAX));
-        cl_module_std_json_array(w);
-        for (size_t i = 0; i < cl_module_std_json_count(items); i++) {
-            cl_module_std_json_Value *v = cl_module_std_json_at(items, i);
-            int item, symbol;
-            cl_module_lsp_kind_numbers(cl_module_std_json_string__Value(cl_module_std_json_get(v, slice_of__const_char("kind", sizeof("kind") - 1, 0, SIZE_MAX)), slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX)), &item, &symbol);
-            cl_module_std_json_object(w);
-            cl_module_std_json_key(w, slice_of__const_char("label", sizeof("label") - 1, 0, SIZE_MAX));
-            cl_module_std_json_string__Writer(w, cl_module_std_json_string__Value(cl_module_std_json_get(v, slice_of__const_char("name", sizeof("name") - 1, 0, SIZE_MAX)), slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX)));
-            cl_module_std_json_key(w, slice_of__const_char("kind", sizeof("kind") - 1, 0, SIZE_MAX));
-            cl_module_std_json_number__int(w, item);
-            if (cl_module_std_json_get(v, slice_of__const_char("detail", sizeof("detail") - 1, 0, SIZE_MAX))) {
-                cl_module_std_json_key(w, slice_of__const_char("detail", sizeof("detail") - 1, 0, SIZE_MAX));
-                cl_module_std_json_string__Writer(w, cl_module_std_json_string__Value(cl_module_std_json_get(v, slice_of__const_char("detail", sizeof("detail") - 1, 0, SIZE_MAX)), slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX)));
-            }
-            sort = cl_module_std_list_clear__char__0__cl_module_std_heap_Heap(sort);
-            sort = cl_module_std_str_add_int(sort, cl_module_std_json_integer(cl_module_std_json_get(v, slice_of__const_char("order", sizeof("order") - 1, 0, SIZE_MAX)), 0));
-            sort = cl_module_std_str_add(sort, cl_module_std_json_string__Value(cl_module_std_json_get(v, slice_of__const_char("name", sizeof("name") - 1, 0, SIZE_MAX)), slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX)));
-            cl_module_std_json_key(w, slice_of__const_char("sortText", sizeof("sortText") - 1, 0, SIZE_MAX));
-            cl_module_std_json_string__Writer(w, slice_const__char(sort));
-            cl_module_std_json_end(w);
-        }
-        cl_module_std_json_end(w);
-        cl_module_std_json_end(w);
-#line 527 "clc/lsp/server.c-l"
-              sort = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(sort);
-#line 554 "clc/lsp/server.c-l"
-
-    }
-#line 557 "clc/lsp/server.c-l"
-    static void cl_module_lsp_write_symbols(cl_module_lsp_Server *s, cl_module_std_json_Writer *w, const cl_module_lsp_Request *r, const cl_module_std_json_Value *root) {
+#line 552 "clc/lsp/server.c-l"
+    // Is a's name still where it was declared? (Its file may be another one
+    // now, changed by another program.)
+    static bool cl_module_lsp_is_there(cl_module_lsp_Server *s, const cl_module_lsp_Table *t, const cl_module_lsp_Thing *a, cl_module_std_str_Str name) {
+        if (!a->len) return true;
         cl_module_std_str_Buf own = { 0, 0 };
 
-        cl_module_std_str_Str src = cl_module_lsp_text_at(s, slice_const__char(r->path), &own);
-        cl_module_std_json_Value *items = cl_module_std_json_get(root, slice_of__const_char("items", sizeof("items") - 1, 0, SIZE_MAX));
-        cl_module_std_json_array(w);
-        for (size_t i = 0; i < cl_module_std_json_count(items); i++) {
-            cl_module_std_json_Value *v = cl_module_std_json_at(items, i);
-            int item, symbol;
-            cl_module_lsp_kind_numbers(cl_module_std_json_string__Value(cl_module_std_json_get(v, slice_of__const_char("kind", sizeof("kind") - 1, 0, SIZE_MAX)), slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX)), &item, &symbol);
-            unsigned last = (unsigned)cl_module_std_json_integer(cl_module_std_json_get(v, slice_of__const_char("last", sizeof("last") - 1, 0, SIZE_MAX)), 1);
-            cl_module_std_str_Str end = cl_module_lsp_line_of(src, last);
-            cl_module_std_json_object(w);
-            cl_module_std_json_key(w, slice_of__const_char("name", sizeof("name") - 1, 0, SIZE_MAX));
-            cl_module_std_json_string__Writer(w, cl_module_std_json_string__Value(cl_module_std_json_get(v, slice_of__const_char("name", sizeof("name") - 1, 0, SIZE_MAX)), slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX)));
-            cl_module_std_json_key(w, slice_of__const_char("detail", sizeof("detail") - 1, 0, SIZE_MAX));
-            cl_module_std_json_string__Writer(w, cl_module_std_json_string__Value(cl_module_std_json_get(v, slice_of__const_char("detail", sizeof("detail") - 1, 0, SIZE_MAX)), slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX)));
-            cl_module_std_json_key(w, slice_of__const_char("kind", sizeof("kind") - 1, 0, SIZE_MAX));
-            cl_module_std_json_number__int(w, symbol);
-            cl_module_std_json_key(w, slice_of__const_char("range", sizeof("range") - 1, 0, SIZE_MAX));
-            cl_module_std_json_object(w);
-            cl_module_std_json_key(w, slice_of__const_char("start", sizeof("start") - 1, 0, SIZE_MAX));
-            cl_module_lsp_write_position(w, (unsigned)cl_module_std_json_integer(cl_module_std_json_get(v, slice_of__const_char("first", sizeof("first") - 1, 0, SIZE_MAX)), 1) - 1, 0);
-            cl_module_std_json_key(w, slice_of__const_char("end", sizeof("end") - 1, 0, SIZE_MAX));
-            cl_module_lsp_write_position(w, last - 1, cl_module_lsp_units_of(end, end.len, s->utf8));
-            cl_module_std_json_end(w);
-            cl_module_std_json_key(w, slice_of__const_char("selectionRange", sizeof("selectionRange") - 1, 0, SIZE_MAX));
-            cl_module_lsp_write_range(s, w, src, (unsigned)cl_module_std_json_integer(cl_module_std_json_get(v, slice_of__const_char("line", sizeof("line") - 1, 0, SIZE_MAX)), 1), (unsigned)cl_module_std_json_integer(cl_module_std_json_get(v, slice_of__const_char("col", sizeof("col") - 1, 0, SIZE_MAX)), 1),
-                        cl_module_std_json_string__Value(cl_module_std_json_get(v, slice_of__const_char("name", sizeof("name") - 1, 0, SIZE_MAX)), slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX)).len);
-            cl_module_std_json_end(w);
-        }
-        cl_module_std_json_end(w);
-#line 559 "clc/lsp/server.c-l"
+        cl_module_std_str_Str l = cl_module_lsp_line_of(cl_module_lsp_text_at(s, slice_const__char(t->paths.ptr[a->path]), &own), a->line);
+        size_t start = a->col - 1;
+        { bool cl_24926735146765970685_ret = (start + a->len <= l.len && cl_module_std_str_eq(slice_part__const_char(l, start, start + a->len), name));
+#line 557 "clc/lsp/server.c-l"
               own = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(own);
-#line 588 "clc/lsp/server.c-l"
-
-    }
-#line 591 "clc/lsp/server.c-l"
-    // --- messages in ---
-
-    // v's id as JSON.
-    static void cl_module_lsp_id_of(const cl_module_std_json_Value *v, cl_module_std_str_Buf *out) {
-        cl_module_std_json_Writer w = cl_module_std_json_writer(out, 0);
-        if (cl_module_std_json_get(v, slice_of__const_char("id", sizeof("id") - 1, 0, SIZE_MAX))) cl_module_std_json_value(&w, cl_module_std_json_get(v, slice_of__const_char("id", sizeof("id") - 1, 0, SIZE_MAX)));
-        else cl_module_std_json_null(&w);
-    }
-#line 600 "clc/lsp/server.c-l"
-    static void cl_module_lsp_initialize(cl_module_lsp_Server *s, cl_module_std_str_Str id, const cl_module_std_json_Value *params) {
-        cl_module_std_json_Value *encodings = cl_module_std_json_get(cl_module_std_json_get(cl_module_std_json_get(params, slice_of__const_char("capabilities", sizeof("capabilities") - 1, 0, SIZE_MAX)), slice_of__const_char("general", sizeof("general") - 1, 0, SIZE_MAX)), slice_of__const_char("positionEncodings", sizeof("positionEncodings") - 1, 0, SIZE_MAX));
-        for (size_t i = 0; i < cl_module_std_json_count(encodings); i++) {
-            if (cl_module_std_str_eq(cl_module_std_json_string__Value(cl_module_std_json_at(encodings, i), slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX)), slice_of__const_char("utf-8", sizeof("utf-8") - 1, 0, SIZE_MAX))) s->utf8 = true;
-        }
-        cl_module_std_str_Buf b = { 0, 0 };
-
-        b = cl_module_std_str_add(b, slice_of__const_char("{\"capabilities\":{\"positionEncoding\":", sizeof("{\"capabilities\":{\"positionEncoding\":") - 1, 0, SIZE_MAX));
-        b = cl_module_std_str_add(b, s->utf8 ? slice_of__const_char("\"utf-8\"", sizeof("\"utf-8\"") - 1, 0, SIZE_MAX) : slice_of__const_char("\"utf-16\"", sizeof("\"utf-16\"") - 1, 0, SIZE_MAX));
-        b = cl_module_std_str_add(b, slice_of__const_char(",\"textDocumentSync\":{\"openClose\":true,\"change\":1,\"save\":true}"
-              ",\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true"
-              ",\"documentSymbolProvider\":true"
-              ",\"completionProvider\":{\"triggerCharacters\":[\".\",\"/\"]}}"
-              ",\"serverInfo\":{\"name\":\"clc\"}}", sizeof(",\"textDocumentSync\":{\"openClose\":true,\"change\":1,\"save\":true}" ",\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true" ",\"documentSymbolProvider\":true" ",\"completionProvider\":{\"triggerCharacters\":[\".\",\"/\"]}}" ",\"serverInfo\":{\"name\":\"clc\"}}") - 1, 0, SIZE_MAX));
-        cl_module_lsp_answer(id, slice_const__char(b));
-#line 606 "clc/lsp/server.c-l"
-              b = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(b);
-#line 614 "clc/lsp/server.c-l"
-
-    }
-#line 165 "std/list.c-l"
-static CL_UNUSED_ inline cl_module_std_list_List__cl_module_lsp_Document__0__cl_module_std_heap_Heap cl_module_std_list_push__cl_module_lsp_Document__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Document__0__cl_module_std_heap_Heap l, cl_module_lsp_Document x) {
-    if (cl_module_std_list_RARELY(l.len == cl_module_std_list_cap__cl_module_lsp_Document__0__cl_module_std_heap_Heap(l)) && !cl_module_std_list_grow_one__cl_module_lsp_Document__0__cl_module_std_heap_Heap(&l)) return l;   // no memory
-    l.ptr[l.len++] = x;
-    return l;
-}
-#line 138 "std/list.c-l"
-static CL_UNUSED_ inline size_t cl_module_std_list_cap__cl_module_lsp_Document__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Document__0__cl_module_std_heap_Heap l) {
-    return l.ptr ? cl_module_std_list_head__cl_module_lsp_Document__0__cl_module_std_heap_Heap(l.ptr)->cap : 0;
-}
-#line 115 "std/list.c-l"
-    static CL_UNUSED_ cl_module_std_list_COLD _Bool cl_module_std_list_grow_one__cl_module_lsp_Document__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Document__0__cl_module_std_heap_Heap *l) {
-        *l = cl_module_std_list_reserve__cl_module_lsp_Document__0__cl_module_std_heap_Heap(*l, l->len + 1);
-        return l->len < cl_module_std_list_cap__cl_module_lsp_Document__0__cl_module_std_heap_Heap(*l);
-    }
-#line 71 "std/list.c-l"
-    static CL_UNUSED_ inline cl_module_std_list_Head__cl_module_lsp_Document__0__cl_module_std_heap_Heap *cl_module_std_list_head__cl_module_lsp_Document__0__cl_module_std_heap_Heap(cl_module_lsp_Document *items) {
-        return (cl_module_std_list_Head__cl_module_lsp_Document__0__cl_module_std_heap_Heap *)((char *)items - ((sizeof(cl_module_std_list_Head__cl_module_lsp_Document__0__cl_module_std_heap_Heap) + (alignof(cl_module_lsp_Document) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Document) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_lsp_Document) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Document) : 2 * sizeof(size_t)) * (alignof(cl_module_lsp_Document) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Document) : 2 * sizeof(size_t))));
-    }
-#line 156 "std/list.c-l"
-static CL_UNUSED_ cl_module_std_list_List__cl_module_lsp_Document__0__cl_module_std_heap_Heap cl_module_std_list_reserve__cl_module_lsp_Document__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Document__0__cl_module_std_heap_Heap l, size_t n) {
-    size_t c = cl_module_std_list_cap__cl_module_lsp_Document__0__cl_module_std_heap_Heap(l);
-    if (n <= c) return l;
-    if (!c) c = 8;
-    while (c < n) c = c > SIZE_MAX / 2 ? n : c * 2;
-    l = cl_module_std_list_set_cap__cl_module_lsp_Document__0__cl_module_std_heap_Heap(l, c);
-    return l;
-}
-#line 82 "std/list.c-l"
-    static CL_UNUSED_ cl_module_std_list_List__cl_module_lsp_Document__0__cl_module_std_heap_Heap cl_module_std_list_set_cap__cl_module_lsp_Document__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Document__0__cl_module_std_heap_Heap l, size_t n) {
-        cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__cl_module_lsp_Document__0__cl_module_std_heap_Heap(l);
-        char *block = l.ptr ? (char *)cl_module_std_list_head__cl_module_lsp_Document__0__cl_module_std_heap_Heap(l.ptr) : NULL;
-        size_t old = l.ptr ? ((sizeof(cl_module_std_list_Head__cl_module_lsp_Document__0__cl_module_std_heap_Heap) + (alignof(cl_module_lsp_Document) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Document) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_lsp_Document) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Document) : 2 * sizeof(size_t)) * (alignof(cl_module_lsp_Document) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Document) : 2 * sizeof(size_t))) + cl_module_std_list_cap__cl_module_lsp_Document__0__cl_module_std_heap_Heap(l) * sizeof(cl_module_lsp_Document) : 0;
-        if (n == 0 && !a) {
-            if (block) cl_module_std_heap_free(a, block, old);
-            l.ptr = NULL;
-            return l;
-        }
-        if (n > (SIZE_MAX - ((sizeof(cl_module_std_list_Head__cl_module_lsp_Document__0__cl_module_std_heap_Heap) + (alignof(cl_module_lsp_Document) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Document) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_lsp_Document) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Document) : 2 * sizeof(size_t)) * (alignof(cl_module_lsp_Document) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Document) : 2 * sizeof(size_t)))) / sizeof(cl_module_lsp_Document)) return l;
-        char *bigger = cl_module_std_heap_grow(a, block, old, ((sizeof(cl_module_std_list_Head__cl_module_lsp_Document__0__cl_module_std_heap_Heap) + (alignof(cl_module_lsp_Document) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Document) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_lsp_Document) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Document) : 2 * sizeof(size_t)) * (alignof(cl_module_lsp_Document) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Document) : 2 * sizeof(size_t))) + n * sizeof(cl_module_lsp_Document));
-        if (!bigger) return l;
-        cl_module_std_list_Head__cl_module_lsp_Document__0__cl_module_std_heap_Heap *h = (cl_module_std_list_Head__cl_module_lsp_Document__0__cl_module_std_heap_Heap *)bigger;
-        h->cap = n;
-        (void)(a);
-        l.ptr = (cl_module_lsp_Document *)(bigger + ((sizeof(cl_module_std_list_Head__cl_module_lsp_Document__0__cl_module_std_heap_Heap) + (alignof(cl_module_lsp_Document) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Document) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_lsp_Document) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Document) : 2 * sizeof(size_t)) * (alignof(cl_module_lsp_Document) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Document) : 2 * sizeof(size_t))));
-        return l;
-    }
-#line 75 "std/list.c-l"
-    static CL_UNUSED_ inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_lsp_Document__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Document__0__cl_module_std_heap_Heap l) {
-        return l.ptr ? ((cl_module_std_heap_Heap *)0) : NULL;
-    }
-#line 617 "clc/lsp/server.c-l"
-    static void cl_module_lsp_opened(cl_module_lsp_Server *s, const cl_module_std_json_Value *doc) {
-        cl_module_lsp_Document d = {};
-        d.uri = cl_module_std_str_add(d.uri, cl_module_std_json_string__Value(cl_module_std_json_get(doc, slice_of__const_char("uri", sizeof("uri") - 1, 0, SIZE_MAX)), slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX)));
-        if (!cl_module_lsp_real_path_of_uri(slice_const__char(d.uri), &d.path)) {
-            cl_module_lsp_free_document(&d);
-            return;
-        }
-        d.text = cl_module_std_str_add(d.text, cl_module_std_json_string__Value(cl_module_std_json_get(doc, slice_of__const_char("text", sizeof("text") - 1, 0, SIZE_MAX)), slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX)));
-        d.version = cl_module_std_json_integer(cl_module_std_json_get(doc, slice_of__const_char("version", sizeof("version") - 1, 0, SIZE_MAX)), 0);
-        cl_module_lsp_Document *old = cl_module_lsp_document_at(s, slice_const__char(d.path));
-        if (old) {
-            cl_module_lsp_free_document(old);
-            *old = d;
-        } else {
-            s->docs = cl_module_std_list_push__cl_module_lsp_Document__0__cl_module_std_heap_Heap(s->docs, d);
-        }
-        cl_module_lsp_look_soon(cl_module_lsp_document_at(s, slice_const__char(d.path)), 0);
-    }
-#line 636 "clc/lsp/server.c-l"
-    static void cl_module_lsp_changed(cl_module_lsp_Server *s, cl_module_lsp_Document *d, const cl_module_std_json_Value *params) {
-        cl_module_std_json_Value *changes = cl_module_std_json_get(params, slice_of__const_char("contentChanges", sizeof("contentChanges") - 1, 0, SIZE_MAX));
-        if (!cl_module_std_json_count(changes)) return;
-        d->text = cl_module_std_list_clear__char__0__cl_module_std_heap_Heap(d->text);
-        d->text = cl_module_std_str_add(d->text, cl_module_std_json_string__Value(cl_module_std_json_get(cl_module_std_json_at(changes, cl_module_std_json_count(changes) - 1), slice_of__const_char("text", sizeof("text") - 1, 0, SIZE_MAX)), slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX)));
-        d->version = cl_module_std_json_integer(cl_module_std_json_get(cl_module_std_json_get(params, slice_of__const_char("textDocument", sizeof("textDocument") - 1, 0, SIZE_MAX)), slice_of__const_char("version", sizeof("version") - 1, 0, SIZE_MAX)), d->version);
-        cl_module_lsp_look_soon(d, 150);
-        if (s->check.p.on && cl_module_std_str_eq(slice_const__char(s->check.path), slice_const__char(d->path))) cl_module_lsp_stop(&s->check);
-    }
-#line 646 "clc/lsp/server.c-l"
-    // The file at path was written: the open ones made with it are checked
-    // again.
-    static void cl_module_lsp_saved(cl_module_lsp_Server *s, cl_module_std_str_Str path) {
-        for (size_t i = 0; i < s->docs.len; i++) {
-            cl_module_lsp_Document *d = &s->docs.ptr[i];
-            for (size_t k = 0; k < d->files.len; k++) {
-                if (!cl_module_std_str_eq(slice_const__char(d->files.ptr[k]), path)) continue;
-                cl_module_lsp_look_soon(d, 0);
-                if (s->check.p.on && cl_module_std_str_eq(slice_const__char(s->check.path), slice_const__char(d->path))) cl_module_lsp_stop(&s->check);
-                break;
-            }
-        }
-    }
-#line 207 "std/list.c-l"
-static CL_UNUSED_ cl_module_std_list_List__cl_module_lsp_Document__0__cl_module_std_heap_Heap cl_module_std_list_remove__cl_module_lsp_Document__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Document__0__cl_module_std_heap_Heap l, size_t i, cl_module_lsp_Document *out) {
-    if (i >= l.len) return l;
-    if (out) *out = l.ptr[i];
-    cl_module_std_mem_move__cl_module_lsp_Document(l.ptr + i, l.ptr + i + 1, l.len - i - 1);
-    l.len--;
-    l = cl_module_std_list_after_take__cl_module_lsp_Document__0__cl_module_std_heap_Heap(l);
-    return l;
-}
-#line 119 "std/mem.c-l"
-    static CL_UNUSED_ inline void cl_module_std_mem_move__cl_module_lsp_Document(cl_module_lsp_Document *to, const cl_module_lsp_Document *from, size_t n) {
-    if (n) memmove(to, from, n * sizeof(cl_module_lsp_Document));
-}
-#line 122 "std/list.c-l"
-    static CL_UNUSED_ inline cl_module_std_list_List__cl_module_lsp_Document__0__cl_module_std_heap_Heap cl_module_std_list_after_take__cl_module_lsp_Document__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Document__0__cl_module_std_heap_Heap l) {
-        if ((0) > 0) {
-            size_t c = cl_module_std_list_cap__cl_module_lsp_Document__0__cl_module_std_heap_Heap(l);
-            // (SHRINK > 0 ? SHRINK : 1, not SHRINK: only to quiet the C
-            // compiler, which warns "division by zero" for SHRINK = 0
-            // although this line is under if (SHRINK > 0))
-            if (c > 16 && l.len <= c / ((0) > 0 ? (0) : 1)) {
-                l = cl_module_std_list_set_cap__cl_module_lsp_Document__0__cl_module_std_heap_Heap(l, l.len * 2 > 16 ? l.len * 2 : 16);
-            }
-        }
-        return l;
-    }
-#line 660 "clc/lsp/server.c-l"
-    static void cl_module_lsp_closed(cl_module_lsp_Server *s, cl_module_lsp_Document *d) {
-        if (s->check.p.on && cl_module_std_str_eq(slice_const__char(s->check.path), slice_const__char(d->path))) cl_module_lsp_stop(&s->check);
-        for (size_t i = 0; i < d->shown.len; i++) cl_module_lsp_publish(s, slice_const__char(d->shown.ptr[i]), NULL);
-        cl_module_lsp_publish(s, slice_const__char(d->path), NULL);
-        size_t at = (size_t)(d - s->docs.ptr);
-        cl_module_std_str_Buf path = { 0, 0 };
-
-        path = cl_module_std_str_add(path, slice_const__char(d->path));
-        cl_module_lsp_free_document(d);
-        s->docs = cl_module_std_list_remove__cl_module_lsp_Document__0__cl_module_std_heap_Heap(s->docs, at, NULL);
-        cl_module_lsp_saved(s, slice_const__char(path));
-#line 666 "clc/lsp/server.c-l"
-              path = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(path);
-#line 670 "clc/lsp/server.c-l"
-                              // (what is on the disk counts now)
+#line 560 "clc/lsp/server.c-l"
+return cl_24926735146765970685_ret; }
     }
 #line 207 "std/list.c-l"
 static CL_UNUSED_ cl_module_std_list_List__cl_module_lsp_Request__0__cl_module_std_heap_Heap cl_module_std_list_remove__cl_module_lsp_Request__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Request__0__cl_module_std_heap_Heap l, size_t i, cl_module_lsp_Request *out) {
@@ -67410,7 +68606,360 @@ static CL_UNUSED_ inline size_t cl_module_std_list_cap__cl_module_lsp_Request__0
     static CL_UNUSED_ inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_lsp_Request__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Request__0__cl_module_std_heap_Heap l) {
         return l.ptr ? ((cl_module_std_heap_Heap *)0) : NULL;
     }
-#line 673 "clc/lsp/server.c-l"
+#line 563 "clc/lsp/server.c-l"
+    // d was read: what waited for its table.
+    static void cl_module_lsp_answer_waiting(cl_module_lsp_Server *s, cl_module_lsp_Document *d) {
+        for (size_t i = 0; i < s->asked.len;) {
+            cl_module_lsp_Request *r = &s->asked.ptr[i];
+            if (!cl_module_lsp_from_table(slice_const__char(r->method)) || !cl_module_std_str_eq(slice_const__char(r->path), slice_const__char(d->path))) {
+                i++;
+                continue;
+            }
+            cl_module_lsp_answer_from_table(s, r, d);
+            cl_module_lsp_free_request(r);
+            s->asked = cl_module_std_list_remove__cl_module_lsp_Request__0__cl_module_std_heap_Heap(s->asked, i, NULL);
+        }
+    }
+#line 577 "clc/lsp/server.c-l"
+    static void cl_module_lsp_ask_ended(cl_module_lsp_Server *s) {
+        cl_module_lsp_Worker *w = &s->ask;
+        cl_module_lsp_stop(w);
+        cl_module_std_json_Doc doc = cl_module_std_json_parse(slice_const__char(w->out));
+
+        cl_module_std_str_Buf b = { 0, 0 };
+
+        cl_module_std_json_Writer j = cl_module_std_json_writer(&b, 0);
+        const cl_module_std_json_Value *root = doc.ok ? doc.root : NULL;
+        cl_module_std_str_Str method = slice_const__char(w->request.method);
+        if (cl_module_std_str_eq(method, slice_of__const_char("textDocument/completion", sizeof("textDocument/completion") - 1, 0, SIZE_MAX))) cl_module_lsp_write_completion(&j, root);
+        else if (cl_module_std_str_eq(method, slice_of__const_char("textDocument/documentSymbol", sizeof("textDocument/documentSymbol") - 1, 0, SIZE_MAX))) cl_module_lsp_write_symbols(s, &j, &w->request, root);
+        else cl_module_lsp_write_references(s, &j, root);
+        cl_module_lsp_answer(slice_const__char(w->request.id), slice_const__char(b));
+        cl_module_lsp_free_request(&w->request);
+#line 583 "clc/lsp/server.c-l"
+              b = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(b);
+#line 581 "clc/lsp/server.c-l"
+              cl_module_std_json_free(&doc);
+#line 591 "clc/lsp/server.c-l"
+
+    }
+#line 594 "clc/lsp/server.c-l"
+    static void cl_module_lsp_write_hover(cl_module_lsp_Server *s, cl_module_std_json_Writer *w, const cl_module_lsp_Document *d, const cl_module_lsp_Name *n, cl_module_std_str_Str code, cl_module_std_str_Str comment) {
+        if (!code.len && !comment.len) {
+            cl_module_std_json_null(w);
+            return;
+        }
+        cl_module_std_str_Buf b = { 0, 0 };
+
+        if (code.len) {
+            b = cl_module_std_str_add(b, slice_of__const_char("```c-like\n", sizeof("```c-like\n") - 1, 0, SIZE_MAX));
+            b = cl_module_std_str_add(b, code);
+            b = cl_module_std_str_add(b, slice_of__const_char("\n```\n", sizeof("\n```\n") - 1, 0, SIZE_MAX));
+        }
+        if (comment.len) {                           // (as it is written: its columns count)
+            if (code.len) b = cl_module_std_str_add(b, slice_of__const_char("\n", sizeof("\n") - 1, 0, SIZE_MAX));
+            b = cl_module_std_str_add(b, slice_of__const_char("```text\n", sizeof("```text\n") - 1, 0, SIZE_MAX));
+            b = cl_module_std_str_add(b, comment);
+            b = cl_module_std_str_add(b, slice_of__const_char("\n```\n", sizeof("\n```\n") - 1, 0, SIZE_MAX));
+        }
+        cl_module_std_json_object(w);
+        cl_module_std_json_key(w, slice_of__const_char("contents", sizeof("contents") - 1, 0, SIZE_MAX));
+        cl_module_std_json_object(w);
+        cl_module_std_json_key(w, slice_of__const_char("kind", sizeof("kind") - 1, 0, SIZE_MAX));
+        cl_module_std_json_string__Writer(w, slice_of__const_char("markdown", sizeof("markdown") - 1, 0, SIZE_MAX));
+        cl_module_std_json_key(w, slice_of__const_char("value", sizeof("value") - 1, 0, SIZE_MAX));
+        cl_module_std_json_string__Writer(w, slice_const__char(b));
+        cl_module_std_json_end(w);
+        cl_module_std_json_key(w, slice_of__const_char("range", sizeof("range") - 1, 0, SIZE_MAX));
+        cl_module_lsp_write_range(s, w, slice_const__char(d->text), n->line, n->col, n->len);
+        cl_module_std_json_end(w);
+#line 600 "clc/lsp/server.c-l"
+              b = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(b);
+#line 622 "clc/lsp/server.c-l"
+
+    }
+#line 625 "clc/lsp/server.c-l"
+    static void cl_module_lsp_write_references(cl_module_lsp_Server *s, cl_module_std_json_Writer *w, const cl_module_std_json_Value *root) {
+        cl_module_std_json_Value *places = cl_module_std_json_get(root, slice_of__const_char("places", sizeof("places") - 1, 0, SIZE_MAX));
+        cl_module_std_json_array(w);
+        for (size_t i = 0; i < cl_module_std_json_count(places); i++) cl_module_lsp_write_location(s, w, cl_module_std_json_at(places, i));
+        cl_module_std_json_end(w);
+    }
+#line 633 "clc/lsp/server.c-l"
+    static void cl_module_lsp_kind_numbers(cl_module_std_str_Str kind, int *item, int *symbol) {
+        
+
+
+;
+        *item = 1;
+        *symbol = 13;
+        for (size_t i = 0; i < (sizeof(cl_module_lsp_numbers__in_kind_numbers) / sizeof(cl_module_lsp_numbers__in_kind_numbers)[0]); i++) {
+            if (!cl_module_std_str_eq(cl_module_lsp_numbers__in_kind_numbers[i].kind, kind)) continue;
+            *item = cl_module_lsp_numbers__in_kind_numbers[i].item;
+            *symbol = cl_module_lsp_numbers__in_kind_numbers[i].symbol;
+        }
+    }
+#line 647 "clc/lsp/server.c-l"
+    static void cl_module_lsp_write_completion(cl_module_std_json_Writer *w, const cl_module_std_json_Value *root) {
+        cl_module_std_json_Value *items = cl_module_std_json_get(root, slice_of__const_char("items", sizeof("items") - 1, 0, SIZE_MAX));
+        cl_module_std_str_Buf sort = { 0, 0 };
+
+        cl_module_std_json_object(w);
+        cl_module_std_json_key(w, slice_of__const_char("isIncomplete", sizeof("isIncomplete") - 1, 0, SIZE_MAX));
+        cl_module_std_json_boolean__Writer(w, false);
+        cl_module_std_json_key(w, slice_of__const_char("items", sizeof("items") - 1, 0, SIZE_MAX));
+        cl_module_std_json_array(w);
+        for (size_t i = 0; i < cl_module_std_json_count(items); i++) {
+            cl_module_std_json_Value *v = cl_module_std_json_at(items, i);
+            int item, symbol;
+            cl_module_lsp_kind_numbers(cl_module_std_json_string__Value(cl_module_std_json_get(v, slice_of__const_char("kind", sizeof("kind") - 1, 0, SIZE_MAX)), slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX)), &item, &symbol);
+            cl_module_std_json_object(w);
+            cl_module_std_json_key(w, slice_of__const_char("label", sizeof("label") - 1, 0, SIZE_MAX));
+            cl_module_std_json_string__Writer(w, cl_module_std_json_string__Value(cl_module_std_json_get(v, slice_of__const_char("name", sizeof("name") - 1, 0, SIZE_MAX)), slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX)));
+            cl_module_std_json_key(w, slice_of__const_char("kind", sizeof("kind") - 1, 0, SIZE_MAX));
+            cl_module_std_json_number__int(w, item);
+            if (cl_module_std_json_get(v, slice_of__const_char("detail", sizeof("detail") - 1, 0, SIZE_MAX))) {
+                cl_module_std_json_key(w, slice_of__const_char("detail", sizeof("detail") - 1, 0, SIZE_MAX));
+                cl_module_std_json_string__Writer(w, cl_module_std_json_string__Value(cl_module_std_json_get(v, slice_of__const_char("detail", sizeof("detail") - 1, 0, SIZE_MAX)), slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX)));
+            }
+            sort = cl_module_std_list_clear__char__0__cl_module_std_heap_Heap(sort);
+            sort = cl_module_std_str_add_int(sort, cl_module_std_json_integer(cl_module_std_json_get(v, slice_of__const_char("order", sizeof("order") - 1, 0, SIZE_MAX)), 0));
+            sort = cl_module_std_str_add(sort, cl_module_std_json_string__Value(cl_module_std_json_get(v, slice_of__const_char("name", sizeof("name") - 1, 0, SIZE_MAX)), slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX)));
+            cl_module_std_json_key(w, slice_of__const_char("sortText", sizeof("sortText") - 1, 0, SIZE_MAX));
+            cl_module_std_json_string__Writer(w, slice_const__char(sort));
+            cl_module_std_json_end(w);
+        }
+        cl_module_std_json_end(w);
+        cl_module_std_json_end(w);
+#line 650 "clc/lsp/server.c-l"
+              sort = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(sort);
+#line 677 "clc/lsp/server.c-l"
+
+    }
+#line 680 "clc/lsp/server.c-l"
+    static void cl_module_lsp_write_symbols(cl_module_lsp_Server *s, cl_module_std_json_Writer *w, const cl_module_lsp_Request *r, const cl_module_std_json_Value *root) {
+        cl_module_std_str_Buf own = { 0, 0 };
+
+        cl_module_std_str_Str src = cl_module_lsp_text_at(s, slice_const__char(r->path), &own);
+        cl_module_std_json_Value *items = cl_module_std_json_get(root, slice_of__const_char("items", sizeof("items") - 1, 0, SIZE_MAX));
+        cl_module_std_json_array(w);
+        for (size_t i = 0; i < cl_module_std_json_count(items); i++) {
+            cl_module_std_json_Value *v = cl_module_std_json_at(items, i);
+            int item, symbol;
+            cl_module_lsp_kind_numbers(cl_module_std_json_string__Value(cl_module_std_json_get(v, slice_of__const_char("kind", sizeof("kind") - 1, 0, SIZE_MAX)), slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX)), &item, &symbol);
+            unsigned last = (unsigned)cl_module_std_json_integer(cl_module_std_json_get(v, slice_of__const_char("last", sizeof("last") - 1, 0, SIZE_MAX)), 1);
+            cl_module_std_str_Str end = cl_module_lsp_line_of(src, last);
+            cl_module_std_json_object(w);
+            cl_module_std_json_key(w, slice_of__const_char("name", sizeof("name") - 1, 0, SIZE_MAX));
+            cl_module_std_json_string__Writer(w, cl_module_std_json_string__Value(cl_module_std_json_get(v, slice_of__const_char("name", sizeof("name") - 1, 0, SIZE_MAX)), slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX)));
+            cl_module_std_json_key(w, slice_of__const_char("detail", sizeof("detail") - 1, 0, SIZE_MAX));
+            cl_module_std_json_string__Writer(w, cl_module_std_json_string__Value(cl_module_std_json_get(v, slice_of__const_char("detail", sizeof("detail") - 1, 0, SIZE_MAX)), slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX)));
+            cl_module_std_json_key(w, slice_of__const_char("kind", sizeof("kind") - 1, 0, SIZE_MAX));
+            cl_module_std_json_number__int(w, symbol);
+            cl_module_std_json_key(w, slice_of__const_char("range", sizeof("range") - 1, 0, SIZE_MAX));
+            cl_module_std_json_object(w);
+            cl_module_std_json_key(w, slice_of__const_char("start", sizeof("start") - 1, 0, SIZE_MAX));
+            cl_module_lsp_write_position(w, (unsigned)cl_module_std_json_integer(cl_module_std_json_get(v, slice_of__const_char("first", sizeof("first") - 1, 0, SIZE_MAX)), 1) - 1, 0);
+            cl_module_std_json_key(w, slice_of__const_char("end", sizeof("end") - 1, 0, SIZE_MAX));
+            cl_module_lsp_write_position(w, last - 1, cl_module_lsp_units_of(end, end.len, s->utf8));
+            cl_module_std_json_end(w);
+            cl_module_std_json_key(w, slice_of__const_char("selectionRange", sizeof("selectionRange") - 1, 0, SIZE_MAX));
+            cl_module_lsp_write_range(s, w, src, (unsigned)cl_module_std_json_integer(cl_module_std_json_get(v, slice_of__const_char("line", sizeof("line") - 1, 0, SIZE_MAX)), 1), (unsigned)cl_module_std_json_integer(cl_module_std_json_get(v, slice_of__const_char("col", sizeof("col") - 1, 0, SIZE_MAX)), 1),
+                        cl_module_std_json_string__Value(cl_module_std_json_get(v, slice_of__const_char("name", sizeof("name") - 1, 0, SIZE_MAX)), slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX)).len);
+            cl_module_std_json_end(w);
+        }
+        cl_module_std_json_end(w);
+#line 682 "clc/lsp/server.c-l"
+              own = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(own);
+#line 711 "clc/lsp/server.c-l"
+
+    }
+#line 714 "clc/lsp/server.c-l"
+    // --- messages in ---
+
+    // v's id as JSON.
+    static void cl_module_lsp_id_of(const cl_module_std_json_Value *v, cl_module_std_str_Buf *out) {
+        cl_module_std_json_Writer w = cl_module_std_json_writer(out, 0);
+        if (cl_module_std_json_get(v, slice_of__const_char("id", sizeof("id") - 1, 0, SIZE_MAX))) cl_module_std_json_value(&w, cl_module_std_json_get(v, slice_of__const_char("id", sizeof("id") - 1, 0, SIZE_MAX)));
+        else cl_module_std_json_null(&w);
+    }
+#line 723 "clc/lsp/server.c-l"
+    static void cl_module_lsp_initialize(cl_module_lsp_Server *s, cl_module_std_str_Str id, const cl_module_std_json_Value *params) {
+        cl_module_std_json_Value *encodings = cl_module_std_json_get(cl_module_std_json_get(cl_module_std_json_get(params, slice_of__const_char("capabilities", sizeof("capabilities") - 1, 0, SIZE_MAX)), slice_of__const_char("general", sizeof("general") - 1, 0, SIZE_MAX)), slice_of__const_char("positionEncodings", sizeof("positionEncodings") - 1, 0, SIZE_MAX));
+        for (size_t i = 0; i < cl_module_std_json_count(encodings); i++) {
+            if (cl_module_std_str_eq(cl_module_std_json_string__Value(cl_module_std_json_at(encodings, i), slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX)), slice_of__const_char("utf-8", sizeof("utf-8") - 1, 0, SIZE_MAX))) s->utf8 = true;
+        }
+        long long most = cl_module_std_json_integer(cl_module_std_json_get(cl_module_std_json_get(params, slice_of__const_char("initializationOptions", sizeof("initializationOptions") - 1, 0, SIZE_MAX)), slice_of__const_char("tablesKB", sizeof("tablesKB") - 1, 0, SIZE_MAX)), 32768);
+        s->tables_most = (size_t)(most > 0 ? most : 0) * 1024;
+        cl_module_std_str_Buf b = { 0, 0 };
+
+        b = cl_module_std_str_add(b, slice_of__const_char("{\"capabilities\":{\"positionEncoding\":", sizeof("{\"capabilities\":{\"positionEncoding\":") - 1, 0, SIZE_MAX));
+        b = cl_module_std_str_add(b, s->utf8 ? slice_of__const_char("\"utf-8\"", sizeof("\"utf-8\"") - 1, 0, SIZE_MAX) : slice_of__const_char("\"utf-16\"", sizeof("\"utf-16\"") - 1, 0, SIZE_MAX));
+        b = cl_module_std_str_add(b, slice_of__const_char(",\"textDocumentSync\":{\"openClose\":true,\"change\":1,\"save\":true}"
+              ",\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true"
+              ",\"documentSymbolProvider\":true"
+              ",\"completionProvider\":{\"triggerCharacters\":[\".\",\"/\"]}}"
+              ",\"serverInfo\":{\"name\":\"clc\"}}", sizeof(",\"textDocumentSync\":{\"openClose\":true,\"change\":1,\"save\":true}" ",\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true" ",\"documentSymbolProvider\":true" ",\"completionProvider\":{\"triggerCharacters\":[\".\",\"/\"]}}" ",\"serverInfo\":{\"name\":\"clc\"}}") - 1, 0, SIZE_MAX));
+        cl_module_lsp_answer(id, slice_const__char(b));
+#line 731 "clc/lsp/server.c-l"
+              b = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(b);
+#line 739 "clc/lsp/server.c-l"
+
+    }
+#line 165 "std/list.c-l"
+static CL_UNUSED_ inline cl_module_std_list_List__cl_module_lsp_Document__0__cl_module_std_heap_Heap cl_module_std_list_push__cl_module_lsp_Document__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Document__0__cl_module_std_heap_Heap l, cl_module_lsp_Document x) {
+    if (cl_module_std_list_RARELY(l.len == cl_module_std_list_cap__cl_module_lsp_Document__0__cl_module_std_heap_Heap(l)) && !cl_module_std_list_grow_one__cl_module_lsp_Document__0__cl_module_std_heap_Heap(&l)) return l;   // no memory
+    l.ptr[l.len++] = x;
+    return l;
+}
+#line 138 "std/list.c-l"
+static CL_UNUSED_ inline size_t cl_module_std_list_cap__cl_module_lsp_Document__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Document__0__cl_module_std_heap_Heap l) {
+    return l.ptr ? cl_module_std_list_head__cl_module_lsp_Document__0__cl_module_std_heap_Heap(l.ptr)->cap : 0;
+}
+#line 115 "std/list.c-l"
+    static CL_UNUSED_ cl_module_std_list_COLD _Bool cl_module_std_list_grow_one__cl_module_lsp_Document__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Document__0__cl_module_std_heap_Heap *l) {
+        *l = cl_module_std_list_reserve__cl_module_lsp_Document__0__cl_module_std_heap_Heap(*l, l->len + 1);
+        return l->len < cl_module_std_list_cap__cl_module_lsp_Document__0__cl_module_std_heap_Heap(*l);
+    }
+#line 71 "std/list.c-l"
+    static CL_UNUSED_ inline cl_module_std_list_Head__cl_module_lsp_Document__0__cl_module_std_heap_Heap *cl_module_std_list_head__cl_module_lsp_Document__0__cl_module_std_heap_Heap(cl_module_lsp_Document *items) {
+        return (cl_module_std_list_Head__cl_module_lsp_Document__0__cl_module_std_heap_Heap *)((char *)items - ((sizeof(cl_module_std_list_Head__cl_module_lsp_Document__0__cl_module_std_heap_Heap) + (alignof(cl_module_lsp_Document) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Document) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_lsp_Document) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Document) : 2 * sizeof(size_t)) * (alignof(cl_module_lsp_Document) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Document) : 2 * sizeof(size_t))));
+    }
+#line 156 "std/list.c-l"
+static CL_UNUSED_ cl_module_std_list_List__cl_module_lsp_Document__0__cl_module_std_heap_Heap cl_module_std_list_reserve__cl_module_lsp_Document__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Document__0__cl_module_std_heap_Heap l, size_t n) {
+    size_t c = cl_module_std_list_cap__cl_module_lsp_Document__0__cl_module_std_heap_Heap(l);
+    if (n <= c) return l;
+    if (!c) c = 8;
+    while (c < n) c = c > SIZE_MAX / 2 ? n : c * 2;
+    l = cl_module_std_list_set_cap__cl_module_lsp_Document__0__cl_module_std_heap_Heap(l, c);
+    return l;
+}
+#line 82 "std/list.c-l"
+    static CL_UNUSED_ cl_module_std_list_List__cl_module_lsp_Document__0__cl_module_std_heap_Heap cl_module_std_list_set_cap__cl_module_lsp_Document__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Document__0__cl_module_std_heap_Heap l, size_t n) {
+        cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__cl_module_lsp_Document__0__cl_module_std_heap_Heap(l);
+        char *block = l.ptr ? (char *)cl_module_std_list_head__cl_module_lsp_Document__0__cl_module_std_heap_Heap(l.ptr) : NULL;
+        size_t old = l.ptr ? ((sizeof(cl_module_std_list_Head__cl_module_lsp_Document__0__cl_module_std_heap_Heap) + (alignof(cl_module_lsp_Document) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Document) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_lsp_Document) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Document) : 2 * sizeof(size_t)) * (alignof(cl_module_lsp_Document) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Document) : 2 * sizeof(size_t))) + cl_module_std_list_cap__cl_module_lsp_Document__0__cl_module_std_heap_Heap(l) * sizeof(cl_module_lsp_Document) : 0;
+        if (n == 0 && !a) {
+            if (block) cl_module_std_heap_free(a, block, old);
+            l.ptr = NULL;
+            return l;
+        }
+        if (n > (SIZE_MAX - ((sizeof(cl_module_std_list_Head__cl_module_lsp_Document__0__cl_module_std_heap_Heap) + (alignof(cl_module_lsp_Document) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Document) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_lsp_Document) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Document) : 2 * sizeof(size_t)) * (alignof(cl_module_lsp_Document) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Document) : 2 * sizeof(size_t)))) / sizeof(cl_module_lsp_Document)) return l;
+        char *bigger = cl_module_std_heap_grow(a, block, old, ((sizeof(cl_module_std_list_Head__cl_module_lsp_Document__0__cl_module_std_heap_Heap) + (alignof(cl_module_lsp_Document) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Document) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_lsp_Document) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Document) : 2 * sizeof(size_t)) * (alignof(cl_module_lsp_Document) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Document) : 2 * sizeof(size_t))) + n * sizeof(cl_module_lsp_Document));
+        if (!bigger) return l;
+        cl_module_std_list_Head__cl_module_lsp_Document__0__cl_module_std_heap_Heap *h = (cl_module_std_list_Head__cl_module_lsp_Document__0__cl_module_std_heap_Heap *)bigger;
+        h->cap = n;
+        (void)(a);
+        l.ptr = (cl_module_lsp_Document *)(bigger + ((sizeof(cl_module_std_list_Head__cl_module_lsp_Document__0__cl_module_std_heap_Heap) + (alignof(cl_module_lsp_Document) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Document) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_lsp_Document) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Document) : 2 * sizeof(size_t)) * (alignof(cl_module_lsp_Document) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Document) : 2 * sizeof(size_t))));
+        return l;
+    }
+#line 75 "std/list.c-l"
+    static CL_UNUSED_ inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_lsp_Document__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Document__0__cl_module_std_heap_Heap l) {
+        return l.ptr ? ((cl_module_std_heap_Heap *)0) : NULL;
+    }
+#line 742 "clc/lsp/server.c-l"
+    static void cl_module_lsp_opened(cl_module_lsp_Server *s, const cl_module_std_json_Value *doc) {
+        cl_module_lsp_Document d = {};
+        d.uri = cl_module_std_str_add(d.uri, cl_module_std_json_string__Value(cl_module_std_json_get(doc, slice_of__const_char("uri", sizeof("uri") - 1, 0, SIZE_MAX)), slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX)));
+        if (!cl_module_lsp_real_path_of_uri(slice_const__char(d.uri), &d.path)) {
+            cl_module_lsp_free_document(&d);
+            return;
+        }
+        d.text = cl_module_std_str_add(d.text, cl_module_std_json_string__Value(cl_module_std_json_get(doc, slice_of__const_char("text", sizeof("text") - 1, 0, SIZE_MAX)), slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX)));
+        d.version = cl_module_std_json_integer(cl_module_std_json_get(doc, slice_of__const_char("version", sizeof("version") - 1, 0, SIZE_MAX)), 0);
+        cl_module_lsp_Document *old = cl_module_lsp_document_at(s, slice_const__char(d.path));
+        if (old) {
+            cl_module_lsp_free_document(old);
+            *old = d;
+        } else {
+            s->docs = cl_module_std_list_push__cl_module_lsp_Document__0__cl_module_std_heap_Heap(s->docs, d);
+        }
+        cl_module_lsp_look_soon(cl_module_lsp_document_at(s, slice_const__char(d.path)), 0);
+    }
+#line 761 "clc/lsp/server.c-l"
+    static void cl_module_lsp_changed(cl_module_lsp_Server *s, cl_module_lsp_Document *d, const cl_module_std_json_Value *params) {
+        cl_module_std_json_Value *changes = cl_module_std_json_get(params, slice_of__const_char("contentChanges", sizeof("contentChanges") - 1, 0, SIZE_MAX));
+        if (!cl_module_std_json_count(changes)) return;
+        cl_module_std_str_Str text = cl_module_std_json_string__Value(cl_module_std_json_get(cl_module_std_json_at(changes, cl_module_std_json_count(changes) - 1), slice_of__const_char("text", sizeof("text") - 1, 0, SIZE_MAX)), slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX));
+        cl_module_lsp_Edit e;
+        if (cl_module_lsp_edit_between(slice_const__char(d->text), text, &e)) {
+            for (size_t i = 0; i < s->docs.len; i++) cl_module_lsp_move_table(&s->docs.ptr[i].table, slice_const__char(d->path), &e, &s->docs.ptr[i] == d);
+        }
+        d->text = cl_module_std_list_clear__char__0__cl_module_std_heap_Heap(d->text);
+        d->text = cl_module_std_str_add(d->text, text);
+        d->version = cl_module_std_json_integer(cl_module_std_json_get(cl_module_std_json_get(params, slice_of__const_char("textDocument", sizeof("textDocument") - 1, 0, SIZE_MAX)), slice_of__const_char("version", sizeof("version") - 1, 0, SIZE_MAX)), d->version);
+        cl_module_lsp_look_soon(d, 150);
+        if (!s->check.p.on) return;
+        if (cl_module_std_str_eq(slice_const__char(s->check.path), slice_const__char(d->path))) {
+            cl_module_lsp_stop(&s->check);
+        } else if (!s->check.full) {
+            // (the table being made of another file would have the places of
+            // before this edit)
+            cl_module_lsp_Document *other = cl_module_lsp_document_at(s, slice_const__char(s->check.path));
+            cl_module_lsp_stop(&s->check);
+            if (other) other->due = d->due;
+        }
+    }
+#line 785 "clc/lsp/server.c-l"
+    // The file at path was written: the open ones made with it are checked
+    // again.
+    static void cl_module_lsp_saved(cl_module_lsp_Server *s, cl_module_std_str_Str path) {
+        for (size_t i = 0; i < s->docs.len; i++) {
+            cl_module_lsp_Document *d = &s->docs.ptr[i];
+            for (size_t k = 0; k < d->files.len; k++) {
+                if (!cl_module_std_str_eq(slice_const__char(d->files.ptr[k]), path)) continue;
+                cl_module_lsp_look_soon(d, 0);
+                if (s->check.p.on && cl_module_std_str_eq(slice_const__char(s->check.path), slice_const__char(d->path))) cl_module_lsp_stop(&s->check);
+                break;
+            }
+        }
+    }
+#line 207 "std/list.c-l"
+static CL_UNUSED_ cl_module_std_list_List__cl_module_lsp_Document__0__cl_module_std_heap_Heap cl_module_std_list_remove__cl_module_lsp_Document__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Document__0__cl_module_std_heap_Heap l, size_t i, cl_module_lsp_Document *out) {
+    if (i >= l.len) return l;
+    if (out) *out = l.ptr[i];
+    cl_module_std_mem_move__cl_module_lsp_Document(l.ptr + i, l.ptr + i + 1, l.len - i - 1);
+    l.len--;
+    l = cl_module_std_list_after_take__cl_module_lsp_Document__0__cl_module_std_heap_Heap(l);
+    return l;
+}
+#line 119 "std/mem.c-l"
+    static CL_UNUSED_ inline void cl_module_std_mem_move__cl_module_lsp_Document(cl_module_lsp_Document *to, const cl_module_lsp_Document *from, size_t n) {
+    if (n) memmove(to, from, n * sizeof(cl_module_lsp_Document));
+}
+#line 122 "std/list.c-l"
+    static CL_UNUSED_ inline cl_module_std_list_List__cl_module_lsp_Document__0__cl_module_std_heap_Heap cl_module_std_list_after_take__cl_module_lsp_Document__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Document__0__cl_module_std_heap_Heap l) {
+        if ((0) > 0) {
+            size_t c = cl_module_std_list_cap__cl_module_lsp_Document__0__cl_module_std_heap_Heap(l);
+            // (SHRINK > 0 ? SHRINK : 1, not SHRINK: only to quiet the C
+            // compiler, which warns "division by zero" for SHRINK = 0
+            // although this line is under if (SHRINK > 0))
+            if (c > 16 && l.len <= c / ((0) > 0 ? (0) : 1)) {
+                l = cl_module_std_list_set_cap__cl_module_lsp_Document__0__cl_module_std_heap_Heap(l, l.len * 2 > 16 ? l.len * 2 : 16);
+            }
+        }
+        return l;
+    }
+#line 799 "clc/lsp/server.c-l"
+    static void cl_module_lsp_closed(cl_module_lsp_Server *s, cl_module_lsp_Document *d) {
+        if (s->check.p.on && cl_module_std_str_eq(slice_const__char(s->check.path), slice_const__char(d->path))) cl_module_lsp_stop(&s->check);
+        for (size_t i = 0; i < d->shown.len; i++) cl_module_lsp_publish(s, slice_const__char(d->shown.ptr[i]), NULL);
+        cl_module_lsp_publish(s, slice_const__char(d->path), NULL);
+        size_t at = (size_t)(d - s->docs.ptr);
+        cl_module_std_str_Buf path = { 0, 0 };
+
+        path = cl_module_std_str_add(path, slice_const__char(d->path));
+        cl_module_lsp_free_table(&d->table);
+        cl_module_lsp_answer_waiting(s, d);
+        cl_module_lsp_free_document(d);
+        s->docs = cl_module_std_list_remove__cl_module_lsp_Document__0__cl_module_std_heap_Heap(s->docs, at, NULL);
+        cl_module_lsp_saved(s, slice_const__char(path));
+#line 805 "clc/lsp/server.c-l"
+              path = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(path);
+#line 811 "clc/lsp/server.c-l"
+                              // (what is on the disk counts now)
+    }
+#line 814 "clc/lsp/server.c-l"
     static void cl_module_lsp_cancel(cl_module_lsp_Server *s, cl_module_std_str_Str id) {
         if (s->ask.p.on && cl_module_std_str_eq(slice_const__char(s->ask.request.id), id)) {
             cl_module_lsp_stop(&s->ask);
@@ -67446,7 +68995,7 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_lsp_Request__0__cl_module_s
     l = cl_module_std_list_set_cap__cl_module_lsp_Request__0__cl_module_std_heap_Heap(l, c);
     return l;
 }
-#line 689 "clc/lsp/server.c-l"
+#line 830 "clc/lsp/server.c-l"
     static void cl_module_lsp_ask(cl_module_lsp_Server *s, cl_module_std_str_Str id, cl_module_std_str_Str method, const cl_module_std_json_Value *params) {
         cl_module_lsp_Request r = {};
         r.id = cl_module_std_str_add(r.id, id);
@@ -67462,9 +69011,54 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_lsp_Request__0__cl_module_s
         r.line = (unsigned)cl_module_std_json_integer(cl_module_std_json_get(at, slice_of__const_char("line", sizeof("line") - 1, 0, SIZE_MAX)), 0) + 1;
         size_t units = (size_t)cl_module_std_json_integer(cl_module_std_json_get(at, slice_of__const_char("character", sizeof("character") - 1, 0, SIZE_MAX)), 0);
         r.col = (unsigned)cl_module_lsp_bytes_of(cl_module_lsp_line_of(slice_const__char(d->text), r.line), units, s->utf8) + 1;
+        if (cl_module_lsp_from_table(method)) {
+            if (d->table.made) {
+                cl_module_lsp_answer_from_table(s, &r, d);
+                cl_module_lsp_free_request(&r);
+                return;
+            }
+            cl_module_lsp_forget_older(s, method);
+        }
         s->asked = cl_module_std_list_push__cl_module_lsp_Request__0__cl_module_std_heap_Heap(s->asked, r);
     }
-#line 707 "clc/lsp/server.c-l"
+#line 856 "clc/lsp/server.c-l"
+    // A new question for a table: the one of its kind that waits isn't
+    // waited for any more (the mouse has moved).
+    static void cl_module_lsp_forget_older(cl_module_lsp_Server *s, cl_module_std_str_Str method) {
+        for (size_t i = 0; i < s->asked.len; i++) {
+            if (!cl_module_std_str_eq(slice_const__char(s->asked.ptr[i].method), method)) continue;
+            cl_module_lsp_answer(slice_const__char(s->asked.ptr[i].id), slice_of__const_char("null", sizeof("null") - 1, 0, SIZE_MAX));
+            cl_module_lsp_free_request(&s->asked.ptr[i]);
+            s->asked = cl_module_std_list_remove__cl_module_lsp_Request__0__cl_module_std_heap_Heap(s->asked, i, NULL);
+            return;
+        }
+    }
+#line 868 "clc/lsp/server.c-l"
+    // Which files have a table, and how big all are.
+    static void cl_module_lsp_answer_tables(cl_module_lsp_Server *s, cl_module_std_str_Str id) {
+        cl_module_std_str_Buf b = { 0, 0 };
+
+        cl_module_std_json_Writer w = cl_module_std_json_writer(&b, 0);
+        size_t bytes = 0;
+        cl_module_std_json_object(&w);
+        cl_module_std_json_key(&w, slice_of__const_char("files", sizeof("files") - 1, 0, SIZE_MAX));
+        cl_module_std_json_array(&w);
+        for (size_t i = 0; i < s->docs.len; i++) {
+            if (!s->docs.ptr[i].table.made) continue;
+            bytes += cl_module_lsp_table_bytes(&s->docs.ptr[i].table);
+            cl_module_std_json_string__Writer(&w, slice_const__char(s->docs.ptr[i].uri));
+        }
+        cl_module_std_json_end(&w);
+        cl_module_std_json_key(&w, slice_of__const_char("bytes", sizeof("bytes") - 1, 0, SIZE_MAX));
+        cl_module_std_json_number__size_t(&w, bytes);
+        cl_module_std_json_end(&w);
+        cl_module_lsp_answer(id, slice_const__char(b));
+#line 871 "clc/lsp/server.c-l"
+              b = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(b);
+#line 886 "clc/lsp/server.c-l"
+
+    }
+#line 889 "clc/lsp/server.c-l"
     static void cl_module_lsp_handle(cl_module_lsp_Server *s, const cl_module_std_json_Value *m) {
         cl_module_std_str_Str method = cl_module_std_json_string__Value(cl_module_std_json_get(m, slice_of__const_char("method", sizeof("method") - 1, 0, SIZE_MAX)), slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX));
         cl_module_std_json_Value *params = cl_module_std_json_get(m, slice_of__const_char("params", sizeof("params") - 1, 0, SIZE_MAX));
@@ -67476,12 +69070,12 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_lsp_Request__0__cl_module_s
         cl_module_lsp_id_of(m, &id);
         bool request = cl_module_std_json_get(m, slice_of__const_char("id", sizeof("id") - 1, 0, SIZE_MAX)) != NULL;
         if (!method.len) {
-#line 711 "clc/lsp/server.c-l"
+#line 893 "clc/lsp/server.c-l"
               {
             id = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(id);
             path = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(path);
         }
-#line 717 "clc/lsp/server.c-l"
+#line 899 "clc/lsp/server.c-l"
 return; }                     // (an answer: nothing was asked)
         cl_module_std_json_Value *doc = cl_module_std_json_get(params, slice_of__const_char("textDocument", sizeof("textDocument") - 1, 0, SIZE_MAX));
         cl_module_lsp_Document *d = NULL;
@@ -67506,27 +69100,29 @@ return; }                     // (an answer: nothing was asked)
             cl_module_lsp_cancel(s, cl_module_lsp_id_text(params));
         } else if (cl_module_std_str_eq(method, slice_of__const_char("clc/idle", sizeof("clc/idle") - 1, 0, SIZE_MAX))) {
             s->idle = cl_module_std_str_add(s->idle, slice_const__char(id));
+        } else if (cl_module_std_str_eq(method, slice_of__const_char("clc/tables", sizeof("clc/tables") - 1, 0, SIZE_MAX))) {
+            cl_module_lsp_answer_tables(s, slice_const__char(id));
         } else if (cl_module_lsp_kind_of(method)) {
             cl_module_lsp_ask(s, slice_const__char(id), method, params);
         } else if (request) {
             cl_module_lsp_answer_error(slice_const__char(id), cl_module_lsp_ERROR_METHOD, slice_of__const_char("clc does not know this request", sizeof("clc does not know this request") - 1, 0, SIZE_MAX));
         }
-#line 711 "clc/lsp/server.c-l"
+#line 893 "clc/lsp/server.c-l"
               {
             id = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(id);
             path = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(path);
         }
-#line 745 "clc/lsp/server.c-l"
+#line 929 "clc/lsp/server.c-l"
 
     }
-#line 748 "clc/lsp/server.c-l"
+#line 932 "clc/lsp/server.c-l"
     static cl_module_std_str_Str cl_module_lsp_id_text(const cl_module_std_json_Value *params) {
         static cl_module_std_str_Buf b;
         b = cl_module_std_list_clear__char__0__cl_module_std_heap_Heap(b);
         cl_module_lsp_id_of(params, &b);
         return slice_const__char(b);
     }
-#line 755 "clc/lsp/server.c-l"
+#line 939 "clc/lsp/server.c-l"
     // The next whole message in s.in, taken out. false: none yet.
     static bool cl_module_lsp_next_message(cl_module_lsp_Server *s, cl_module_std_str_Buf *out) {
         size_t head = cl_module_std_str_find(slice_const__char(s->in), slice_of__const_char("\r\n\r\n", sizeof("\r\n\r\n") - 1, 0, SIZE_MAX));
@@ -67550,7 +69146,7 @@ return; }                     // (an answer: nothing was asked)
         s->in.len = left;
         return true;
     }
-#line 779 "clc/lsp/server.c-l"
+#line 963 "clc/lsp/server.c-l"
     static void cl_module_lsp_read_messages(cl_module_lsp_Server *s, cl_module_std_str_Buf *message) {
         while (!s->over && !s->idle.len && cl_module_lsp_next_message(s, message)) {
             cl_module_std_json_Doc doc = cl_module_std_json_parse(slice_const__char(*message));
@@ -67559,30 +69155,54 @@ return; }                     // (an answer: nothing was asked)
             cl_module_std_json_free(&doc);
         }
     }
-#line 788 "clc/lsp/server.c-l"
+#line 972 "clc/lsp/server.c-l"
     static bool cl_module_lsp_is_idle(cl_module_lsp_Server *s) {
         return !s->check.p.on && !s->ask.p.on && !s->asked.len && !cl_module_lsp_next_due(s);
     }
-#line 792 "clc/lsp/server.c-l"
+#line 976 "clc/lsp/server.c-l"
+    // The files whose table is waited for are to be read (a table is gone if
+    // all were too big).
+    static void cl_module_lsp_read_for_tables(cl_module_lsp_Server *s) {
+        for (size_t i = 0; i < s->asked.len; i++) {
+            cl_module_lsp_Document *d = cl_module_lsp_from_table(slice_const__char(s->asked.ptr[i].method)) ? cl_module_lsp_document_at(s, slice_const__char(s->asked.ptr[i].path)) : NULL;
+            if (!d || d->names_due) continue;
+            d->names_due = true;
+            d->due = cl_module_os_now_ms();
+        }
+    }
+#line 987 "clc/lsp/server.c-l"
+    // The question to answer next by a clc: the newest. NONE: none.
+    static size_t cl_module_lsp_next_asked(cl_module_lsp_Server *s) {
+        for (size_t i = s->asked.len; i > 0; i--) {
+            if (!cl_module_lsp_from_table(slice_const__char(s->asked.ptr[i - 1].method))) return i - 1;
+        }
+        return SIZE_MAX;
+    }
+#line 995 "clc/lsp/server.c-l"
     // Starts what there is to do and nobody does.
     static void cl_module_lsp_start_work(cl_module_lsp_Server *s) {
-        if (!s->ask.p.on && s->asked.len) {
-            cl_module_lsp_Request r = s->asked.ptr[0];
-            s->asked = cl_module_std_list_remove__cl_module_lsp_Request__0__cl_module_std_heap_Heap(s->asked, 0, NULL);
+        size_t next = cl_module_lsp_next_asked(s);
+        if (!s->ask.p.on && next != SIZE_MAX) {
+            cl_module_lsp_Request r = s->asked.ptr[next];
+            s->asked = cl_module_std_list_remove__cl_module_lsp_Request__0__cl_module_std_heap_Heap(s->asked, next, NULL);
             s->ask.request = r;
             cl_module_lsp_start(s, &s->ask, cl_module_lsp_kind_of(slice_const__char(r.method)), slice_const__char(r.path), r.line, r.col);
             if (!s->ask.p.on) cl_module_lsp_ask_ended(s);
         }
+        cl_module_lsp_read_for_tables(s);
         cl_module_lsp_Document *d = cl_module_lsp_next_due(s);
-        if (!s->check.p.on && d && d->due <= cl_module_os_now_ms()) {
-            s->check.full = !d->names_due;
-            s->check.path = cl_module_std_list_clear__char__0__cl_module_std_heap_Heap(s->check.path);
-            s->check.path = cl_module_std_str_add(s->check.path, slice_const__char(d->path));
-            cl_module_lsp_start(s, &s->check, s->check.full ? "check" : "names", slice_const__char(d->path), 1, 1);
-            if (!s->check.p.on) d->names_due = d->check_due = false;
-        }
+        if (!d || d->due > cl_module_os_now_ms()) return;
+        // (the C compiler's check takes long: the names of another file don't
+        // wait for it; it is started again after them)
+        if (s->check.p.on && s->check.full && d->names_due) cl_module_lsp_stop(&s->check);
+        if (s->check.p.on) return;
+        s->check.full = !d->names_due;
+        s->check.path = cl_module_std_list_clear__char__0__cl_module_std_heap_Heap(s->check.path);
+        s->check.path = cl_module_std_str_add(s->check.path, slice_const__char(d->path));
+        cl_module_lsp_start(s, &s->check, s->check.full ? "check" : "names", slice_const__char(d->path), 1, 1);
+        if (!s->check.p.on) cl_module_lsp_check_ended(s);
     }
-#line 811 "clc/lsp/server.c-l"
+#line 1019 "clc/lsp/server.c-l"
     // How long nothing can happen but a message.
     static int cl_module_lsp_idle_ms(cl_module_lsp_Server *s) {
         if (s->check.p.on || s->ask.p.on) return 5;
@@ -67591,7 +69211,7 @@ return; }                     // (an answer: nothing was asked)
         double left = d->due - cl_module_os_now_ms();
         return left > 0 ? (int)left + 1 : 0;
     }
-#line 822 "clc/lsp/server.c-l"
+#line 1030 "clc/lsp/server.c-l"
 static CL_UNUSED_ // Serves an editor till it says exit (or goes away). exe: this program;
 // args: options for every clc it starts. The exit code.
 int cl_module_lsp_serve(cl_module_std_str_Str exe, slice__cl_module_std_str_Str args) {
@@ -67616,14 +69236,252 @@ int cl_module_lsp_serve(cl_module_std_str_Str exe, slice__cl_module_std_str_Str 
             s.in = cl_module_std_str_add(s.in, slice_const__char(part));
             cl_module_lsp_read_messages(&s, &message);
         }
-        if (s.check.p.on && cl_module_lsp_ended(&s.check)) cl_module_lsp_check_ended(&s);
+        if (s.check.p.on) {
+            bool done = cl_module_lsp_ended(&s.check);
+            cl_module_lsp_show_said(&s);
+            if (done) cl_module_lsp_check_ended(&s);
+        }
         if (s.ask.p.on && cl_module_lsp_ended(&s.ask)) cl_module_lsp_ask_ended(&s);
     }
     cl_module_lsp_stop(&s.check);
     cl_module_lsp_stop(&s.ask);
     return s.shut ? 0 : 1;
 }
-#line 43 "clc/lsp/work.c-l"
+#line 261 "std/list.c-l"
+static CL_UNUSED_ cl_module_std_list_List__cl_module_lsp_Thing__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_lsp_Thing__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Thing__0__cl_module_std_heap_Heap l) {
+    if (l.ptr) {
+        cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__cl_module_lsp_Thing__0__cl_module_std_heap_Heap(l);
+        cl_module_std_heap_free(a, (char *)cl_module_std_list_head__cl_module_lsp_Thing__0__cl_module_std_heap_Heap(l.ptr), ((sizeof(cl_module_std_list_Head__cl_module_lsp_Thing__0__cl_module_std_heap_Heap) + (alignof(cl_module_lsp_Thing) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Thing) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_lsp_Thing) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Thing) : 2 * sizeof(size_t)) * (alignof(cl_module_lsp_Thing) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Thing) : 2 * sizeof(size_t))) + cl_module_std_list_cap__cl_module_lsp_Thing__0__cl_module_std_heap_Heap(l) * sizeof(cl_module_lsp_Thing));
+    }
+    l.ptr = NULL;
+    l.len = 0;
+    return l;
+}
+#line 138 "std/list.c-l"
+static CL_UNUSED_ inline size_t cl_module_std_list_cap__cl_module_lsp_Thing__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Thing__0__cl_module_std_heap_Heap l) {
+    return l.ptr ? cl_module_std_list_head__cl_module_lsp_Thing__0__cl_module_std_heap_Heap(l.ptr)->cap : 0;
+}
+#line 75 "std/list.c-l"
+    static CL_UNUSED_ inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_lsp_Thing__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Thing__0__cl_module_std_heap_Heap l) {
+        return l.ptr ? ((cl_module_std_heap_Heap *)0) : NULL;
+    }
+#line 71 "std/list.c-l"
+    static CL_UNUSED_ inline cl_module_std_list_Head__cl_module_lsp_Thing__0__cl_module_std_heap_Heap *cl_module_std_list_head__cl_module_lsp_Thing__0__cl_module_std_heap_Heap(cl_module_lsp_Thing *items) {
+        return (cl_module_std_list_Head__cl_module_lsp_Thing__0__cl_module_std_heap_Heap *)((char *)items - ((sizeof(cl_module_std_list_Head__cl_module_lsp_Thing__0__cl_module_std_heap_Heap) + (alignof(cl_module_lsp_Thing) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Thing) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_lsp_Thing) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Thing) : 2 * sizeof(size_t)) * (alignof(cl_module_lsp_Thing) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Thing) : 2 * sizeof(size_t))));
+    }
+#line 41 "clc/lsp/table.c-l"
+    static void cl_module_lsp_free_table(cl_module_lsp_Table *t) {
+        for (size_t i = 0; i < t->paths.len; i++) t->paths.ptr[i] = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(t->paths.ptr[i]);
+        t->paths = cl_module_std_list_free__cl_module_std_str_Buf__0__cl_module_std_heap_Heap(t->paths);
+        t->things = cl_module_std_list_free__cl_module_lsp_Thing__0__cl_module_std_heap_Heap(t->things);
+        t->names = cl_module_std_list_free__cl_module_lsp_Name__0__cl_module_std_heap_Heap(t->names);
+        t->text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(t->text);
+        *t = (cl_module_lsp_Table){};
+    }
+#line 50 "clc/lsp/table.c-l"
+    static size_t cl_module_lsp_table_bytes(const cl_module_lsp_Table *t) {
+        size_t n = cl_module_std_list_cap__cl_module_lsp_Thing__0__cl_module_std_heap_Heap(t->things) * sizeof(cl_module_lsp_Thing) + cl_module_std_list_cap__cl_module_lsp_Name__0__cl_module_std_heap_Heap(t->names) * sizeof(cl_module_lsp_Name) + cl_module_std_list_cap__char__0__cl_module_std_heap_Heap(t->text) +
+                   cl_module_std_list_cap__cl_module_std_str_Buf__0__cl_module_std_heap_Heap(t->paths) * sizeof(cl_module_std_str_Buf);
+        for (size_t i = 0; i < t->paths.len; i++) n += cl_module_std_list_cap__char__0__cl_module_std_heap_Heap(t->paths.ptr[i]);
+        return n;
+    }
+#line 57 "clc/lsp/table.c-l"
+    // The next of the numbers in *s, each after a space.
+    static unsigned cl_module_lsp_next_number(cl_module_std_str_Str *s) {
+        size_t i = 0;
+        while (i < s->len && (*s).ptr[i] == ' ') i++;
+        bool minus = i < s->len && (*s).ptr[i] == '-';
+        if (minus) i++;
+        unsigned n = 0;
+        while (i < s->len && (*s).ptr[i] >= '0' && (*s).ptr[i] <= '9') n = n * 10 + (unsigned)((*s).ptr[i++] - '0');
+        *s = slice_part__const_char((*s), i, SIZE_MAX);
+        return minus ? 0xffffffffu : n;
+    }
+#line 165 "std/list.c-l"
+static CL_UNUSED_ inline cl_module_std_list_List__cl_module_lsp_Thing__0__cl_module_std_heap_Heap cl_module_std_list_push__cl_module_lsp_Thing__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Thing__0__cl_module_std_heap_Heap l, cl_module_lsp_Thing x) {
+    if (cl_module_std_list_RARELY(l.len == cl_module_std_list_cap__cl_module_lsp_Thing__0__cl_module_std_heap_Heap(l)) && !cl_module_std_list_grow_one__cl_module_lsp_Thing__0__cl_module_std_heap_Heap(&l)) return l;   // no memory
+    l.ptr[l.len++] = x;
+    return l;
+}
+#line 254 "std/list.c-l"
+static CL_UNUSED_ cl_module_std_list_List__cl_module_std_str_Buf__0__cl_module_std_heap_Heap cl_module_std_list_shrink__cl_module_std_str_Buf__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_std_str_Buf__0__cl_module_std_heap_Heap l) {
+    l = cl_module_std_list_set_cap__cl_module_std_str_Buf__0__cl_module_std_heap_Heap(l, l.len);
+    return l;
+}
+#line 254 "std/list.c-l"
+static CL_UNUSED_ cl_module_std_list_List__cl_module_lsp_Thing__0__cl_module_std_heap_Heap cl_module_std_list_shrink__cl_module_lsp_Thing__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Thing__0__cl_module_std_heap_Heap l) {
+    l = cl_module_std_list_set_cap__cl_module_lsp_Thing__0__cl_module_std_heap_Heap(l, l.len);
+    return l;
+}
+#line 254 "std/list.c-l"
+static CL_UNUSED_ cl_module_std_list_List__cl_module_lsp_Name__0__cl_module_std_heap_Heap cl_module_std_list_shrink__cl_module_lsp_Name__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Name__0__cl_module_std_heap_Heap l) {
+    l = cl_module_std_list_set_cap__cl_module_lsp_Name__0__cl_module_std_heap_Heap(l, l.len);
+    return l;
+}
+#line 254 "std/list.c-l"
+static CL_UNUSED_ cl_module_std_list_List__char__0__cl_module_std_heap_Heap cl_module_std_list_shrink__char__0__cl_module_std_heap_Heap(cl_module_std_list_List__char__0__cl_module_std_heap_Heap l) {
+    l = cl_module_std_list_set_cap__char__0__cl_module_std_heap_Heap(l, l.len);
+    return l;
+}
+#line 115 "std/list.c-l"
+    static CL_UNUSED_ cl_module_std_list_COLD _Bool cl_module_std_list_grow_one__cl_module_lsp_Thing__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Thing__0__cl_module_std_heap_Heap *l) {
+        *l = cl_module_std_list_reserve__cl_module_lsp_Thing__0__cl_module_std_heap_Heap(*l, l->len + 1);
+        return l->len < cl_module_std_list_cap__cl_module_lsp_Thing__0__cl_module_std_heap_Heap(*l);
+    }
+#line 82 "std/list.c-l"
+    static CL_UNUSED_ cl_module_std_list_List__cl_module_lsp_Thing__0__cl_module_std_heap_Heap cl_module_std_list_set_cap__cl_module_lsp_Thing__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Thing__0__cl_module_std_heap_Heap l, size_t n) {
+        cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__cl_module_lsp_Thing__0__cl_module_std_heap_Heap(l);
+        char *block = l.ptr ? (char *)cl_module_std_list_head__cl_module_lsp_Thing__0__cl_module_std_heap_Heap(l.ptr) : NULL;
+        size_t old = l.ptr ? ((sizeof(cl_module_std_list_Head__cl_module_lsp_Thing__0__cl_module_std_heap_Heap) + (alignof(cl_module_lsp_Thing) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Thing) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_lsp_Thing) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Thing) : 2 * sizeof(size_t)) * (alignof(cl_module_lsp_Thing) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Thing) : 2 * sizeof(size_t))) + cl_module_std_list_cap__cl_module_lsp_Thing__0__cl_module_std_heap_Heap(l) * sizeof(cl_module_lsp_Thing) : 0;
+        if (n == 0 && !a) {
+            if (block) cl_module_std_heap_free(a, block, old);
+            l.ptr = NULL;
+            return l;
+        }
+        if (n > (SIZE_MAX - ((sizeof(cl_module_std_list_Head__cl_module_lsp_Thing__0__cl_module_std_heap_Heap) + (alignof(cl_module_lsp_Thing) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Thing) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_lsp_Thing) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Thing) : 2 * sizeof(size_t)) * (alignof(cl_module_lsp_Thing) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Thing) : 2 * sizeof(size_t)))) / sizeof(cl_module_lsp_Thing)) return l;
+        char *bigger = cl_module_std_heap_grow(a, block, old, ((sizeof(cl_module_std_list_Head__cl_module_lsp_Thing__0__cl_module_std_heap_Heap) + (alignof(cl_module_lsp_Thing) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Thing) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_lsp_Thing) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Thing) : 2 * sizeof(size_t)) * (alignof(cl_module_lsp_Thing) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Thing) : 2 * sizeof(size_t))) + n * sizeof(cl_module_lsp_Thing));
+        if (!bigger) return l;
+        cl_module_std_list_Head__cl_module_lsp_Thing__0__cl_module_std_heap_Heap *h = (cl_module_std_list_Head__cl_module_lsp_Thing__0__cl_module_std_heap_Heap *)bigger;
+        h->cap = n;
+        (void)(a);
+        l.ptr = (cl_module_lsp_Thing *)(bigger + ((sizeof(cl_module_std_list_Head__cl_module_lsp_Thing__0__cl_module_std_heap_Heap) + (alignof(cl_module_lsp_Thing) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Thing) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_lsp_Thing) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Thing) : 2 * sizeof(size_t)) * (alignof(cl_module_lsp_Thing) > 2 * sizeof(size_t) ? alignof(cl_module_lsp_Thing) : 2 * sizeof(size_t))));
+        return l;
+    }
+#line 156 "std/list.c-l"
+static CL_UNUSED_ cl_module_std_list_List__cl_module_lsp_Thing__0__cl_module_std_heap_Heap cl_module_std_list_reserve__cl_module_lsp_Thing__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_lsp_Thing__0__cl_module_std_heap_Heap l, size_t n) {
+    size_t c = cl_module_std_list_cap__cl_module_lsp_Thing__0__cl_module_std_heap_Heap(l);
+    if (n <= c) return l;
+    if (!c) c = 8;
+    while (c < n) c = c > SIZE_MAX / 2 ? n : c * 2;
+    l = cl_module_std_list_set_cap__cl_module_lsp_Thing__0__cl_module_std_heap_Heap(l, c);
+    return l;
+}
+#line 69 "clc/lsp/table.c-l"
+    // The table written in s (names_table.c-l says how), into *t. false: it
+    // isn't whole (that clc crashed).
+    static bool cl_module_lsp_read_table(cl_module_std_str_Str s, cl_module_lsp_Table *t) {
+        if (!cl_module_std_str_ends_with(s, slice_of__const_char("end\n", sizeof("end\n") - 1, 0, SIZE_MAX))) return false;
+        cl_module_std_str_Str line;
+        while (cl_module_std_str_next(&s, slice_of__const_char("\n", sizeof("\n") - 1, 0, SIZE_MAX), &line)) {
+            if (cl_module_std_str_starts_with(line, slice_of__const_char("p ", sizeof("p ") - 1, 0, SIZE_MAX))) {
+                cl_module_std_str_Buf b = { 0, 0 };
+                b = cl_module_std_str_add(b, slice_part__const_char(line, 2, SIZE_MAX));
+                t->paths = cl_module_std_list_push__cl_module_std_str_Buf__0__cl_module_std_heap_Heap(t->paths, b);
+            } else if (cl_module_std_str_starts_with(line, slice_of__const_char("t ", sizeof("t ") - 1, 0, SIZE_MAX))) {
+                cl_module_std_str_Str rest = slice_part__const_char(line, 1, SIZE_MAX);
+                cl_module_lsp_Thing a = {.start = (unsigned)t->text.len};
+                a.path = cl_module_lsp_next_number(&rest);
+                a.line = cl_module_lsp_next_number(&rest);
+                a.col = cl_module_lsp_next_number(&rest);
+                a.len = cl_module_lsp_next_number(&rest);
+                a.code = cl_module_lsp_next_number(&rest);
+                a.comment = cl_module_lsp_next_number(&rest);
+                size_t len = (size_t)a.code + a.comment;
+                if (len >= s.len || (a.path != 0xffffffffu && a.path >= t->paths.len)) break;
+                t->text = cl_module_std_str_add(t->text, slice_part__const_char(s, 0, len));
+                s = slice_part__const_char(s, len + 1, SIZE_MAX);
+                t->things = cl_module_std_list_push__cl_module_lsp_Thing__0__cl_module_std_heap_Heap(t->things, a);
+            } else if (cl_module_std_str_starts_with(line, slice_of__const_char("n ", sizeof("n ") - 1, 0, SIZE_MAX))) {
+                cl_module_std_str_Str rest = slice_part__const_char(line, 1, SIZE_MAX);
+                cl_module_lsp_Name a = {};
+                a.line = cl_module_lsp_next_number(&rest);
+                a.col = cl_module_lsp_next_number(&rest);
+                a.len = cl_module_lsp_next_number(&rest);
+                a.thing = cl_module_lsp_next_number(&rest);
+                if (a.thing >= t->things.len) break;
+                t->names = cl_module_std_list_push__cl_module_lsp_Name__0__cl_module_std_heap_Heap(t->names, a);
+            } else if (cl_module_std_str_eq(line, slice_of__const_char("end", sizeof("end") - 1, 0, SIZE_MAX))) {
+                t->paths = cl_module_std_list_shrink__cl_module_std_str_Buf__0__cl_module_std_heap_Heap(t->paths);
+                t->things = cl_module_std_list_shrink__cl_module_lsp_Thing__0__cl_module_std_heap_Heap(t->things);
+                t->names = cl_module_std_list_shrink__cl_module_lsp_Name__0__cl_module_std_heap_Heap(t->names);
+                t->text = cl_module_std_list_shrink__char__0__cl_module_std_heap_Heap(t->text);
+                t->made = true;
+                return true;
+            } else {
+                break;
+            }
+        }
+        cl_module_lsp_free_table(t);
+        return false;
+    }
+#line 117 "clc/lsp/table.c-l"
+    // The name at line:col of text (or right before it), the text the table
+    // is of; NULL: none.
+    static const cl_module_lsp_Name *cl_module_lsp_name_in(const cl_module_lsp_Table *t, cl_module_std_str_Str text, unsigned line, unsigned col) {
+        size_t lo = 0, hi = t->names.len;             // (the last that starts there or before)
+        while (lo < hi) {
+            size_t mid = (lo + hi) / 2;
+            const cl_module_lsp_Name *m = &t->names.ptr[mid];
+            if (m->line < line || (m->line == line && m->col <= col)) lo = mid + 1;
+            else hi = mid;
+        }
+        if (lo == 0) return NULL;
+        const cl_module_lsp_Name *a = &t->names.ptr[lo - 1];
+        if (a->line != line || col > a->col + a->len) return NULL;
+        // (an edit next to it may have made it longer: another name)
+        cl_module_std_str_Str l = cl_module_lsp_line_of(text, line);
+        size_t start = a->col - 1, end = start + a->len;
+        if (end > l.len || (end < l.len && cl_module_lsp_is_word(l.ptr[end]) && cl_module_lsp_is_word(l.ptr[end - 1]))) return NULL;
+        if (start > 0 && cl_module_lsp_is_word(l.ptr[start - 1]) && cl_module_lsp_is_word(l.ptr[start])) return NULL;
+        return a;
+    }
+#line 148 "clc/lsp/table.c-l"
+    static bool cl_module_lsp_is_earlier(cl_module_lsp_Place a, cl_module_lsp_Place b) { return a.line < b.line || (a.line == b.line && a.col < b.col); }
+#line 150 "clc/lsp/table.c-l"
+    static cl_module_lsp_Place cl_module_lsp_place_at(cl_module_std_str_Str text, size_t at) {
+        cl_module_lsp_Place p = {1, 1};
+        size_t start = 0;
+        for (size_t i = 0; i < at; i++) {
+            if (text.ptr[i] != '\n') continue;
+            p.line++;
+            start = i + 1;
+        }
+        p.col = (unsigned)(at - start) + 1;
+        return p;
+    }
+#line 162 "clc/lsp/table.c-l"
+    // What changed from text a to text b: all between their first and their
+    // last difference. false: nothing.
+    static bool cl_module_lsp_edit_between(cl_module_std_str_Str a, cl_module_std_str_Str b, cl_module_lsp_Edit *e) {
+        size_t most = a.len < b.len ? a.len : b.len, start = 0, end = 0;
+        while (start < most && a.ptr[start] == b.ptr[start]) start++;
+        if (start == a.len && start == b.len) return false;
+        while (end < most - start && a.ptr[a.len - 1 - end] == b.ptr[b.len - 1 - end]) end++;
+        *e = (cl_module_lsp_Edit){cl_module_lsp_place_at(a, start), cl_module_lsp_place_at(a, a.len - end), cl_module_lsp_place_at(b, b.len - end)};
+        return true;
+    }
+#line 173 "clc/lsp/table.c-l"
+    // Moves the name at line:col with the text. false: the edit is in it.
+    static bool cl_module_lsp_move_place(const cl_module_lsp_Edit *e, unsigned *line, unsigned *col, unsigned len) {
+        cl_module_lsp_Place start = {*line, *col}, end = {*line, *col + len};
+        if (!cl_module_lsp_is_earlier(e->from, end)) return true;
+        if (cl_module_lsp_is_earlier(start, e->old_end)) return false;
+        if (start.line == e->old_end.line) *col = *col - e->old_end.col + e->new_end.col;
+        *line = *line - e->old_end.line + e->new_end.line;
+        return true;
+    }
+#line 183 "clc/lsp/table.c-l"
+    // The file at path was edited: *t is the table of this file (own), or of
+    // another one, whose names may be declared in it.
+    static void cl_module_lsp_move_table(cl_module_lsp_Table *t, cl_module_std_str_Str path, const cl_module_lsp_Edit *e, bool own) {
+        size_t n = 0;
+        for (size_t i = 0; own && i < t->names.len; i++) {
+            cl_module_lsp_Name a = t->names.ptr[i];
+            if (cl_module_lsp_move_place(e, &a.line, &a.col, a.len)) t->names.ptr[n++] = a;
+        }
+        if (own) t->names.len = n;
+        size_t number = 0;
+        while (number < t->paths.len && !cl_module_std_str_eq(slice_const__char(t->paths.ptr[number]), path)) number++;
+        for (size_t i = 0; i < t->things.len; i++) {
+            cl_module_lsp_Thing *a = &t->things.ptr[i];
+            if (a->path != number || a->len == 0) continue;
+            unsigned last = a->line;                  // (of what hover shows)
+            for (size_t k = 0; k < a->code; k++) last += t->text.ptr[a->start + k] == '\n';
+            if (e->from.line <= last && e->old_end.line >= a->line) a->edited = true;
+            if (!cl_module_lsp_move_place(e, &a->line, &a->col, a->len)) a->path = 0xffffffffu;
+        }
+    }
+#line 44 "clc/lsp/work.c-l"
     // The name after "#module " in text, if its first line of code is one.
     static cl_module_std_str_Str cl_module_lsp_module_name(cl_module_std_str_Str text) {
         cl_module_std_str_Str rest = text, line;
@@ -67635,7 +69493,7 @@ int cl_module_lsp_serve(cl_module_std_str_Str exe, slice__cl_module_std_str_Str 
         }
         return slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX);
     }
-#line 55 "clc/lsp/work.c-l"
+#line 56 "clc/lsp/work.c-l"
     static cl_module_std_str_Str cl_module_lsp_module_of_file(cl_module_std_str_Str path, cl_module_std_str_Buf *name) {
         *(name) = cl_module_std_list_clear__char__0__cl_module_std_heap_Heap(*name);
         slice__char src = cl_module_program_written_text(path);
@@ -67644,7 +69502,7 @@ int cl_module_lsp_serve(cl_module_std_str_Str exe, slice__cl_module_std_str_Str 
         cl_module_std_mem_free(src.ptr);
         return slice_const__char(*name);
     }
-#line 64 "clc/lsp/work.c-l"
+#line 65 "clc/lsp/work.c-l"
     // What clc is given to look at path: its folder, if it is one of a
     // folder module's files, else the file. true: a module.
     static bool cl_module_lsp_find_target(cl_module_std_str_Str path, cl_module_std_str_Buf *out) {
@@ -67656,31 +69514,31 @@ int cl_module_lsp_serve(cl_module_std_str_Str exe, slice__cl_module_std_str_Str 
 
 
         if (!cl_module_lsp_module_of_file(path, &name).len) { bool cl_24926735146765970685_ret = (false);
-#line 70 "clc/lsp/work.c-l"
+#line 71 "clc/lsp/work.c-l"
               {
             name = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(name);
             other = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(other);
         }
-#line 74 "clc/lsp/work.c-l"
+#line 75 "clc/lsp/work.c-l"
 return cl_24926735146765970685_ret; }
         size_t slash = path.len;
         while (slash > 0 && path.ptr[slash - 1] != '/') slash--;
         if (slash < 2) { bool cl_24926735146765970685_ret = (true);
-#line 70 "clc/lsp/work.c-l"
+#line 71 "clc/lsp/work.c-l"
               {
             name = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(name);
             other = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(other);
         }
-#line 77 "clc/lsp/work.c-l"
+#line 78 "clc/lsp/work.c-l"
 return cl_24926735146765970685_ret; }
         cl_module_std_str_Str dir = slice_part__const_char(path, 0, slash - 1);
         if (!cl_module_std_str_ends_with(dir, slice_const__char(name)) || dir.ptr[dir.len - name.len - 1] != '/') { bool cl_24926735146765970685_ret = (true);
-#line 70 "clc/lsp/work.c-l"
+#line 71 "clc/lsp/work.c-l"
               {
             name = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(name);
             other = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(other);
         }
-#line 79 "clc/lsp/work.c-l"
+#line 80 "clc/lsp/work.c-l"
 return cl_24926735146765970685_ret; }
         cl_module_std_list_List__cl_module_std_str_Buf__0__cl_module_std_heap_Heap leaves = { 0, 0 };
 
@@ -67696,40 +69554,40 @@ return cl_24926735146765970685_ret; }
             p = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(p, '/');
             p = cl_module_std_str_add(p, slice_const__char(leaves.ptr[i]));
             if (!cl_module_std_str_eq(cl_module_lsp_module_of_file(slice_const__char(p), &other), slice_const__char(name))) { bool cl_24926735146765970685_ret = (true);
-#line 87 "clc/lsp/work.c-l"
+#line 88 "clc/lsp/work.c-l"
               p = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(p);
-#line 81 "clc/lsp/work.c-l"
+#line 82 "clc/lsp/work.c-l"
               {
             for (size_t i = 0; i < leaves.len; i++) leaves.ptr[i] = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(leaves.ptr[i]);
             leaves = cl_module_std_list_free__cl_module_std_str_Buf__0__cl_module_std_heap_Heap(leaves);
         }
-#line 70 "clc/lsp/work.c-l"
+#line 71 "clc/lsp/work.c-l"
               {
             name = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(name);
             other = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(other);
         }
-#line 93 "clc/lsp/work.c-l"
+#line 94 "clc/lsp/work.c-l"
 return cl_24926735146765970685_ret; }
         }
         *(out) = cl_module_std_list_clear__char__0__cl_module_std_heap_Heap(*out);
         *(out) = cl_module_std_str_add(*out, dir);
         { bool cl_24926735146765970685_ret = (true);
-#line 87 "clc/lsp/work.c-l"
+#line 88 "clc/lsp/work.c-l"
               p = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(p);
-#line 81 "clc/lsp/work.c-l"
+#line 82 "clc/lsp/work.c-l"
               {
             for (size_t i = 0; i < leaves.len; i++) leaves.ptr[i] = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(leaves.ptr[i]);
             leaves = cl_module_std_list_free__cl_module_std_str_Buf__0__cl_module_std_heap_Heap(leaves);
         }
-#line 70 "clc/lsp/work.c-l"
+#line 71 "clc/lsp/work.c-l"
               {
             name = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(name);
             other = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(other);
         }
-#line 97 "clc/lsp/work.c-l"
+#line 98 "clc/lsp/work.c-l"
 return cl_24926735146765970685_ret; }
     }
-#line 100 "clc/lsp/work.c-l"
+#line 101 "clc/lsp/work.c-l"
     // Loads the program around the file asked about.
     static bool cl_module_lsp_load_it(cl_module_lsp_Job *j) {
         cl_module_std_str_Buf target = { 0, 0 }, real = { 0, 0 };
@@ -67741,21 +69599,21 @@ return cl_24926735146765970685_ret; }
         bool ok = cl_module_load_load_program(j->prog, slice_const__char(target));
         if (cl_module_os_real_path(j->path, &real)) j->file = cl_module_program_file_at(j->prog, slice_const__char(real));
         { bool cl_24926735146765970685_ret = (ok);
-#line 103 "clc/lsp/work.c-l"
+#line 104 "clc/lsp/work.c-l"
               {
             target = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(target);
             real = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(real);
         }
-#line 110 "clc/lsp/work.c-l"
+#line 111 "clc/lsp/work.c-l"
 return cl_24926735146765970685_ret; }
     }
-#line 113 "clc/lsp/work.c-l"
+#line 114 "clc/lsp/work.c-l"
     // --- errors ---
 
     static const char *cl_module_lsp_level_name(cl_module_diag_Level level) {
         return level == cl_module_diag_NOTE ? "note" : level == cl_module_diag_WARNING ? "warning" : "error";
     }
-#line 119 "clc/lsp/work.c-l"
+#line 120 "clc/lsp/work.c-l"
     static void cl_module_lsp_write_note(cl_module_lsp_Job *j, cl_module_std_str_Str path, unsigned line, unsigned col, const char *level, cl_module_std_str_Str msg, bool c) {
         cl_module_std_json_object(&(j->w));
         cl_module_std_json_key(&(j->w), slice_of__const_char("path", sizeof("path") - 1, 0, SIZE_MAX));
@@ -67774,7 +69632,7 @@ return cl_24926735146765970685_ret; }
         }
         cl_module_std_json_end(&(j->w));
     }
-#line 138 "clc/lsp/work.c-l"
+#line 139 "clc/lsp/work.c-l"
     // The path in an error, as the full one.
     static void cl_module_lsp_full_path(cl_module_lsp_Job *j, cl_module_std_str_Str path, cl_module_std_str_Buf *out) {
         *(out) = cl_module_std_list_clear__char__0__cl_module_std_heap_Heap(*out);
@@ -67783,7 +69641,7 @@ return cl_24926735146765970685_ret; }
             *(out) = cl_module_std_str_add(*out, j->path);
         }
     }
-#line 147 "clc/lsp/work.c-l"
+#line 148 "clc/lsp/work.c-l"
     static void cl_module_lsp_write_diags(cl_module_lsp_Job *j, const cl_module_diag_Diags *d) {
         cl_module_std_str_Buf path = { 0, 0 };
 
@@ -67805,12 +69663,12 @@ return cl_24926735146765970685_ret; }
             cl_module_lsp_full_path(j, slice_const__char(n->path), &path);
             cl_module_lsp_write_note(j, slice_const__char(path), n->line, n->col, cl_module_lsp_level_name(n->level), slice_const__char(n->msg), false);
         }
-#line 149 "clc/lsp/work.c-l"
+#line 150 "clc/lsp/work.c-l"
               path = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(path);
-#line 167 "clc/lsp/work.c-l"
+#line 168 "clc/lsp/work.c-l"
 
     }
-#line 170 "clc/lsp/work.c-l"
+#line 171 "clc/lsp/work.c-l"
     // The files (not std's) the answer comes from: when one is saved, the
     // question is asked again.
     static void cl_module_lsp_write_files(cl_module_lsp_Job *j) {
@@ -67822,7 +69680,7 @@ return cl_24926735146765970685_ret; }
         }
         cl_module_std_json_end(&(j->w));
     }
-#line 182 "clc/lsp/work.c-l"
+#line 183 "clc/lsp/work.c-l"
     static void cl_module_lsp_do_errors(cl_module_lsp_Job *j, bool full) {
         bool ok = cl_module_lsp_load_it(j);
         cl_module_std_json_object(&(j->w));
@@ -67834,8 +69692,14 @@ return cl_24926735146765970685_ret; }
         cl_module_std_json_end(&(j->w));
         cl_module_lsp_write_files(j);
         cl_module_std_json_end(&(j->w));
+        j->out = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(j->out, '\n');
+        if (full) return;
+        cl_module_std_str_write(stdout, slice_const__char(j->out));                    // (the errors are shown before the table is made)
+        fflush(stdout);
+        j->out = cl_module_std_list_clear__char__0__cl_module_std_heap_Heap(j->out);
+        cl_module_lsp_write_table(j);
     }
-#line 204 "clc/lsp/work.c-l"
+#line 211 "clc/lsp/work.c-l"
     // What the name at line:col of the file is.
     static cl_module_lsp_At cl_module_lsp_name_at(cl_module_lsp_Job *j, const cl_module_types_Looked *l) {
         cl_module_lsp_At at = {};
@@ -67852,18 +69716,12 @@ return cl_24926735146765970685_ret; }
         }
         if (at.found) return at;
         // a macro, or a name in its ( ): they are gone from the tokens
-        slice__char src = cl_module_program_written_text(slice_const__char(j->file->path));
-
-        cl_module_std_str_Str line = cl_module_lsp_line_of(slice_const__char(src), j->line);
+        cl_module_std_str_Str line = cl_module_lsp_line(cl_module_lsp_written(j->file), j->line);
         size_t start = j->col - 1 < line.len ? j->col - 1 : line.len, end;
         while (start > 0 && cl_module_lsp_is_word(line.ptr[start - 1])) start--;
         end = start;
         while (end < line.len && cl_module_lsp_is_word(line.ptr[end])) end++;
-        if (start == end) { cl_module_lsp_At cl_24926735146765970685_ret = (at);
-#line 221 "clc/lsp/work.c-l"
-              cl_module_std_mem_free(src.ptr);
-#line 227 "clc/lsp/work.c-l"
-return cl_24926735146765970685_ret; }
+        if (start == end) return at;
         size_t p = start;
         if (p > 1 && line.ptr[p - 1] == '.') {
             p--;
@@ -67876,39 +69734,15 @@ return cl_24926735146765970685_ret; }
             at.col = (unsigned)start + 1;
             at.use.name = cl_module_lsp_keep(slice_part__const_char(line, start, end));
         }
-        { cl_module_lsp_At cl_24926735146765970685_ret = (at);
-#line 221 "clc/lsp/work.c-l"
-              cl_module_std_mem_free(src.ptr);
-#line 240 "clc/lsp/work.c-l"
-return cl_24926735146765970685_ret; }
+        return at;
     }
-#line 243 "clc/lsp/work.c-l"
+#line 248 "clc/lsp/work.c-l"
     static cl_module_std_str_Str cl_module_lsp_keep(cl_module_std_str_Str s) {
         cl_module_std_str_Buf b = { 0, 0 };
         b = cl_module_std_str_add(b, s);
         return slice_const__char(b);
     }
-#line 249 "clc/lsp/work.c-l"
-    // Is name written at line:col of f (not made there by a macro)?
-    static bool cl_module_lsp_is_written(cl_module_program_File *f, unsigned line, unsigned col, cl_module_std_str_Str name) {
-        static cl_module_program_File *of;                     // (its text, kept)
-        static slice__char src;
-        static cl_module_std_list_List__size_t__0__cl_module_std_heap_Heap starts;
-        if (of != f) {
-            if (src.ptr) cl_module_std_mem_free(src.ptr);
-            of = f;
-            src = cl_module_program_written_text(slice_const__char(f->path));
-            starts = cl_module_std_list_clear__size_t__0__cl_module_std_heap_Heap(starts);
-            starts = cl_module_std_list_push__size_t__0__cl_module_std_heap_Heap(starts, 0);
-            for (size_t i = 0; i < src.len; i++) {
-                if (src.ptr[i] == '\n') starts = cl_module_std_list_push__size_t__0__cl_module_std_heap_Heap(starts, i + 1);
-            }
-        }
-        if (line == 0 || line > starts.len || col == 0) return false;
-        size_t at = starts.ptr[line - 1] + col - 1;
-        return at + name.len <= src.len && cl_module_std_str_eq(slice_const__char(slice_part__char(src, at, at + name.len)), name);
-    }
-#line 269 "clc/lsp/work.c-l"
+#line 254 "clc/lsp/work.c-l"
     // Where the name a Use says is declared: the file's line and column.
     // false if it isn't in a text (made by a macro, a built-in name).
     static bool cl_module_lsp_declared_at(const cl_module_types_Use *u, unsigned *line, unsigned *col) {
@@ -67927,7 +69761,7 @@ return cl_24926735146765970685_ret; }
         }
         return true;
     }
-#line 288 "clc/lsp/work.c-l"
+#line 273 "clc/lsp/work.c-l"
     static void cl_module_lsp_write_place(cl_module_lsp_Job *j, cl_module_program_File *f, unsigned line, unsigned col, size_t len) {
         cl_module_std_json_key(&(j->w), slice_of__const_char("path", sizeof("path") - 1, 0, SIZE_MAX));
         cl_module_std_json_string__Writer(&(j->w), f->real_path.len ? slice_const__char(f->real_path) : slice_const__char(f->path));
@@ -67938,17 +69772,7 @@ return cl_24926735146765970685_ret; }
         cl_module_std_json_key(&(j->w), slice_of__const_char("len", sizeof("len") - 1, 0, SIZE_MAX));
         cl_module_std_json_number__size_t(&(j->w), len);
     }
-#line 299 "clc/lsp/work.c-l"
-    static void cl_module_lsp_do_definition(cl_module_lsp_Job *j, const cl_module_types_Looked *l) {
-        cl_module_lsp_At at = cl_module_lsp_name_at(j, l);
-        unsigned line, col;
-        cl_module_std_json_object(&(j->w));
-        if (at.found && cl_module_lsp_declared_at(&at.use, &line, &col)) {
-            cl_module_lsp_write_place(j, at.use.file, line, col, at.use.def == SIZE_MAX ? 0 : at.use.name.len);
-        }
-        cl_module_std_json_end(&(j->w));
-    }
-#line 309 "clc/lsp/work.c-l"
+#line 284 "clc/lsp/work.c-l"
     // Every place of the program (not in std, unless it is std's own) where
     // the name asked about is.
     static void cl_module_lsp_do_references(cl_module_lsp_Job *j, const cl_module_types_Looked *l) {
@@ -67977,39 +69801,8 @@ return cl_24926735146765970685_ret; }
         cl_module_std_json_end(&(j->w));
         cl_module_std_json_end(&(j->w));
     }
-#line 338 "clc/lsp/work.c-l"
-    static void cl_module_lsp_do_hover(cl_module_lsp_Job *j, const cl_module_types_Looked *l) {
-        cl_module_lsp_At at = cl_module_lsp_name_at(j, l);
-        cl_module_std_json_object(&(j->w));
-        if (at.found) {
-            cl_module_std_str_Buf code = { 0, 0 }, comment = { 0, 0 };
-
-
-
-
-            cl_module_lsp_describe(&at.use, true, &code);
-            cl_module_lsp_comment_of(&at.use, &comment);
-            cl_module_std_json_key(&(j->w), slice_of__const_char("line", sizeof("line") - 1, 0, SIZE_MAX));
-            cl_module_std_json_number__unsigned_int(&(j->w), at.line);
-            cl_module_std_json_key(&(j->w), slice_of__const_char("col", sizeof("col") - 1, 0, SIZE_MAX));
-            cl_module_std_json_number__unsigned_int(&(j->w), at.col);
-            cl_module_std_json_key(&(j->w), slice_of__const_char("len", sizeof("len") - 1, 0, SIZE_MAX));
-            cl_module_std_json_number__size_t(&(j->w), at.use.name.len);
-            cl_module_std_json_key(&(j->w), slice_of__const_char("code", sizeof("code") - 1, 0, SIZE_MAX));
-            cl_module_std_json_string__Writer(&(j->w), slice_const__char(code));
-            cl_module_std_json_key(&(j->w), slice_of__const_char("comment", sizeof("comment") - 1, 0, SIZE_MAX));
-            cl_module_std_json_string__Writer(&(j->w), slice_const__char(comment));
-#line 343 "clc/lsp/work.c-l"
-                  {
-                code = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(code);
-                comment = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(comment);
-            }
-#line 358 "clc/lsp/work.c-l"
-
-        }
-        cl_module_std_json_end(&(j->w));
-    }
-#line 363 "clc/lsp/work.c-l"
+#line 313 "clc/lsp/work.c-l"
+    // What is at the place asked about.
     static void cl_module_lsp_do_look(cl_module_lsp_Job *j) {
         cl_module_lsp_load_it(j);
         if (!j->file || !j->file->tokens.len) {
@@ -68018,11 +69811,9 @@ return cl_24926735146765970685_ret; }
             return;
         }
         cl_module_types_Looked l = cl_module_types_look(j->file);
-        if (cl_module_std_str_eq(j->kind, slice_of__const_char("hover", sizeof("hover") - 1, 0, SIZE_MAX))) cl_module_lsp_do_hover(j, &l);
-        else if (cl_module_std_str_eq(j->kind, slice_of__const_char("definition", sizeof("definition") - 1, 0, SIZE_MAX))) cl_module_lsp_do_definition(j, &l);
-        else cl_module_lsp_do_references(j, &l);
+        cl_module_lsp_do_references(j, &l);
     }
-#line 376 "clc/lsp/work.c-l"
+#line 325 "clc/lsp/work.c-l"
     static bool cl_module_lsp_read_job(cl_module_lsp_Job *j, cl_module_std_str_Str path, cl_module_std_json_Doc *doc) {
         slice__char src = cl_module_std_file_read_all(path);
         if (!src.ptr) return false;
@@ -68042,7 +69833,7 @@ return cl_24926735146765970685_ret; }
         }
         return j->path.len > 0;
     }
-#line 398 "clc/lsp/work.c-l"
+#line 347 "clc/lsp/work.c-l"
 static CL_UNUSED_ // Answers the question in the file at job_path, on the output. prog:
 // started (program.init). The exit code.
 int cl_module_lsp_work(cl_module_program_Program *prog, cl_module_std_str_Str job_path, const char *c_flags) {
@@ -68052,6 +69843,7 @@ int cl_module_lsp_work(cl_module_program_Program *prog, cl_module_std_str_Str jo
         fprintf(stderr, "clc: cannot read the question in %.*s\n", (int)job_path.len, job_path.ptr);
         return 1;
     }
+    cl_module_os_plain_input_output();                     // (the table's texts are counted in bytes)
     j.w = cl_module_std_json_writer(&j.out, 0);
     bool full = cl_module_std_str_eq(j.kind, slice_of__const_char("check", sizeof("check") - 1, 0, SIZE_MAX));
     prog->methods = full;
@@ -68060,9 +69852,111 @@ int cl_module_lsp_work(cl_module_program_Program *prog, cl_module_std_str_Str jo
     else if (cl_module_std_str_eq(j.kind, slice_of__const_char("complete", sizeof("complete") - 1, 0, SIZE_MAX))) cl_module_lsp_do_complete(&j);
     else if (cl_module_std_str_eq(j.kind, slice_of__const_char("symbols", sizeof("symbols") - 1, 0, SIZE_MAX))) cl_module_lsp_do_symbols(&j);
     else cl_module_lsp_do_look(&j);
-    j.out = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(j.out, '\n');
     return cl_module_std_str_write(stdout, slice_const__char(j.out)) ? 0 : 1;
 }
+#line 181 "std/stable_list.c-l"
+static CL_UNUSED_ inline cl_module_lsp_Written *cl_module_std_stable_list_at__cl_module_lsp_Written__cl_module_std_heap_Heap__64(const cl_module_std_stable_list_List__cl_module_lsp_Written__cl_module_std_heap_Heap__64 *l, size_t i) {
+    size_t n = i + ((size_t)1 << 3);
+    return (cl_module_lsp_Written *)(l->from[cl_module_std_bits_msb__size_t(n) - 3] + n * sizeof(cl_module_lsp_Written));
+}
+#line 165 "std/stable_list.c-l"
+static CL_UNUSED_ inline _Bool cl_module_std_stable_list_push__cl_module_lsp_Written__cl_module_std_heap_Heap__64(cl_module_std_stable_list_List__cl_module_lsp_Written__cl_module_std_heap_Heap__64 *l, cl_module_lsp_Written x) {
+    if (l->next == l->end && !cl_module_std_stable_list_next_block__cl_module_lsp_Written__cl_module_std_heap_Heap__64(l)) return false;
+    *l->next++ = x;
+    l->len++;
+    return true;
+}
+#line 90 "std/bits.c-l"
+    static CL_UNUSED_ inline int cl_module_std_bits_msb__size_t(size_t x) { return cl_module_std_bits_msb64(((uint64_t)(x) & (sizeof(size_t) >= 8 ? ~0ull : (1ull << (sizeof(size_t) * 8 % 64)) - 1))); }
+#line 293 "std/stable_list.c-l"
+    static CL_UNUSED_ cl_module_std_stable_list_COLD _Bool cl_module_std_stable_list_next_block__cl_module_lsp_Written__cl_module_std_heap_Heap__64(cl_module_std_stable_list_List__cl_module_lsp_Written__cl_module_std_heap_Heap__64 *l) {
+        if (!l->blocks) return cl_module_std_stable_list_init__cl_module_lsp_Written__cl_module_std_heap_Heap__64(l, ((size_t)1 << 3));
+        size_t b = (size_t)cl_module_std_bits_msb__size_t(l->len + ((size_t)1 << 3)) - 3, size = ((size_t)1 << 3) << b;
+        if (b == l->blocks) {
+            if (b == ((((64) < sizeof(size_t) * 8 ? (64) : sizeof(size_t) * 8) - (((64) < sizeof(size_t) * 8 ? (64) : sizeof(size_t) * 8) > 40 ? 6 : 5)) - 3 < 48 ? (((64) < sizeof(size_t) * 8 ? (64) : sizeof(size_t) * 8) - (((64) < sizeof(size_t) * 8 ? (64) : sizeof(size_t) * 8) > 40 ? 6 : 5)) - 3 : 48)) return false;
+            cl_module_lsp_Written *p = cl_module_std_stable_list_new_block__cl_module_lsp_Written__cl_module_std_heap_Heap__64(l, size);
+            if (!p) return false;
+            l->from[b] = (uintptr_t)p - size * sizeof(cl_module_lsp_Written);
+            l->blocks++;
+        }
+        l->next = (cl_module_lsp_Written *)(l->from[b] + size * sizeof(cl_module_lsp_Written));
+        l->end = l->next + size;
+        return true;
+    }
+#line 150 "std/stable_list.c-l"
+static CL_UNUSED_ _Bool cl_module_std_stable_list_init__cl_module_lsp_Written__cl_module_std_heap_Heap__64(cl_module_std_stable_list_List__cl_module_lsp_Written__cl_module_std_heap_Heap__64 *l, size_t cap) {
+    if (l->blocks) return true;
+    // (blocks 0 to b - 1 are 8 * (2^b - 1) items)
+    if (cap > ((size_t)1 << (((((64) < sizeof(size_t) * 8 ? (64) : sizeof(size_t) * 8) - (((64) < sizeof(size_t) * 8 ? (64) : sizeof(size_t) * 8) > 40 ? 6 : 5)) - 3 < 48 ? (((64) < sizeof(size_t) * 8 ? (64) : sizeof(size_t) * 8) - (((64) < sizeof(size_t) * 8 ? (64) : sizeof(size_t) * 8) > 40 ? 6 : 5)) - 3 : 48) + 3 - 1))) return false;
+    uint32_t b = cap <= ((size_t)1 << 3) ? 1 : (uint32_t)cl_module_std_bits_msb__size_t((cap + ((size_t)1 << 3) - 1) >> 3) + 1;
+    cl_module_lsp_Written *p = cl_module_std_stable_list_new_block__cl_module_lsp_Written__cl_module_std_heap_Heap__64(l, cl_module_std_stable_list_first_of(b));
+    if (!p) return false;
+    for (uint32_t i = 0; i < b; i++) l->from[i] = (uintptr_t)p - ((size_t)1 << 3) * sizeof(cl_module_lsp_Written);
+    l->blocks = b;
+    l->joined = b;
+    cl_module_std_stable_list_go_to_end__cl_module_lsp_Written__cl_module_std_heap_Heap__64(l);
+    return true;
+}
+#line 269 "std/stable_list.c-l"
+    static CL_UNUSED_ cl_module_lsp_Written *cl_module_std_stable_list_new_block__cl_module_lsp_Written__cl_module_std_heap_Heap__64(cl_module_std_stable_list_List__cl_module_lsp_Written__cl_module_std_heap_Heap__64 *l, size_t items) {
+        (void)l; // (the heap's allocator is no field of it)
+        if (items > (size_t)-1 / 2 / sizeof(cl_module_lsp_Written)) return NULL;
+        size_t size = items * sizeof(cl_module_lsp_Written);
+        void *p = cl_module_std_heap_alloc(((cl_module_std_heap_Heap *)0), size);
+#if defined(MADV_HUGEPAGE)
+        if (p && size >= ((size_t)4 << 20)) {
+            uintptr_t start = ((uintptr_t)p + 4095) & ~(uintptr_t)4095; // whole pages
+            madvise((void *)start, ((uintptr_t)p + size - start) & ~(size_t)4095, MADV_HUGEPAGE); // (only advice)
+        }
+#endif
+        return p;
+    }
+#line 284 "std/stable_list.c-l"
+    static CL_UNUSED_ void cl_module_std_stable_list_go_to_end__cl_module_lsp_Written__cl_module_std_heap_Heap__64(cl_module_std_stable_list_List__cl_module_lsp_Written__cl_module_std_heap_Heap__64 *l) {
+        if (!l->blocks) return;
+        // (when the last block is just full: its end. push goes on from there)
+        size_t b = l->len ? (size_t)cl_module_std_bits_msb__size_t(l->len - 1 + ((size_t)1 << 3)) - 3 : 0;
+        l->next = (cl_module_lsp_Written *)(l->from[b] + (l->len + ((size_t)1 << 3)) * sizeof(cl_module_lsp_Written));
+        l->end = (cl_module_lsp_Written *)(l->from[b] + (((size_t)1 << 3) << (b + 1)) * sizeof(cl_module_lsp_Written));
+    }
+#line 18 "clc/lsp/written.c-l"
+    // The text of f. (One file's is asked for many times in a row.)
+    static const cl_module_lsp_Written *cl_module_lsp_written(cl_module_program_File *f) {
+        static cl_module_std_stable_list_List__cl_module_lsp_Written__cl_module_std_heap_Heap__64 all;
+        static cl_module_lsp_Written *last;
+        if (last && last->file == f) return last;
+        for (size_t i = 0; i < all.len; i++) {
+            cl_module_lsp_Written *w = cl_module_std_stable_list_at__cl_module_lsp_Written__cl_module_std_heap_Heap__64(&all, i);
+            if (w->file != f) continue;
+            last = w;
+            return w;
+        }
+        cl_module_lsp_Written w = {.file = f, .src = slice_const__char(cl_module_program_written_text(slice_const__char(f->path)))};
+        size_t start = 0;
+        w.starts = cl_module_std_list_push__size_t__0__cl_module_std_heap_Heap(w.starts, start);
+        for (size_t i = 0; i < w.src.len; i++) {
+            start = i + 1;
+            if (w.src.ptr[i] == '\n') w.starts = cl_module_std_list_push__size_t__0__cl_module_std_heap_Heap(w.starts, start);
+        }
+        cl_module_std_stable_list_push__cl_module_lsp_Written__cl_module_std_heap_Heap__64(&all, w);
+        last = cl_module_std_stable_list_at__cl_module_lsp_Written__cl_module_std_heap_Heap__64(&all, all.len - 1);
+        return last;
+    }
+#line 41 "clc/lsp/written.c-l"
+    // Line n (from 1), without its end; empty if there is none.
+    static cl_module_std_str_Str cl_module_lsp_line(const cl_module_lsp_Written *w, unsigned n) {
+        if (n == 0 || n > w->starts.len) return slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX);
+        cl_module_std_str_Str rest = slice_part__const_char(w->src, w->starts.ptr[n - 1], SIZE_MAX);
+        return cl_module_lsp_line_of(rest, 1);
+    }
+#line 48 "clc/lsp/written.c-l"
+    // Is name written at line:col of f (not made there by a macro)?
+    static bool cl_module_lsp_is_written(cl_module_program_File *f, unsigned line, unsigned col, cl_module_std_str_Str name) {
+        const cl_module_lsp_Written *w = cl_module_lsp_written(f);
+        if (line == 0 || line > w->starts.len || col == 0) return false;
+        size_t at = w->starts.ptr[line - 1] + col - 1;
+        return at + name.len <= w->src.len && cl_module_std_str_eq(slice_part__const_char(w->src, at, at + name.len), name);
+    }
 
 #line 1 "std/math.c-l"
 // std/math: abs, max and min for every number type, as fast as the

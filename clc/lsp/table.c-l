@@ -1,0 +1,204 @@
+// What the server keeps of an open file: the table a clc made of it
+// (names_table.c-l), for hover and definition. It is small (some hundred
+// bytes a name that is declared, 16 for each place it is used at), and
+// nothing else of the program is kept.
+//
+// After an edit its places are moved with the text (Edit), so that it can
+// still answer until the next one is there; what the edit touched is no
+// longer in it.
+#module lsp
+
+#import std/str
+#import std/list
+
+static {
+
+    // A place a name is at (line and column from 1, in bytes).
+    struct Name {
+        unsigned line, col, len;
+        unsigned thing;
+    };
+
+    // Something declared.
+    struct Thing {
+        unsigned path;           // in Table.paths, or NO_PATH
+        unsigned line, col, len; // len 0: the file's start
+        unsigned start, code, comment;   // Table.text[start..]: so many bytes of each
+        bool edited;             // its declaration was: what was said of it is old
+    };
+
+    #define NO_PATH 0xffffffffu
+
+    struct Table {
+        bool made;
+        double used;             // when it last answered
+        [str.Buf]list.List paths;
+        [Thing]list.List things;
+        [Name]list.List names;   // in order
+        str.Buf text;
+    };
+
+    void free_table(Table *t) {
+        for (size_t i = 0; i < t.paths.len; i++) t.paths[i].free();
+        t.paths.free();
+        t.things.free();
+        t.names.free();
+        t.text.free();
+        *t = {};
+    }
+
+    size_t table_bytes(const Table *t) {
+        size_t n = t.things.cap() * sizeof(Thing) + t.names.cap() * sizeof(Name) + t.text.cap() +
+                   t.paths.cap() * sizeof(str.Buf);
+        for (size_t i = 0; i < t.paths.len; i++) n += t.paths[i].cap();
+        return n;
+    }
+
+    // The next of the numbers in *s, each after a space.
+    unsigned next_number(str.Str *s) {
+        size_t i = 0;
+        while (i < s.len && (*s)[i] == ' ') i++;
+        bool minus = i < s.len && (*s)[i] == '-';
+        if (minus) i++;
+        unsigned n = 0;
+        while (i < s.len && (*s)[i] >= '0' && (*s)[i] <= '9') n = n * 10 + (unsigned)((*s)[i++] - '0');
+        *s = (*s)[i..];
+        return minus ? NO_PATH : n;
+    }
+
+    // The table written in s (names_table.c-l says how), into *t. false: it
+    // isn't whole (that clc crashed).
+    bool read_table(str.Str s, Table *t) {
+        if (!str.ends_with(s, "end\n")) return false;
+        str.Str line;
+        while (str.next(&s, "\n", &line)) {
+            if (str.starts_with(line, "p ")) {
+                str.Buf b = {};
+                b.add(line[2..]);
+                t.paths.push(b);
+            } else if (str.starts_with(line, "t ")) {
+                str.Str rest = line[1..];
+                Thing a = {.start = (unsigned)t.text.len};
+                a.path = next_number(&rest);
+                a.line = next_number(&rest);
+                a.col = next_number(&rest);
+                a.len = next_number(&rest);
+                a.code = next_number(&rest);
+                a.comment = next_number(&rest);
+                size_t len = (size_t)a.code + a.comment;
+                if (len >= s.len || (a.path != NO_PATH && a.path >= t.paths.len)) break;
+                t.text.add(s[0..len]);
+                s = s[len + 1..];
+                t.things.push(a);
+            } else if (str.starts_with(line, "n ")) {
+                str.Str rest = line[1..];
+                Name a = {};
+                a.line = next_number(&rest);
+                a.col = next_number(&rest);
+                a.len = next_number(&rest);
+                a.thing = next_number(&rest);
+                if (a.thing >= t.things.len) break;
+                t.names.push(a);
+            } else if (str.eq(line, "end")) {
+                t.paths.shrink();
+                t.things.shrink();
+                t.names.shrink();
+                t.text.shrink();
+                t.made = true;
+                return true;
+            } else {
+                break;
+            }
+        }
+        free_table(t);
+        return false;
+    }
+
+    // The name at line:col of text (or right before it), the text the table
+    // is of; NULL: none.
+    const Name *name_in(const Table *t, str.Str text, unsigned line, unsigned col) {
+        size_t lo = 0, hi = t.names.len;             // (the last that starts there or before)
+        while (lo < hi) {
+            size_t mid = (lo + hi) / 2;
+            const Name *m = &t.names[mid];
+            if (m.line < line || (m.line == line && m.col <= col)) lo = mid + 1;
+            else hi = mid;
+        }
+        if (lo == 0) return NULL;
+        const Name *a = &t.names[lo - 1];
+        if (a.line != line || col > a.col + a.len) return NULL;
+        // (an edit next to it may have made it longer: another name)
+        str.Str l = line_of(text, line);
+        size_t start = a.col - 1, end = start + a.len;
+        if (end > l.len || (end < l.len && is_word(l[end]) && is_word(l[end - 1]))) return NULL;
+        if (start > 0 && is_word(l[start - 1]) && is_word(l[start])) return NULL;
+        return a;
+    }
+
+    // --- edits ---
+
+    struct Place { unsigned line, col; };
+
+    // One piece of a text that another takes the place of.
+    struct Edit {
+        Place from;              // the same in both
+        Place old_end, new_end;
+    };
+
+    bool is_earlier(Place a, Place b) { return a.line < b.line || (a.line == b.line && a.col < b.col); }
+
+    Place place_at(str.Str text, size_t at) {
+        Place p = {1, 1};
+        size_t start = 0;
+        for (size_t i = 0; i < at; i++) {
+            if (text[i] != '\n') continue;
+            p.line++;
+            start = i + 1;
+        }
+        p.col = (unsigned)(at - start) + 1;
+        return p;
+    }
+
+    // What changed from text a to text b: all between their first and their
+    // last difference. false: nothing.
+    bool edit_between(str.Str a, str.Str b, Edit *e) {
+        size_t most = a.len < b.len ? a.len : b.len, start = 0, end = 0;
+        while (start < most && a[start] == b[start]) start++;
+        if (start == a.len && start == b.len) return false;
+        while (end < most - start && a[a.len - 1 - end] == b[b.len - 1 - end]) end++;
+        *e = {place_at(a, start), place_at(a, a.len - end), place_at(b, b.len - end)};
+        return true;
+    }
+
+    // Moves the name at line:col with the text. false: the edit is in it.
+    bool move_place(const Edit *e, unsigned *line, unsigned *col, unsigned len) {
+        Place start = {*line, *col}, end = {*line, *col + len};
+        if (!is_earlier(e.from, end)) return true;
+        if (is_earlier(start, e.old_end)) return false;
+        if (start.line == e.old_end.line) *col = *col - e.old_end.col + e.new_end.col;
+        *line = *line - e.old_end.line + e.new_end.line;
+        return true;
+    }
+
+    // The file at path was edited: *t is the table of this file (own), or of
+    // another one, whose names may be declared in it.
+    void move_table(Table *t, str.Str path, const Edit *e, bool own) {
+        size_t n = 0;
+        for (size_t i = 0; own && i < t.names.len; i++) {
+            Name a = t.names[i];
+            if (move_place(e, &a.line, &a.col, a.len)) t.names[n++] = a;
+        }
+        if (own) t.names.len = n;
+        size_t number = 0;
+        while (number < t.paths.len && !str.eq(t.paths[number], path)) number++;
+        for (size_t i = 0; i < t.things.len; i++) {
+            Thing *a = &t.things[i];
+            if (a.path != number || a.len == 0) continue;
+            unsigned last = a.line;                  // (of what hover shows)
+            for (size_t k = 0; k < a.code; k++) last += t.text[a.start + k] == '\n';
+            if (e.from.line <= last && e.old_end.line >= a.line) a.edited = true;
+            if (!move_place(e, &a.line, &a.col, a.len)) a.path = NO_PATH;
+        }
+    }
+
+}

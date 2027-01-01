@@ -2,14 +2,15 @@
 // what it knows in globals and ends with the process, so the server
 // (server.c-l) starts a fresh one for each.
 //
-//     clc -lsp-work JOB       JOB: a file, {"kind": "hover", "path": "/a/b.c-l",
+//     clc -lsp-work JOB       JOB: a file, {"kind": "complete", "path": "/a/b.c-l",
 //                             "line": 3, "col": 7, "unsaved": [{"path", "text"}]}
 //
 // The answer is JSON on the output. Lines and columns are clc's: from 1,
 // in bytes. The kinds:
-//     names     the errors clc finds by reading (fast)
+//     names     the errors clc finds by reading (fast); after that line, the
+//               table of what the file's names are (names_table.c-l)
 //     check     all others: types, and the C compiler's
-//     hover, definition, references, complete, symbols
+//     references, complete, symbols
 #module lsp
 
 #import std/str
@@ -190,6 +191,12 @@ static {
         j.w.end();
         write_files(j);
         j.w.end();
+        j.out.push('\n');
+        if (full) return;
+        str.write(stdout, j.out);                    // (the errors are shown before the table is made)
+        fflush(stdout);
+        j.out.clear();
+        write_table(j);
     }
 
     // --- the place asked about ---
@@ -217,9 +224,7 @@ static {
         }
         if (at.found) return at;
         // a macro, or a name in its ( ): they are gone from the tokens
-        char src[..] = program.written_text(j.file.path);
-        defer mem.free(src.ptr);
-        str.Str line = line_of(src, j.line);
+        str.Str line = written(j.file).line(j.line);
         size_t start = j.col - 1 < line.len ? j.col - 1 : line.len, end;
         while (start > 0 && is_word(line[start - 1])) start--;
         end = start;
@@ -244,26 +249,6 @@ static {
         str.Buf b = {};
         b.add(s);
         return b;
-    }
-
-    // Is name written at line:col of f (not made there by a macro)?
-    bool is_written(program.File *f, unsigned line, unsigned col, str.Str name) {
-        static program.File *of;                     // (its text, kept)
-        static char src[..];
-        static [size_t]list.List starts;
-        if (of != f) {
-            if (src.ptr) mem.free(src.ptr);
-            of = f;
-            src = program.written_text(f.path);
-            starts.clear();
-            starts.push(0);
-            for (size_t i = 0; i < src.len; i++) {
-                if (src[i] == '\n') starts.push(i + 1);
-            }
-        }
-        if (line == 0 || line > starts.len || col == 0) return false;
-        size_t at = starts[line - 1] + col - 1;
-        return at + name.len <= src.len && str.eq(src[at..at + name.len], name);
     }
 
     // Where the name a Use says is declared: the file's line and column.
@@ -296,16 +281,6 @@ static {
         j.w.number(len);
     }
 
-    void do_definition(Job *j, const types.Looked *l) {
-        At at = name_at(j, l);
-        unsigned line, col;
-        j.w.object();
-        if (at.found && declared_at(&at.use, &line, &col)) {
-            write_place(j, at.use.file, line, col, at.use.def == ast.NO_TOKEN ? 0 : at.use.name.len);
-        }
-        j.w.end();
-    }
-
     // Every place of the program (not in std, unless it is std's own) where
     // the name asked about is.
     void do_references(Job *j, const types.Looked *l) {
@@ -335,31 +310,7 @@ static {
         j.w.end();
     }
 
-    void do_hover(Job *j, const types.Looked *l) {
-        At at = name_at(j, l);
-        j.w.object();
-        if (at.found) {
-            str.Buf code = {}, comment = {};
-            defer {
-                code.free();
-                comment.free();
-            }
-            describe(&at.use, true, &code);
-            comment_of(&at.use, &comment);
-            j.w.key("line");
-            j.w.number(at.line);
-            j.w.key("col");
-            j.w.number(at.col);
-            j.w.key("len");
-            j.w.number(at.use.name.len);
-            j.w.key("code");
-            j.w.string(code);
-            j.w.key("comment");
-            j.w.string(comment);
-        }
-        j.w.end();
-    }
-
+    // What is at the place asked about.
     void do_look(Job *j) {
         load_it(j);
         if (!j.file || !j.file.tokens.len) {
@@ -368,9 +319,7 @@ static {
             return;
         }
         types.Looked l = types.look(j.file);
-        if (str.eq(j.kind, "hover")) do_hover(j, &l);
-        else if (str.eq(j.kind, "definition")) do_definition(j, &l);
-        else do_references(j, &l);
+        do_references(j, &l);
     }
 
     bool read_job(Job *j, str.Str path, json.Doc *doc) {
@@ -404,6 +353,7 @@ int work(program.Program *prog, str.Str job_path, const char *c_flags) {
         fprintf(stderr, "clc: cannot read the question in %.*s\n", (int)job_path.len, job_path.ptr);
         return 1;
     }
+    os.plain_input_output();                     // (the table's texts are counted in bytes)
     j.w = json.writer(&j.out);
     bool full = str.eq(j.kind, "check");
     prog.methods = full;
@@ -412,6 +362,5 @@ int work(program.Program *prog, str.Str job_path, const char *c_flags) {
     else if (str.eq(j.kind, "complete")) do_complete(&j);
     else if (str.eq(j.kind, "symbols")) do_symbols(&j);
     else do_look(&j);
-    j.out.push('\n');
     return str.write(stdout, j.out) ? 0 : 1;
 }

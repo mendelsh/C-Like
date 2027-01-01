@@ -1,0 +1,56 @@
+// The texts of a program's files as they are written, each read once and
+// kept, with where its lines start.
+#module lsp
+
+#import std/str
+#import std/list
+#import std/stable_list
+#import program
+
+static {
+
+    struct Written {
+        program.File *file;
+        str.Str src;
+        [size_t]list.List starts;    // of its lines
+    };
+
+    // The text of f. (One file's is asked for many times in a row.)
+    const Written *written(program.File *f) {
+        static [Written]stable_list.List all;
+        static Written *last;
+        if (last && last.file == f) return last;
+        for (size_t i = 0; i < all.len; i++) {
+            Written *w = all.at(i);
+            if (w.file != f) continue;
+            last = w;
+            return w;
+        }
+        Written w = {.file = f, .src = program.written_text(f.path)};
+        size_t start = 0;
+        w.starts.push(start);
+        for (size_t i = 0; i < w.src.len; i++) {
+            start = i + 1;
+            if (w.src[i] == '\n') w.starts.push(start);
+        }
+        all.push(w);
+        last = all.at(all.len - 1);
+        return last;
+    }
+
+    // Line n (from 1), without its end; empty if there is none.
+    str.Str line(const Written *w, unsigned n) {
+        if (n == 0 || n > w.starts.len) return "";
+        str.Str rest = w.src[w.starts[n - 1]..];
+        return line_of(rest, 1);
+    }
+
+    // Is name written at line:col of f (not made there by a macro)?
+    bool is_written(program.File *f, unsigned line, unsigned col, str.Str name) {
+        const Written *w = written(f);
+        if (line == 0 || line > w.starts.len || col == 0) return false;
+        size_t at = w.starts[line - 1] + col - 1;
+        return at + name.len <= w.src.len && str.eq(w.src[at..at + name.len], name);
+    }
+
+}

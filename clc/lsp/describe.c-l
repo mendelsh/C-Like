@@ -3,7 +3,6 @@
 #module lsp
 
 #import std/str
-#import std/mem
 #import text
 #import ast
 #import program
@@ -42,16 +41,15 @@ static {
     // Lines first .. last of f as they are written (at most MOST_LINES),
     // without the first one's indentation.
     void add_lines(program.File *f, unsigned first, unsigned last, str.Buf *out) {
-        char src[..] = program.written_text(f.path);
-        defer mem.free(src.ptr);
-        str.Str line = line_of(src, first);
+        const Written *src = written(f);
+        str.Str line = src.line(first);
         size_t indent = line.len - str.trim_start(line).len;
         for (unsigned n = first; n <= last; n++) {
             if (n - first == MOST_LINES) {
                 out.add("...\n");
                 break;
             }
-            line = line_of(src, n);
+            line = src.line(n);
             size_t has = line.len - str.trim_start(line).len;
             out.add(str.trim_end(line[has < indent ? has : indent..]));
             out.push('\n');
@@ -191,11 +189,10 @@ static {
     // The #define (or #macro ... #endmacro) at token tok.
     void add_macro(program.File *f, size_t tok, str.Buf *out) {
         unsigned first = f.tokens[tok].line, last = first;
-        char src[..] = program.written_text(f.path);
-        defer mem.free(src.ptr);
-        bool block = str.starts_with(str.trim_start(line_of(src, first)), "#macro");
+        const Written *src = written(f);
+        bool block = str.starts_with(str.trim_start(src.line(first)), "#macro");
         while (last - first < MOST_LINES) {
-            str.Str line = str.trim(line_of(src, last));
+            str.Str line = str.trim(src.line(last));
             if (block ? str.starts_with(line, "#endmacro") : !str.ends_with(line, "\\")) break;
             last++;
         }
@@ -234,14 +231,14 @@ static {
     }
 
     // The comment in the lines right above line n.
-    void comment_above(str.Str src, unsigned n, str.Buf *out) {
+    void comment_above(const Written *src, unsigned n, str.Buf *out) {
         if (n < 2) return;
-        str.Str line = str.trim(line_of(src, n - 1));
+        str.Str line = str.trim(src.line(n - 1));
         if (str.ends_with(line, "*/")) {
             unsigned first = n - 1;
-            while (first > 1 && !str.contains(line_of(src, first), "/*")) first--;
+            while (first > 1 && !str.contains(src.line(first), "/*")) first--;
             for (unsigned k = first; k < n; k++) {
-                str.Str s = str.trim(line_of(src, k));
+                str.Str s = str.trim(src.line(k));
                 if (str.starts_with(s, "/*")) s = str.trim_start(s[2..]);
                 else if (str.starts_with(s, "*") && !str.starts_with(s, "*/")) s = str.trim_start(s[1..]);
                 if (str.ends_with(s, "*/")) s = str.trim_end(s[0..s.len - 2]);
@@ -251,35 +248,33 @@ static {
             return;
         }
         unsigned first = n;
-        while (first > 1 && is_comment(line_of(src, first - 1))) first--;
-        for (unsigned k = first; k < n; k++) add_comment_line(line_of(src, k), out);
+        while (first > 1 && is_comment(src.line(first - 1))) first--;
+        for (unsigned k = first; k < n; k++) add_comment_line(src.line(k), out);
     }
 
     // The one after the code of line n, and its next lines.
-    void comment_beside(str.Str src, unsigned n, str.Buf *out) {
-        str.Str line = line_of(src, n);
+    void comment_beside(const Written *src, unsigned n, str.Buf *out) {
+        str.Str line = src.line(n);
         if (is_comment(line) || comment_start(line) == str.NONE) return;
         size_t at = comment_start(line);
         add_comment_line(line, out);
-        for (unsigned k = n + 1; is_comment(line_of(src, k)); k++) {
-            if (comment_start(line_of(src, k)) != at) break;     // (the next field's)
-            add_comment_line(line_of(src, k), out);
+        for (unsigned k = n + 1; is_comment(src.line(k)); k++) {
+            if (comment_start(src.line(k)) != at) break;     // (the next field's)
+            add_comment_line(src.line(k), out);
         }
     }
 
     // The comment written at what u is, into *out.
     void comment_of(const types.Use *u, str.Buf *out) {
         if (!u.file) return;
-        char src[..] = program.written_text(u.file.path);
-        if (!src.ptr) return;
-        defer mem.free(src.ptr);
+        const Written *src = written(u.file);
         if (u.what == types.LOOK_MODULE) {           // the file's first lines
-            for (unsigned k = 1; is_comment(line_of(src, k)); k++) {
+            for (unsigned k = 1; is_comment(src.line(k)); k++) {
                 if (k > MOST_LINES) {
                     out.add("...");
                     break;
                 }
-                add_comment_line(line_of(src, k), out);
+                add_comment_line(src.line(k), out);
             }
         } else if (u.def != ast.NO_TOKEN && u.what != types.LOOK_TYPE_NAME) {
             const text.Token *t = &u.file.tokens[u.def];

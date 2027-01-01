@@ -14,9 +14,11 @@
 //     complete FILE PLACE ? a b  are a and b offered? (without ?: all)
 //     complete FILE PLACE ?? a   the same, without what a is (a C header's)
 //     symbols FILE
-//     request METHOD
+//     request METHOD             (clc/tables: which files have a table)
+//     + COMMAND                  the command, and the next one at once
 //
-// After each command (but type) the server finishes its work (clc/idle).
+// After each other command (but type) the server finishes its work (clc/idle).
+// The line `#tables KB` in a script: the most memory for the tables.
 //
 // The C compilers find the same mistakes, but say them in their own words, at
 // other columns and sometimes more than one: the answers only have that there
@@ -209,9 +211,14 @@ static {
         return "";
     }
 
+    str.Str without_plus(str.Str line) {
+        return str.starts_with(line, "+ ") ? line[2..] : line;
+    }
+
     // The message(s) of a script's line (its number: the id). false: no
     // such command, file or text.
     bool say_line(Talk *t, str.Str line, int id) {
+        line = without_plus(line);
         str.Str command = line, rest = "", name, what;
         str.cut(line, " ", &command, &rest);
         if (!str.cut(rest, " ", &name, &what)) {
@@ -341,10 +348,20 @@ static {
         json.Value *r = m.get("result");
         out.add(line);
         out.push('\n');
+        line = without_plus(line);
         if (m.get("error")) {
             out.add("  error ");
             out.add_int(m.get("error").get("code").integer(0));
             out.push('\n');
+        } else if (str.starts_with(line, "request clc/tables")) {
+            json.Value *files = r.get("files");
+            for (size_t i = 0; i < files.count(); i++) {
+                bool std;
+                out.add("  ");
+                add_file(files.at(i).string("?"), out, &std);
+                out.push('\n');
+            }
+            if (!files.count()) out.add("  none\n");
         } else if (str.starts_with(line, "complete")) {
             add_items(r.get("items"), line, out);
         } else if (json.is(r, json.NIL)) {
@@ -420,7 +437,17 @@ bool messages_of(str.Str script, str.Str root, str.Buf *out) {
         for (size_t i = 0; i < t.files.len; i++) t.files[i].text.free();
         t.files.free();
     }
-    send(&t, "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{\"capabilities\":{}}}");
+    str.Buf first = {};
+    defer first.free();
+    first.add("{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{\"capabilities\":{}");
+    str.Str before, after, kb;
+    if (str.cut(script, "\n#tables ", &before, &after) && str.next(&after, "\n", &kb)) {
+        first.add(",\"initializationOptions\":{\"tablesKB\":");
+        first.add(str.trim(kb));
+        first.push('}');
+    }
+    first.add("}}");
+    send(&t, first);
     send(&t, "{\"jsonrpc\":\"2.0\",\"method\":\"initialized\",\"params\":{}}");
     str.Str rest = script, line;
     for (int n = 1; str.next(&rest, "\n", &line); n++) {
@@ -431,7 +458,7 @@ bool messages_of(str.Str script, str.Str root, str.Buf *out) {
             t.out.free();
             return false;
         }
-        if (!str.starts_with(line, "type ")) {
+        if (!str.starts_with(line, "type ") && !str.starts_with(line, "+ ")) {
             send(&t, "{\"jsonrpc\":\"2.0\",\"id\":\"idle\",\"method\":\"clc/idle\"}");
         }
     }

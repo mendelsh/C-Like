@@ -1,0 +1,15 @@
+started, columns in utf-16
+errors page.c-l none
+request clc/tables
+  none
+hover page.c-l one.big|ger
+  at 27:18-24
+  Square bigger(Square s, int n = 2)
+
+  s, n times as big (by default twice).
+
+definition page.c-l one.big|ger
+  shapes.c-l:24:8-14
+request clc/tables
+  none
+ended

@@ -1,0 +1,94 @@
+started, columns in utf-16
++ hover page.c-l co|unt += by
+  nothing
++ definition page.c-l spot = &|p;
+  page.c-l:28:11-12
+hover page.c-l by|;
+  at 18:14-16
+  int by
+
+errors page.c-l none
+request clc/tables
+  page.c-l
++ hover page.c-l one.big|ger
+  at 29:18-24
+  Square bigger(Square s, int n = 2)
+
+  s, n times as big (by default twice).
+
++ definition page.c-l co|unt += by
+  page.c-l:16:12-17
+definition page.c-l one.big|ger
+  shapes.c-l:24:8-14
+errors page.c-l none
+definition page.c-l al|l.free
+  page.c-l:25:30-33
+errors page.c-l none
++ hover page.c-l return co|unt
+  at 21:12-17
+  int count
+
+  how many were counted
+
+hover page.c-l return co|unt
+  at 21:12-17
+  int count
+
+  how many were counted
+
+errors page.c-l none
++ hover page.c-l spot.x|y
+  nothing
+hover page.c-l spot.x|y
+  nothing
+errors page.c-l
+  errors of the C compiler
+errors page.c-l none
++ hover page.c-l co|unt += by
+  nothing
++ definition page.c-l co|unt += by
+  page.c-l:16:13-18
+hover page.c-l co|unt += by
+  nothing
+errors page.c-l none
++ definition page.c-l next(aft|er)
+  nothing
+definition page.c-l next(aft|er)
+  nothing
+errors page.c-l
+  errors of the C compiler
+errors page.c-l none
++ definition page.c-l one.big|ger
+  shapes.c-l:24:8-14
+definition page.c-l spot = &|p;
+  page.c-l:29:11-12
+errors page.c-l none
+errors shapes.c-l none
+request clc/tables
+  page.c-l
+  shapes.c-l
++ definition page.c-l q.ar|ea()
+  shapes.c-l:20:5-9
++ definition page.c-l shapes.PA|GE
+  shapes.c-l:16:9-13
+definition shapes.c-l int s|um
+  shapes.c-l:41:9-12
+errors shapes.c-l none
+errors page.c-l none
+request clc/tables
+  shapes.c-l
+errors shapes.c-l none
+request clc/tables
+  none
++ definition page.c-l q.ar|ea()
+  nothing
++ definition page.c-l shapes.PA|GE
+  nothing
+definition page.c-l q.ar|ea()
+  shapes.c-l:21:5-9
+errors page.c-l none
+errors shapes.c-l none
+errors shapes.c-l none
+errors page.c-l none
+errors page.c-l none
+ended
