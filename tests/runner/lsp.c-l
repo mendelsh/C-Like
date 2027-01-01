@@ -12,10 +12,15 @@
 //     close FILE
 //     hover FILE PLACE           also definition, references
 //     complete FILE PLACE ? a b  are a and b offered? (without ?: all)
+//     complete FILE PLACE ?? a   the same, without what a is (a C header's)
 //     symbols FILE
 //     request METHOD
 //
 // After each command (but type) the server finishes its work (clc/idle).
+//
+// The C compilers find the same mistakes, but say them in their own words, at
+// other columns and sometimes more than one: the answers only have that there
+// are some, and with the line `#lines` in the script, in which lines.
 #module lsp
 
 #import std/str
@@ -235,7 +240,7 @@ static {
         str.Buf more = {};
         defer more.free();
         str.Str place = what, wanted;
-        str.cut(what, " ? ", &place, &wanted);
+        if (!str.cut(what, " ? ", &place, &wanted)) str.cut(what, " ?? ", &place, &wanted);
         if (!str.eq(command, "symbols") && !add_position(o, place, &more)) return false;
         say(t, id, method, name, "", more);
         return true;
@@ -298,10 +303,11 @@ static {
         }
     }
 
-    void add_item(const json.Value *v, str.Buf *out) {
+    // all: also what it is.
+    void add_item(const json.Value *v, bool all, str.Buf *out) {
         out.add("  ");
         out.add(v.get("label").string("?"));
-        if (v.get("detail")) {
+        if (all && v.get("detail")) {
             out.add(": ");
             out.add(v.get("detail").string(""));
         }
@@ -310,8 +316,9 @@ static {
 
     void add_items(const json.Value *items, str.Str line, str.Buf *out) {
         str.Str before, wanted, name;
-        if (!str.cut(line, " ? ", &before, &wanted)) {
-            for (size_t i = 0; i < items.count(); i++) add_item(items.at(i), out);
+        bool all = str.cut(line, " ? ", &before, &wanted);
+        if (!all && !str.cut(line, " ?? ", &before, &wanted)) {
+            for (size_t i = 0; i < items.count(); i++) add_item(items.at(i), true, out);
             if (!items.count()) out.add("  nothing\n");
             return;
         }
@@ -321,7 +328,7 @@ static {
                 if (str.eq(items.at(i).get("label").string(""), name)) found = items.at(i);
             }
             if (found) {
-                add_item(found, out);
+                add_item(found, all, out);
                 continue;
             }
             out.add("  no ");
@@ -364,22 +371,33 @@ static {
         }
     }
 
-    void add_errors(const json.Value *params, str.Buf *out) {
+    // lines: say in which lines the C compiler's are.
+    void add_errors(const json.Value *params, bool lines, str.Buf *out) {
         bool std;
         json.Value *all = params.get("diagnostics");
         out.add("errors ");
         add_file(params.get("uri").string("?"), out, &std);
-        out.add(all.count() ? "\n" : " none\n");
+        size_t start = out.len;
+        long long had = -1;
         for (size_t i = 0; i < all.count(); i++) {
             json.Value *d = all.at(i);
-            out.add("  ");
+            bool warning = d.get("severity").integer(0) == 2;
+            if (!str.eq(d.get("source").string(""), "clc")) {
+                long long n = lines ? d.get("range").get("start").get("line").integer(-2) + 1 : 0;
+                if (warning || n == had) continue;
+                had = n;
+                out.add(out.len == start ? "\n  " : "  ");
+                if (lines) out.add_int(n);
+                out.add(lines ? " error: (the C compiler's)\n" : "errors of the C compiler\n");
+                continue;
+            }
+            out.add(out.len == start ? "\n  " : "  ");
             add_range(d.get("range"), out);
-            out.add(d.get("severity").integer(0) == 2 ? " warning: " : " error: ");
-            // (the C compilers say it each in their own words)
-            bool c = !str.eq(d.get("source").string(""), "clc");
-            out.add(c ? "(the C compiler's)" : d.get("message").string("?"));
+            out.add(warning ? " warning: " : " error: ");
+            out.add(d.get("message").string("?"));
             out.push('\n');
         }
+        if (out.len == start) out.add(" none\n");
     }
 
     // Line n (from 1) of text.
@@ -426,6 +444,7 @@ bool messages_of(str.Str script, str.Str root, str.Buf *out) {
 
 // The server's output as short lines.
 void short_answers(str.Str script, str.Str said, str.Buf *out) {
+    bool lines = str.contains(script, "\n#lines\n");
     str.Str rest = said, head;
     while (rest.len) {
         str.Str after, number, word;
@@ -447,7 +466,7 @@ void short_answers(str.Str script, str.Str said, str.Buf *out) {
         }
         json.Value *id = d.root.get("id");
         if (str.eq(d.root.get("method").string(""), "textDocument/publishDiagnostics")) {
-            add_errors(d.root.get("params"), out);
+            add_errors(d.root.get("params"), lines, out);
         } else if (json.is(id, json.NUMBER) && id.integer(0) > 0) {
             add_answer(d.root, line_at(script, id.integer(0)), out);
         } else if (json.is(id, json.NUMBER)) {

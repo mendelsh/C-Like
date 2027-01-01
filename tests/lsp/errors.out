@@ -3,8 +3,7 @@ errors page.c-l none
 errors page.c-l
   27:5-8 error: unexpected 'all' (is a ';' missing at the end of line 26?)
 errors page.c-l
-  26:19-22 error: (the C compiler's)
-  26:9-13 error: (the C compiler's)
+  26 error: (the C compiler's)
 errors page.c-l none
 errors page.c-l none
 errors page.c-l
@@ -22,14 +21,14 @@ errors page.c-l
   29:18-19 error: expected a value before ';'
 errors page.c-l none
 errors page.c-l
-  25:68-71 error: (the C compiler's)
+  25 error: (the C compiler's)
 errors page.c-l none
 errors shapes.c-l none
 errors shapes.c-l
-  25:15-16 error: (the C compiler's)
+  25 error: (the C compiler's)
 errors page.c-l none
 errors shapes.c-l
-  25:15-16 error: (the C compiler's)
+  25 error: (the C compiler's)
 errors shapes.c-l none
 errors page.c-l none
 errors page.c-l

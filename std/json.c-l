@@ -326,8 +326,8 @@ static {
             }
         }
         size_t n = p.pos - start;
-        char small[64];
-        char *buf = n < sizeof small ? small : mem.alloc_bytes(n + 1);
+        char room[64];                   // (not small: a macro of windows.h)
+        char *buf = n < sizeof room ? room : mem.alloc_bytes(n + 1);
         if (!buf) {
             fail(p, "no memory");
             return 0;
@@ -335,7 +335,7 @@ static {
         mem.copy_bytes(buf, &p.s[start], n);
         buf[n] = '\0';
         double x = strtod(buf, NULL);
-        if (buf != small) mem.free(buf);
+        if (buf != room) mem.free(buf);
         return x;
     }
 
@@ -512,8 +512,8 @@ static {
         // that has no more is found at once; 9 and 17 are always enough. The
         // very smallest numbers have fewer)
         double least = single ? FLT_MIN : DBL_MIN;
-        bool small = x > -least && x < least;
-        for (int digits = small ? 1 : single ? 6 : 15; digits <= (single ? 9 : 17); digits++) {
+        bool tiny = x > -least && x < least;
+        for (int digits = tiny ? 1 : single ? 6 : 15; digits <= (single ? 9 : 17); digits++) {
             n = snprintf(text, sizeof text, "%.*g", digits, x);
             if (single ? strtof(text, NULL) == (float)x : strtod(text, NULL) == x) break;
         }

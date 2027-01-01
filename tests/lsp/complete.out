@@ -1,16 +1,14 @@
 started, columns in utf-16
 errors page.c-l none
 errors page.c-l
-  29:14-15 error: (the C compiler's)
-  30:11-15 error: (the C compiler's)
+  errors of the C compiler
 complete page.c-l /*x*/ one.|
   side: int side
   name: const char *name
   area: int area(const Square *s)
   bigger: Square bigger(Square s, int n = 2)
 errors page.c-l
-  29:14-15 error: (the C compiler's)
-  30:11-15 error: (the C compiler's)
+  errors of the C compiler
 complete page.c-l /*x*/ all.| ? push len free side
   push: inline List push(List l, T x)
   len: size_t len
@@ -44,9 +42,7 @@ complete page.c-l Place z = {.|
   x: float x
   y: float y
 errors page.c-l
-  29:11-13 error: (the C compiler's)
-  30:10-11 error: (the C compiler's)
-  37:59-63 error: (the C compiler's)
+  errors of the C compiler
 complete page.c-l /*x*/ ne| ? next p one all spot count shapes list main return Place printf
   next: int next(int by)
   p: Place p
@@ -61,11 +57,10 @@ complete page.c-l /*x*/ ne| ? next p one all spot count shapes list main return 
   Place: struct Place
   no printf
 errors page.c-l
-  29:5-12 error: (the C compiler's)
-  37:59-63 error: (the C compiler's)
-complete page.c-l /*x*/ p| ? printf putchar
-  printf: extern int printf (const char *__restrict __format, ...)
-  putchar: extern int putchar (int __c)
+  errors of the C compiler
+complete page.c-l /*x*/ p| ?? printf putchar
+  printf
+  putchar
 errors page.c-l none
 complete page.c-l // p.|
   nothing

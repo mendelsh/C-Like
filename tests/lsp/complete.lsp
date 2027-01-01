@@ -15,7 +15,7 @@ complete page.c-l Place z = {.|
 edit page.c-l Place z = {. ==> ne
 complete page.c-l /*x*/ ne| ? next p one all spot count shapes list main return Place printf
 edit page.c-l /*x*/ ne ==> /*x*/ p
-complete page.c-l /*x*/ p| ? printf putchar
+complete page.c-l /*x*/ p| ?? printf putchar
 edit page.c-l /*x*/ p ==> /*x*/ // p.
 complete page.c-l // p.|
 edit page.c-l // p. ==> puts("p.");

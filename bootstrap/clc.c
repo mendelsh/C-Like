@@ -62017,8 +62017,8 @@ return cl_24926735146765970685_ret; }
             }
         }
         size_t n = p->pos - start;
-        char small[64];
-        char *buf = n < sizeof small ? small : cl_module_std_mem_alloc_bytes(n + 1);
+        char room[64];                   // (not small: a macro of windows.h)
+        char *buf = n < sizeof room ? room : cl_module_std_mem_alloc_bytes(n + 1);
         if (!buf) {
             cl_module_std_json_fail(p, "no memory");
             return 0;
@@ -62026,7 +62026,7 @@ return cl_24926735146765970685_ret; }
         cl_module_std_mem_copy_bytes(buf, &p->s.ptr[start], n);
         buf[n] = '\0';
         double x = strtod(buf, NULL);
-        if (buf != small) cl_module_std_mem_free(buf);
+        if (buf != room) cl_module_std_mem_free(buf);
         return x;
     }
 #line 165 "std/list.c-l"
@@ -62247,8 +62247,8 @@ void cl_module_std_json_add_text(cl_module_std_str_Buf *out, cl_module_std_str_S
         // that has no more is found at once; 9 and 17 are always enough. The
         // very smallest numbers have fewer)
         double least = single ? FLT_MIN : DBL_MIN;
-        bool small = x > -least && x < least;
-        for (int digits = small ? 1 : single ? 6 : 15; digits <= (single ? 9 : 17); digits++) {
+        bool tiny = x > -least && x < least;
+        for (int digits = tiny ? 1 : single ? 6 : 15; digits <= (single ? 9 : 17); digits++) {
             n = snprintf(text, sizeof text, "%.*g", digits, x);
             if (single ? strtof(text, NULL) == (float)x : strtod(text, NULL) == x) break;
         }
@@ -65093,25 +65093,25 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_program_Unsaved__0__cl_modu
     static void cl_module_lsp_add_statement(cl_module_program_File *f, size_t tok, cl_module_std_str_Buf *out);
 #line 92 "clc/lsp/describe.c-l"
     static void cl_module_lsp_add_head(cl_module_program_File *f, cl_module_ast_Node *item, cl_module_std_str_Buf *out);
-#line 105 "clc/lsp/describe.c-l"
+#line 115 "clc/lsp/describe.c-l"
     static void cl_module_lsp_describe(const cl_module_types_Use *u, bool whole, cl_module_std_str_Buf *out);
-#line 112 "clc/lsp/describe.c-l"
+#line 122 "clc/lsp/describe.c-l"
     static void cl_module_lsp_written_names(cl_module_std_str_Buf *b);
-#line 124 "clc/lsp/describe.c-l"
+#line 134 "clc/lsp/describe.c-l"
     static void cl_module_lsp_add_description(const cl_module_types_Use *u, bool whole, cl_module_std_str_Buf *out);
-#line 182 "clc/lsp/describe.c-l"
+#line 192 "clc/lsp/describe.c-l"
     static void cl_module_lsp_add_macro(cl_module_program_File *f, size_t tok, cl_module_std_str_Buf *out);
-#line 198 "clc/lsp/describe.c-l"
+#line 208 "clc/lsp/describe.c-l"
     static size_t cl_module_lsp_comment_start(cl_module_std_str_Str line);
-#line 213 "clc/lsp/describe.c-l"
+#line 223 "clc/lsp/describe.c-l"
     static bool cl_module_lsp_is_comment(cl_module_std_str_Str line);
-#line 218 "clc/lsp/describe.c-l"
+#line 228 "clc/lsp/describe.c-l"
     static void cl_module_lsp_add_comment_line(cl_module_std_str_Str line, cl_module_std_str_Buf *out);
-#line 227 "clc/lsp/describe.c-l"
+#line 237 "clc/lsp/describe.c-l"
     static void cl_module_lsp_comment_above(cl_module_std_str_Str src, unsigned n, cl_module_std_str_Buf *out);
-#line 249 "clc/lsp/describe.c-l"
+#line 259 "clc/lsp/describe.c-l"
     static void cl_module_lsp_comment_beside(cl_module_std_str_Str src, unsigned n, cl_module_std_str_Buf *out);
-#line 261 "clc/lsp/describe.c-l"
+#line 271 "clc/lsp/describe.c-l"
     static void cl_module_lsp_comment_of(const cl_module_types_Use *u, cl_module_std_str_Buf *out);
 #line 12 "clc/lsp/place.c-l"
     static cl_module_std_str_Str cl_module_lsp_line_of(cl_module_std_str_Str text, unsigned n);
@@ -66206,19 +66206,29 @@ return cl_24926735146765970685_ret; }
         size_t end = item->last + 1;
         if (func->kind == cl_module_ast_FUNC && func->kids.len) end = func->kids.ptr[0]->first;
         else if (cl_module_text_is_punct(&f->tokens.ptr[item->last], slice_of__const_char(";", sizeof(";") - 1, 0, SIZE_MAX))) end = item->last;
-        // (a C header's __attribute__ and the like: nothing to read)
-        for (size_t i = item->first; f->is_header && i < end; i++) {
-            if (cl_module_std_str_starts_with(f->tokens.ptr[i].text, slice_of__const_char("__attribute", sizeof("__attribute") - 1, 0, SIZE_MAX)) || cl_module_std_str_starts_with(f->tokens.ptr[i].text, slice_of__const_char("__asm", sizeof("__asm") - 1, 0, SIZE_MAX))) end = i;
+        // (a C header's __attribute__((...)) and the like: nothing to read)
+        size_t first = item->first;
+        for (size_t i = first; f->is_header && i < end; i++) {
+            cl_module_std_str_Str t = f->tokens.ptr[i].text;
+            if (!cl_module_std_str_starts_with(t, slice_of__const_char("__attribute", sizeof("__attribute") - 1, 0, SIZE_MAX)) && !cl_module_std_str_starts_with(t, slice_of__const_char("__asm", sizeof("__asm") - 1, 0, SIZE_MAX)) && !cl_module_std_str_eq(t, slice_of__const_char("__declspec", sizeof("__declspec") - 1, 0, SIZE_MAX))) continue;
+            if (first < i) {
+                cl_module_lsp_add_tokens(f, first, i, out);
+                *(out) = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(*out, ' ');
+            }
+            while (i + 1 < end && !cl_module_text_is_open(&f->tokens.ptr[i])) i++;
+            i = cl_module_text_is_open(&f->tokens.ptr[i]) ? cl_module_text_match(slice_const__cl_module_text_Token(f->tokens), i) : end;
+            first = i + 1;
         }
-        cl_module_lsp_add_tokens(f, item->first, end, out);
+        if (first < end) cl_module_lsp_add_tokens(f, first, end, out);
+        while (out->len && (*out).ptr[out->len - 1] == ' ') out->len--;
     }
-#line 104 "clc/lsp/describe.c-l"
+#line 114 "clc/lsp/describe.c-l"
     // What u is, as C-Like writes it. whole: a struct with its fields.
     static void cl_module_lsp_describe(const cl_module_types_Use *u, bool whole, cl_module_std_str_Buf *out) {
         cl_module_lsp_add_description(u, whole, out);
         cl_module_lsp_written_names(out);
     }
-#line 110 "clc/lsp/describe.c-l"
+#line 120 "clc/lsp/describe.c-l"
     // The names clc gives to what is declared in a function (Spot__in_go) as
     // they were written (Spot), in b.
     static void cl_module_lsp_written_names(cl_module_std_str_Buf *b) {
@@ -66232,7 +66242,7 @@ return cl_24926735146765970685_ret; }
         }
         b->len = n;
     }
-#line 124 "clc/lsp/describe.c-l"
+#line 134 "clc/lsp/describe.c-l"
     static void cl_module_lsp_add_description(const cl_module_types_Use *u, bool whole, cl_module_std_str_Buf *out) {
         cl_module_program_File *f = u->file;
         cl_module_ast_Node *item = f && u->def != SIZE_MAX ? cl_module_lsp_item_of(f, u->def) : NULL;
@@ -66275,10 +66285,10 @@ return cl_24926735146765970685_ret; }
         }
         case cl_module_types_LOOK_TYPE: {
             // (a short typedef: all of it)
-            bool small = item && cl_module_text_is_name(&f->tokens.ptr[item->first], slice_of__const_char("typedef", sizeof("typedef") - 1, 0, SIZE_MAX)) && item->last - item->first < 16;
+            bool is_short = item && cl_module_text_is_name(&f->tokens.ptr[item->first], slice_of__const_char("typedef", sizeof("typedef") - 1, 0, SIZE_MAX)) && item->last - item->first < 16;
             if (!item) *(out) = cl_module_std_str_add(*out, u->name);
             else if (cl_module_lsp_is_function(item)) cl_module_lsp_add_statement(f, u->def, out);
-            else if (!whole) cl_module_lsp_add_tokens(f, item->first, small ? item->last : u->def + 1, out);
+            else if (!whole) cl_module_lsp_add_tokens(f, item->first, is_short ? item->last : u->def + 1, out);
             else if (f->is_header) cl_module_lsp_add_tokens(f, item->first, item->last, out);
             else cl_module_lsp_add_lines(f, f->tokens.ptr[item->first].line, f->tokens.ptr[item->last].line, out);
             return;
@@ -66289,7 +66299,7 @@ return cl_24926735146765970685_ret; }
             return;
         }
     }
-#line 181 "clc/lsp/describe.c-l"
+#line 191 "clc/lsp/describe.c-l"
     // The #define (or #macro ... #endmacro) at token tok.
     static void cl_module_lsp_add_macro(cl_module_program_File *f, size_t tok, cl_module_std_str_Buf *out) {
         unsigned first = f->tokens.ptr[tok].line, last = first;
@@ -66302,12 +66312,12 @@ return cl_24926735146765970685_ret; }
             last++;
         }
         cl_module_lsp_add_lines(f, first, last, out);
-#line 185 "clc/lsp/describe.c-l"
+#line 195 "clc/lsp/describe.c-l"
               cl_module_std_mem_free(src.ptr);
-#line 192 "clc/lsp/describe.c-l"
+#line 202 "clc/lsp/describe.c-l"
 
     }
-#line 195 "clc/lsp/describe.c-l"
+#line 205 "clc/lsp/describe.c-l"
     // --- comments ---
 
     // Where a // comment starts in line, or NONE (not in a string).
@@ -66325,11 +66335,11 @@ return cl_24926735146765970685_ret; }
         }
         return SIZE_MAX;
     }
-#line 213 "clc/lsp/describe.c-l"
+#line 223 "clc/lsp/describe.c-l"
     static bool cl_module_lsp_is_comment(cl_module_std_str_Str line) {
         return cl_module_std_str_starts_with(cl_module_std_str_trim_start(line), slice_of__const_char("//", sizeof("//") - 1, 0, SIZE_MAX));
     }
-#line 217 "clc/lsp/describe.c-l"
+#line 227 "clc/lsp/describe.c-l"
     // A comment line's text: without // (or ///) and one space.
     static void cl_module_lsp_add_comment_line(cl_module_std_str_Str line, cl_module_std_str_Buf *out) {
         cl_module_std_str_Str s = slice_part__const_char(line, cl_module_lsp_comment_start(line) + 2, SIZE_MAX);
@@ -66338,7 +66348,7 @@ return cl_24926735146765970685_ret; }
         *(out) = cl_module_std_str_add(*out, cl_module_std_str_trim_end(s));
         *(out) = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(*out, '\n');
     }
-#line 226 "clc/lsp/describe.c-l"
+#line 236 "clc/lsp/describe.c-l"
     // The comment in the lines right above line n.
     static void cl_module_lsp_comment_above(cl_module_std_str_Str src, unsigned n, cl_module_std_str_Buf *out) {
         if (n < 2) return;
@@ -66360,7 +66370,7 @@ return cl_24926735146765970685_ret; }
         while (first > 1 && cl_module_lsp_is_comment(cl_module_lsp_line_of(src, first - 1))) first--;
         for (unsigned k = first; k < n; k++) cl_module_lsp_add_comment_line(cl_module_lsp_line_of(src, k), out);
     }
-#line 248 "clc/lsp/describe.c-l"
+#line 258 "clc/lsp/describe.c-l"
     // The one after the code of line n, and its next lines.
     static void cl_module_lsp_comment_beside(cl_module_std_str_Str src, unsigned n, cl_module_std_str_Buf *out) {
         cl_module_std_str_Str line = cl_module_lsp_line_of(src, n);
@@ -66372,7 +66382,7 @@ return cl_24926735146765970685_ret; }
             cl_module_lsp_add_comment_line(cl_module_lsp_line_of(src, k), out);
         }
     }
-#line 260 "clc/lsp/describe.c-l"
+#line 270 "clc/lsp/describe.c-l"
     // The comment written at what u is, into *out.
     static void cl_module_lsp_comment_of(const cl_module_types_Use *u, cl_module_std_str_Buf *out) {
         if (!u->file) return;
@@ -66402,9 +66412,9 @@ return cl_24926735146765970685_ret; }
             if (!out->len && !inside) cl_module_lsp_comment_beside(slice_const__char(src), line, out);
         }
         while (out->len && (*out).ptr[out->len - 1] == '\n') *(out) = cl_module_std_list_pop__char__0__cl_module_std_heap_Heap(*out, NULL);
-#line 265 "clc/lsp/describe.c-l"
+#line 275 "clc/lsp/describe.c-l"
               cl_module_std_mem_free(src.ptr);
-#line 288 "clc/lsp/describe.c-l"
+#line 298 "clc/lsp/describe.c-l"
 
     }
 #line 11 "clc/lsp/place.c-l"

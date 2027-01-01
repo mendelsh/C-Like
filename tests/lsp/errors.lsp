@@ -1,5 +1,6 @@
 # errors while typing: clc's own, then the C compiler's; each one in its
 # file, and gone when it is mended
+#lines
 open page.c-l
 edit page.c-l all.push(one); ==> all.push(one)
 edit page.c-l all.push(one)\n ==> all.push(one, two);\n

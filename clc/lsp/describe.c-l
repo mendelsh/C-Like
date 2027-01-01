@@ -94,11 +94,21 @@ static {
         size_t end = item.last + 1;
         if (func.kind == ast.FUNC && func.kids.len) end = func.kids[0].first;
         else if (text.is_punct(&f.tokens[item.last], ";")) end = item.last;
-        // (a C header's __attribute__ and the like: nothing to read)
-        for (size_t i = item.first; f.is_header && i < end; i++) {
-            if (str.starts_with(f.tokens[i].text, "__attribute") || str.starts_with(f.tokens[i].text, "__asm")) end = i;
+        // (a C header's __attribute__((...)) and the like: nothing to read)
+        size_t first = item.first;
+        for (size_t i = first; f.is_header && i < end; i++) {
+            str.Str t = f.tokens[i].text;
+            if (!str.starts_with(t, "__attribute") && !str.starts_with(t, "__asm") && !str.eq(t, "__declspec")) continue;
+            if (first < i) {
+                add_tokens(f, first, i, out);
+                out.push(' ');
+            }
+            while (i + 1 < end && !text.is_open(&f.tokens[i])) i++;
+            i = text.is_open(&f.tokens[i]) ? text.match(f.tokens, i) : end;
+            first = i + 1;
         }
-        add_tokens(f, item.first, end, out);
+        if (first < end) add_tokens(f, first, end, out);
+        while (out.len && (*out)[out.len - 1] == ' ') out.len--;
     }
 
     // What u is, as C-Like writes it. whole: a struct with its fields.
@@ -163,10 +173,10 @@ static {
         }
         case types.LOOK_TYPE: {
             // (a short typedef: all of it)
-            bool small = item && text.is_name(&f.tokens[item.first], "typedef") && item.last - item.first < 16;
+            bool is_short = item && text.is_name(&f.tokens[item.first], "typedef") && item.last - item.first < 16;
             if (!item) out.add(u.name);
             else if (is_function(item)) add_statement(f, u.def, out);
-            else if (!whole) add_tokens(f, item.first, small ? item.last : u.def + 1, out);
+            else if (!whole) add_tokens(f, item.first, is_short ? item.last : u.def + 1, out);
             else if (f.is_header) add_tokens(f, item.first, item.last, out);
             else add_lines(f, f.tokens[item.first].line, f.tokens[item.last].line, out);
             return;
