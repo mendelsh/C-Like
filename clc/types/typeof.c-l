@@ -1,5 +1,7 @@
 // typeof(x) with x an expression: the type x has. The type reader
-// (tree.c-l) reads tokens and knows no variables; the walk does.
+// (tree.c-l) reads tokens and knows no variables; the walk does. (A type
+// it can tell, typeof(vec.vec3) or typeof(int[..]), the reader reads
+// itself: typeof_type.)
 #module types
 
 #import std/str
@@ -12,7 +14,7 @@
 // type in its place (typeof(x) *p: a pointer to it). t itself if there is
 // none, or clc can't tell.
 Type *typeof_filled(Typer *w, ast.Node *n, Type *t) {
-    if (!t || !n.kids.len) return t;
+    if (!t) return t;
     if (t.elem) {
         Type *in = typeof_filled(w, n, t.elem);
         if (in == t.elem) return t;
@@ -27,9 +29,12 @@ Type *typeof_filled(Typer *w, ast.Node *n, Type *t) {
         for (size_t k = 0; k < n.kids.len; k++) {
             if (n.kids[k].first == i + 2) x = n.kids[k];
         }
-        if (!x) return t;
-        Type *is = expr_type(w, x);
-        if (unknown(is)) is = written(w.f, x.first, x.last + 1);     // typeof(vec.vec3)
+        // (not a kid: a name the parser knows as a type's; the walk has the
+        // typedefs' names with the variables', so one that hides it wins)
+        Var *v = x ? NULL : find_var(w, w.toks[i + 2].text);
+        size_t close = text.match(w.toks, i + 1);
+        Type *is = x ? expr_type(w, x) : v ? v.type : NULL;
+        if (unknown(is)) is = written(w.f, i + 2, close);            // typeof(Point)
         if (unknown(is)) return t;
         bool bare = str.eq(w.toks[i].text, "typeof_unqual");
         if (bare) is = without_top_const(is);

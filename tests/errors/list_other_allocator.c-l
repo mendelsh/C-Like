@@ -1,0 +1,9 @@
+#import std/list
+#import std/arena
+int main(void) {
+    arena.Arena a = {};
+    [int]list.List l = {};
+    l = list.with(&a);
+    l.push(1);
+    return 0;
+}

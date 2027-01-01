@@ -1,0 +1,10 @@
+#module disc
+#import std/str
+struct Step { double x; const char *why; double y; };
+struct Disc { double x, y; };
+void move(Disc *d, Step by, int times = 1) {
+    d.x += by.x * times;
+    d.y += by.y * times;
+}
+int sum(Disc *d, const int v[..], const int w[..] = {}) { return (int)(d.x * 100) + (int)v.len * 10 + (int)w.len; }
+size_t length(const Disc *d, str.Str s) { return s.len * (d.x > 0 ? 2 : 1); }

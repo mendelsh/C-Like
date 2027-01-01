@@ -761,6 +761,45 @@ static {
         slice_helper_at(w, helper, elem, base.first);
     }
 
+    // The generic t is a version of, through typedefs; NULL if it isn't.
+    const Type *version_of(const Type *t) {
+        for (int guard = 0; t && t.kind != TY_GENERIC && is_typedef_name(t) && guard < 32; guard++) t = typedef_of(t);
+        return t && t.kind == TY_GENERIC && t.def_file ? t : NULL;
+    }
+
+    // arg, of type at, goes where a st is wanted, and they are versions of
+    // one generic that is a slice in C (a list.List) with other types given,
+    // like its allocator: C would take it (both are a slice__int), and the
+    // first push would use the wrong one. An error then.
+    bool other_version(Typer *w, ast.Node *arg, const Type *at, const Type *st) {
+        const Type *a = version_of(at), *b = version_of(st);
+        if (!a || !b || a.def_file != b.def_file || a.def_tok != b.def_tok || a.args.len != b.args.len) return false;
+        bool other = false;
+        for (size_t k = 0; k < a.args.len; k++) {
+            bool value = a.args[k].kind == TY_VALUE || b.args[k].kind == TY_VALUE;
+            if (!value && !has_param(a.args[k]) && !has_param(b.args[k]) && !same_c(a.args[k], b.args[k])) other = true;
+        }
+        if (!other) return false;
+        str.Buf ta = {}, tb = {}, msg = {};
+        defer {
+            ta.free();
+            tb.free();
+            msg.free();
+        }
+        type_text(a, &ta);
+        type_text(b, &tb);
+        char what[64];
+        expr_text(w, arg, what, sizeof what);
+        msg.add(str.from_c(what));
+        msg.add(" is a ");
+        msg.add(ta);
+        msg.add(", but a ");
+        msg.add(tb);
+        msg.add(" goes here: give both the same types in [ ]");
+        error_w(w, arg.first, str.c(&msg));
+        return true;
+    }
+
     // arg is an array or a string where slice type st is wanted: written
     // as slice_of__int(a, sizeof(a) / sizeof(a)[0], 0, SIZE_MAX), or with
     // brace (an initializer, also of a global) as { a, sizeof(a) /
@@ -777,6 +816,7 @@ static {
             return;
         }
         Type *at = expr_type(w, arg);
+        if (other_version(w, arg, at, st)) return;
         Type *want_e = slice_elem(st), *have = slice_elem(at);
         // "abc" itself can't be written to (C keeps it in read-only memory):
         // a slice that isn't const gets a copy, (char[]){"abc"}, like C's
@@ -1527,6 +1567,7 @@ static {
             use_file_now = w.f;
             use_tok_now = n.first;
         }
+        if (w.copy_texts && !w.print && !w.in_generic && (n.flags & ast.CLIKE)) iter_versions(w, n);
         switch (n.kind) {
         case ast.FUNC: {
             ast.Node *nested = w.nested;
@@ -1581,6 +1622,15 @@ static {
                 if (u && u.kind == TY_PARAM) {
                     type_visit(w, callee.kids[0]);
                     visit_kids(w, n, 1);
+                    // b.move({1, 0, 0}), b.sum(array), b.name("abc"): rewritten with
+                    // the parameters' types, which each version knows
+                    for (size_t j = 1; j < n.kids.len && w.open_snap && !w.print; j++) {
+                        ast.Node *arg = n.kids[j];
+                        while (arg.kind == ast.PAREN && arg.kids.len == 1) arg = arg.kids[0];
+                        if (arg.kind == ast.INIT_LIST || is_string(w, arg) || is_array(expr_type(w, arg))) {
+                            gen_of(w.f).snaps[w.open_snap - 1].open_ops = true;
+                        }
+                    }
                     if (!w.print) inner_recv(w.f, w.f.tree.kids[w.item], n, x0);
                     return;
                 }

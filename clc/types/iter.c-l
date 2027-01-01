@@ -163,6 +163,18 @@ static {
         }
     }
 
+    // The versions the c-like types written in node n need in this copy
+    // ([t]list.List l, t[..] s: with the field's type).
+    void iter_versions(Typer *w, ast.Node *n) {
+        if (n.kind == ast.TYPE) {
+            tree_versions(gen_file(w), written(w.f, n.first, n.last + 1), gen_item(w));
+        } else if (n.kind == ast.DECL) {
+            TyDecl d;
+            if (!read_decl_resolved(w.f, n.first, n.last + 1, &d)) return;
+            for (size_t k = 0; k < d.names.len; k++) tree_versions(gen_file(w), d.names[k].type, gen_item(w));
+        }
+    }
+
     // In a copy for a field whose type has a part after the name (int[3]
     // a, int (*p)[3]): a declaration t v, w; in the block becomes int v[3],
     // w[3], or int (*v)[3], (*w)[3] (t: the type's words, each name: with
@@ -245,16 +257,12 @@ bool field_iter_call(Typer *w, ast.Node *n) {
             iter_decls(w, block, tn, words, around[words.len..mark], around[mark + 1..], &c,
                        block.first);
         }
-        IterBound was = iter_bound;
-        iter_bound.file = w.f;
-        iter_bound.first = block.first;
-        iter_bound.last = block.last;
-        iter_bound.name = tn;
-        iter_bound.type = fields[k].type;
+        c.bound = {w.f, block.first, block.last, tn, fields[k].type};
+        IterBound was = iter_bind(c.bound);
         w.iter_n = nn;
         w.iter_field = fields[k].name;
         type_copy(w, block, &c);                     // (t is another type in each)
-        iter_bound = was;
+        iter_bind(was);
         use.copies.push(c);
     }
     w.iters.push(use);
@@ -317,7 +325,7 @@ bool field_iter_enum_call(Typer *w, ast.Node *n) {
         if (t.kind != text.NAME) continue;           // (a constant, then its = value)
         const char *in_c = i < g.replace.len ? g.replace[i] : NULL;
         IterCopy c = {};
-        IterNames names = { w.toks[name].text, in_c ? str.from_c(in_c) : t.text, t.text, "", "" };
+        IterNames names = { w.toks[name].text, in_c ? str.from_c(in_c) : t.text, own_word(t.text), "", "" };
         iter_texts(w, block, &names, &c);
         w.iter_n = "";
         type_copy(w, block, &c);

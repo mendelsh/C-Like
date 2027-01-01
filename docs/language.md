@@ -680,6 +680,9 @@ type). `type.kind(x, struct)` / `union` / `enum` / `*` / `[]` / `[..]`: any of t
 kind. `_Static_assert(0, "why")` in a branch a generic's copy keeps is
 reported by clc at that use.
 
+In `field.ITER`'s block `t` is a type like any other (`[t]list.List l`, `t[..]`),
+and `defer`, `return`, `break` and `continue` work as they do around it.
+
 `field.ITER_ENUM(E, c, { ... })` does the same for an enum's constants: `c` is
 the constant, `#c` its name. `type.name(x)` is a type's own name as a string
 (`"Point"` for `geo.Point`); as a default value it is each call's own. Both go
@@ -813,7 +816,7 @@ like) before the first `#include` is moved to the very top of the C.
 | a module function C calls by its own name | `#import c` then `int c.b3_twice(int x) { ... }`: its C name is `b3_twice` (never made `static`) |
 | a struct a C header names (`typedef struct Counter Counter;`) | define it in the module, `struct Counter { ... };`: it keeps its C name (it is the header's type) |
 | a C header's macro-made template (`#define NAME ...` then `#include "verstable.h"`) | put the `#define`s and the `#include` in a C header of your own: a module's `#define` is `cl_module_m_NAME` in C |
-| the type of a value | `typeof(l[0]) x = l[0];` (any expression: `typeof(b.all[0]) *p`), in functions and generics (in a macro: `__typeof__`, for MSVC) |
+| the type of a value | `typeof(l[0]) x = l[0];` (any expression, `typeof(b.all[0]) *p`, or a type, `typeof(int[..])`), in functions and generics (in a macro: `__typeof__`, for MSVC) |
 | GNU C (labels as values, `asm`, `__attribute__`) | passes through to the C compiler |
 | look at the GPU's code | `clc -print-spirv foo.c-l` |
 | look at the C | `clc -emit-c foo.c-l` (or `-print-c`); `#line`s point at the `.c-l` |
@@ -857,9 +860,12 @@ clc's. `$` can't be part of a name. `#module`, `#import`, `#generic`,
 - **`-D` doesn't reach module macros** (they are renamed).
 - **A macro before a function's type** (`COLD Slot *f(...)`) may only give
   attributes and words like `inline`, in every `#if` branch that defines it.
-- **An enum or a typedef declared inside a function** can't be a slice's item
-  or a generic's argument (`[Kind]list.List`): declare it at the top level. A
-  struct can, unless it uses a local variable or a generic's `T`.
+- **A type declared inside a function** can be a slice's item or a generic's
+  argument (`[Kind]list.List`), unless it uses a local variable or a generic's
+  `T`, or is an enum declared together with a variable (`enum Kind { A } k;`):
+  declare those at the top level.
+- **A `static` list of lists** (or of structs with a slice in them) works in a
+  plain function, not in a generic one: declare it at the top level there.
 - **Errors**: some mistakes are reported by the C compiler on the generated
   C; `#line` points them at your `.c-l` line, but the wording is C's.
 - Not decided yet: named arguments, closures (nested functions that use

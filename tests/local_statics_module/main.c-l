@@ -1,0 +1,35 @@
+// A function's own static lists of lists in a module, an inline function and
+// a nested one, with a struct declared there; local enums of one name.
+#include <stdio.h>
+#import tab
+#import std/list
+static int all(void) {
+    static const struct Item { const char *s; const int v[..]; } items[] = {
+        {"one", {1}},
+        {"two", {1, 2}},
+    };
+    static const struct { const char *s; const int v[..]; } anon[2] = {{"p", {5}}, {"q", {6, 7}}};
+    int inner(int k) {
+        static const int deep[..][..] = {{7}, {8, 9}};
+        return deep[1][k];
+    }
+    enum Way { UP, DOWN };
+    struct Move { Way way; int n; };
+    Move moves[..] = {{UP, 1}, {DOWN, 2}};
+    int z = 0;
+    for (size_t i = 0; i < 2; i++) z += (int)items[i].v.len + anon[i].v[0];
+    return z * 100 + inner(1) + (int)moves.len * 1000 + moves[1].way;
+}
+static const char *way_name(int i) {
+    enum Way { LEFT, RIGHT };
+    [Way]list.List l = {};
+    defer l.free();
+    l.push(LEFT);
+    l.push(i ? RIGHT : LEFT);
+    Way w = l[1];
+    return w == RIGHT ? "right" : "left";
+}
+int main(void) {
+    printf("%d %d %d %s %s\n", tab.pick(0, 1), tab.two(0), all(), way_name(1), way_name(0));
+    return 0;
+}

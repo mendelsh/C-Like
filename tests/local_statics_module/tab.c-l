@@ -1,0 +1,15 @@
+#module tab
+#import std/str
+struct Row { str.Str name; const int at[..]; };
+inline int pick(int i, int k) {
+    static const Row rows[..] = {{"a", {1, 2}}, {"b", {3, 4}}};
+    static const int g[..][..] = {{1, 2}, {3}};
+    return rows[i].at[k] + (int)rows[i].name.len + g[1][0];
+}
+static {
+    int hidden(int k) {
+        static const int g[..][..] = {{10, 20}, {30}};
+        return g[0][k];
+    }
+}
+int two(int k) { return hidden(k) + pick(1, k); }
