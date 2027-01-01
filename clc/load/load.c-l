@@ -543,9 +543,11 @@ static {
             ok = f.tree != NULL;
             if (missing) d.forget(said);         // (its types' names make no sense)
             // (a function's own structs go to the top: parsed again)
-            if (ok && !on && names.move_local_types(prog, f, d, &ok)) {
+            if (ok && names.move_local_types(prog, f, d, &ok)) {
+                said = d.all.len;
                 f.tree = ast.parse(f.path, f.tokens, type_names, d, &prog.mem);
                 ok = f.tree != NULL;
+                if (on) d.forget(said);          // (its errors were said the first time)
             }
             if (ok) mark_known(f, k);
             if (ok) hide_defaults(f);

@@ -36,3 +36,12 @@ int main(void) {
     printf("%zu %d %d %f\n", text.len, best, shapes.PAGE, spot.x);
     return shapes.total(all) == 9 ? 0 : 1;
 }
+
+// Types of its own.
+int inside(int n) {
+    enum Side { LEFT, RIGHT = 4 };
+    struct Spot2 { int x; };           // only here
+    struct Spot2 at = {n};
+    enum Side side = RIGHT;
+    return at.x + side;
+}

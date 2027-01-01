@@ -293,6 +293,7 @@ static {
             mem.free(src.ptr);
             str.Buf msg = {}, key = {};
             our_names(j.prog, s.msg, &msg);
+            written_names(&msg);
             key.add(path);
             key.push(':');
             key.add_uint(from.line);

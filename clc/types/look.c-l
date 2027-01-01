@@ -56,8 +56,15 @@ struct Looked {
 
 static {
 
+    // A name as it was written: one declared in a function is NAME__in_FUNC
+    // once it is moved to the top of the file (names/local_types.c-l).
+    str.Str as_written(str.Str name) {
+        size_t at = str.find(name, "__in_");
+        return at == str.NONE || at == 0 ? name : name[0..at];
+    }
+
     void add_use(Typer *w, size_t tok, Look what, program.File *file, size_t def, const Type *type) {
-        w.looked.uses.push({tok, 0, w.toks[tok].text, what, file, def, type});
+        w.looked.uses.push({tok, 0, as_written(w.toks[tok].text), what, file, def, type});
     }
 
     bool is_marker(const text.Token *t) {
@@ -315,6 +322,62 @@ static {
         return false;
     }
 
+    // The open bracket that closes at token i.
+    size_t opening(program.File *f, size_t i) {
+        int depth = 0;
+        for (size_t k = i; k > 0; k--) {
+            if (text.is_close(&f.tokens[k])) depth++;
+            if (text.is_open(&f.tokens[k]) && --depth == 0) return k;
+        }
+        return 0;
+    }
+
+    // Is the { at token open an enum's?
+    bool is_enum_body(program.File *f, size_t open) {
+        return text.is_punct(&f.tokens[open], "{") && open > 1 &&
+               (text.is_name(&f.tokens[open - 1], "enum") || text.is_name(&f.tokens[open - 2], "enum"));
+    }
+
+    // The types and enum constants declared in the function around token i
+    // that can be used there, the nearest first. (The ones clc moves to the
+    // top of the file are among the file's.)
+    void local_names(program.File *f, size_t i, [Use]list.List *out) {
+        ast.Node *item = NULL;
+        for (size_t k = 0; f.tree && k < f.tree.kids.len && !item; k++) {
+            ast.Node *n = f.tree.kids[k];
+            if (n.first <= i && i <= n.last) item = n;
+        }
+        ast.Node *func = item && item.kind == ast.GENERIC_DEF && item.kids.len ? item.kids[0] : item;
+        if (!func || func.kind != ast.FUNC || !func.kids.len || i <= func.kids[0].first) return;
+        size_t last = i;                             // (a declaration around i: its names too)
+        while (last < func.kids[0].last && !text.is_punct(&f.tokens[last], ";")) last++;
+        size_t end = f.tokens.len;                   // the ; of the statement k is in
+        for (size_t k = last; k > func.kids[0].first; k--) {
+            const text.Token *t = &f.tokens[k];
+            if (text.is_punct(t, ";")) end = k;
+            size_t body_end = k;
+            bool closes = text.is_close(t);
+            if (closes) k = opening(f, k);
+            if (text.is_punct(&f.tokens[k], "{") && is_enum_body(f, k)) {
+                if (!closes) body_end = text.match(f.tokens, k);
+                for (size_t c = k + 1; c < body_end; c++) {
+                    bool starts = text.is_punct(&f.tokens[c - 1], "{") || text.is_punct(&f.tokens[c - 1], ",");
+                    if (!starts || f.tokens[c].kind != text.NAME) continue;
+                    out.push({c, 0, f.tokens[c].text, LOOK_CONSTANT, f, c, NULL});
+                }
+            }
+            if (closes) continue;
+            bool tag = text.is_name(t, "struct") || text.is_name(t, "union") || text.is_name(t, "enum");
+            if (tag && f.tokens[k + 1].kind == text.NAME && text.is_punct(&f.tokens[k + 2], "{")) {
+                out.push({k + 1, 0, f.tokens[k + 1].text, LOOK_TYPE, f, k + 1, NULL});
+            }
+            if (text.is_name(t, "typedef") && end < f.tokens.len) {
+                size_t name = ast.declarator_name(f.tokens, k + 1, end);
+                if (name != NO_TOKEN) out.push({name, 0, f.tokens[name].text, LOOK_TYPE, f, name, NULL});
+            }
+        }
+    }
+
     // What the name t, at token i of f, is: a generic's T, a name of f or
     // its module, one of an open import, of a C header.
     bool plain_name(program.File *f, size_t i, str.Str t, Use *u) {
@@ -322,6 +385,14 @@ static {
         for (size_t k = 0; def && k < def.names.len; k++) {
             if (!str.eq(f.tokens[def.names[k]].text, t)) continue;
             *u = {.what = LOOK_TYPE_NAME, .file = f, .def = def.names[k]};
+            return true;
+        }
+        [Use]list.List locals = {};
+        defer locals.free();
+        if (i != NO_TOKEN) local_names(f, i, &locals);
+        for (size_t k = 0; k < locals.len; k++) {
+            if (!str.eq(locals[k].name, t)) continue;
+            *u = locals[k];
             return true;
         }
         if (in_module(f, t, u)) return true;
@@ -392,7 +463,7 @@ static {
             if (!plain_name(f, i, t.text, &u)) continue;
             u.tok = i;
             u.from = 0;
-            u.name = t.text;
+            u.name = as_written(t.text);
             w.looked.uses.push(u);
         }
     }
@@ -483,7 +554,7 @@ bool look_macro(program.File *f, str.Str prefix, str.Str name, Use *u) {
 static {
 
     void offer([Use]list.List *out, program.File *g, size_t tok, Look what, const Type *type) {
-        str.Str name = g.tokens[tok].text;
+        str.Str name = as_written(g.tokens[tok].text);
         for (size_t i = 0; i < g.renamed.len; i++) {         // (a function's version: its own name)
             if (g.renamed[i].tok == tok) name = g.renamed[i].text;
         }
@@ -619,9 +690,17 @@ void offer_members(program.File *f, const Type *of, [Use]list.List *out) {
     }
 }
 
-// The top-level names f itself declares.
+// The top-level names f itself declares (not the ones of its functions).
 void offer_file(program.File *f, [Use]list.List *out) {
     offer_top(out, f, true);
+    size_t n = 0;
+    for (size_t i = 0; i < out.len; i++) {
+        const Use *u = &(*out)[i];
+        str.Str t = f.tokens[u.def].text;
+        bool moved = u.what != LOOK_MACRO && as_written(t).len < t.len;
+        if (!moved) (*out)[n++] = *u;
+    }
+    out.len = n;
 }
 
 // The names file f may use of module m: after  list.
@@ -634,6 +713,11 @@ void offer_module(program.File *f, program.File *m, [Use]list.List *out) {
 // The names f may use anywhere: its own, its module's, open imports',
 // its C headers', and its imports' prefixes.
 void offer_names(program.File *f, [Use]list.List *out) {
+    for (size_t i = 0; i < f.tokens.len; i++) {
+        if (!is_marker(&f.tokens[i])) continue;
+        local_names(f, i, out);
+        break;
+    }
     offer_module(f, f, out);
     for (size_t k = 0; k < f.imports.len; k++) {
         program.Import *im = &f.imports[k];

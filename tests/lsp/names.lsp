@@ -36,3 +36,15 @@ hover page.c-l next|(after
 open shapes.c-l
 hover shapes.c-l sec|ret() -
 definition shapes.c-l all[i].si|de
+# what is declared in a function
+close page.c-l
+open page.c-l
+hover page.c-l struct Spo|t2 at
+hover page.c-l int n) {\n    enum Si|de
+hover page.c-l = RIG|HT
+hover page.c-l at|.x
+hover page.c-l at.|x
+definition page.c-l struct Spo|t2 at
+definition page.c-l at.|x
+references page.c-l struct Spo|t2 at
+references page.c-l = RIG|HT

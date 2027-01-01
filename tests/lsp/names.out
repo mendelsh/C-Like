@@ -138,4 +138,40 @@ hover shapes.c-l sec|ret() -
 
 definition shapes.c-l all[i].si|de
   shapes.c-l:8:9-13
+errors page.c-l none
+errors page.c-l none
+hover page.c-l struct Spo|t2 at
+  at 44:12-17
+  struct Spot2 { int x; };           // only here
+
+  only here
+
+hover page.c-l int n) {\n    enum Si|de
+  at 42:10-14
+  enum Side { LEFT, RIGHT = 4 }
+
+hover page.c-l = RIG|HT
+  at 45:22-27
+  RIGHT = 4
+
+hover page.c-l at|.x
+  at 46:12-14
+  struct Spot2 at
+
+hover page.c-l at.|x
+  at 46:15-16
+  int x
+
+  only here
+
+definition page.c-l struct Spo|t2 at
+  page.c-l:43:12-17
+definition page.c-l at.|x
+  page.c-l:43:24-25
+references page.c-l struct Spo|t2 at
+  page.c-l:43:12-17
+  page.c-l:44:12-17
+references page.c-l = RIG|HT
+  page.c-l:42:23-28
+  page.c-l:45:22-27
 ended

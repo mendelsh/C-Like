@@ -85,4 +85,12 @@ complete page.c-l #import |\n ? std shapes page
   std
   shapes
   no page
+errors page.c-l
+  3:1-2 error: expected a name after #module / #import / #generic (#import "x.h" is C's)
+  48:5-11 error: unexpected 'return' (is a ';' missing at the end of line 47?)
+complete page.c-l side = R| ? RIGHT LEFT Side at
+  RIGHT: RIGHT = 4
+  LEFT: LEFT
+  Side: enum Side { LEFT, RIGHT = 4 }
+  at: struct Spot2 at
 ended

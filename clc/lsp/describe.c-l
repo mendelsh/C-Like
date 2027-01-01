@@ -59,6 +59,35 @@ static {
         out.len--;
     }
 
+    bool is_function(ast.Node *item) {
+        if (item.kind == ast.GENERIC_DEF && item.kids.len) item = item.kids[0];
+        return item.kind == ast.FUNC;
+    }
+
+    // The declaration in a function that declares the type at token tok: from
+    // its typedef, or the struct, union or enum right before it.
+    void add_statement(program.File *f, size_t tok, str.Buf *out) {
+        size_t first = tok > 0 ? tok - 1 : tok, end = tok;
+        const text.Token *next = &f.tokens[tok + 1];
+        for (size_t k = first; !text.is_punct(next, "{") && k > 0 && !text.is_punct(&f.tokens[k], ";"); k--) {
+            if (text.is_name(&f.tokens[k], "typedef")) {
+                first = k;
+                break;
+            }
+            if (text.is_close(&f.tokens[k])) {           // (a typedef's { })
+                int depth = 0;
+                for (; k > 0; k--) {
+                    if (text.is_close(&f.tokens[k])) depth++;
+                    if (text.is_open(&f.tokens[k]) && --depth == 0) break;
+                }
+            }
+        }
+        while (f.tokens[end].kind != text.END && !text.is_punct(&f.tokens[end], ";")) {
+            end = text.is_open(&f.tokens[end]) ? text.match(f.tokens, end) + 1 : end + 1;
+        }
+        add_tokens(f, first, end, out);
+    }
+
     // A function's head: everything before its { } or its ;.
     void add_head(program.File *f, ast.Node *item, str.Buf *out) {
         ast.Node *func = item.kind == ast.GENERIC_DEF && item.kids.len ? item.kids[0] : item;
@@ -74,6 +103,25 @@ static {
 
     // What u is, as C-Like writes it. whole: a struct with its fields.
     void describe(const types.Use *u, bool whole, str.Buf *out) {
+        add_description(u, whole, out);
+        written_names(out);
+    }
+
+    // The names clc gives to what is declared in a function (Spot__in_go) as
+    // they were written (Spot), in b.
+    void written_names(str.Buf *b) {
+        size_t n = 0;
+        for (size_t i = 0; i < b.len;) {
+            if (i > 0 && is_word((*b)[i - 1]) && str.starts_with((*b)[i..], "__in_")) {
+                while (i < b.len && is_word((*b)[i])) i++;
+                continue;
+            }
+            (*b)[n++] = (*b)[i++];
+        }
+        b.len = n;
+    }
+
+    void add_description(const types.Use *u, bool whole, str.Buf *out) {
         program.File *f = u.file;
         ast.Node *item = f && u.def != ast.NO_TOKEN ? item_of(f, u.def) : NULL;
         switch (u.what) {
@@ -117,6 +165,7 @@ static {
             // (a short typedef: all of it)
             bool small = item && text.is_name(&f.tokens[item.first], "typedef") && item.last - item.first < 16;
             if (!item) out.add(u.name);
+            else if (is_function(item)) add_statement(f, u.def, out);
             else if (!whole) add_tokens(f, item.first, small ? item.last : u.def + 1, out);
             else if (f.is_header) add_tokens(f, item.first, item.last, out);
             else add_lines(f, f.tokens[item.first].line, f.tokens[item.last].line, out);
@@ -226,7 +275,8 @@ static {
             const text.Token *t = &u.file.tokens[u.def];
             ast.Node *item = item_of(u.file, u.def);
             bool inside = u.what == types.LOOK_FIELD || u.what == types.LOOK_CONSTANT ||
-                          (u.what == types.LOOK_VARIABLE && item && item.kind != ast.DECL);
+                          (u.what == types.LOOK_VARIABLE && item && item.kind != ast.DECL) ||
+                          (u.what == types.LOOK_TYPE && item && is_function(item));
             unsigned line = item && !inside ? u.file.tokens[item.first].line : t.line;
             if (u.what == types.LOOK_MACRO) line = t.line;
             if (inside) comment_beside(src, line, out);

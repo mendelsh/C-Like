@@ -24,3 +24,6 @@ edit page.c-l #import std/list ==> #import std/list\n#import std/
 complete page.c-l #import std/| ? list str physics nothing
 edit page.c-l #import std/\n ==> #import \n
 complete page.c-l #import |\n ? std shapes page
+# types and constants of the function it is in
+edit page.c-l side = RIGHT; ==> side = R
+complete page.c-l side = R| ? RIGHT LEFT Side at
