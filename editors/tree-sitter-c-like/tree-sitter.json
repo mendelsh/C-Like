@@ -1,0 +1,19 @@
+{
+  "grammars": [
+    {
+      "name": "c_like",
+      "camelcase": "CLike",
+      "scope": "source.c-like",
+      "path": ".",
+      "file-types": ["c-l"],
+      "injection-regex": "^(c-like|c-l)$"
+    }
+  ],
+  "metadata": {
+    "version": "0.1.0",
+    "license": "MIT",
+    "description": "C-Like grammar for tree-sitter",
+    "links": { "repository": "https://github.com/mendelsh/C-Like" }
+  },
+  "bindings": {}
+}

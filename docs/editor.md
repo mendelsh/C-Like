@@ -28,6 +28,33 @@ it always does (next to `clc`, one folder up, or `CLC_HOME`).
 Options that a program needs go with it:
 `clc -lsp -I include -DDEBUG=1 -M ../shared`.
 
+## Zed
+
+The extension is in `editors/zed`, not in Zed's own list, so it is installed
+from this folder. It needs [Rust](https://rustup.rs) (with `rustup`), and
+fetches what else Zed builds it with the first time (about 220 MB).
+
+1. Here: `make && make zed`. It prints a folder, `build/zed`.
+2. In Zed, open the command palette (ctrl-shift-p), choose
+   `zed: install dev extension` and pick that folder.
+3. Open a `.c-l` file: it has colors, and `clc` starts with it.
+
+Zed takes the `clc` in your `PATH`. For another one, or for options, in Zed's
+settings (`zed: open settings`):
+
+```json
+"lsp": {
+  "c-like": {
+    "binary": { "path": "/folder/of/c-like/build/clc", "arguments": ["-lsp"] }
+  }
+}
+```
+
+If it doesn't work, `dev: open language server logs` shows what `clc` and Zed
+said to each other, and `zed: open log` why an extension didn't build. After a
+change in `editors/`: `make zed` again, then "Rebuild" in Zed's list of
+extensions. Keep this folder where it is: Zed uses it in place.
+
 ## Good to know
 
 - A file of a folder module (`shapes/a.c-l` with `#module shapes`) is checked

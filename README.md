@@ -61,7 +61,9 @@ short syntax sheet.
 ## In an editor
 
 `clc -lsp` is a language server: errors while you type, hover, go to
-definition, completion. How to set it up: [docs/editor.md](docs/editor.md).
+definition, completion. For the Zed editor there is an extension with colors
+too: `make zed`, then `zed: install dev extension` in Zed, with `build/zed`.
+More about both: [docs/editor.md](docs/editor.md).
 
 ## Modules
 

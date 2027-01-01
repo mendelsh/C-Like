@@ -12,6 +12,7 @@
 #                    triangle: the smallest gpu.draw; texture: a picture on a
 #                    square; cube: a lit cube drawn by the GPU, saved as a .bmp;
 #                    window: the cube in a window, turned by the keys)
+#   make zed         build/zed, to install in the Zed editor (docs/editor.md)
 #   make bootstrap   bootstrap/clc.c written again from clc/ (do it now and
 #                    then, when the language clc is written in changes)
 
@@ -47,6 +48,10 @@ test: build/runtests
 std: $(BIN)
 	$(BIN) -o build/std_all tests/std_all.c-l
 
+# the extension for the Zed editor, as Zed installs it
+zed:
+	sh editors/zed/prepare.sh
+
 # examples/: each program built (not run: some need a GPU); examples/nbody
 # then runs as examples/nbody [bodies] [steps]
 EXAMPLES := $(patsubst %.c-l,%,$(wildcard examples/*.c-l))
@@ -63,4 +68,4 @@ bootstrap: $(BIN)
 clean:
 	rm -rf build
 
-.PHONY: test clean bootstrap examples std
+.PHONY: test clean bootstrap examples std zed

@@ -1,0 +1,14 @@
+id = "c-like"
+name = "C-Like"
+version = "0.1.0"
+schema_version = 1
+authors = ["mendelsh"]
+description = "C-Like (.c-l files): colors, errors while typing, hover, go to definition, completion."
+repository = "https://github.com/mendelsh/C-Like"
+
+[language_servers.c-like]
+name = "clc"
+languages = ["C-Like"]
+
+# The grammar's own part ([grammars.c_like]) is written by prepare.sh: Zed
+# takes a grammar from a git repository, here one it makes on this computer.

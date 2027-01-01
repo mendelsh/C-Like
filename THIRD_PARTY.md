@@ -32,3 +32,7 @@ These ask for nothing:
 
 Only for the tests, in no program: the Liberation Sans font (`tests/fonts/`,
 SIL Open Font License) and the test vectors of mlkem-native and mldsa-native.
+
+Only for editors, in no program: `editors/tree-sitter-c-like` is made from
+[tree-sitter-c](https://github.com/tree-sitter/tree-sitter-c), Max Brunsfeld and
+others (MIT, its `LICENSE` there).
