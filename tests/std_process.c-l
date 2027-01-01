@@ -162,6 +162,7 @@ int main(int argc, char **argv) {
     printf("in a folder: %d, made there %s, not here %s\n", code, yes(size_of("process_folder/process_made.txt") == 4),
            yes(size_of("process_made.txt") < 0));
     remove("process_folder/process_made.txt");
+    remove("process_folder");
 
     const char *t = "process_ticks.txt";
     str.Str ticks = str.from_c(t);
