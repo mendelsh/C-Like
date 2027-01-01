@@ -2,7 +2,8 @@
 // Clustered lights: 300 small point lights over a ground with
 // boxes on it, drawn by pbr.shade (every pixel every light) and by
 // pbr.shade_clustered (each pixel its cell's): the same picture (within a
-// step of rounding: the lights added in another order); a light behind the
+// step of rounding: the lights added in another order), a spot, one with no
+// end and one under the ground among them; a light behind the
 // camera in no cell, one in view in some; each cell far fewer lights than
 // all of them.
 #import std/gfx
@@ -37,6 +38,11 @@ int main(void) {
     }
     lights[0].pos = (vec.vec3){0, 1, 20};        // (behind the camera)
     lights[1].pos = (vec.vec3){0, 1, -3};        // (in view)
+    lights[2].range = 0;                         // (no end)
+    lights[3].pos = (vec.vec3){1, -0.5f, 0};     // (under the ground: lights none of its top)
+    lights[4].kind = pbr.SPOT;
+    lights[4].pos = (vec.vec3){-1, 1.5f, 1};
+    lights[4].dir = (vec.vec3){0.2f, -1, 0};
     pbr.Sky sky[1] = {pbr.sky()};
     sky[0].strength = 0.1f;
     pbr.Light no_suns[1] = {};

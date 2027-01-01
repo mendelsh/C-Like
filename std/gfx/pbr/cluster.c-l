@@ -201,7 +201,13 @@ vec.vec4 shade_clustered(gfx.Corner c, const Light suns[..], const Light lights[
     uint32_t cell = cell_of(view[0], (vec.vec2){c.at.x, c.at.y}, s.world, eye);
     uint32_t first = cells[2 * cell], count = cells[2 * cell + 1];
     for (uint32_t k = 0; k < count; k++) {
-        Incoming in = incoming(lights[index[first + k]], s.world);
+        // a cell is much larger than a pixel: most of its lights don't reach
+        // this one, or are behind it (they'd add 0: not worked out)
+        uint32_t i = index[first + k];
+        vec.vec3 to = lights[i].pos - s.world;
+        float range = lights[i].range;           // (0: no end)
+        if (vec.dot(to, n) <= 0 || (range > 0 && vec.dot(to, to) >= range * range)) continue;
+        Incoming in = incoming(lights[i], s.world);
         out = out + direct(s, v, in.dir, in.color);
     }
     if (sky_.len) out = out + ambient(s, v, sky_[0]);
