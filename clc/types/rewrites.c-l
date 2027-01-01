@@ -119,9 +119,10 @@ static {
         Type *types[26];
         size_t count;
         bool rotate;                     // has a <<< / >>> helper call
-        size_t twice[24];                // tokens of a default value written twice: the
-        size_t twice_count;              // { and } of a vector's {1, 2, 3} (default_braces)
-        size_t named[12], named_at[12];  // its .x = tokens (the .), each written [0] =
+        size_t braces[96];               // tokens of a default value written as braced[k]:
+        const char *braced[96];          // the { } , of a vector's or a matrix's list,
+        size_t brace_count;              // with C's inner braces (default_braces)
+        size_t named[32], named_at[32];  // its .x = tokens (the .), each written [0] =
         size_t named_count;
     };
 
@@ -274,12 +275,46 @@ static {
             } else if (r) {
                 tt_add(out, str.from_c(r));
             } else {
-                out.text.add(toks[t].text);
-                for (size_t k = 0; k < out.twice_count; k++) {
-                    if (out.twice[k] == t) out.text.add(toks[t].text);
-                }
+                size_t b = 0;
+                while (b < out.brace_count && out.braces[b] != t) b++;
+                out.text.add(b < out.brace_count ? str.from_c(out.braced[b]) : toks[t].text);
             }
         }
+    }
+
+    // Token tok of a default value is written as s (false: no room left).
+    bool brace_as(TText *out, size_t tok, const char *s) {
+        if (out.brace_count == 96) return false;
+        out.braces[out.brace_count] = tok;
+        out.braced[out.brace_count++] = s;
+        return true;
+    }
+
+    // A matrix's { } in a default value, as vec_list_braces: {{1, 2}, {3,
+    // 4}} (columns) is {{{{1, 2}}, {{3, 4}}}} in C, and so is {1, 2, 3, 4}.
+    void default_matrix(program.File *g, ast.Node *items, Type *m, TText *out) {
+        size_t count = items.kids.len, rows, cols, lists = 0;
+        Type *col = mat_column(m), *elem;
+        for (size_t k = 0; k < count; k++) {
+            if (items.kids[k].kind == ast.DESIGNATED) return;
+            if (items.kids[k].kind == ast.INIT_LIST) lists++;
+        }
+        if (count == 1 && lists == 1) return;                // {{...}}
+        if (!vec_type(col, &rows, &elem) || !value_count(m.args[0], &cols) || rows == 0) return;
+        if (lists == count && count > 0) {
+            if (!brace_as(out, items.first, "{{") || !brace_as(out, items.last, "}}")) return;
+            for (size_t k = 0; k < count; k++) default_braces(g, items.kids[k], col, out);
+            return;
+        }
+        // (no more items than columns: they may be columns, named)
+        if (lists || count <= cols || count % rows != 0 || count > rows * cols) return;
+        if (out.brace_count + 2 + count / rows > 96) return;
+        for (size_t k = rows; k < count; k += rows) {
+            if (!text.is_punct(&g.tokens[items.kids[k - 1].last + 1], ",")) return;
+        }
+        brace_as(out, items.first, "{{{{");
+        brace_as(out, items.last, "}}}}");
+        for (size_t k = rows; k < count; k += rows) brace_as(out, items.kids[k - 1].last + 1, "}}, {{");
     }
 
     // The vectors in default value items, a { } for a t: {1, 2, 3} is
@@ -289,16 +324,16 @@ static {
         size_t rows, at[4];
         Type *elem;
         if (vec_generic(t)) {
-            if (!vec_type(t, &rows, &elem) || out.twice_count + 2 > 24) return;
+            if (!vec_type(t, &rows, &elem) || out.brace_count + 2 > 96) return;
             for (size_t k = 0; k < items.kids.len; k++) {
                 ast.Node *kid = items.kids[k];
                 if (kid.kind == ast.INIT_LIST) return;
                 if (kid.kind == ast.DESIGNATED && !vec_item_named(g.tokens, kid, rows, at)) return;
             }
             if (!items.kids.len) return;
-            out.twice[out.twice_count++] = items.first;
-            out.twice[out.twice_count++] = items.last;
-            for (size_t k = 0; k < items.kids.len && out.named_count < 12; k++) {
+            brace_as(out, items.first, "{{");
+            brace_as(out, items.last, "}}");
+            for (size_t k = 0; k < items.kids.len && out.named_count < 32; k++) {
                 ast.Node *kid = items.kids[k];
                 if (kid.kind != ast.DESIGNATED || !text.is_punct(&g.tokens[kid.first], ".")) continue;
                 vec_item_named(g.tokens, kid, rows, at);
@@ -308,14 +343,45 @@ static {
             return;
         }
         Type *rt = real(t);
-        if (!rt || is_slice(t) || mat_generic(t)) return;
+        Type *m = mat_generic(t);
+        if (m) {
+            default_matrix(g, items, m, out);
+            return;
+        }
+        if (!rt || is_slice(t)) return;
+        size_t next = 0;                         // the next field, in order
         for (size_t k = 0; k < items.kids.len; k++) {
             ast.Node *item = items.kids[k];
-            if (item.kind == ast.DESIGNATED) return;
             str.Str field;
-            Type *it = rt.kind == TY_ARRAY ? rt.elem : field_name_at(rt, k, &field) ? field_type(rt, field) : NULL;
+            Type *it = NULL;
+            if (item.kind == ast.DESIGNATED) {   // .up = {0, 1, 0}, [2] = {1, 2, 3}
+                size_t d = item.first;
+                if (text.is_punct(&g.tokens[d], "[")) {
+                    if (rt.kind == TY_ARRAY && text.match(g.tokens, d) == item.op - 1) it = rt.elem;
+                } else if (rt.kind != TY_ARRAY && item.op == d + 2) {
+                    field = g.tokens[d + 1].text;
+                    it = field_type(rt, field);
+                    size_t at_field = field_number(rt, field);
+                    if (at_field != str.NONE) next = at_field + 1;
+                }
+                item = item.kids[0];
+            } else if (rt.kind == TY_ARRAY) {
+                it = rt.elem;
+            } else if (field_name_at(rt, next++, &field)) {
+                it = field_type(rt, field);
+            }
             if (item.kind == ast.INIT_LIST) default_braces(g, item, it, out);
         }
+    }
+
+    // The same for each (type){ ... } written in default value n.
+    void default_literals(program.File *g, ast.Node *n, ast.Node *gdef, Type **types, TText *out) {
+        if (n.kind == ast.COMPOUND && n.kids.len == 2 && n.kids[1].kind == ast.INIT_LIST) {
+            Type *t = written(g, n.kids[0].first, n.kids[0].last + 1);
+            if (t && gdef) t = substitute(g, gdef, types[0..gdef.names.len], t);
+            default_braces(g, n.kids[1], t, out);
+        }
+        for (size_t k = 0; k < n.kids.len; k++) default_literals(g, n.kids[k], gdef, types, out);
     }
 
     // A default value type.name(T) of a parameter of type pt, T being
@@ -390,6 +456,7 @@ static {
                 tt_add(out, ")");
                 default_braces(g, dv, pt, out);
             }
+            default_literals(g, dv, gdef, gtypes, out);
             default_text(g, d.defaults[k], gdef, gtypes, out);
         }
         if (out.rotate) w.f.rotate_in_text = true;   // (the helpers go in its C)

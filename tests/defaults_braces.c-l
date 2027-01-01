@@ -1,0 +1,35 @@
+// A (type){ } in a default value gets C's inner braces for its vectors and
+// matrices, as one written at the call does: no warning, and .x = works
+// strict
+#include <stdio.h>
+#import std/vec
+
+struct Look { vec.vec3 up; float len; vec.vec3 to; };
+struct Pair { Look a, b; };
+static float sum(vec.vec3 v) { return v.x + 2 * v.y + 3 * v.z; }
+
+static float f(int n = 0, vec.vec3 g = (vec.vec3){0, -9.81f, 0}) { return sum(g) + (float)n; }
+static float p(vec.vec3 g = ((vec.vec3){1, 2, 3})) { return sum(g); }
+static float e(vec.vec3 g = (vec.vec3){.y = 1}) { return sum(g); }
+static float c(float x = sum((vec.vec3){3, 2, 1})) { return x; }
+static float l(Look k = (Look){{0, 1, 0}, 5, (vec.vec3){1, 0, 0}}) { return sum(k.up) + k.len + sum(k.to); }
+static float d(Look k = {.up = {0, 1, 0}, .len = 5, .to = {.z = 1}}) { return sum(k.up) + k.len + sum(k.to); }
+static float dd(Pair k = (Pair){.b = {.to = {1, 1, 1}}}) { return sum(k.b.to) + sum(k.a.to); }
+static float full(vec.vec3 g = (vec.vec3){{1, 2, 3}}) { return sum(g); }
+static float none(vec.vec3 g = (vec.vec3){}) { return sum(g); }
+static float m(vec.mat2 k = (vec.mat2){1, 2, 3, 4}) { return k[1][0]; }
+static float mc(vec.mat2 k = (vec.mat2){{1, 2}, {3, 4}}) { return k[1][0]; }
+static float m2(vec.mat2 k = {{1, 2}, {3, 4}}, vec.mat2 j = {5, 6, 7, 8}) { return k[1][0] + j[0][1]; }
+
+[T]
+static T g([3, T]vec.vec v = ([3, T]vec.vec){1, 2, 3}) { return v.x + v.y + v.z; }
+[T]
+static T h(T n) { return n + [T]g(); }
+
+int main(void) {
+    printf("%g %g %g %g\n", f(1), p(), e(), c());
+    printf("%g %g %g %g\n", l(), d(), dd(), m2());
+    printf("%g %g %g %g\n", full(), none(), m(), mc());
+    printf("%g %d %g\n", [float]g(), [int]g(), [double]h(1.0));
+    return 0;
+}

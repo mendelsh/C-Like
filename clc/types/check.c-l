@@ -1389,7 +1389,10 @@ static {
             Type *elem;
             Type *vt = swizzle_member(w, n, x, at, &k, &elem);
             if (vt) return k == 1 ? elem : small_vec(vt, k, elem);   // v.x, v.zyx
-            return field_type(with_depth(x, 0), member_name(w, n.name));
+            Type *ft = field_type(with_depth(x, 0), member_name(w, n.name));
+            // an array in a const struct: its items are const too
+            if (ft && is_array(ft) && const_place(w, n.kids[0], x)) ft = with_quals(real(ft), TQ_CONST);
+            return ft;
         }
         case ast.INDEX: {
             t = expr_type(w, n.kids[0]);
@@ -1478,6 +1481,18 @@ static {
         default:
             return false;
         }
+    }
+
+    // Is place n (of type t), or what it points at if it is a pointer,
+    // const: p (const S *), s (const S), p.inner, p.items[2].
+    bool const_place(Typer *w, ast.Node *n, Type *t) {
+        Type *r = real(with_depth(t, 0));
+        if (r && (r.quals & TQ_CONST)) return true;
+        Type *whole = real(t);
+        if (!whole || whole.kind == TY_POINTER) return false;     // (what it points at isn't)
+        while (n.kind == ast.PAREN && n.kids.len == 1) n = n.kids[0];
+        if (n.kind != ast.MEMBER) return false;                   // (an array's items have their const)
+        return const_place(w, n.kids[0], expr_type(w, n.kids[0]));
     }
 
     // --- rewriting x.name(args) ---

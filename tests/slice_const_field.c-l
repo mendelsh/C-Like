@@ -1,0 +1,36 @@
+// An array in a const struct is const too: a part of it is a const slice,
+// as one of a const char * is (no "discards const" from the C compiler)
+// strict
+#include <stdio.h>
+
+typedef char Name[8];
+struct Inner { char[8] text; Name name; int grid[2][3]; };
+struct S { size_t n; char[8] text; Inner in; Inner many[2]; Inner *other; };
+[T] struct Box { T items[4]; size_t n; };
+
+static size_t count(const char s[..]) { return s.len; }
+static int sum(const int v[..]) { int t = 0; for (size_t i = 0; i < v.len; i++) t += v[i]; return t; }
+static void put(char s[..]) { s[0] = 'X'; }
+[T] static T first(const T v[..]) { return v[0]; }
+[T] static T last(const [T]Box *b) { return [T]first(b.items[b.n - 1..b.n]); }
+
+static size_t f(const S *s) { return count(s.text[0..s.n]) + count(s.text); }
+static size_t g(const S s) { return count(s.text[1..s.n]); }
+static size_t inner(const S *s) {
+    return count(s.in.text[0..2]) + count((s.in).name[0..3]) + count(s.many[1].text[0..4]) + count(s->in.name);
+}
+static int grid(const S *s) { return sum(s.in.grid[1][0..3]) + sum(s.many[0].grid[1]); }
+
+int main(void) {
+    Inner far = {"far", "away", {{1, 2, 3}, {4, 5, 6}}};
+    S s = {3, "abc", far, {far, far}, &far};
+    const S *p = &s;
+    printf("%zu %zu %zu %d\n", f(&s), g(s), inner(&s), grid(&s));
+    put(s.text[0..s.n]);                     // not const: can be written
+    put(p.other.text[0..2]);                 // the pointer is const, not what it points at
+    const char view[..] = p.text[0..3];
+    printf("%.*s %s\n", (int)view.len, view.ptr, far.text);
+    [int]Box b = {{5, 6, 7}, 3};
+    printf("%d %d\n", last(&b), first(p.in.grid[0]));
+    return 0;
+}
