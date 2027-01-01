@@ -1,0 +1,1 @@
+tests/errors/list_other_allocator.c-l:6:9: error: list.with(&a) is a [int, 0, struct arena.Arena]List, but a [int, 0, struct heap.Heap]List goes here: give both the same types in [ ]

@@ -149,8 +149,8 @@ static {
     }
 
     const char *flag_of(ast.Node *defer) {
-        for (size_t i = 0; i < flagged.len; i++) {
-            if (flagged[i].defer == defer) return flagged[i].flag;
+        for (size_t i = flagged.len; i > 0; i--) {     // (the last: this copy's, in a field.ITER)
+            if (flagged[i - 1].defer == defer) return flagged[i - 1].flag;
         }
         return NULL;
     }
@@ -559,7 +559,11 @@ static {
             return;
         }
         default:                               // declarations, expressions, ...
+            // (field.ITER(x, n, t, { ... }); its block's statements are this
+            // block's: a return in it runs the defers around it)
+            iter_scope = n.flags & ast.ITERS ? scope : NULL;
             emit_node(e, n);
+            iter_scope = NULL;
             return;
         }
     }
@@ -573,6 +577,20 @@ static [LabelAt]list.List labels;
 static [Flagged]list.List flagged;
 static int flag_count;
 static [InIf]list.List in_ifs;
+static Scope *iter_scope;      // where the field.ITER written next is, or NULL
+
+// Takes where the field.ITER about to be written is (NULL: in code with no
+// defer), for emit_iter_block.
+void *take_iter_scope(void) {
+    Scope *s = iter_scope;
+    iter_scope = NULL;
+    return s;
+}
+
+// One copy of a field.ITER's block, in a function that uses defer.
+void emit_iter_block(Emitter *e, ast.Node *block, void *scope) {
+    emit_block(e, block, scope);
+}
 
 // Writes a function that uses defer.
 void emit_func_with_defer(Emitter *e, ast.Node *func) {

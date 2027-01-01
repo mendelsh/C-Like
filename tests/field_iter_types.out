@@ -1,0 +1,21 @@
+1
+n 2
+at 2
+name 2
+case n
+end n
+case f
+end f
+case d
+end d
+turn 0
+end n
+turn 1
+end n
+end f
+turn 2
+out
+= 7
+n 4
+f 4
+d 8

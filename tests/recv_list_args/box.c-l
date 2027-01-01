@@ -1,0 +1,11 @@
+#module box
+#import std/str
+#import std/vec
+struct Box { vec.vec3 at; int n; };
+void move(Box *b, vec.vec3 by, float times = 1) { b.at += by * times; }
+int sum(Box *b, const int v[..], const int w[..] = {1, 1}) {
+    int s = b.n;
+    for (size_t i = 0; i < v.len; i++) s += v[i];
+    return s * 10 + (int)w.len;
+}
+size_t length(const Box *b, str.Str s) { return s.len + (size_t)b.n; }

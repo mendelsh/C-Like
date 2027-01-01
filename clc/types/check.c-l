@@ -719,6 +719,22 @@ static {
         return false;
     }
 
+    // Is x a constant of enum t (RED: an int in C)? Then it is a t where T
+    // is known to be one.
+    bool constant_of(Typer *w, ast.Node *x, const Type *t) {
+        while (x.kind == ast.PAREN && x.kids.len == 1) x = x.kids[0];
+        if (x.kind == ast.TERNARY && x.kids.len == 3) return constant_of(w, x.kids[1], t) && constant_of(w, x.kids[2], t);
+        program.File *g, *of;
+        ast.Node *decl;
+        size_t open, tok, at;
+        str.Str word;
+        if (x.kind != ast.NAME || find_var(w, w.toks[x.first].text) ||
+            !enum_constant_at(w.f, x.first, &g, &decl, &open, &tok) ||
+            !tag_body(t, &of, &at, &word) || !str.eq(word, "enum")) return false;
+        if (!text.is_punct(&of.tokens[at], "{")) at++;           // (its tag)
+        return of == g && at == open;
+    }
+
     // l.push(false), l a list of bools: an int only by C's rule.
     bool truth_for_bool(Typer *w, ast.Node *n, Type *t) {
         return arith_base(t) == T_BOOL && is_truth(w, n);
@@ -991,8 +1007,11 @@ static {
                             // an int only by C's rule
                         } else if (found[m].loose && bare == k && truth_for_bool(w, arg, types[k])) {
                             // l.push(a == b), l a list of bools
+                        } else if (found[m].loose && bare == k && constant_of(w, arg, types[k])) {
+                            // l.push(RED), l a list of Colors
                         } else if (loose[k] && source[k] && (same_arms(w, source[k], found[m].type) ||
-                                                             truth_for_bool(w, source[k], found[m].type))) {
+                                                             truth_for_bool(w, source[k], found[m].type) ||
+                                                             constant_of(w, source[k], found[m].type))) {
                             types[k] = found[m].type;
                             loose[k] = found[m].loose;
                             source[k] = arg;

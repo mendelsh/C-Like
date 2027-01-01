@@ -1521,6 +1521,7 @@ static {
             emit_error(e, n.first, "field.ITER: its fields weren't worked out here (clc's own bug)");
             return;
         }
+        void *scope = take_iter_scope();             // (in a function with defer)
         ast.Node *block = n.kids[n.kids.len - 1];
         copy_to(e, e.toks[n.first].text.ptr);
         e.out.push('{');
@@ -1548,7 +1549,10 @@ static {
             }
             mark_folds(block, &marked, &marked_was);
             e.pos = e.toks[block.first].text.ptr;
-            emit_node(e, block);
+            types.IterBound bound_was = types.iter_bind(cp.bound);
+            if (scope) emit_iter_block(e, block, scope);
+            else emit_node(e, block);
+            types.iter_bind(bound_was);
             for (size_t k = marked.len; k-- > 0;) marked[k].flags = marked_was[k];
             e.copy = outer;
             e.copy_first = outer_first;

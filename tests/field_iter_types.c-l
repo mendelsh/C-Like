@@ -1,0 +1,64 @@
+// Inside a field.ITER's block: C-Like types made of its t ([t]list.List,
+// t[..], [t]Box), and defer / return / break / continue, which run the
+// defers of the block and of what is around it.
+#include <stdio.h>
+#import std/field
+#import std/list
+
+struct Point { float x, y; };
+struct Thing { int n; Point at; const char *name; };
+struct Nums { int n; float f; double d; };
+[T] struct Box { T at; };
+
+// T's fields, each put in a list of boxes of its type.
+[T] size_t sizes(T *s) {
+    size_t n = 0;
+    field.ITER(*s, f, t, {
+        [[t]Box]list.List l = {};
+        defer l.free();
+        l.push({s.f});
+        t *one = &l[0].at;
+        t all[..] = one[0..1];
+        n += all.len * sizeof([t]Box);
+    });
+    return n;
+}
+
+int first_over(Nums *s, double than) {
+    defer printf("out\n");
+    for (int i = 0; i < 3; i++) {
+        defer printf("turn %d\n", i);
+        field.ITER(*s, n, t, {
+            [t]list.List l = {};
+            defer l.free();
+            defer printf("end %s\n", #n);
+            l.push(s.n);
+            if (i == 1) continue;
+            switch (i) {
+            case 0:
+                defer printf("case %s\n", #n);
+                break;
+            default:
+                break;
+            }
+            if (l[0] > than && i == 2) return (int)l[0];
+        });
+    }
+    return -1;
+}
+
+int main(void) {
+    Thing s = {1, {2, 3}, "x"};
+    printf("%d\n", sizes(&s) == sizeof(int) + sizeof(Point) + sizeof(char *));
+    field.ITER(s, f, t, {
+        [t *]list.List l = {};
+        defer l.free();
+        l.push(&s.f);
+        l.push(&s.f);
+        printf("%s %zu\n", #f, l.len);
+    });
+    Nums nums = {3, 7.5f, 9};
+    printf("= %d\n", first_over(&nums, 5));
+    if (nums.n) field.ITER(nums, n, t, { printf("%s %zu\n", #n, sizeof(t)); });
+    return 0;
+}

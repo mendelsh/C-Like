@@ -17,8 +17,11 @@
 // passes, and the file is parsed again (load.c-l). Each token keeps its
 // line and column. It stays where it is if it needs something of the
 // function (a local's length, a generic's T, an attribute after its }) or
-// is in an #if; then, and for a local enum or typedef, using it for a
-// slice or a generic is an error here.
+// is in an #if; then using it for a slice or a generic is an error here.
+//
+// A local enum (enum Kind { A, B };) or typedef goes to the top only when it
+// is used for a slice or a generic, or what goes there needs it: the whole
+// declaration, an enum's constants renamed too (A__in_go).
 //
 // And a function's own static list,
 //
@@ -28,6 +31,11 @@
 // is one of the call's there, and no constant):
 //
 //     static const int cl_items_sizes[] = {1, 2, 4}; static const int sizes[..] = cl_items_sizes;
+//
+// One with { } inside its { } (a list of lists, a struct with a slice in
+// it) goes to the top as it is, with a new name (names__in_go): there C
+// takes what clc makes of the inner ones. Not in a generic (each version
+// has its own).
 #module names
 
 #import std/str
@@ -36,6 +44,7 @@
 #import diag
 #import ast
 #import program
+#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -47,6 +56,8 @@ static {
         bool tag;            // struct Spot: also Spot alone
         bool type;           // a type's (a tag, a typedef)
         char *moved;         // its name at the top; else NULL
+        size_t want;         // a type: the declaration (its first token) that must go to
+                             // the top for this name to be usable there; NO_TOKEN: none can
     };
 
     // A struct that moves: its tokens, struct .. }, and the item it goes
@@ -55,6 +66,13 @@ static {
         size_t first, last;
         size_t before;       // the item's first token
         bool alone;          // struct Spot { ... };  (declares no variable)
+    };
+
+    // A whole declaration that moves (an enum's, a typedef, a static), and the
+    // item it goes before.
+    struct MoveDecl {
+        size_t first, last;
+        size_t before;
     };
 
     // A static list: its declaration's first token and its ;, and the = .
@@ -72,6 +90,10 @@ static {
         [char *]list.List names;         // per token: its new name, or NULL
         [Move]list.List moves;
         [StaticList]list.List lists;
+        [MoveDecl]list.List decls;
+        [size_t]list.List wanted;        // the item's enums and typedefs that must move
+        bool again;                      // one was added: walk the item again
+        bool enum_moves;                 // in a declaration that moves: its constants too
         ast.Node *item;                  // the top-level item walked
         str.Str func;                    // its name
         ast.Node *generic;               // its GENERIC_DEF (its T's are local), or NULL
@@ -108,13 +130,25 @@ static {
         return false;
     }
 
+    // Asks for the declaration l waits for (LocalName.want) to go to the
+    // top. false if it can't.
+    bool mv_want(Mover *m, const LocalName *l) {
+        if (l.want == ast.NO_TOKEN) return false;
+        for (size_t k = 0; k < m.wanted.len; k++) {
+            if (m.wanted[k] == l.want) return m.again;
+        }
+        m.wanted.push(l.want);
+        m.again = true;
+        return true;
+    }
+
     // Name token i, used (tag: after struct / union / enum).
     void mv_use(Mover *m, size_t i, bool tag) {
         LocalName *l = mv_find(m, m.toks[i].text, tag);
         if (!l) return;
         if (l.moved) {
             m.names[i] = l.moved;
-        } else if (l.type && !m.failed && mv_made_from(m, i)) {
+        } else if (l.type && !m.failed && mv_made_from(m, i) && !mv_want(m, l)) {
             str.Str t = m.toks[i].text;
             char msg[300];
             snprintf(msg, sizeof msg, "%.*s is declared inside the function: for a slice or a generic's type, "
@@ -142,8 +176,10 @@ static {
     }
 
     // Can the struct whose { } are open and close go to the top: it uses
-    // no name of the function (but structs that go too)?
-    bool mv_can(Mover *m, size_t tag, size_t open, size_t close) {
+    // no name of the function (but types that go too)? *want: if only local
+    // enums and typedefs are in its way, the first one's declaration.
+    bool mv_can(Mover *m, size_t tag, size_t open, size_t close, size_t *want) {
+        *want = ast.NO_TOKEN;
         const text.Token *next = &m.toks[close + 1];
         if (next.kind == text.NAME && (str.starts_with(next.text, "__attribute") ||
                                        str.starts_with(next.text, "__declspec"))) return false;
@@ -161,9 +197,102 @@ static {
             }
             bool is_field = i + 1 < close && (text.is_punct(&m.toks[i + 1], ";") || text.is_punct(&m.toks[i + 1], ","));
             LocalName *l = mv_find(m, t.text, false);
-            if (l && !l.moved && !is_field) return false;
+            if (!l || l.moved || is_field) continue;
+            *want = l.want;
+            return false;
         }
         return true;
+    }
+
+    // Does a #define or #undef in the function, before token first, name one
+    // of the tokens first .. last? (At the top they'd mean something else.)
+    bool mv_macro_between(Mover *m, size_t first, size_t last) {
+        for (size_t k = m.item.first; k < first; k++) {
+            const text.Token *t = &m.toks[k];
+            str.Str rest;
+            if (t.kind != text.DIRECTIVE) continue;
+            if (!directive_word(t, "define", &rest) && !directive_word(t, "undef", &rest)) continue;
+            for (size_t i = first; i <= last; i++) {
+                str.Str name = m.toks[i].text;
+                if (m.toks[i].kind != text.NAME || !str.starts_with(rest, name)) continue;
+                char after = rest.len > name.len ? rest[name.len] : ' ';
+                if (!isalnum((unsigned char)after) && after != '_') return true;
+            }
+        }
+        return false;
+    }
+
+    // Can the whole declaration n go to the top: it uses no name of the
+    // function (but types that go too: *want, as mv_can's)?
+    bool mv_can_decl(Mover *m, ast.Node *n, size_t *want) {
+        *want = ast.NO_TOKEN;
+        if (m.generic || mv_in_if(m, n.first) || mv_macro_between(m, n.first, n.last)) return false;
+        size_t depth = 0;                            // in a struct's { }: its fields
+        bool value = false;                          // after the =
+        for (size_t i = n.first; i <= n.last; i++) {
+            const text.Token *t = &m.toks[i];
+            if (t.kind == text.DIRECTIVE) return false;
+            if (text.is_punct(t, "{")) depth++;
+            if (text.is_punct(t, "}")) depth--;
+            if (text.is_punct(t, "=") && !depth) value = true;
+            if (t.kind != text.NAME) continue;
+            if (text.is_punct(&m.toks[i - 1], ".") || text.is_punct(&m.toks[i - 1], "->")) continue;
+            if (str.starts_with(t.text, "__attribute") || str.starts_with(t.text, "__declspec") ||
+                str.eq(t.text, "_Thread_local") || str.eq(t.text, "thread_local")) return false;
+            bool is_field = depth && !value && (text.is_punct(&m.toks[i + 1], ";") || text.is_punct(&m.toks[i + 1], ","));
+            LocalName *l = mv_find(m, t.text, false);
+            bool own = false;                        // (one it declares)
+            for (size_t k = 0; k < n.names.len; k++) own = own || str.eq(m.toks[n.names[k]].text, t.text);
+            if (!l || l.moved || is_field || own) continue;
+            *want = l.want;
+            return false;
+        }
+        return true;
+    }
+
+    // Is declaration n a static with { } inside its { }, that may hold a
+    // slice (int m[2][2] can't: it stays)?
+    bool mv_nested_static(Mover *m, ast.Node *n) {
+        if (!text.is_name(&m.toks[n.first], "static") || !n.names.len) return false;
+        bool may = false;
+        for (size_t i = n.first + 1; i <= n.last; i++) {
+            const text.Token *t = &m.toks[i];
+            bool word = text.is_name(t, "const") || text.is_name(t, "volatile") || ast.is_type_word(t);
+            if (text.is_punct(t, "..") || (t.kind == text.NAME && i < n.names[0] && !word)) may = true;
+        }
+        for (size_t v = 0; v < n.kids.len && may; v++) {
+            ast.Node *items = n.kids[v];
+            for (size_t k = 0; items.kind == ast.INIT_LIST && k < items.kids.len; k++) {
+                ast.Node *item = items.kids[k];
+                if (item.kind == ast.DESIGNATED && item.kids.len) item = item.kids[item.kids.len - 1];
+                if (item.kind == ast.INIT_LIST) return true;
+            }
+        }
+        return false;
+    }
+
+    // Does declaration n go to the top as a whole? *want: for a local enum
+    // or typedef that doesn't (yet), LocalName.want of its names.
+    bool mv_moves_decl(Mover *m, ast.Node *n, bool is_type, size_t *want) {
+        *want = ast.NO_TOKEN;
+        bool is_enum = text.is_name(&m.toks[n.first], "enum") && !n.names.len && text.is_punct(&m.toks[n.last - 1], "}");
+        if (!is_type && !is_enum) {
+            if (!mv_nested_static(m, n) || !mv_can_decl(m, n, want)) {
+                // (an enum or typedef in its way goes too)
+                if (*want != ast.NO_TOKEN) {
+                    LocalName l = {.want = *want};
+                    mv_want(m, &l);
+                }
+                return false;
+            }
+            return true;
+        }
+        if (!mv_can_decl(m, n, want)) return false;
+        *want = n.first;
+        for (size_t k = 0; k < m.wanted.len; k++) {
+            if (m.wanted[k] == n.first) return true;
+        }
+        return false;
     }
 
     // Tag token i's new name: Spot__in_go, Spot__in_go_2, ...
@@ -202,10 +331,22 @@ static {
         }
     }
 
+    // Declares the name at token i; moves: with its name at the top.
+    void mv_declare(Mover *m, size_t i, bool tag, bool type, bool moves, size_t want) {
+        char *name = moves ? mv_new_name(m, i) : NULL;
+        if (name) {
+            m.names[i] = name;
+            if (type || m.enum_moves) m.prog.moved_types.push(name);
+        }
+        m.scope.push({m.toks[i].text, tag, type, name, want});
+    }
+
     // The names in tokens first .. end-1, skipping the ranges of
     // skip_kids' kids (visited as nodes) and skip_tok. decl: the
-    // declaration these are (its structs may move), or NULL.
-    void mv_scan(Mover *m, size_t first, size_t end, ast.Node *skip_kids, size_t skip_tok, ast.Node *decl) {
+    // declaration these are (its structs may move), or NULL; want: an enum's
+    // in it (LocalName.want).
+    void mv_scan(Mover *m, size_t first, size_t end, ast.Node *skip_kids, size_t skip_tok, ast.Node *decl,
+                 size_t want = ast.NO_TOKEN) {
         size_t k = 0;
         for (size_t i = first; i < end; i++) {
             const text.Token *t = &m.toks[i];
@@ -229,18 +370,18 @@ static {
                 if (tag == ast.NO_TOKEN) continue;
                 // struct Node;  alone: a local's own (C hides an outer one)
                 bool forward = decl && i == decl.first && open == decl.last;
-                if (forward) m.scope.push({m.toks[tag].text, true, true, NULL});
+                if (forward) m.scope.push({m.toks[tag].text, true, true, NULL, ast.NO_TOKEN});
                 else mv_use(m, tag, true);
                 i = tag;
                 continue;
             }
             size_t close = text.match(m.toks, open);
             if (is_enum) {
-                if (tag != ast.NO_TOKEN) m.scope.push({m.toks[tag].text, true, true, NULL});
+                if (tag != ast.NO_TOKEN) mv_declare(m, tag, true, true, m.enum_moves, want);
                 for (size_t e = open + 1; e < close; e++) {
                     if (m.toks[e].kind != text.NAME) continue;
                     bool constant = text.is_punct(&m.toks[e - 1], "{") || text.is_punct(&m.toks[e - 1], ",");
-                    if (constant) m.scope.push({m.toks[e].text, false, false, NULL});
+                    if (constant) mv_declare(m, e, false, false, m.enum_moves, want);
                     else mv_use(m, e, false);
                 }
                 i = close;
@@ -248,14 +389,15 @@ static {
             }
             if (tag != ast.NO_TOKEN) {
                 // (a struct in a struct that moves: its name at the top too)
-                bool goes = decl && mv_can(m, tag, open, close);
+                size_t needs;
+                bool goes = mv_can(m, tag, open, close, &needs) && decl;
                 char *name = goes || (m.moves.len && m.moves[m.moves.len - 1].last > close)
                     ? mv_new_name(m, tag) : NULL;
                 if (name) {
                     m.names[tag] = name;
                     m.prog.moved_types.push(name);
                 }
-                m.scope.push({m.toks[tag].text, true, true, name});
+                m.scope.push({m.toks[tag].text, true, true, name, name || !decl ? ast.NO_TOKEN : needs});
                 if (goes) {
                     m.moves.push({i, close, m.item.first, i == decl.first && close + 1 == decl.last});
                 }
@@ -297,17 +439,20 @@ static {
         size_t mark = m.scope.len;
         switch (n.kind) {
         case ast.FUNC:
-            for (size_t i = 0; i < n.names.len; i++) m.scope.push({m.toks[n.names[i]].text, false, false, NULL});
+            for (size_t i = 0; i < n.names.len; i++) mv_declare(m, n.names[i], false, false, false, ast.NO_TOKEN);
             if (n.flags & ast.NESTED) mv_scan(m, n.first, n.kids[0].first, NULL, n.name, NULL);
             mv_visit(m, n.kids[0]);
             break;
         case ast.DECL: {
-            mv_static_list(m, n);
             bool is_type = text.is_name(&m.toks[n.first], "typedef");
-            mv_scan(m, n.first, n.names.len ? n.names[0] : n.last + 1, n, ast.NO_TOKEN, n);
-            for (size_t i = 0; i < n.names.len; i++) {
-                m.scope.push({m.toks[n.names[i]].text, false, is_type, NULL});
-            }
+            size_t want;
+            bool moves = mv_moves_decl(m, n, is_type, &want);
+            if (moves) m.decls.push({n.first, n.last, m.item.first});
+            else mv_static_list(m, n);
+            m.enum_moves = moves;
+            mv_scan(m, n.first, n.names.len ? n.names[0] : n.last + 1, n, ast.NO_TOKEN, n, want);
+            m.enum_moves = false;
+            for (size_t i = 0; i < n.names.len; i++) mv_declare(m, n.names[i], false, is_type, moves, want);
             if (n.names.len) mv_scan(m, n.names[0] + 1, n.last + 1, n, ast.NO_TOKEN, NULL);
             mv_kids(m, n);
             return;                      // the locals stay for the rest of the block
@@ -397,6 +542,58 @@ static {
         w.code.push(' ');
     }
 
+    // Token i is the first of a struct or a declaration that moved: what is
+    // written at its place (the struct's name; its line ends). Its last
+    // token.
+    size_t wr_moved_struct(Writing *w, Mover *m, const Move *v) {
+        if (!v.alone) {                          // struct Spot { ... } x;  ->  struct Spot__in_go x;
+            wr_token(w, m, v.first);
+            w.code.push(' ');
+            wr_token(w, m, v.first + 1);
+        }
+        return v.last;
+    }
+
+    void wr_lines(Writing *w, Mover *m, size_t first, size_t last) {
+        const char *end = m.toks[last].text.ptr;
+        for (const char *c = m.toks[first].text.ptr; c < end; c++) {
+            if (*c == '\n') w.code.push('\n');
+        }
+    }
+
+    // Declaration v, at the top, on one line: static const int grid__in_go[..][..] = ...;
+    void wr_decl(Writing *w, Mover *m, const MoveDecl *v) {
+        size_t next = 0;
+        while (next < m.moves.len && m.moves[next].first < v.first) next++;
+        for (size_t i = v.first; i <= v.last; i++) {
+            const text.Token *t = &m.toks[i];
+            if (i > v.first && m.toks[i - 1].text.ptr + m.toks[i - 1].text.len != t.text.ptr) w.code.push(' ');
+            if (next < m.moves.len && m.moves[next].first == i) {
+                i = wr_moved_struct(w, m, &m.moves[next++]);
+                continue;
+            }
+            wr_token(w, m, i);
+        }
+        w.code.push(' ');
+    }
+
+    // What goes before token i: the structs and declarations that move
+    // there, each after what it needs (one inside another, before it).
+    void wr_top(Writing *w, Mover *m, size_t i, size_t *move, size_t *decl) {
+        for (;;) {
+            const Move *v = *move < m.moves.len && m.moves[*move].before == i ? &m.moves[*move] : NULL;
+            const MoveDecl *d = *decl < m.decls.len && m.decls[*decl].before == i ? &m.decls[*decl] : NULL;
+            if (!v && !d) return;
+            if (v && (!d || v.last < d.last)) {
+                wr_struct(w, m, v);
+                (*move)++;
+            } else {
+                wr_decl(w, m, d);
+                (*decl)++;
+            }
+        }
+    }
+
     // After static list v's items:  static const int sizes[..] = cl_items_sizes;
     void wr_list(Writing *w, Mover *m, const StaticList *v) {
         const text.Token *last = &m.toks[v.last];
@@ -416,26 +613,28 @@ static {
         const char *copied = m.f.code.ptr;
         size_t next = 0;                 // the next move whose { } is met
         size_t next_list = 0;            // the same for the static lists
+        size_t next_decl = 0;            // and for the whole declarations
+        size_t top_move = 0, top_decl = 0;   // the next to be written at the top
         for (size_t i = 0; i < m.toks.len; i++) {
             const text.Token *t = &m.toks[i];
             w.code.add(copied[0..(size_t)(t.text.ptr - copied)]);
             copied = t.text.ptr + t.text.len;
-            for (size_t k = 0; k < m.moves.len; k++) {
-                if (m.moves[k].before == i) wr_struct(&w, m, &m.moves[k]);
+            wr_top(&w, m, i, &top_move, &top_decl);
+            if (next_decl < m.decls.len && m.decls[next_decl].first == i) {
+                size_t last = m.decls[next_decl++].last;
+                while (next < m.moves.len && m.moves[next].first < last) next++;
+                wr_lines(&w, m, i, last);
+                i = last;
+                copied = m.toks[i].text.ptr + m.toks[i].text.len;
+                wr_token(&w, m, i);              // (its ; stays)
+                continue;
             }
             if (next < m.moves.len && m.moves[next].first == i) {
                 Move *v = &m.moves[next++];
-                if (!v.alone) {                  // struct Spot { ... } x;  ->  struct Spot__in_go x;
-                    wr_token(&w, m, i);
-                    w.code.push(' ');
-                    wr_token(&w, m, i + 1);
-                }
-                const char *end = m.toks[v.last].text.ptr + 1;
-                for (const char *c = t.text.ptr; c < end; c++) {
-                    if (*c == '\n') w.code.push('\n');
-                }
+                wr_moved_struct(&w, m, v);
+                wr_lines(&w, m, i, v.last);
                 i = v.last;
-                copied = end;
+                copied = m.toks[i].text.ptr + 1;
                 continue;
             }
             const StaticList *l = next_list < m.lists.len ? &m.lists[next_list] : NULL;
@@ -476,6 +675,8 @@ bool move_local_types(program.Program *prog, program.File *f, diag.Diags *d, boo
         m.names.free();
         m.moves.free();
         m.lists.free();
+        m.decls.free();
+        m.wanted.free();
     }
     for (size_t k = 0; k < f.tree.kids.len && !m.failed; k++) {
         ast.Node *item = f.tree.kids[k];
@@ -485,11 +686,22 @@ bool move_local_types(program.Program *prog, program.File *f, diag.Diags *d, boo
         m.item = item;
         m.func = m.toks[func.name].text;
         m.generic = item.kind == ast.GENERIC_DEF ? item : NULL;
-        m.scope.clear();
-        mv_visit(&m, func);
+        m.wanted.clear();
+        size_t moves = m.moves.len, lists = m.lists.len, decls = m.decls.len, types = prog.moved_types.len;
+        for (;;) {
+            m.again = false;
+            m.scope.clear();
+            mv_visit(&m, func);
+            if (!m.again || m.failed) break;
+            m.moves.len = moves;
+            m.lists.len = lists;
+            m.decls.len = decls;
+            prog.moved_types.len = types;
+            for (size_t i = item.first; i <= item.last; i++) m.names[i] = NULL;
+        }
     }
     *ok = !m.failed;
-    if (m.failed || (!m.moves.len && !m.lists.len)) return false;
+    if (m.failed || (!m.moves.len && !m.lists.len && !m.decls.len)) return false;
     wr_file(&m);
     return true;
 }

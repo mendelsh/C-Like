@@ -256,6 +256,7 @@ static {
         text.Token toks[..];
         ast.Node *generic;       // its type names are types (T), or NULL
         bool failed;             // something clc can't read
+        Type *in_typeof;         // read_specs read a typeof(type): that type; else NULL
     };
 
     Type *new_type(Reader *r, Kind kind) {
@@ -295,6 +296,37 @@ static {
             if (str.eq(r.toks[g.names[k]].text, t.text)) return (int)k;
         }
         return -1;
+    }
+
+    // typeof( ) around a type, tokens first .. end - 1 (vec.vec3 *, int[..],
+    // [int]list.List): that type. NULL if it is an expression, or a plain
+    // name (a variable's or a type's: the walk knows, typeof.c-l).
+    Type *typeof_type(Reader *r, size_t first, size_t end) {
+        const text.Token *t = &r.toks[first];
+        if (first == end || typeof_as_written) return NULL;
+        if (text.is_punct(t, "[")) {
+            size_t close = match_in(r.toks, first, end);
+            program.File *owner;
+            if (close + 1 >= end || r.toks[close + 1].kind != text.NAME ||
+                !generic_lookup(r.f, close + 1, true, &owner)) return NULL;
+        } else {
+            if (t.kind != text.NAME) return NULL;
+            program.File *owner;
+            size_t tok;
+            bool is_type = is_builtin(t) || qual_flag(t) || type_param(r, t) >= 0 || str.eq(t.text, "struct") ||
+                           str.eq(t.text, "union") || str.eq(t.text, "enum") ||
+                           (str.find_char(t.text, '.') != str.NONE && module_type(r.f, first, &owner, &tok) > 0);
+            if (!is_type) return NULL;
+        }
+        Reader in = { r.f, r.toks, r.generic, false, NULL };
+        TyName n;
+        return read_one(&in, first, end, D_ABSTRACT, &n) ? n.type : NULL;
+    }
+
+    // The type declarators go around: read_specs' words, or the type in
+    // their typeof( ).
+    Type *spec_type(Reader *r, const Type *base) {
+        return r.in_typeof ? with_quals(r.in_typeof, base.quals) : copy(base);
     }
 
     // The types in [ ] before a generic struct's name: [int, char *]record.
@@ -341,6 +373,7 @@ static {
         text.Token toks[..] = r.toks;
         text.Token words[8];     // int, unsigned, long, ...
         size_t word_count = 0;
+        Type *in_typeof = NULL;
         bool have = false;       // a type was seen
         size_t i = first;
 
@@ -402,9 +435,11 @@ static {
                 }
                 have = true;
             } else if (is_typeof_word(t) && paren) {     // typeof(x)
-                i = match_in(toks, i + 1, end);
-                if (i == end) r.failed = true;
-                else i++;
+                size_t close = match_in(toks, i + 1, end);
+                if (close == end) r.failed = true;
+                else in_typeof = typeof_type(r, i + 2, close);
+                if (in_typeof && str.eq(t.text, "typeof_unqual")) in_typeof = without_top_const(in_typeof);
+                i = close == end ? end : close + 1;
                 have = true;
             } else if (is_attr_macro(r.f, toks, i, end)) {
                 i++;                                     // COLD int f(void)
@@ -429,6 +464,7 @@ static {
             if (base.kind == TY_BASE && base.tag == TAG_NONE) base.name = NO_TOKEN;
         }
         base.end = i;
+        r.in_typeof = in_typeof;
         return i;
     }
 
@@ -643,7 +679,7 @@ static {
         if (r.failed) return false;
 
         size_t pos;
-        Type *t = read_prefix(r, spec_end, end, copy(&base), &pos);
+        Type *t = read_prefix(r, spec_end, end, spec_type(r, &base), &pos);
         out.name = NO_TOKEN;
         out.first = pos;
         out.type = read_declarator(r, &pos, end, t, ctx, &out.name);
@@ -654,6 +690,10 @@ static {
     }
 
 }
+
+// Set while declarations are read to be printed back as they were written
+// (decls.c-l): typeof(int[..]) stays a typeof( ).
+bool typeof_as_written;
 
 // Trees are made in prog's memory: call before reading any.
 void start(program.Program *prog) {
@@ -728,7 +768,7 @@ void value_text(const Type *t, bool c_names, str.Buf *b) {
 // function with a body, up to the {. generic: the generic it is in (its
 // type names, like T, are types), or NULL. false if clc can't read it.
 bool read_decl(program.File *f, ast.Node *generic, size_t first, size_t end, TyDecl *out) {
-    Reader r = { f, f.tokens, generic, false };
+    Reader r = { f, f.tokens, generic, false, NULL };
     text.Token toks[..] = f.tokens;
     memset(out, 0, sizeof *out);
     out.file = f;
@@ -740,6 +780,7 @@ bool read_decl(program.File *f, ast.Node *generic, size_t first, size_t end, TyD
     Type base;
     size_t spec_end = read_specs(&r, first, end, &base, &out.storage);
     if (r.failed) return false;
+    Type *in_typeof = r.in_typeof;
     out.base = copy(&base);
 
     // (a function with a body ends at its {, not with a ;)
@@ -749,7 +790,8 @@ bool read_decl(program.File *f, ast.Node *generic, size_t first, size_t end, TyD
         // each name gets its own tree, on its own copy of the base
         TyName n;
         size_t after;
-        Type *t = read_prefix(&r, spec_end, stop, copy(&base), &after);
+        r.in_typeof = in_typeof;                     // (a parameter's words were read since)
+        Type *t = read_prefix(&r, spec_end, stop, spec_type(&r, &base), &after);
         size_t pos = out.names.len == 0 ? after : i;
         size_t part_end = next_comma(toks, pos, stop);
         n.name = NO_TOKEN;
@@ -769,7 +811,7 @@ bool read_decl(program.File *f, ast.Node *generic, size_t first, size_t end, TyD
 // A type written without a name (a cast, sizeof, a type in [ ]): tokens
 // first .. end - 1. NULL if clc can't read it.
 Type *read_type(program.File *f, ast.Node *generic, size_t first, size_t end) {
-    Reader r = { f, f.tokens, generic, false };
+    Reader r = { f, f.tokens, generic, false, NULL };
     TyName n;
     if (!read_one(&r, first, end, D_ABSTRACT, &n)) return NULL;
     return n.type;
@@ -778,7 +820,7 @@ Type *read_type(program.File *f, ast.Node *generic, size_t first, size_t end) {
 // One parameter (int a, char *names[], int (*cmp)(int), int = with or
 // without a name): tokens first .. end - 1. false if clc can't read it.
 bool read_param(program.File *f, ast.Node *generic, size_t first, size_t end, TyName *out) {
-    Reader r = { f, f.tokens, generic, false };
+    Reader r = { f, f.tokens, generic, false, NULL };
     return read_one(&r, first, end, D_EITHER, out);
 }
 

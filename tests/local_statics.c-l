@@ -1,0 +1,100 @@
+// A function's own static lists of lists and structs with slices in them,
+// and its enums and typedefs used for slices and generics: they go to the
+// top of the C file, under names of their own.
+#include <stdio.h>
+#import std/list
+#import std/str
+#import std/type
+#import std/field
+
+struct Word { const char *name; const int at[..]; };
+[T] struct Pair { T a, b; };
+
+static int sum(const int v[..]) {
+    int s = 0;
+    for (size_t i = 0; i < v.len; i++) s += v[i];
+    return s;
+}
+
+static void lists(void) {
+    static const char *const names[..][..] = {{"a", "b"}, {"c"}};
+    static const int grid[..][..] = {{1, 2}, {3}}, *none = NULL;
+    static const Word w = {"x", {1, 2, 3}};
+    static const Word ws[..] = {{"x", {1, 2, 3}}, {.at = {4}, .name = "y"}};
+    static const Word wa[2] = {[1] = {"z", {5, 6}}};
+    static const int flat[2][2] = {{1, 2}, {3, 4}};
+    printf("%zu %s %d %d\n", names.len, names[1][0], grid[0][1], none == NULL);
+    printf("%d %s %d %s %d %d\n", sum(w.at), ws[1].name, ws[1].at[0], wa[1].name, sum(wa[1].at), flat[1][0]);
+}
+
+// One that changes stays one variable from call to call; names in two
+// functions (and an inner block's) don't meet.
+static int counts(void) {
+    static int seen[..][..] = {{0, 0}, {10}};
+    seen[0][1]++;
+    {
+        static const int seen[..][..] = {{100}};
+        return seen[0][0] + 1;
+    }
+}
+static int seen_now(int i) {
+    static int seen[..][..] = {{0, 0}, {10}};
+    seen[0][1] += i;
+    return seen[0][1] + seen[1][0];
+}
+
+static void macro(void) {
+    #define WIDTH 3
+    static const Word w[2] = {{"m", {}}, {"k"}};
+    #undef WIDTH
+    printf("%s %zu\n", w[1].name, w[0].at.len);
+}
+
+static void types(void) {
+    enum Kind { A, B = 5, C };
+    typedef int Num;
+    typedef struct { int x; Num y; } Spot;
+    typedef enum { LOW, HIGH = B } Level;
+    struct Row { Kind kind; Num nums[2]; };
+    [Kind]list.List l = {};
+    defer l.free();
+    [Spot]list.List k = {};
+    defer k.free();
+    [Row]list.List rows = {};
+    defer rows.free();
+    l.push(B);
+    l.push(C);
+    k.push({4, 5});
+    rows.push({A, {7, 8}});
+    Num some[3] = {1, 2, 3}, nums[..] = some;
+    Level levels[..] = (Level[]){LOW, HIGH};
+    [Num]Pair p = {1, 2};
+    static const Row table[..] = {{C, {1, 2}}, {.kind = B}};
+    printf("%d %d %d %zu %d %d\n", l[0], l[1], k[0].y, nums.len, levels[1], p.b);
+    printf("%d %d %d %s %s\n", rows[0].nums[1], table[0].kind, table[1].kind, type.name(Kind), type.name(l[0]));
+    field.ITER_ENUM(Kind, c, { printf("%s=%d ", #c, (int)c); });
+    printf("\n");
+    switch (l[0]) {
+    case A: printf("A\n"); break;
+    case B: printf("B\n"); break;
+    case C: break;
+    }
+}
+
+// A name of the function is in the way: a plain enum stays where it is.
+static int stays(int n) {
+    enum { A = 3, B };
+    enum Kind { X = A, Y };
+    Kind k = n ? Y : X;
+    return k + B;
+}
+
+int main(void) {
+    lists();
+    int a = counts(), b = seen_now(1);
+    printf("%d %d %d\n", a, b, seen_now(1));
+    macro();
+    types();
+    printf("%d\n", stays(1));
+    return 0;
+}

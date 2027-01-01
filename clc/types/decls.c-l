@@ -181,6 +181,8 @@ static {
 // and checks that each declaration and type, printed back from its tree,
 // is what was written. false if one is not (an error in d).
 bool print_decls(program.File *f, bool show_them, str.Buf *out, diag.Diags *d) {
+    typeof_as_written = true;
+    defer typeof_as_written = false;
     Checker c = { f, show_them, true, out, d };
     walk(&c, f.tree, NULL);
     return c.ok;

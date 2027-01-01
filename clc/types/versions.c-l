@@ -86,6 +86,7 @@ struct Instance {
 struct IterCopy {
     [const char *]list.List texts;
     [NodeFlags]list.List node_flags;
+    IterBound bound;             // its t's type (iter_bind), if it has one
 };
 
 // A field.ITER call's copies (in plain code: Gen.iters; in a generic's
@@ -383,7 +384,7 @@ static {
             }
         }
         // the versions its types need (inside a generic: per version)
-        for (size_t k = 0; k < d.names.len && !w.failed && !w.in_generic; k++) {
+        for (size_t k = 0; k < d.names.len && !w.failed && !w.in_generic && !w.in_iter; k++) {
             tree_versions(f, d.names[k].type, w.item);
         }
         return clike || fields;
@@ -523,7 +524,7 @@ static {
             if (!t) return;
             check_types(w, t, n.first);
             if (is_clike(t)) n.flags |= ast.CLIKE;
-            if (!w.in_generic && !w.failed) tree_versions(f, t, w.item);
+            if (!w.in_generic && !w.in_iter && !w.failed) tree_versions(f, t, w.item);
             return;
         }
         case ast.DECL:

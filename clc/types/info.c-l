@@ -490,6 +490,14 @@ struct IterBound {
 
 static IterBound iter_bound;
 
+// The types read from now on: in a field.ITER block's copy for one field
+// (its IterCopy.bound). Gives what was there, to put back.
+IterBound iter_bind(IterBound b) {
+    IterBound was = iter_bound;
+    iter_bound = b;
+    return was;
+}
+
 // t with iter_bound's name (a type name no one declared) as its type.
 static Type *iter_sub(Type *t) {
     if (!t) return t;
@@ -502,11 +510,22 @@ static Type *iter_sub(Type *t) {
         }
         return t;
     }
-    Type *e = iter_sub(t.elem);
-    if (e == t.elem) return t;
-    Type *c = copy(t);
-    c.elem = e;
-    return c;
+    Type *e = iter_sub(t.elem), *c = NULL;
+    if (e != t.elem) {
+        c = copy(t);
+        c.elem = e;
+    }
+    for (size_t k = 0; k < t.args.len; k++) {        // [t]list.List
+        Type *a = iter_sub(t.args[k]);
+        if (a == t.args[k]) continue;
+        if (!c || c.args.ptr == t.args.ptr) {
+            if (!c) c = copy(t);
+            c.args = new_types();
+            for (size_t j = 0; j < t.args.len; j++) c.args.push(t.args[j]);
+        }
+        c.args[k] = a;
+    }
+    return c ? c : t;
 }
 
 // t, read at token first of f: with the bound version's types if first is

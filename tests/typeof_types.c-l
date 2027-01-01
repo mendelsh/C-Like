@@ -1,0 +1,56 @@
+// typeof( ) around a C-Like type: a module's, a slice, a generic's; with
+// more around it, in a cast, a sizeof, a parameter and a generic.
+#include <stdio.h>
+#import std/vec
+#import std/list
+#import std/str
+
+[T] struct Pair { T a, b; };
+struct Point { int x, y; };
+typedef int Nums[..];
+
+static int total(typeof(const int[..]) v) {
+    int s = 0;
+    for (size_t i = 0; i < v.len; i++) s += v[i];
+    return s;
+}
+
+[T] T last(typeof([T]Pair) p) {
+    typeof(T *) q = &p.b;
+    typeof(T[..]) all = q[0..1];
+    return all[0];
+}
+
+// A variable with a typedef's name: the variable.
+static int hidden(Nums v) {
+    const char *Nums = "ab";
+    typeof(Nums) s = Nums;
+    return s[1] + (int)v.len;
+}
+
+int main(void) {
+    typeof(vec.vec3) a = {1, 2, 3}, b = a * 2;
+    int z[3] = {1, 2, 3};
+    typeof(int[..]) s = z, t = s[1..];
+    typeof([3, int]vec.vec) c = {4, 5, 6};
+    typeof(vec.vec3 *) p = &a, q = &b;           // both pointers
+    const typeof(vec.vec3) *cp = p;
+    typeof([int]Pair) two[2] = {{1, 2}, {3, 4}};
+    typeof([int]list.List) l = {};
+    defer l.free();
+    l.push(total(z));
+    l.push(total({1, 1}));
+    typeof(int[2]) arr = {7, 8};
+    typeof(unsigned) u = 3;
+    typeof(z[0]) one = 1;
+    typeof(Nums) n = z;
+    typeof(struct Point) pt = {1, 2};
+    typeof(str.Str) name = "abc";
+    printf("%g %g %zu %d %d\n", a.y, b.z, s.len, t[0], c.x);
+    printf("%g %g %g\n", p.z, q.z, cp.x);
+    printf("%d %d %d %zu\n", two[1].b, l[0], l[1], sizeof(typeof([char]Pair)));
+    printf("%d %u %d %d %d %zu\n", arr[1], u, one, n[2], pt.y, name.len);
+    printf("%d %zu\n", last(two[0]), ((typeof(int[..]))z[0..2]).len);
+    printf("%d\n", hidden(z));
+    return 0;
+}

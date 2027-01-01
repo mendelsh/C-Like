@@ -1,0 +1,34 @@
+// { }, an array or a string given to a method on a generic's T: each
+// version gives it its own method's parameter type (box's vec3, disc's
+// Step).
+#include <stdio.h>
+#import std/type
+#import box
+#import disc
+
+[T] void push_it(T *b) {
+    b.move({1, 0, 0});
+    b.move({.y = 2}, 3);
+}
+
+[T] int count(T *b) {
+    int some[] = {1, 2, 3};
+    return b.sum({5, 6}) + b.sum(some) * 1000 + b.sum({5}, {7, 8, 9});
+}
+
+[T] size_t text(const T *b) {
+    size_t n = b.length("abc");
+    if (type.kind(T, box.Box)) return n + 100;
+    return n + b.length(n > 3 ? "a" : "bc");
+}
+
+int main(void) {
+    box.Box b = {.n = 4};
+    disc.Disc d = {};
+    push_it(&b);
+    push_it(&d);
+    printf("%g %g, %g %g\n", b.at.x, b.at.y, d.x, d.y);
+    printf("%d %d\n", count(&b), count(&d));
+    printf("%zu %zu\n", text(&b), text(&d));
+    return 0;
+}
