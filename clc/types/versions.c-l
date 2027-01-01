@@ -882,7 +882,7 @@ static {
             map_token(v, callee.last + 1, call.kids.len > 1 ? ", " : "");   // (
             str.Buf last = {};                                  // the default values left out
             defer last.free();
-            if (!defaults_on_t(o, callee.name, &to, call.kids.len, &last)) return false;
+            if (!defaults_on_t(f, v0.first_item, o, callee.name, &to, call.kids.len, &last)) return false;
             if (last.len) {
                 v = &gen_of(f).instances[i];
                 add_token_so_far(o, v, call.last, &last);

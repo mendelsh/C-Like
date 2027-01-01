@@ -198,8 +198,9 @@ int main(void) {
 ## Default parameters
 
 Trailing parameters can have defaults, written on the definition (or the
-first declaration). Evaluated at each call; calls through a C function
-pointer get none. In GPU code too.
+first declaration). Evaluated at each call, and written as an argument there
+would be: `vec3 up = UP * 2.0f`, or an array where a slice goes. Calls
+through a C function pointer get none. In GPU code too.
 
 ```c
 #include <stdio.h>

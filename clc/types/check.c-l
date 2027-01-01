@@ -229,6 +229,7 @@ static {
         // (from token ver_first), not the file's; the versions it needs go
         // to ver_file's, at its item ver_item
         bool ver;
+        bool of_default;         // (a default value: default_typed)
         [const char *]list.List ver_texts;
         size_t ver_first;
         program.File *ver_file;

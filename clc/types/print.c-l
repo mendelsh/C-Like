@@ -514,6 +514,9 @@ static {
                     d.push(']');
                 } else if (!(flags & TY_EMIT)) {
                     add_tokens(d, t.file, t.first, t.end, flags);
+                } else if (t.first < t.file.hidden.len && t.file.hidden[t.first]) {
+                    add_tokens(d, t.file, t.first, t.end, TY_C);     // (in a default value, not
+                                                                     // written where it stands)
                 } else if (!writer || !writer(writer_ctx, t.file, t.first, t.end, d)) {
                     add_tokens(d, t.file, t.first, t.end, TY_C | TY_FULL);
                 }

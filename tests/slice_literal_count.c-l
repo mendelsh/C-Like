@@ -1,0 +1,22 @@
+// How many items an array literal with no size has, where a slice goes:
+// as C counts them (a string, a macro of several items, a [4] =, two
+// structs written flat are not one item each)
+#include <stdio.h>
+
+#define THREE 1, 2, 3
+struct Two { int a, b; };
+
+static size_t chars(const char s[..]) { return s.len; }
+static size_t ints(const int v[..]) { return v.len; }
+static size_t twos(const Two v[..]) { return v.len; }
+static size_t words(const char *const v[..]) { return v.len; }
+
+int main(void) {
+    int one = 1;
+    printf("%zu %zu\n", chars((char[]){"abc"}), chars((char[]){'a', 'b'}));
+    printf("%zu %zu %zu %zu\n", ints((int[]){THREE}), ints((int[]){1, THREE, 5}), ints((int[]){one, 2}),
+           ints((int[]){[4] = 1}));
+    printf("%zu %zu\n", twos((Two[]){1, 2, 3, 4}), twos((Two[]){{1, 2}, {3, 4}, {5}}));
+    printf("%zu\n", words((const char *[]){"a", "bc"}));
+    return 0;
+}

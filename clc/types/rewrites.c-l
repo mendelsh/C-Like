@@ -119,11 +119,10 @@ static {
         Type *types[26];
         size_t count;
         bool rotate;                     // has a <<< / >>> helper call
-        size_t braces[96];               // tokens of a default value written as braced[k]:
-        const char *braced[96];          // the { } , of a vector's or a matrix's list,
-        size_t brace_count;              // with C's inner braces (default_braces)
-        size_t named[32], named_at[32];  // its .x = tokens (the .), each written [0] =
-        size_t named_count;
+        // a default value typed here (default_typed): its tokens' texts,
+        // from token typed_first; NULL: the file's
+        [const char *]list.List *typed;
+        size_t typed_first;
     };
 
     void tt_add(TText *t, str.Str s) {
@@ -140,6 +139,12 @@ static {
         if (k == t.count) t.types[t.count++] = type;
         t.text.push(TYPE_MARK);
         t.text.push((char)('a' + k));
+    }
+
+    // The versions the types in t need (nothing else may name vec.vec3: its
+    // [3, float]vec has another name).
+    void text_versions(program.File *f, TText *t, size_t item) {
+        for (size_t k = 0; k < t.count; k++) tree_versions(f, t.types[k], item);
     }
 
     // Puts before before token tok's text and after after it (each can
@@ -159,6 +164,7 @@ static {
             }
             str.Buf s = {};
             defer s.free();
+            text_versions(gen_file(w), t, gen_item(w));
             generic_text(t.text, t.types[0..t.count], &s);
             tw_wrap(w, tok, i == 0 ? s : "", i == 1 ? s : "");
         }
@@ -220,6 +226,109 @@ static {
         return NULL;
     }
 
+    // Token t of a default value, as it is written (NULL: as in the source).
+    const char *default_token(program.File *g, TText *out, size_t t) {
+        if (out.typed && t >= out.typed_first && t - out.typed_first < out.typed.len) {
+            return (*out.typed)[t - out.typed_first];
+        }
+        return t < g.replace.len ? g.replace[t] : NULL;
+    }
+
+    // What a rewrite put before token tok in its text r ("f(" of "f(["),
+    // and after it.
+    str.Str wrap_before(const char *r, str.Str tok) {
+        size_t n = r ? strlen(r) : 0;
+        if (n <= tok.len || memcmp(r + n - tok.len, tok.ptr, tok.len) != 0) return "";
+        return r[0..n - tok.len];
+    }
+    str.Str wrap_after(const char *r, str.Str tok) {
+        size_t n = r ? strlen(r) : 0;
+        if (n <= tok.len || memcmp(r, tok.ptr, tok.len) != 0) return "";
+        return r[tok.len..n];
+    }
+
+    // May default value n need the rewrites that look at types (v * 2, an
+    // array where a slice goes)? Not numbers, strings, casts of them, {}.
+    bool needs_typing(ast.Node *n) {
+        switch (n.kind) {
+        case ast.NUMBER:
+        case ast.CHAR:
+        case ast.STRING:
+        case ast.TYPE:
+            return false;
+        case ast.INIT_LIST:
+            return n.kids.len > 0;
+        case ast.PAREN:
+        case ast.CAST:
+        case ast.COMPOUND:
+        case ast.UNARY:
+        case ast.BINARY:
+            for (size_t k = 0; k < n.kids.len; k++) {
+                if (needs_typing(n.kids[k])) return true;
+            }
+            return false;
+        default:
+            return true;
+        }
+    }
+
+    // Default value dv of file g, for a parameter of type pt: rewritten as
+    // an argument written at the call is, in texts of its own (the file's
+    // stay: each call may have other types). The versions it needs go
+    // where w's do. false on an error.
+    bool default_typed(Typer *w, program.File *g, ast.Node *dv, Type *pt, ast.Node *gdef, Type **gtypes,
+                       size_t err_tok, [const char *]list.List *texts) {
+        Typer dw = {};
+        defer {
+            dw.vars.free();
+            dw.want_node.free();
+            dw.want_type.free();
+            dw.tables.free();
+            dw.tables_text.free();
+        }
+        dw.f = g;
+        dw.toks = g.tokens;
+        while (dw.item + 1 < g.tree.kids.len && g.tree.kids[dw.item].last < dv.first) dw.item++;
+        dw.ver = true;
+        dw.of_default = true;
+        dw.ver_first = dv.first;
+        dw.ver_file = gen_file(w);
+        dw.ver_item = gen_item(w);
+        dw.use_file = w.ver ? w.use_file : w.f;
+        dw.use_tok = w.ver ? w.use_tok : err_tok;
+        for (size_t t = dv.first; t <= dv.last; t++) {
+            const char *r = t < g.replace.len ? g.replace[t] : NULL;
+            dw.ver_texts.push(r);
+        }
+        [NodeWas]list.List nodes = {};
+        defer nodes.free();
+        nodes_were(dv, &nodes);
+        Bound was = bound;
+        bound = {};
+        if (gdef) {
+            bound.file = g;
+            bound.def = gdef;
+            bound.args = gtypes[0..gdef.names.len];
+            bound.body_first = dv.first;
+            bound.body_last = dv.last;
+        }
+        fresh_types(&dw);
+        want(&dw, dv, pt);
+        type_visit(&dw, dv);
+        if (dv.kind == ast.INIT_LIST) typed_list(&dw, dv, pt);
+        else slice_from(&dw, dv, pt, false);
+        bound = was;
+        for (size_t k = 0; k < nodes.len; k++) {
+            NodeWas *nw = &nodes[k];
+            nw.n.flags = nw.flags;
+            nw.n.room = nw.room;
+            nw.n.room_kind = nw.room_kind;
+        }
+        *texts = dw.ver_texts;
+        if (dw.failed) w.failed = true;
+        return !dw.failed;
+    }
+
     void default_text(program.File *g, ast.Node *d, ast.Node *gdef, Type **types, TText *out) {
         text.Token toks[..] = g.tokens;
         size_t gn = gdef ? gdef.names.len : 0;
@@ -255,133 +364,23 @@ static {
             } else if (typed) {
                 type = version_as_type(g, typed, gdef, types);
             }
-            const char *r = t < g.replace.len ? g.replace[t] : NULL;
-            size_t name = 0;
-            while (name < out.named_count && out.named[name] != t) name++;
-            if (name < out.named_count) {        // .x = 1  ->  [0] = 1
-                char ix[8];
-                snprintf(ix, sizeof ix, "[%zu]", out.named_at[name]);
-                tt_add(out, str.from_c(ix));
-                t++;
-                continue;
-            }
+            const char *r = default_token(g, out, t);
             if (!type && r && !*r) continue;
             if (t > d.first && toks[t].text.ptr > toks[t - 1].text.ptr + toks[t - 1].text.len) {
                 tt_add(out, " ");
             }
             if (type) {
+                bool wrapped = typed.kind == ast.INSTANCE && out.typed;     // f([int]g, 2): what goes around it
+                if (wrapped) tt_add(out, wrap_before(r, toks[t].text));
                 tt_type(out, type);
                 t = typed.last;
+                if (wrapped) tt_add(out, wrap_after(default_token(g, out, t), toks[t].text));
             } else if (r) {
                 tt_add(out, str.from_c(r));
             } else {
-                size_t b = 0;
-                while (b < out.brace_count && out.braces[b] != t) b++;
-                out.text.add(b < out.brace_count ? str.from_c(out.braced[b]) : toks[t].text);
+                out.text.add(toks[t].text);
             }
         }
-    }
-
-    // Token tok of a default value is written as s (false: no room left).
-    bool brace_as(TText *out, size_t tok, const char *s) {
-        if (out.brace_count == 96) return false;
-        out.braces[out.brace_count] = tok;
-        out.braced[out.brace_count++] = s;
-        return true;
-    }
-
-    // A matrix's { } in a default value, as vec_list_braces: {{1, 2}, {3,
-    // 4}} (columns) is {{{{1, 2}}, {{3, 4}}}} in C, and so is {1, 2, 3, 4}.
-    void default_matrix(program.File *g, ast.Node *items, Type *m, TText *out) {
-        size_t count = items.kids.len, rows, cols, lists = 0;
-        Type *col = mat_column(m), *elem;
-        for (size_t k = 0; k < count; k++) {
-            if (items.kids[k].kind == ast.DESIGNATED) return;
-            if (items.kids[k].kind == ast.INIT_LIST) lists++;
-        }
-        if (count == 1 && lists == 1) return;                // {{...}}
-        if (!vec_type(col, &rows, &elem) || !value_count(m.args[0], &cols) || rows == 0) return;
-        if (lists == count && count > 0) {
-            if (!brace_as(out, items.first, "{{") || !brace_as(out, items.last, "}}")) return;
-            for (size_t k = 0; k < count; k++) default_braces(g, items.kids[k], col, out);
-            return;
-        }
-        // (no more items than columns: they may be columns, named)
-        if (lists || count <= cols || count % rows != 0 || count > rows * cols) return;
-        if (out.brace_count + 2 + count / rows > 96) return;
-        for (size_t k = rows; k < count; k += rows) {
-            if (!text.is_punct(&g.tokens[items.kids[k - 1].last + 1], ",")) return;
-        }
-        brace_as(out, items.first, "{{{{");
-        brace_as(out, items.last, "}}}}");
-        for (size_t k = rows; k < count; k += rows) brace_as(out, items.kids[k - 1].last + 1, "}}, {{");
-    }
-
-    // The vectors in default value items, a { } for a t: {1, 2, 3} is
-    // {{1, 2, 3}} in C (as vec_list_braces).
-    void default_braces(program.File *g, ast.Node *items, Type *t, TText *out) {
-        if (!t || unknown(t) || !vec_loaded()) return;
-        size_t rows, at[4];
-        Type *elem;
-        if (vec_generic(t)) {
-            if (!vec_type(t, &rows, &elem) || out.brace_count + 2 > 96) return;
-            for (size_t k = 0; k < items.kids.len; k++) {
-                ast.Node *kid = items.kids[k];
-                if (kid.kind == ast.INIT_LIST) return;
-                if (kid.kind == ast.DESIGNATED && !vec_item_named(g.tokens, kid, rows, at)) return;
-            }
-            if (!items.kids.len) return;
-            brace_as(out, items.first, "{{");
-            brace_as(out, items.last, "}}");
-            for (size_t k = 0; k < items.kids.len && out.named_count < 32; k++) {
-                ast.Node *kid = items.kids[k];
-                if (kid.kind != ast.DESIGNATED || !text.is_punct(&g.tokens[kid.first], ".")) continue;
-                vec_item_named(g.tokens, kid, rows, at);
-                out.named[out.named_count] = kid.first;
-                out.named_at[out.named_count++] = at[0];
-            }
-            return;
-        }
-        Type *rt = real(t);
-        Type *m = mat_generic(t);
-        if (m) {
-            default_matrix(g, items, m, out);
-            return;
-        }
-        if (!rt || is_slice(t)) return;
-        size_t next = 0;                         // the next field, in order
-        for (size_t k = 0; k < items.kids.len; k++) {
-            ast.Node *item = items.kids[k];
-            str.Str field;
-            Type *it = NULL;
-            if (item.kind == ast.DESIGNATED) {   // .up = {0, 1, 0}, [2] = {1, 2, 3}
-                size_t d = item.first;
-                if (text.is_punct(&g.tokens[d], "[")) {
-                    if (rt.kind == TY_ARRAY && text.match(g.tokens, d) == item.op - 1) it = rt.elem;
-                } else if (rt.kind != TY_ARRAY && item.op == d + 2) {
-                    field = g.tokens[d + 1].text;
-                    it = field_type(rt, field);
-                    size_t at_field = field_number(rt, field);
-                    if (at_field != str.NONE) next = at_field + 1;
-                }
-                item = item.kids[0];
-            } else if (rt.kind == TY_ARRAY) {
-                it = rt.elem;
-            } else if (field_name_at(rt, next++, &field)) {
-                it = field_type(rt, field);
-            }
-            if (item.kind == ast.INIT_LIST) default_braces(g, item, it, out);
-        }
-    }
-
-    // The same for each (type){ ... } written in default value n.
-    void default_literals(program.File *g, ast.Node *n, ast.Node *gdef, Type **types, TText *out) {
-        if (n.kind == ast.COMPOUND && n.kids.len == 2 && n.kids[1].kind == ast.INIT_LIST) {
-            Type *t = written(g, n.kids[0].first, n.kids[0].last + 1);
-            if (t && gdef) t = substitute(g, gdef, types[0..gdef.names.len], t);
-            default_braces(g, n.kids[1], t, out);
-        }
-        for (size_t k = 0; k < n.kids.len; k++) default_literals(g, n.kids[k], gdef, types, out);
     }
 
     // A default value type.name(T) of a parameter of type pt, T being
@@ -450,14 +449,23 @@ static {
                 tt_add(out, ") - 1}");
                 continue;
             }
-            if (dv.kind == ast.INIT_LIST && pt && !unknown(pt)) {   // = {1, 2}: (its type){1, 2}
+            [const char *]list.List texts = {};
+            defer texts.free();
+            if (needs_typing(dv) || is_slice(pt)) {
+                if (!w.in_generic) {
+                    if (!default_typed(w, g, d.defaults[k], pt, gdef, gtypes, err_tok, &texts)) return false;
+                    out.typed = &texts;
+                    out.typed_first = d.defaults[k].first;
+                } else if (w.open_snap) {        // (each version of w's generic is typed with its types)
+                    gen_of(w.f).snaps[w.open_snap - 1].open_ops = true;
+                }
+            } else if (dv.kind == ast.INIT_LIST && pt && !unknown(pt)) {     // = {}: (its type){}
                 tt_add(out, "(");
                 tt_type(out, pt);
                 tt_add(out, ")");
-                default_braces(g, dv, pt, out);
             }
-            default_literals(g, dv, gdef, gtypes, out);
             default_text(g, d.defaults[k], gdef, gtypes, out);
+            out.typed = NULL;
         }
         if (out.rotate) w.f.rotate_in_text = true;   // (the helpers go in its C)
         return true;
@@ -534,17 +542,37 @@ static {
         tw_wrap(w, n.last, "", ")");
     }
 
-    // Tokens first..last as they will be written (spaces as in the source).
+    // The items of (elem[]){ ... }, no size written, counted: 2 for
+    // (vec.vec3[]){{1, 2, 3}, {4, 5, 6}}. Only if each is one for sure (not
+    // "abc" for a char[], a struct's fields flat, a macro clc can't tell):
+    // false if not.
+    bool literal_count(Typer *w, ast.Node *items, Type *elem, str.Buf *b) {
+        if (items.kind != ast.INIT_LIST || !items.kids.len) return false;
+        for (size_t i = items.first; i <= items.last; i++) {
+            if (w.toks[i].kind == text.DIRECTIVE) return false;      // (#if between them)
+        }
+        bool one_word = depth(elem) || arith_base(elem) != T_UNKNOWN;
+        for (size_t k = 0; k < items.kids.len; k++) {
+            ast.Node *kid = items.kids[k];
+            if (kid.kind == ast.INIT_LIST) continue;
+            if (kid.kind == ast.DESIGNATED || (is_string(w, kid) && !depth(elem))) return false;
+            Type *t = expr_type(w, kid);
+            if (!t || unknown(t) || (!one_word && !same_c(without_top_const(t), without_top_const(elem)))) return false;
+        }
+        b.add_uint(items.kids.len);
+        return true;
+    }
+
     // An array's length in C, for x (of array type arr) a compound literal
     // ((vec.vec3[2]){a, b}): (sizeof(its type) / sizeof(its item)), from
     // the types (its tokens copied would name a typedef with defaults,
     // vec.vec3, without its version). false: x isn't one (or its type has
     // a generic's own T: each version its own).
-    bool literal_len_text(ast.Node *x, Type *arr, str.Buf *b) {
+    bool literal_len_text(Typer *w, ast.Node *x, Type *arr, str.Buf *b) {
         while (x.kind == ast.PAREN && x.kids.len == 1) x = x.kids[0];
         if (x.kind != ast.COMPOUND || !arr || !is_array(arr) || has_param(arr) || !arr.elem) return false;
-        bool sized = arr.size_value || (arr.file && arr.end > arr.first + 2);   // ((double[]){...}: no
-        if (!sized) return false;                                               // size in its type)
+        bool sized = arr.size_value || (arr.file && arr.end > arr.first + 2);
+        if (!sized) return literal_count(w, x.kids[1], arr.elem, b);
         b.add("(sizeof(");
         c_spelling(arr, b);
         b.add(") / sizeof(");
@@ -553,9 +581,10 @@ static {
         return true;
     }
 
+    // Tokens first..last as they will be written (spaces as in the source).
     void range_c_text(Typer *w, size_t first, size_t last, str.Buf *b) {
         for (size_t i = first; i <= last; i++) {
-            if (i < w.f.hidden.len && w.f.hidden[i]) continue;
+            if (!w.of_default && i < w.f.hidden.len && w.f.hidden[i]) continue;
             str.Str prev = w.toks[i - (i > first ? 1 : 0)].text;
             if (i > first && w.toks[i].text.ptr > prev.ptr + prev.len) b.push(' ');
             b.add(tok_text(w, i));
@@ -685,7 +714,7 @@ static {
                 open.add("(");
                 open.add(plen);
                 open.add("), ");
-            } else if (is_array(bt) && literal_len_text(base, real(bt), &open)) {   // (vec.vec3[2]){a, b}
+            } else if (is_array(bt) && literal_len_text(w, base, real(bt), &open)) {   // (vec.vec3[2]){a, b}
                 open.add(", ");
             } else if (is_array(bt)) {                       // int a[3]
                 str.Buf b = {};
@@ -810,7 +839,7 @@ static {
         } else {
             str.Buf lit = {};
             defer lit.free();
-            if (is_array(at) && literal_len_text(arg, real(at), &lit)) {   // (vec.vec3[2]){a, b}: from
+            if (is_array(at) && literal_len_text(w, arg, real(at), &lit)) {   // (vec.vec3[2]){a, b}: from
                 tail.add(", ");                                           // its type
                 tail.add(lit);
             } else {
@@ -845,6 +874,8 @@ static {
                 if (item.kind == ast.INIT_LIST) slice_from_list(w, item, elem);
                 else slice_from(w, item, elem, true);
             }
+        } else {
+            list_slices(w, items, array(elem));          // {{1, 2, 3}, {4, 5, 6}} for vec3[..]
         }
         if (items.kids.len == 0) {                       // {}: no items
             tw_set(w, items.first, "{ 0, 0 ");
@@ -1862,8 +1893,10 @@ bool typed_alone(program.File *o, ast.Node *def) {
 
 // The default values a receiver call on a generic's T (file o, the
 // function's name at token tok) leaves out: ", 5" into *out. nargs: its
-// arguments, the receiver one of them. false on an error (said).
-bool defaults_on_t(program.File *o, size_t tok, Target *to, size_t nargs, str.Buf *out) {
+// arguments, the receiver one of them. What they need goes in file f, at
+// its item. false on an error (said).
+bool defaults_on_t(program.File *f, size_t item, program.File *o, size_t tok, Target *to, size_t nargs,
+                   str.Buf *out) {
     program.File *g = to.file;
     ast.Node *d = to.func;
     if (!d.defaults.len && d.kind == ast.FUNC && !to.gdef) {      // (on its prototype)
@@ -1873,9 +1906,13 @@ bool defaults_on_t(program.File *o, size_t tok, Target *to, size_t nargs, str.Bu
     Typer w = {};
     w.f = o;
     w.toks = o.tokens;
+    w.ver = true;
+    w.ver_file = f;
+    w.ver_item = item;
     TText t = {};
     defer t.text.free();
     if (!defaults_text(&w, d, g, to.gdef, to.types, nargs, tok, &t)) return false;
+    text_versions(f, &t, item);
     generic_text(t.text, t.types[0..t.count], out);
     return true;
 }

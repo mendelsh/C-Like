@@ -1,0 +1,46 @@
+// Default values are rewritten as an argument at the call is: vector
+// operators, arrays and lists where a slice goes, calls of generics
+// strict
+#include <stdio.h>
+#import std/vec
+#import box
+static vec.vec3 UP = {0, 1, 0};
+static int table[3] = {4, 5, 6};
+static float sum(const vec.vec3 v[..]) { float t = 0; for (size_t i = 0; i < v.len; i++) t += v[i].x; return t; }
+static float a(vec.vec3 g = (vec.vec3){1, 2, 3} * 2.0f + UP) { return g.y; }
+static float b(vec.vec3 g = -UP, float k = (UP + UP).y, float l = UP @ UP) { return g.y * 10 + k + l; }
+static int s(const int v[..] = (int[]){1, 2}) { return v[0] + (int)v.len; }
+static int s2(const int v[..] = (int[]){1, 2, 3}[1..3]) { return v[0] + (int)v.len; }
+static int s3(const int v[..] = table, int w[..] = table[1..]) { return v[0] + (int)v.len + w[0] * 100; }
+static int s4(int v[..] = {7, 8, 9}) { return v[2] + (int)v.len; }
+static size_t s5(const char v[..] = "abcd") { return v.len; }
+static float v1(const vec.vec3 v[..] = (vec.vec3[]){{1, 0, 0}, {2, 1, 0}}) { return sum(v); }
+static float v2(vec.vec3 *v = (vec.vec3[]){{1, 0, 0}, {2, 1, 0}}) { return v[1].x; }
+static float v3(const vec.vec3 v[..] = {{1, 0, 0}, {5, 1, 0}}) { return sum(v); }
+static vec.mat2 m(vec.mat2 k = (vec.mat2){1, 2, 3, 4} @ (vec.mat2){0, 1, 1, 0}) { return k; }
+static float n(vec.vec3 v = vec.normalize((vec.vec3){0, 4, 0})) { return v.y; }
+[T] T half(T a, T by = (T)2) { return a / by; }
+[T] T g([3, T]vec.vec v = ([3, T]vec.vec){1, 2, 3} * (T)2) { return v.x + v.y + v.z; }
+[T] T h(T n) { return n + [T]g(); }
+[T] T most(const T v[..] = (T[]){3, 9, 4}) { T m = v[0]; for (size_t i = 1; i < v.len; i++) { if (v[i] > m) m = v[i]; } return m; }
+[T] T most2(T k) { return k + [T]most(); }
+static float q(float k = half(5.0f), int j = [int]most((int[]){2, 3}) + 1) { return k + (float)j; }
+[T] void twice(T *b) { b.move(); b.move((vec.vec3){1, 0, 0}); }
+
+int main(void) {
+    printf("%g %g\n", a(), b());
+    printf("%d %d %d %d %zu\n", s(), s2(), s3(), s4(), s5());
+    printf("%g %g %g\n", v1(), v2(), v3());
+    printf("%g %g %g\n", m()[0][0], m()[1][0], n());
+    printf("%g %d %g\n", [float]g(), h(1), h(0.5));
+    printf("%d %g %d %g\n", [int]most(), [double]most(), most2(1), q());
+    int nested(int k, const int v[..] = (int[]){5, 6}) { return k + v[1]; }
+    box.Box x = {.size = {9, 1, 1}};
+    x.move();
+    twice(&x);
+    printf("%g %g %d\n", x.at.x, x.at.y, x.total());
+    [int]box.Pile p = {{1, 2, 3}, 3};
+    [double]box.Pile q2 = {{0.5}, 1};
+    printf("%d %g %d\n", p.add_all(), q2.add_all(), nested(1));
+    return 0;
+}

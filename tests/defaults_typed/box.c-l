@@ -1,0 +1,23 @@
+#module box
+#import std/vec
+
+struct Box { vec.vec3 at, size; };
+const vec.vec3 UP = {0, 1, 0};
+static int sizes[3] = {2, 4, 6};
+
+[T] struct Pile { T items[4]; size_t n; };
+
+// its defaults name what only this file sees
+void move(Box *b, vec.vec3 by = UP * 3.0f, float times = (UP + UP).y) { b.at += by * times; }
+int total(const Box *b, const int v[..] = sizes, const int w[..] = (int[]){1, 2, 3}[1..]) {
+    int t = (int)b.size.x;
+    for (size_t i = 0; i < v.len; i++) t += v[i];
+    for (size_t i = 0; i < w.len; i++) t += w[i] * 100;
+    return t;
+}
+[T] T add_all(const [T]Pile *p, const T more[..] = (T[]){1, 2}, [2, T]vec.vec v = ([2, T]vec.vec){1, 2} * (T)10) {
+    T t = v.x + v.y;
+    for (size_t i = 0; i < p.n; i++) t += p.items[i];
+    for (size_t i = 0; i < more.len; i++) t += more[i];
+    return t;
+}

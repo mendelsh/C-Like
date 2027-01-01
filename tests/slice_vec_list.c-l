@@ -1,0 +1,29 @@
+// Lists and array literals of std/vec vectors where a slice goes: their
+// inner braces, how many they are, and vec3's own version (nothing else
+// here names vec.vec3 alone)
+// strict
+#include <stdio.h>
+#import std/vec
+
+struct Line { const int at[..]; vec.vec3 dir; };
+
+static float sum(const vec.vec3 v[..]) {
+    float t = 0;
+    for (size_t i = 0; i < v.len; i++) t += v[i].x;
+    return t;
+}
+static int lines(const Line l[..]) {
+    int t = 0;
+    for (size_t i = 0; i < l.len; i++) t += (int)l[i].at.len * 10 + (int)l[i].dir.y;
+    return t;
+}
+
+int main(void) {
+    const vec.vec3 d[..] = {{1, 2, 3}, {4, 5, 6}};
+    printf("%g %g\n", sum({{1, 2, 3}, {4, 5, 6}}), sum(d));
+    printf("%g %g\n", sum((vec.vec3[]){{1, 2, 3}, {7, 5, 6}}), sum((vec.vec3[]){{1, 2, 3}, {7, 5, 6}}[1..]));
+    printf("%d\n", lines({{{1, 2}, {0, 1, 0}}, {{3}, {.y = 5}}}));
+    vec.vec3 up = {0, 1, 0};
+    printf("%g\n", sum((vec.vec3[]){up, {2, 0, 0}, up}));
+    return 0;
+}
