@@ -1,0 +1,43 @@
+// shapes: squares and their sizes.
+#module shapes
+
+#import std/list
+
+// A square with its name.
+struct Square {
+    int side;              // in pixels
+    const char *name;      // what it is called,
+                           // for people
+};
+
+enum Kind { SMALL, BIG = 10 };
+
+// How many squares a page has.
+#define PAGE 24
+
+// The area of s.
+int area(const Square *s) {
+    return s.side * s.side;
+}
+
+// s, n times as big (by default twice).
+Square bigger(Square s, int n = 2) {
+    s.side *= n;
+    return s;
+}
+
+// The biggest of a and b.
+[T] T most(T a, T b) {
+    return a > b ? a : b;
+}
+
+static {
+    int secret(void) { return 1; }
+}
+
+// All the sides together.
+int total(const Square all[..]) {
+    int sum = secret() - 1;
+    for (size_t i = 0; i < all.len; i++) sum += all[i].side;
+    return sum;
+}

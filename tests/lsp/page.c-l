@@ -1,0 +1,38 @@
+// What the language server is asked about (tests/lsp/*.lsp).
+#import std/list
+#import std/str as s
+#import shapes
+#include <stdio.h>
+
+// Where things are.
+struct Place {
+    float x, y;
+};
+
+typedef struct Place Spot;
+
+static int count = 0;      // how many were counted
+
+// Counts one more.
+int next(int by) {
+    count += by;
+    return count;
+}
+
+int main(void) {
+    [shapes.Square]list.List all = {};
+    defer all.free();
+    shapes.Square one = {.side = 3, .name = "ône 𝄞"}; int after = one.side;
+    all.push(one);
+    all.push(one.bigger());
+    Place p = {1, 2};
+    Spot *spot = &p;
+    for (size_t i = 0; i < all.len; i++) {
+        shapes.Square *q = &all[i];
+        printf("%d %d\n", q.area(), next(after));
+    }
+    s.Str text = "abc";
+    int best = shapes.most(all[0].side, shapes.BIG);
+    printf("%zu %d %d %f\n", text.len, best, shapes.PAGE, spot.x);
+    return shapes.total(all) == 9 ? 0 : 1;
+}

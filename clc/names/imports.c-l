@@ -526,7 +526,9 @@ bool merge_module_names(program.File *f, diag.Diags *d) {
                      "word", (int)t.text.len, t.text.ptr, (int)f.tokens[i + 2].text.len,
                      f.tokens[i + 2].text.ptr);
             program.error_at(f, i + 1, d, str.from_c(msg));
-            return false;
+            if (!d.keep_going) return false;
+            f.tokens[out++] = t;
+            continue;
         }
 
         // c.free (#import c): C's own free, one token "c.free"
@@ -556,13 +558,17 @@ bool merge_module_names(program.File *f, diag.Diags *d) {
                     snprintf(msg, 160, "module %.*s has no '%.*s'", (int)m.module.len,
                              m.module.ptr, (int)name.text.len, name.text.ptr);
                     program.error_at(f, i + 2, d, str.from_c(msg));
-                    return false;
+                    if (!d.keep_going) return false;
+                    f.tokens[out++] = t;
+                    continue;
                 }
                 if (!versions && !module_has_public(m, name.text)) {
                     snprintf(msg, sizeof msg, "'%.*s' is private to module %.*s (it's static)",
                              (int)name.text.len, name.text.ptr, (int)m.module.len, m.module.ptr);
                     program.error_at(f, i + 2, d, str.from_c(msg));
-                    return false;
+                    if (!d.keep_going) return false;
+                    f.tokens[out++] = t;
+                    continue;
                 }
                 t.text = t.text.ptr[0..(size_t)(name.text.ptr + name.text.len - t.text.ptr)];
                 f.tokens[out++] = t;             // one token: "bs.set"
@@ -591,7 +597,8 @@ bool merge_module_names(program.File *f, diag.Diags *d) {
                              (int)im.module.module.len, im.module.module.ptr, (int)x.len, x.ptr);
                 }
                 program.error_at(f, i, d, str.from_c(msg));
-                return false;
+                if (!d.keep_going) return false;
+                break;
             }
             // gpu.why() with no #import std/gpu: say so (not C's "gpu
             // undeclared"); a variable of that name is fine (image.w)
@@ -602,7 +609,9 @@ bool merge_module_names(program.File *f, diag.Diags *d) {
                          (int)t.text.len, t.text.ptr, (int)x.len, x.ptr, (int)t.text.len, t.text.ptr,
                          (int)t.text.len, t.text.ptr);
                 program.error_at(f, i, d, str.from_c(msg));
-                return false;
+                if (!d.keep_going) return false;
+                f.tokens[out++] = t;
+                continue;
             }
         }
         f.tokens[out++] = t;

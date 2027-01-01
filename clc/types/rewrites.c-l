@@ -1484,7 +1484,8 @@ static {
     }
 
     void type_visit(Typer *w, ast.Node *n) {
-        bool value = w.print && is_value(n);
+        bool value = w.out && is_value(n);
+        if (w.looked) look_node(w, n);
         if (value) {
             print_expr_type(w, n);
             w.indent++;

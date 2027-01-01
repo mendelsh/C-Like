@@ -69,6 +69,14 @@ static {
         if (len == 0 || line[len - 1] != '\\') out.add(len == 0 ? "\\" : " \\");
     }
 
+    // The "\" that joins the macro's last line to the one after it, taken
+    // away (a #macro that is never closed ends where the next one starts).
+    void end_macro(str.Buf *out) {
+        size_t i = out.len;
+        while (i > 0 && ((*out)[i - 1] == '\n' || (*out)[i - 1] == '\r')) i--;
+        if (i > 0 && (*out)[i - 1] == '\\') (*out)[i - 1] = ' ';
+    }
+
     void line_error(diag.Diags *d, str.Str path, unsigned line, const char *msg) {
         d.error(path, line, 0, str.from_c(msg));
     }
@@ -105,13 +113,14 @@ bool translate(str.Str path, str.Str src, str.Buf *out, diag.Diags *d) {
                 m.add_uint(macro_at);
                 m.add(" has no #endmacro)");
                 d.error(path, line_no, 0, m);
-                return false;
+                if (!d.keep_going) return false;
+                end_macro(out);
             }
             size_t rest = after;
             while (rest < line.len && is_blank(line[rest])) rest++;
             if (rest == line.len) {
                 line_error(d, path, line_no, "#macro needs a name");
-                return false;
+                if (!d.keep_going) return false;
             }
             in_macro = true;
             macro_at = line_no;
@@ -121,13 +130,13 @@ bool translate(str.Str path, str.Str src, str.Buf *out, diag.Diags *d) {
         } else if (!in_block && is_directive(line, "endmacro", &after)) {
             if (!in_macro) {
                 line_error(d, path, line_no, "#endmacro without #macro");
-                return false;
+                if (!d.keep_going) return false;
             }
             size_t rest = after;
             while (rest < line.len && is_blank(line[rest])) rest++;
             if (rest != line.len) {
                 line_error(d, path, line_no, "unexpected text after #endmacro");
-                return false;
+                if (!d.keep_going) return false;
             }
             in_macro = false;           // the line before ended with "\"
 
@@ -145,7 +154,7 @@ bool translate(str.Str path, str.Str src, str.Buf *out, diag.Diags *d) {
 
     if (in_macro) {
         line_error(d, path, macro_at, "#macro has no #endmacro");
-        return false;
+        return d.keep_going;
     }
     return true;
 }

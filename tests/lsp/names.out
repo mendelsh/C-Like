@@ -1,0 +1,141 @@
+started, columns in utf-16
+errors page.c-l none
+hover page.c-l next|(after
+  at 32:37-41
+  int next(int by)
+
+  Counts one more.
+
+hover page.c-l q.ar|ea()
+  at 32:29-33
+  int area(const Square *s)
+
+  The area of s.
+
+hover page.c-l one.big|ger
+  at 27:18-24
+  Square bigger(Square s, int n = 2)
+
+  s, n times as big (by default twice).
+
+hover page.c-l shapes.mo|st
+  at 35:23-27
+  [T] T most(T a, T b)
+
+  The biggest of a and b.
+
+hover page.c-l shapes.PA|GE
+  at 36:53-57
+  #define PAGE 24
+
+  How many squares a page has.
+
+hover page.c-l shapes.B|IG
+  at 35:48-51
+  BIG = 10
+
+hover page.c-l shapes.Squ|are one
+  at 25:12-18
+  struct Square {
+      int side;              // in pixels
+      const char *name;      // what it is called,
+                             // for people
+  };
+
+  A square with its name.
+
+hover page.c-l sha|pes.Square one
+  at 25:5-11
+  #module shapes
+
+  shapes: squares and their sizes.
+
+hover page.c-l int aft|er
+  at 25:60-65
+  int after
+
+hover page.c-l aft|er)
+  at 32:42-47
+  int after
+
+hover page.c-l one.si|de
+  at 25:72-76
+  int side
+
+  in pixels
+
+hover page.c-l co|unt +=
+  at 18:5-10
+  int count
+
+  how many were counted
+
+hover page.c-l b|y;
+  at 18:14-16
+  int by
+
+hover page.c-l Sp|ot *spot
+  at 29:5-9
+  typedef struct Place Spot;
+
+hover page.c-l al|l.len
+  at 30:28-31
+  [shapes.Square]list.List all
+
+hover page.c-l int ma|in
+  at 22:5-9
+  int main(void)
+
+hover page.c-l "%zu| %d
+  nothing
+definition page.c-l next|(after
+  page.c-l:17:5-9
+definition page.c-l q.ar|ea()
+  shapes.c-l:19:5-9
+definition page.c-l |one.bigger
+  page.c-l:25:19-22
+definition page.c-l spot.|x
+  page.c-l:9:11-12
+definition page.c-l {.si|de
+  shapes.c-l:8:9-13
+definition page.c-l shapes.PA|GE
+  shapes.c-l:16:9-13
+definition page.c-l shapes.B|IG
+  shapes.c-l:13:20-23
+definition page.c-l #import sha|pes
+  shapes.c-l:1:1-2
+definition page.c-l all.pu|sh(one)
+  std/list.c-l
+definition page.c-l return| count
+  nothing
+references page.c-l int af|ter
+  page.c-l:25:60-65
+  page.c-l:32:42-47
+references page.c-l q.ar|ea()
+  page.c-l:32:29-33
+  shapes.c-l:19:5-9
+references page.c-l .si|de,
+  page.c-l:25:27-31
+  page.c-l:25:72-76
+  page.c-l:35:35-39
+  shapes.c-l:20:14-18
+  shapes.c-l:20:23-27
+  shapes.c-l:25:7-11
+  shapes.c-l:41:56-60
+  shapes.c-l:8:9-13
+errors page.c-l
+  19:5-11 error: unexpected 'return' (is a ';' missing at the end of line 18?)
+hover page.c-l next|(after
+  at 32:37-41
+  int next(int by)
+
+  Counts one more.
+
+errors shapes.c-l none
+hover shapes.c-l sec|ret() -
+  at 40:15-21
+  int secret(void)
+
+definition shapes.c-l all[i].si|de
+  shapes.c-l:8:9-13
+ended

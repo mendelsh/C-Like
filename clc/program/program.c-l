@@ -158,6 +158,9 @@ struct Program {
     str.Buf flags_key;         // the units' C compiler and its flags (known.c-l)
     str.Buf flags_too;         // -run: a plain build's (its objects do as well),
                                // or empty
+    bool look_up;              // an editor: an import that isn't found is looked
+                               // for in the folders above the file too (a module
+                               // alone: which program's it is isn't known)
     bool need_whole;           // ... but one is needed: build again with all
     bool unused_lead;          // a function's static lead has CL_UNUSED_ (std's
                                // static { }: a program may not call them)
@@ -260,10 +263,43 @@ static {
 
 }
 
+// A file as it is in an editor, not saved yet: read instead of the one on
+// the disk. path: its full one.
+struct Unsaved {
+    str.Buf path, text;
+};
+
+[Unsaved]list.List unsaved;
+
+// A copy of the unsaved text of the file at path; .ptr NULL if there is
+// none.
+static char[..] unsaved_text(str.Str path) {
+    if (!unsaved.len) return {};
+    str.Buf real = {};
+    defer real.free();
+    if (!os.real_path(path, &real)) return {};
+    for (size_t i = 0; i < unsaved.len; i++) {
+        if (!str.eq(unsaved[i].path, real)) continue;
+        size_t n = unsaved[i].text.len;
+        char *copy = mem.alloc(n + 1);
+        if (!copy) return {};
+        mem.copy(copy, unsaved[i].text.ptr, n);
+        return copy[0..n];
+    }
+    return {};
+}
+
+// The text of the file at path as it is written (unsaved, or on the
+// disk), to mem.free; .ptr NULL if it can't be read.
+char[..] written_text(str.Str path) {
+    char src[..] = unsaved_text(path);
+    return src.ptr ? src : file.read_all(path);
+}
+
 // Reads the file at f.path (its text after #macro: f.code). false on an
 // error (in d).
 bool read_source(File *f, diag.Diags *d) {
-    char src[..] = file.read_all(f.path);
+    char src[..] = written_text(f.path);
     if (!src.ptr) {
         str.Buf msg = {};
         defer msg.free();

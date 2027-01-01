@@ -1,0 +1,303 @@
+// What can be written at a place, and the names a file declares.
+#module lsp
+
+#import std/str
+#import std/list
+#import std/map
+#import std/mem
+#import diag
+#import text
+#import ast
+#import names
+#import program
+#import types
+#import load
+#import os
+
+static {
+
+    const str.Str keywords[] = {
+        "auto", "bool", "break", "case", "char", "const", "continue", "default", "defer", "do", "double",
+        "else", "enum", "extern", "false", "float", "for", "goto", "if", "inline", "int", "int16_t",
+        "int32_t", "int64_t", "int8_t", "long", "NULL", "return", "short", "signed", "size_t", "sizeof",
+        "static", "struct", "switch", "true", "typedef", "uint16_t", "uint32_t", "uint64_t", "uint8_t",
+        "union", "unsigned", "void", "volatile", "while",
+    };
+
+    const char *kind_name(types.Look what) {
+        switch (what) {
+        case types.LOOK_VARIABLE: return "variable";
+        case types.LOOK_FUNCTION: return "function";
+        case types.LOOK_TYPE: return "type";
+        case types.LOOK_FIELD: return "field";
+        case types.LOOK_CONSTANT: return "constant";
+        case types.LOOK_MACRO: return "macro";
+        case types.LOOK_MODULE: return "module";
+        case types.LOOK_TYPE_NAME: return "type";
+        }
+        return "";
+    }
+
+    void write_item(Job *j, str.Str name, const char *kind, str.Str detail, int order) {
+        j.w.object();
+        j.w.key("name");
+        j.w.string(name);
+        j.w.key("kind");
+        j.w.string(str.from_c(kind));
+        if (detail.len) {
+            j.w.key("detail");
+            j.w.string(detail);
+        }
+        j.w.key("order");
+        j.w.number(order);
+        j.w.end();
+    }
+
+    // The names in items, each once (the first).
+    void write_uses(Job *j, const [types.Use]list.List *items, int order) {
+        [str.Str, bool]map.Map *had = map.create_map();
+        defer had.free();
+        str.Buf detail = {};
+        defer detail.free();
+        for (size_t i = 0; i < items.len; i++) {
+            const types.Use *u = &(*items)[i];
+            str.Str name = u.name;
+            bool yes = true;
+            if (!name.len || had.get_ptr(&name)) continue;
+            had.insert(&name, &yes);
+            detail.clear();
+            describe(u, false, &detail);
+            write_item(j, name, kind_name(u.what), detail, order);
+        }
+    }
+
+    // --- the text with a made-up name at the place ---
+
+    // Is the { at toks[i] one of a list of values (not of statements)?
+    bool is_list(const text.Token toks[..], size_t i) {
+        if (i == 0) return false;
+        const text.Token *b = &toks[i - 1];
+        if (text.is_name(b, "return")) return true;
+        return text.is_punct(b, "=") || text.is_punct(b, ",") || text.is_punct(b, "(") || text.is_punct(b, "[");
+    }
+
+    // What has to come after the made-up name (token at of toks) for the
+    // text to be read: a statement's ;, a for's two.
+    void missing_after(const text.Token toks[..], size_t at, str.Buf *out) {
+        const text.Token *next = &toks[at + 1];
+        bool last_on_line = next.kind == text.END || next.line != toks[at].line;
+        // the bracket it is in
+        size_t open = at;
+        int depth = 0;
+        unsigned semicolons = 0;
+        while (open > 0) {
+            open--;
+            if (text.is_close(&toks[open])) depth++;
+            if (depth == 0 && text.is_punct(&toks[open], ";")) semicolons++;
+            if (text.is_open(&toks[open]) && depth-- == 0) break;
+        }
+        bool inside = depth < 0;
+        bool dot = at > 0 && text.is_punct(&toks[at - 1], ".");
+        if (inside && dot && at - 1 > 0 && !text.is_punct(next, "=") &&
+            (text.is_punct(&toks[at - 2], "{") || text.is_punct(&toks[at - 2], ","))) {
+            out.add(" = 0");                         // { .x
+            if (last_on_line && toks[open].line == toks[at].line) out.add("};");
+            return;
+        }
+        if (!last_on_line) return;
+        if (inside && text.is_punct(&toks[open], "(") && open > 0 && text.is_name(&toks[open - 1], "for")) {
+            for (unsigned k = semicolons; k < 2; k++) out.push(';');
+            return;
+        }
+        bool statement = !inside || (text.is_punct(&toks[open], "{") && !is_list(toks, open));
+        bool goes_on = next.kind == text.PUNCT && !text.is_punct(next, "}") && !text.is_punct(next, "*") &&
+                       !text.is_punct(next, "(") && !text.is_punct(next, "{");
+        if (statement && !goes_on) out.push(';');
+    }
+
+    // Puts the made-up name at the place asked about, over the name that
+    // is there, as the file's unsaved text. false: no name can be there (a
+    // comment, a text).
+    bool put_marker(Job *j, str.Str src, size_t from, size_t to) {
+        str.Buf with = {}, after = {};
+        with.add(src[0..from]);
+        with.add(types.MARKER);
+        with.add(src[to..]);
+        diag.Diags quiet = {.quiet = 1, .keep_going = true};
+        str.Buf code = {};
+        [text.Token]list.List toks = {};
+        defer {
+            after.free();
+            toks.free();
+            code.free();
+        }
+        if (!text.translate(j.path, with, &code, &quiet) || !text.lex(j.path, code, &toks, &quiet)) return false;
+        size_t at = 0;
+        while (at < toks.len && !(toks[at].kind == text.NAME && str.eq(toks[at].text, types.MARKER))) at++;
+        if (at == toks.len) return false;
+        missing_after(toks, at, &after);
+        with.clear();
+        with.add(src[0..from]);
+        with.add(types.MARKER);
+        with.add(after);
+        with.add(src[to..]);
+        str.Buf real = {};
+        os.real_path(j.path, &real);
+        for (size_t i = 0; i < program.unsaved.len; i++) {
+            if (str.eq(program.unsaved[i].path, real)) {
+                program.unsaved[i].text = with;
+                return true;
+            }
+        }
+        program.unsaved.push({real, with});
+        return true;
+    }
+
+    // --- #import ---
+
+    // The modules in folder dir: files x.c-l and folders with some.
+    void write_modules(Job *j, str.Str dir, str.Str but) {
+        for (int kind = 1; kind <= 2; kind++) {
+            [str.Buf]list.List leaves = {};
+            os.folder_files(dir, kind == 1 ? program.EXT : "", &leaves, kind);
+            for (size_t i = 0; i < leaves.len; i++) {
+                str.Str name = leaves[i];
+                if (kind == 1) name = name[0..name.len - (sizeof program.EXT - 1)];
+                if (!str.eq(name, but)) write_item(j, name, kind == 1 ? "module" : "folder", "", 1);
+            }
+        }
+    }
+
+    // After  #import : the modules there are. line: up to the place.
+    void complete_import(Job *j, str.Str line) {
+        str.Str path = str.trim_start(line[7..]);
+        size_t slash = path.len;
+        while (slash > 0 && path[slash - 1] != '/') slash--;
+        str.Str folder = path[0..slash > 0 ? slash - 1 : 0];
+        size_t end = j.path.len;
+        while (end > 0 && j.path[end - 1] != '/') end--;
+        str.Str own = j.path[end..];
+        if (str.ends_with(own, program.EXT)) own = own[0..own.len - (sizeof program.EXT - 1)];
+        str.Buf dir = {};
+        load.find_home(j.prog);
+        if (str.eq(folder, "std") || str.starts_with(folder, "std/")) {
+            dir.add(j.prog.home);
+        } else {
+            dir.add(j.path[0..end > 0 ? end - 1 : 0]);
+            if (!folder.len) write_item(j, "std", "folder", "", 0);
+        }
+        dir.push('/');
+        dir.add(folder);
+        write_modules(j, dir, folder.len ? "" : own);
+    }
+
+    // --- the answer ---
+
+    bool same_letter(char a, char b) {
+        if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
+        if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
+        return a == b;
+    }
+
+    void complete_at(Job *j, str.Str src) {
+        str.Str line = line_of(src, j.line);
+        size_t col = j.col - 1 < line.len ? j.col - 1 : line.len;
+        size_t word = col, end = col;
+        while (word > 0 && is_word(line[word - 1])) word--;
+        while (end < line.len && is_word(line[end])) end++;
+        if (str.starts_with(line, "#import ") && col >= 8) {
+            complete_import(j, line[0..col]);
+            return;
+        }
+        if (word < col && line[word] >= '0' && line[word] <= '9') return;       // (1.5f)
+        char first = word < col ? line[word] : '\0';
+        bool dot = word > 0 && line[word - 1] == '.';
+        str.Str before = line[0..word];
+        size_t start = line_start(src, j.line);
+        if (!put_marker(j, src, start + word, start + end)) return;
+        load_it(j);
+        if (!j.file) return;
+        types.Looked l = types.look(j.file);
+        [types.Use]list.List items = {};
+        if (l.here.found && l.here.member && l.here.of) {
+            types.offer_members(j.file, l.here.of, &items);
+            write_uses(j, &items, 0);
+            return;
+        }
+        if (dot) {                                   // list.
+            size_t p = word - 1;
+            while (p > 0 && is_word(before[p - 1])) p--;
+            program.File *m = names.module_for_prefix(j.file, before[p..word - 1]);
+            if (!m) return;
+            types.offer_module(j.file, m, &items);
+            write_uses(j, &items, 0);
+            return;
+        }
+        write_uses(j, &l.here.vars, 0);
+        types.offer_names(j.file, &items);
+        // a C header's names (thousands): only the ones that start as the word
+        [types.Use]list.List own = {};
+        for (size_t i = 0; i < items.len; i++) {
+            bool header = items[i].file && items[i].file.is_header;
+            if (!header || (items[i].name.len && same_letter(items[i].name[0], first))) own.push(items[i]);
+        }
+        write_uses(j, &own, 1);
+        for (size_t i = 0; i < keywords.len; i++) write_item(j, keywords[i], "keyword", "", 2);
+    }
+
+    void do_complete(Job *j) {
+        char src[..] = program.written_text(j.path);
+        j.w.object();
+        j.w.key("items");
+        j.w.array();
+        if (src.ptr) complete_at(j, src);
+        j.w.end();
+        j.w.end();
+    }
+
+    // The names the file declares, for the editor's list of them.
+    void do_symbols(Job *j) {
+        load_it(j);
+        j.w.object();
+        j.w.key("items");
+        j.w.array();
+        [types.Use]list.List items = {};
+        if (j.file && j.file.tokens.len) types.offer_file(j.file, &items);
+        // as they are in the file (macros come last)
+        for (size_t i = 1; i < items.len; i++) {
+            types.Use u = items[i];
+            size_t k = i;
+            for (; k > 0 && items[k - 1].def > u.def; k--) items[k] = items[k - 1];
+            items[k] = u;
+        }
+        str.Buf detail = {};
+        for (size_t i = 0; i < items.len; i++) {
+            const types.Use *u = &items[i];
+            unsigned line, col;
+            if (!declared_at(u, &line, &col)) continue;
+            ast.Node *item = item_of(j.file, u.def);
+            bool whole = item && u.what != types.LOOK_MACRO && u.what != types.LOOK_CONSTANT;
+            detail.clear();
+            describe(u, false, &detail);
+            j.w.object();
+            j.w.key("name");
+            j.w.string(u.name);
+            j.w.key("kind");
+            j.w.string(str.from_c(kind_name(u.what)));
+            j.w.key("detail");
+            j.w.string(detail);
+            j.w.key("line");
+            j.w.number(line);
+            j.w.key("col");
+            j.w.number(col);
+            j.w.key("first");
+            j.w.number(whole ? j.file.tokens[item.first].line : line);
+            j.w.key("last");
+            j.w.number(whole ? j.file.tokens[item.last].line : line);
+            j.w.end();
+        }
+        j.w.end();
+        j.w.end();
+    }
+
+}

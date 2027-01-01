@@ -58,6 +58,11 @@ feature, gotchas), [docs/std.md](docs/std.md) (the library),
 example in `docs/` is built and run by `docs/check.sh`. This file is the
 short syntax sheet.
 
+## In an editor
+
+`clc -lsp` is a language server: errors while you type, hover, go to
+definition, completion. How to set it up: [docs/editor.md](docs/editor.md).
+
 ## Modules
 
 ```c

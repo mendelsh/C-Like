@@ -1,0 +1,462 @@
+// The language server's tests: what an editor would say (a script) as the
+// protocol's messages, and the server's answers as short lines.
+//
+// A script, tests/lsp/NAME.lsp, has a command a line (# : a comment). FILE
+// is one of tests/lsp/; PLACE is a piece of its text with a | where the
+// cursor is (its first one in the file); \n is a new line:
+//
+//     open FILE
+//     edit FILE OLD ==> NEW      OLD, in the editor's text, is now NEW
+//     type FILE OLD ==> NEW      the same, and the next command at once
+//     save FILE                  (only said: nothing is written)
+//     close FILE
+//     hover FILE PLACE           also definition, references
+//     complete FILE PLACE ? a b  are a and b offered? (without ?: all)
+//     symbols FILE
+//     request METHOD
+//
+// After each command (but type) the server finishes its work (clc/idle).
+#module lsp
+
+#import std/str
+#import std/list
+#import std/json
+#import std/file
+#import std/mem
+#include <stdio.h>
+
+static {
+
+    #define FOLDER "tests/lsp/"
+
+    struct Open {
+        str.Str name;
+        str.Buf text;
+        int version;
+    };
+
+    // Says what goes to the server.
+    struct Talk {
+        str.Buf out;
+        str.Str root;                // the full path of this folder
+        [Open]list.List files;
+        str.Str script;
+    };
+
+    void send(Talk *t, str.Str message) {
+        t.out.add("Content-Length: ");
+        t.out.add_uint(message.len);
+        t.out.add("\r\n\r\n");
+        t.out.add(message);
+    }
+
+    // FILE's address, as some editors write it (a - as %2D).
+    void add_uri(Talk *t, str.Str name, str.Buf *out) {
+        out.add("file://");
+        if (t.root.len && t.root[0] != '/') out.push('/');
+        out.add(t.root);
+        out.add("/" FOLDER);
+        for (size_t i = 0; i < name.len; i++) {
+            if (name[i] == '-') out.add("%2D");
+            else out.push(name[i]);
+        }
+    }
+
+    // A message of method, with the file's name in it; id 0: no answer
+    // wanted. more: what else is in the params ("" or ,"x":1).
+    void say(Talk *t, int id, str.Str method, str.Str name, str.Str doc, str.Str more) {
+        str.Buf b = {};
+        defer b.free();
+        b.add("{\"jsonrpc\":\"2.0\"");
+        if (id) {
+            b.add(",\"id\":");
+            b.add_int(id);
+        }
+        b.add(",\"method\":");
+        json.add_text(&b, method);
+        b.add(",\"params\":{");
+        if (name.len) {
+            str.Buf uri = {};
+            defer uri.free();
+            add_uri(t, name, &uri);
+            b.add("\"textDocument\":{\"uri\":");
+            json.add_text(&b, uri);
+            b.add(doc);
+            b.push('}');
+        }
+        b.add(more);
+        b.add("}}");
+        send(t, b);
+    }
+
+    // s with its \n as new lines.
+    void unescape(str.Str s, str.Buf *out) {
+        for (size_t i = 0; i < s.len; i++) {
+            if (s[i] == '\\' && i + 1 < s.len && s[i + 1] == 'n') {
+                out.push('\n');
+                i++;
+            } else {
+                out.push(s[i]);
+            }
+        }
+    }
+
+    Open *find_open(Talk *t, str.Str name) {
+        for (size_t i = 0; i < t.files.len; i++) {
+            if (str.eq(t.files[i].name, name)) return &t.files[i];
+        }
+        return NULL;
+    }
+
+    bool open_file(Talk *t, str.Str name) {
+        str.Buf path = {}, doc = {};
+        defer {
+            path.free();
+            doc.free();
+        }
+        path.add(FOLDER);
+        path.add(name);
+        char src[..] = file.read_all(path);
+        if (!src.ptr) return false;
+        Open o = {name, {}, 1};
+        for (size_t i = 0; i < src.len; i++) {
+            if (src[i] != '\r') o.text.push(src[i]);
+        }
+        mem.free(src.ptr);
+        t.files.push(o);
+        doc.add(",\"languageId\":\"c-like\",\"version\":1,\"text\":");
+        json.add_text(&doc, o.text);
+        say(t, 0, "textDocument/didOpen", name, doc, "");
+        return true;
+    }
+
+    bool edit_file(Talk *t, Open *o, str.Str change) {
+        str.Str old, new;
+        if (!str.cut(change, "==>", &old, &new)) return false;
+        str.Buf from = {}, to = {}, text = {}, more = {}, doc = {};
+        defer {
+            from.free();
+            to.free();
+            more.free();
+            doc.free();
+        }
+        unescape(str.trim(old), &from);
+        unescape(str.trim(new), &to);
+        size_t at = str.find(o.text, from);
+        if (at == str.NONE) return false;
+        text.add(o.text[0..at]);
+        text.add(to);
+        text.add(o.text[at + from.len..]);
+        o.text.free();
+        o.text = text;
+        o.version++;
+        doc.add(",\"version\":");
+        doc.add_int(o.version);
+        more.add(",\"contentChanges\":[{\"text\":");
+        json.add_text(&more, o.text);
+        more.add("}]");
+        say(t, 0, "textDocument/didChange", o.name, doc, more);
+        return true;
+    }
+
+    // ,"position":{...} of place in o.
+    bool add_position(Open *o, str.Str place, str.Buf *out) {
+        str.Str before, after;
+        str.Buf text = {};
+        defer text.free();
+        if (!str.cut(place, "|", &before, &after)) return false;
+        unescape(before, &text);
+        size_t skip = text.len;
+        unescape(after, &text);
+        size_t at = str.find(o.text, text);
+        if (at == str.NONE) return false;
+        at += skip;
+        unsigned line = 0, units = 0;
+        for (size_t i = 0; i < at; i++) {
+            unsigned char c = (unsigned char)o.text[i];
+            if (c == '\n') {
+                line++;
+                units = 0;
+            } else if (c < 0x80 || c >= 0xc0) {          // (UTF-16)
+                units += c >= 0xf0 ? 2 : 1;
+            }
+        }
+        out.add(",\"position\":{\"line\":");
+        out.add_uint(line);
+        out.add(",\"character\":");
+        out.add_uint(units);
+        out.push('}');
+        return true;
+    }
+
+    // The protocol's name of a question.
+    str.Str method_of(str.Str command) {
+        static const struct { str.Str command, method; } all[] = {
+            {"hover", "textDocument/hover"},
+            {"definition", "textDocument/definition"},
+            {"references", "textDocument/references"},
+            {"complete", "textDocument/completion"},
+            {"symbols", "textDocument/documentSymbol"},
+        };
+        for (size_t i = 0; i < all.len; i++) {
+            if (str.eq(all[i].command, command)) return all[i].method;
+        }
+        return "";
+    }
+
+    // The message(s) of a script's line (its number: the id). false: no
+    // such command, file or text.
+    bool say_line(Talk *t, str.Str line, int id) {
+        str.Str command = line, rest = "", name, what;
+        str.cut(line, " ", &command, &rest);
+        if (!str.cut(rest, " ", &name, &what)) {
+            name = rest;
+            what = "";
+        }
+        if (str.eq(command, "open")) return open_file(t, name);
+        if (str.eq(command, "request")) {
+            say(t, id, name, "", "", "");
+            return true;
+        }
+        Open *o = find_open(t, name);
+        if (!o) return false;
+        if (str.eq(command, "edit") || str.eq(command, "type")) return edit_file(t, o, what);
+        if (str.eq(command, "save")) {
+            say(t, 0, "textDocument/didSave", name, "", "");
+            return true;
+        }
+        if (str.eq(command, "close")) {
+            say(t, 0, "textDocument/didClose", name, "", "");
+            o.name = "";
+            return true;
+        }
+        str.Str method = method_of(command);
+        if (!method.len) return false;
+        str.Buf more = {};
+        defer more.free();
+        str.Str place = what, wanted;
+        str.cut(what, " ? ", &place, &wanted);
+        if (!str.eq(command, "symbols") && !add_position(o, place, &more)) return false;
+        say(t, id, method, name, "", more);
+        return true;
+    }
+
+    // --- the answers ---
+
+    // A file as the tests name it: what follows tests/lsp/, or std/...
+    void add_file(str.Str uri, str.Buf *out, bool *std) {
+        *std = false;
+        size_t at = str.find(uri, "/" FOLDER);
+        if (at != str.NONE) {
+            str.Str s = uri[at + 1 + sizeof FOLDER - 1..], a, b;
+            if (str.cut(s, "%2D", &a, &b)) {
+                out.add(a);
+                out.push('-');
+                s = b;
+            }
+            out.add(s);
+            return;
+        }
+        *std = true;
+        at = str.find(uri, "/std/");
+        out.add(at == str.NONE ? uri : uri[at + 1..]);
+    }
+
+    // 3:5-9 (from 1)
+    void add_range(const json.Value *r, str.Buf *out) {
+        json.Value *from = r.get("start"), *to = r.get("end");
+        out.add_int(from.get("line").integer(-2) + 1);
+        out.push(':');
+        out.add_int(from.get("character").integer(-2) + 1);
+        out.push('-');
+        if (to.get("line").integer(0) != from.get("line").integer(0)) {
+            out.add_int(to.get("line").integer(-2) + 1);
+            out.push(':');
+        }
+        out.add_int(to.get("character").integer(-2) + 1);
+    }
+
+    void add_location(const json.Value *v, str.Buf *out) {
+        bool std;
+        out.add("  ");
+        add_file(v.get("uri").string("?"), out, &std);
+        if (!std) {                                  // (std's lines change)
+            out.push(':');
+            add_range(v.get("range"), out);
+        }
+        out.push('\n');
+    }
+
+    // text, each line with two spaces before it.
+    void add_indented(str.Str text, str.Buf *out) {
+        str.Str rest = text, line;
+        while (str.next(&rest, "\n", &line)) {
+            if (str.starts_with(line, "```")) continue;
+            if (line.len) out.add("  ");
+            out.add(line);
+            out.push('\n');
+        }
+    }
+
+    void add_item(const json.Value *v, str.Buf *out) {
+        out.add("  ");
+        out.add(v.get("label").string("?"));
+        if (v.get("detail")) {
+            out.add(": ");
+            out.add(v.get("detail").string(""));
+        }
+        out.push('\n');
+    }
+
+    void add_items(const json.Value *items, str.Str line, str.Buf *out) {
+        str.Str before, wanted, name;
+        if (!str.cut(line, " ? ", &before, &wanted)) {
+            for (size_t i = 0; i < items.count(); i++) add_item(items.at(i), out);
+            if (!items.count()) out.add("  nothing\n");
+            return;
+        }
+        while (str.next(&wanted, " ", &name)) {
+            const json.Value *found = NULL;
+            for (size_t i = 0; i < items.count() && !found; i++) {
+                if (str.eq(items.at(i).get("label").string(""), name)) found = items.at(i);
+            }
+            if (found) {
+                add_item(found, out);
+                continue;
+            }
+            out.add("  no ");
+            out.add(name);
+            out.push('\n');
+        }
+    }
+
+    void add_answer(const json.Value *m, str.Str line, str.Buf *out) {
+        json.Value *r = m.get("result");
+        out.add(line);
+        out.push('\n');
+        if (m.get("error")) {
+            out.add("  error ");
+            out.add_int(m.get("error").get("code").integer(0));
+            out.push('\n');
+        } else if (str.starts_with(line, "complete")) {
+            add_items(r.get("items"), line, out);
+        } else if (json.is(r, json.NIL)) {
+            out.add("  nothing\n");
+        } else if (str.starts_with(line, "hover")) {
+            out.add("  at ");
+            add_range(r.get("range"), out);
+            out.push('\n');
+            add_indented(r.get("contents").get("value").string(""), out);
+        } else if (str.starts_with(line, "symbols")) {
+            for (size_t i = 0; i < r.count(); i++) {
+                out.add("  ");
+                add_range(r.at(i).get("range"), out);
+                out.push(' ');
+                out.add(r.at(i).get("name").string("?"));
+                out.add(": ");
+                out.add(r.at(i).get("detail").string(""));
+                out.push('\n');
+            }
+        } else if (r.get("uri")) {
+            add_location(r, out);
+        } else {
+            for (size_t i = 0; i < r.count(); i++) add_location(r.at(i), out);
+        }
+    }
+
+    void add_errors(const json.Value *params, str.Buf *out) {
+        bool std;
+        json.Value *all = params.get("diagnostics");
+        out.add("errors ");
+        add_file(params.get("uri").string("?"), out, &std);
+        out.add(all.count() ? "\n" : " none\n");
+        for (size_t i = 0; i < all.count(); i++) {
+            json.Value *d = all.at(i);
+            out.add("  ");
+            add_range(d.get("range"), out);
+            out.add(d.get("severity").integer(0) == 2 ? " warning: " : " error: ");
+            // (the C compilers say it each in their own words)
+            bool c = !str.eq(d.get("source").string(""), "clc");
+            out.add(c ? "(the C compiler's)" : d.get("message").string("?"));
+            out.push('\n');
+        }
+    }
+
+    // Line n (from 1) of text.
+    str.Str line_at(str.Str text, long long n) {
+        str.Str rest = text, line;
+        while (str.next(&rest, "\n", &line)) {
+            if (--n == 0) return str.trim(line);
+        }
+        return "";
+    }
+
+}
+
+// What an editor says to the server for script, into *out. root: the full
+// path of the folder the tests run in. false: a line of it is wrong, which
+// is then in *out.
+bool messages_of(str.Str script, str.Str root, str.Buf *out) {
+    Talk t = {.root = root, .script = script};
+    defer {
+        for (size_t i = 0; i < t.files.len; i++) t.files[i].text.free();
+        t.files.free();
+    }
+    send(&t, "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{\"capabilities\":{}}}");
+    send(&t, "{\"jsonrpc\":\"2.0\",\"method\":\"initialized\",\"params\":{}}");
+    str.Str rest = script, line;
+    for (int n = 1; str.next(&rest, "\n", &line); n++) {
+        line = str.trim(line);
+        if (!line.len || line[0] == '#') continue;
+        if (!say_line(&t, line, n)) {
+            out.add(line);
+            t.out.free();
+            return false;
+        }
+        if (!str.starts_with(line, "type ")) {
+            send(&t, "{\"jsonrpc\":\"2.0\",\"id\":\"idle\",\"method\":\"clc/idle\"}");
+        }
+    }
+    send(&t, "{\"jsonrpc\":\"2.0\",\"id\":\"end\",\"method\":\"shutdown\"}");
+    send(&t, "{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}");
+    out.free();
+    *out = t.out;
+    return true;
+}
+
+// The server's output as short lines.
+void short_answers(str.Str script, str.Str said, str.Buf *out) {
+    str.Str rest = said, head;
+    while (rest.len) {
+        str.Str after, number, word;
+        uint64_t len = 0;
+        if (!str.cut(rest, "\r\n\r\n", &head, &after) || !str.cut(head, ": ", &word, &number) ||
+            !str.to_uint(number, &len) || len > after.len) {
+            out.add("not a message: ");
+            out.add(rest[0..rest.len < 200 ? rest.len : 200]);
+            out.push('\n');
+            return;
+        }
+        json.Doc d = json.parse(after[0..(size_t)len]);
+        rest = after[(size_t)len..];
+        if (!d.ok) {
+            out.add("not JSON: ");
+            out.add(str.from_c(d.why));
+            out.push('\n');
+            continue;
+        }
+        json.Value *id = d.root.get("id");
+        if (str.eq(d.root.get("method").string(""), "textDocument/publishDiagnostics")) {
+            add_errors(d.root.get("params"), out);
+        } else if (json.is(id, json.NUMBER) && id.integer(0) > 0) {
+            add_answer(d.root, line_at(script, id.integer(0)), out);
+        } else if (json.is(id, json.NUMBER)) {
+            out.add("started, columns in ");
+            out.add(d.root.get("result").get("capabilities").get("positionEncoding").string("?"));
+            out.push('\n');
+        } else if (str.eq(id.string(""), "end")) {
+            out.add("ended\n");
+        }
+        d.free();
+    }
+}

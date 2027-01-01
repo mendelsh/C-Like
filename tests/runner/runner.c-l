@@ -46,6 +46,9 @@
 // error output clc must give for it. A .c-l file in tests/errors/ without
 // a .err is a helper (a module the error tests import).
 //
+// Language server tests: tests/lsp/NAME.lsp, what an editor says (see
+// lsp.c-l), with NAME.out, clc -lsp's answers in short.
+//
 // And: cli (clc's command line), checks (-checks), selfhost (clc compiles
 // itself to the same C; bootstrap/clc.c works), decls (every declaration
 // of every .c-l file reads back the same), cl/tokens (the lexer in c-like
@@ -66,6 +69,7 @@
 #import std/file
 #import std/mem
 #import proc
+#import lsp
 
 enum {
     K_TEST,          // tests/NAME.c-l or tests/NAME/main.c-l
@@ -80,6 +84,7 @@ enum {
     K_TOKENS,        // one file of cl/tokens
     K_EXPAND,        // one file of expand
     K_ERROR,         // tests/errors/NAME
+    K_LSP,           // tests/lsp/NAME
     K_SUMMARY,       // the line of a group (decls, cl/tokens, expand)
 };
 
@@ -119,6 +124,7 @@ static bool gpu_double_here;         // with double (some GPUs have none: Intel 
 static bool window_here;             // a window test runs (Xvfb, lavapipe: never on the screen)
 static bool tokens_built, selfhost_built;
 static char *no_env[..];
+static str.Buf here;             // the full path of the folder it runs in
 
 #define WORK "build/tests"
 
@@ -1227,6 +1233,46 @@ static {
         got.free();
     }
 
+    // tests/lsp/NAME.lsp, said to clc -lsp: its answers must be NAME.out
+    void do_lsp(Job *j) {
+        const char *name = str.c(&j.name);
+        str.Buf w = path_of(WORK "/%s", name);
+        proc.make_dirs(w.ptr);
+        str.Buf src = path_of("tests/%s.lsp", name), want = path_of("tests/%s.out", name);
+        str.Buf in = path_of("%s/in", w.ptr), out = path_of("%s/out", w.ptr), got = path_of("%s/short", w.ptr);
+        str.Buf script = text_of(src.ptr), said = {}, answers = {};
+        defer {
+            w.free();
+            src.free();
+            want.free();
+            in.free();
+            out.free();
+            got.free();
+            script.free();
+            said.free();
+            answers.free();
+        }
+        if (!lsp.messages_of(script, here, &said)) {
+            addf(&j.out, "FAIL %s: can't say: %s\n", name, str.c(&said));
+            j.result = R_FAIL;
+            return;
+        }
+        file.write_all(in, said);
+        [char *]list.List args = {};
+        defer args.free();
+        arg(&args, str.c(&clc));
+        arg(&args, "-lsp");
+        int code = proc.run(args, no_env, out.ptr, NULL, in.ptr);
+        said.clear();
+        char all[..] = file.read_all(out);
+        said.add(all);
+        mem.free(all.ptr);
+        lsp.short_answers(script, said, &answers);
+        file.write_all(got, answers);
+        if (code != 0) addf(&j.out, "FAIL %s: clc -lsp ended with %d\n", name, code);
+        pass_fail(j, check(j, "answers", want.ptr, got.ptr) && code == 0);
+    }
+
     void do_job(Job *j) {
         switch (j.kind) {
         case K_TEST: do_test(j); break;
@@ -1241,6 +1287,7 @@ static {
         case K_TOKENS: do_tokens(j); break;
         case K_EXPAND: do_expand(j); break;
         case K_ERROR: do_error(j); break;
+        case K_LSP: do_lsp(j); break;
         default: break;
         }
     }
@@ -1445,6 +1492,17 @@ static {
             name.free();
         }
         proc.free_entries(&errs);
+        // the language server's
+        [proc.Entry]list.List scripts = {};
+        proc.list_dir("tests/lsp", &scripts);
+        for (size_t i = 0; i < scripts.len; i++) {
+            str.Str n = scripts[i].name;
+            if (scripts[i].is_dir || !str.ends_with(n, ".lsp")) continue;
+            str.Buf name = path_of("lsp/%.*s", (int)(n.len - 4), n.ptr);
+            if (wanted(name)) add_job(K_LSP, G_NONE, 1, name);
+            name.free();
+        }
+        proc.free_entries(&scripts);
         order_jobs();
     }
 
@@ -1578,6 +1636,7 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) only.push(str.from_c(argv[i]));
     proc.quiet_crashes();
     proc.set_env("CLC_CACHE", "build/cache");    // (not ~/.cache/clc)
+    proc.folder_here(&here);
     const char *c = getenv("CLC");
     clc.add(str.from_c(c && *c ? c : "build/clc"));
     const char *cc_env = getenv("CC");

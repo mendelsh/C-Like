@@ -1,0 +1,241 @@
+// What an editor shows about a name: its declaration, and the comment
+// written at it.
+#module lsp
+
+#import std/str
+#import std/mem
+#import text
+#import ast
+#import program
+#import types
+
+static {
+
+    #define MOST_LINES 40        // of a struct shown
+
+    // The top-level item of f that token tok is in, or NULL.
+    ast.Node *item_of(program.File *f, size_t tok) {
+        for (size_t i = 0; f.tree && i < f.tree.kids.len; i++) {
+            ast.Node *n = f.tree.kids[i];
+            if (n.kind != ast.STATIC_MARK && n.first <= tok && tok <= n.last) return n;
+        }
+        return NULL;
+    }
+
+    // Tokens first .. end-1 of f, spaced as they were written.
+    void add_tokens(program.File *f, size_t first, size_t end, str.Buf *out) {
+        for (size_t i = first; i < end; i++) {
+            const text.Token *t = &f.tokens[i];
+            if (t.kind == text.DIRECTIVE) continue;
+            str.Str word = t.text;
+            for (size_t k = 0; k < f.renamed.len; k++) {
+                if (f.renamed[k].tok == i) word = f.renamed[k].text;
+            }
+            if (i > first) {
+                const text.Token *b = &f.tokens[i - 1];
+                if (b.line != t.line || b.col + b.text.len != t.col) out.push(' ');
+            }
+            out.add(word);
+        }
+    }
+
+    // Lines first .. last of f as they are written (at most MOST_LINES),
+    // without the first one's indentation.
+    void add_lines(program.File *f, unsigned first, unsigned last, str.Buf *out) {
+        char src[..] = program.written_text(f.path);
+        defer mem.free(src.ptr);
+        str.Str line = line_of(src, first);
+        size_t indent = line.len - str.trim_start(line).len;
+        for (unsigned n = first; n <= last; n++) {
+            if (n - first == MOST_LINES) {
+                out.add("...\n");
+                break;
+            }
+            line = line_of(src, n);
+            size_t has = line.len - str.trim_start(line).len;
+            out.add(str.trim_end(line[has < indent ? has : indent..]));
+            out.push('\n');
+        }
+        out.len--;
+    }
+
+    // A function's head: everything before its { } or its ;.
+    void add_head(program.File *f, ast.Node *item, str.Buf *out) {
+        ast.Node *func = item.kind == ast.GENERIC_DEF && item.kids.len ? item.kids[0] : item;
+        size_t end = item.last + 1;
+        if (func.kind == ast.FUNC && func.kids.len) end = func.kids[0].first;
+        else if (text.is_punct(&f.tokens[item.last], ";")) end = item.last;
+        // (a C header's __attribute__ and the like: nothing to read)
+        for (size_t i = item.first; f.is_header && i < end; i++) {
+            if (str.starts_with(f.tokens[i].text, "__attribute") || str.starts_with(f.tokens[i].text, "__asm")) end = i;
+        }
+        add_tokens(f, item.first, end, out);
+    }
+
+    // What u is, as C-Like writes it. whole: a struct with its fields.
+    void describe(const types.Use *u, bool whole, str.Buf *out) {
+        program.File *f = u.file;
+        ast.Node *item = f && u.def != ast.NO_TOKEN ? item_of(f, u.def) : NULL;
+        switch (u.what) {
+        case types.LOOK_MODULE:
+            out.add("#module ");
+            out.add(f.module.len ? f.module : u.name);
+            return;
+        case types.LOOK_VARIABLE:
+        case types.LOOK_FIELD:
+            if (u.type) types.print(u.type, u.name, types.TY_SHORT, out);
+            else out.add(u.name);
+            return;
+        case types.LOOK_FUNCTION: {
+            ast.Node *func = item && item.kind == ast.GENERIC_DEF && item.kids.len ? item.kids[0] : item;
+            bool its_own = func && (func.kind != ast.FUNC || func.name == u.def);
+            if (its_own) add_head(f, item, out);
+            else if (u.type) types.print(u.type, u.name, types.TY_SHORT, out);    // (one inside a function)
+            else out.add(u.name);
+            return;
+        }
+        case types.LOOK_MACRO:
+            if (!whole) {
+                str.Str line = f.tokens[u.def].text, rest = line;
+                str.next(&rest, "\n", &line);
+                if (str.ends_with(line, "\\")) line = str.trim_end(line[0..line.len - 1]);
+                out.add(line[0..line.len < 80 ? line.len : 80]);
+                return;
+            }
+            add_macro(f, u.def, out);
+            return;
+        case types.LOOK_CONSTANT: {
+            size_t end = u.def;                      // NAME = value
+            while (!text.is_punct(&f.tokens[end], ",") && !text.is_close(&f.tokens[end])) {
+                if (f.tokens[end].kind == text.END) break;
+                end = text.is_open(&f.tokens[end]) ? text.match(f.tokens, end) + 1 : end + 1;
+            }
+            add_tokens(f, u.def, end, out);
+            return;
+        }
+        case types.LOOK_TYPE: {
+            // (a short typedef: all of it)
+            bool small = item && text.is_name(&f.tokens[item.first], "typedef") && item.last - item.first < 16;
+            if (!item) out.add(u.name);
+            else if (!whole) add_tokens(f, item.first, small ? item.last : u.def + 1, out);
+            else if (f.is_header) add_tokens(f, item.first, item.last, out);
+            else add_lines(f, f.tokens[item.first].line, f.tokens[item.last].line, out);
+            return;
+        }
+        case types.LOOK_TYPE_NAME:
+            out.add(u.name);
+            out.add(": a type name of this generic");
+            return;
+        }
+    }
+
+    // The #define (or #macro ... #endmacro) at token tok.
+    void add_macro(program.File *f, size_t tok, str.Buf *out) {
+        unsigned first = f.tokens[tok].line, last = first;
+        char src[..] = program.written_text(f.path);
+        defer mem.free(src.ptr);
+        bool block = str.starts_with(str.trim_start(line_of(src, first)), "#macro");
+        while (last - first < MOST_LINES) {
+            str.Str line = str.trim(line_of(src, last));
+            if (block ? str.starts_with(line, "#endmacro") : !str.ends_with(line, "\\")) break;
+            last++;
+        }
+        add_lines(f, first, last, out);
+    }
+
+    // --- comments ---
+
+    // Where a // comment starts in line, or NONE (not in a string).
+    size_t comment_start(str.Str line) {
+        char quote = '\0';
+        for (size_t i = 0; i + 1 < line.len; i++) {
+            if (quote) {
+                if (line[i] == '\\') i++;
+                else if (line[i] == quote) quote = '\0';
+            } else if (line[i] == '"' || line[i] == '\'') {
+                quote = line[i];
+            } else if (line[i] == '/' && line[i + 1] == '/') {
+                return i;
+            }
+        }
+        return str.NONE;
+    }
+
+    bool is_comment(str.Str line) {
+        return str.starts_with(str.trim_start(line), "//");
+    }
+
+    // A comment line's text: without // (or ///) and one space.
+    void add_comment_line(str.Str line, str.Buf *out) {
+        str.Str s = line[comment_start(line) + 2..];
+        if (str.starts_with(s, "/")) s = s[1..];
+        if (str.starts_with(s, " ")) s = s[1..];
+        out.add(str.trim_end(s));
+        out.push('\n');
+    }
+
+    // The comment in the lines right above line n.
+    void comment_above(str.Str src, unsigned n, str.Buf *out) {
+        if (n < 2) return;
+        str.Str line = str.trim(line_of(src, n - 1));
+        if (str.ends_with(line, "*/")) {
+            unsigned first = n - 1;
+            while (first > 1 && !str.contains(line_of(src, first), "/*")) first--;
+            for (unsigned k = first; k < n; k++) {
+                str.Str s = str.trim(line_of(src, k));
+                if (str.starts_with(s, "/*")) s = str.trim_start(s[2..]);
+                else if (str.starts_with(s, "*") && !str.starts_with(s, "*/")) s = str.trim_start(s[1..]);
+                if (str.ends_with(s, "*/")) s = str.trim_end(s[0..s.len - 2]);
+                out.add(s);
+                out.push('\n');
+            }
+            return;
+        }
+        unsigned first = n;
+        while (first > 1 && is_comment(line_of(src, first - 1))) first--;
+        for (unsigned k = first; k < n; k++) add_comment_line(line_of(src, k), out);
+    }
+
+    // The one after the code of line n, and its next lines.
+    void comment_beside(str.Str src, unsigned n, str.Buf *out) {
+        str.Str line = line_of(src, n);
+        if (is_comment(line) || comment_start(line) == str.NONE) return;
+        size_t at = comment_start(line);
+        add_comment_line(line, out);
+        for (unsigned k = n + 1; is_comment(line_of(src, k)); k++) {
+            if (comment_start(line_of(src, k)) != at) break;     // (the next field's)
+            add_comment_line(line_of(src, k), out);
+        }
+    }
+
+    // The comment written at what u is, into *out.
+    void comment_of(const types.Use *u, str.Buf *out) {
+        if (!u.file) return;
+        char src[..] = program.written_text(u.file.path);
+        if (!src.ptr) return;
+        defer mem.free(src.ptr);
+        if (u.what == types.LOOK_MODULE) {           // the file's first lines
+            for (unsigned k = 1; is_comment(line_of(src, k)); k++) {
+                if (k > MOST_LINES) {
+                    out.add("...");
+                    break;
+                }
+                add_comment_line(line_of(src, k), out);
+            }
+        } else if (u.def != ast.NO_TOKEN && u.what != types.LOOK_TYPE_NAME) {
+            const text.Token *t = &u.file.tokens[u.def];
+            ast.Node *item = item_of(u.file, u.def);
+            bool inside = u.what == types.LOOK_FIELD || u.what == types.LOOK_CONSTANT ||
+                          (u.what == types.LOOK_VARIABLE && item && item.kind != ast.DECL);
+            unsigned line = item && !inside ? u.file.tokens[item.first].line : t.line;
+            if (u.what == types.LOOK_MACRO) line = t.line;
+            if (inside) comment_beside(src, line, out);
+            // (a parameter: not its function's)
+            bool head = u.what == types.LOOK_VARIABLE && inside && line == u.file.tokens[item.first].line;
+            if (!out.len && !head) comment_above(src, line, out);
+            if (!out.len && !inside) comment_beside(src, line, out);
+        }
+        while (out.len && (*out)[out.len - 1] == '\n') out.pop();
+    }
+
+}

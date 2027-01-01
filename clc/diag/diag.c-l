@@ -27,6 +27,8 @@ struct Diags {
     [Note]list.List all;
     int quiet;             // > 0: errors are not kept (clc is only trying)
     size_t errors;         // errors kept
+    bool keep_going;       // an editor asks (clc -lsp): after an error the
+                           // rest is read too, as well as it can be
 };
 
 static {
@@ -75,6 +77,17 @@ void print(Diags *d, FILE *f) {
         if (n.line) fprintf(f, "%u:", n.line);
         if (n.line && n.col) fprintf(f, "%u:", n.col);
         fprintf(f, " %s: %.*s\n", n.level == NOTE ? "note" : n.level == WARNING ? "warning" : "error", (int)n.msg.len, n.msg.ptr);
+    }
+}
+
+// Forgets all but the first n (the others come from an error before).
+void forget(Diags *d, size_t n) {
+    while (d.all.len > n) {
+        Note *last = d.all.last();
+        if (last.level != NOTE && last.level != WARNING) d.errors--;
+        last.path.free();
+        last.msg.free();
+        d.all.pop();
     }
 }
 

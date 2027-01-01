@@ -1,0 +1,310 @@
+// The C compiler's errors (-fsyntax-only: nothing is built), at their
+// place in the C-Like files. Its own columns are the C's that clc wrote,
+// so clc's C is given to it with no #line in it: a message's line is then
+// a line of that C, which says the file, its line, and which of that
+// line's names is meant.
+#module lsp
+
+#import std/str
+#import std/list
+#import std/file
+#import std/mem
+#import program
+#import platform
+#import emit
+#import os
+#include <stdio.h>
+#include <stdlib.h>
+
+static {
+
+    // A line of the C: where it is from.
+    struct From {
+        size_t file;             // in CText.files
+        unsigned line;
+    };
+
+    struct CText {
+        str.Buf text;            // the C, its #line lines empty
+        [str.Buf]list.List files;
+        [From]list.List from;    // per line
+    };
+
+    size_t file_number(CText *c, str.Str path) {
+        for (size_t i = c.files.len; i > 0; i--) {
+            if (str.eq(c.files[i - 1], path)) return i - 1;
+        }
+        str.Buf b = {};
+        b.add(path);
+        c.files.push(b);
+        return c.files.len - 1;
+    }
+
+    // `#line 12 "a\\b.c-l"` read. false: line is not one.
+    bool line_mark(str.Str line, unsigned *n, str.Buf *path) {
+        str.Str s = str.trim(line);
+        if (!str.starts_with(s, "#line ")) return false;
+        s = str.trim_start(s[6..]);
+        size_t i = 0;
+        *n = 0;
+        while (i < s.len && s[i] >= '0' && s[i] <= '9') *n = *n * 10 + (unsigned)(s[i++] - '0');
+        path.clear();
+        size_t q = str.find_char(s, '"');
+        for (i = q == str.NONE ? s.len : q + 1; i < s.len && s[i] != '"'; i++) {
+            if (s[i] == '\\' && i + 1 < s.len) i++;
+            path.push(s[i]);
+        }
+        return true;
+    }
+
+    void read_c(CText *c, str.Str code) {
+        From at = {file_number(c, ""), 1};
+        str.Str rest = code, line;
+        str.Buf path = {};
+        defer path.free();
+        unsigned n;
+        while (str.next(&rest, "\n", &line)) {
+            c.from.push(at);
+            if (line_mark(line, &n, &path)) {
+                at.line = n;
+                if (path.len) at.file = file_number(c, path);
+            } else {
+                c.text.add(line);
+                at.line++;
+            }
+            c.text.push('\n');
+        }
+    }
+
+    // A message: "x.c:12:5: error: text", MSVC's "x.c(12): error C2065: text".
+    struct Said {
+        unsigned line, col;
+        const char *level;
+        str.Str msg;
+    };
+
+    unsigned number_at(str.Str s, size_t *i) {
+        unsigned n = 0;
+        while (*i < s.len && s[*i] >= '0' && s[*i] <= '9') n = n * 10 + (unsigned)(s[(*i)++] - '0');
+        return n;
+    }
+
+    bool read_said(str.Str line, str.Str c_path, Said *out) {
+        if (!str.starts_with(line, c_path)) return false;
+        *out = {};
+        size_t i = c_path.len;
+        if (i >= line.len || (line[i] != ':' && line[i] != '(')) return false;
+        i++;
+        out.line = number_at(line, &i);
+        if (i < line.len && (line[i] == ':' || line[i] == ',')) {
+            i++;
+            out.col = number_at(line, &i);
+        }
+        str.Str rest = line[i..];
+        static const struct { str.Str word; const char *level; } levels[] = {
+            {"fatal error", "error"}, {"error", "error"}, {"warning", "warning"}, {"note", "note"},
+        };
+        while (rest.len && (rest[0] == ':' || rest[0] == ')' || rest[0] == ' ')) rest = rest[1..];
+        for (size_t k = 0; k < levels.len && !out.level; k++) {
+            if (!str.starts_with(rest, levels[k].word)) continue;
+            size_t colon = str.find_char(rest, ':');
+            if (colon == str.NONE) return false;
+            out.level = levels[k].level;
+            out.msg = str.trim(rest[colon + 1..]);
+        }
+        return out.line && out.level;
+    }
+
+    // Does the C's name c come from name (cl_module_list_push__int: push)?
+    bool same_name(str.Str c, str.Str name) {
+        if (str.eq(c, name)) return true;
+        if (is_word(name[0]) && str.starts_with(c, name) && str.starts_with(c[name.len..], "__")) return true;
+        if (!str.starts_with(c, "cl_")) return false;
+        size_t at = 0;
+        while (at + name.len <= c.len) {
+            size_t k = str.find(c[at..], name);
+            if (k == str.NONE) return false;
+            k += at;
+            size_t end = k + name.len;
+            if (c[k - 1] == '_' && (end == c.len || str.starts_with(c[end..], "__"))) return true;
+            at = k + 1;
+        }
+        return false;
+    }
+
+    // The place (from 1) in line of the nth (from 0) name that is c's, or
+    // the last there is; 0: none.
+    unsigned find_name(str.Str line, str.Str c, size_t nth) {
+        unsigned found = 0;
+        size_t code = comment_start(line);
+        if (code != str.NONE) line = line[0..code];
+        for (size_t i = 0; i < line.len;) {
+            size_t end = word_end(line, i);
+            if (same_name(c, line[i..end])) {
+                found = (unsigned)i + 1;
+                if (nth-- == 0) break;
+            }
+            i = end;
+        }
+        return found;
+    }
+
+    // The column in the C-Like line of what the C compiler means.
+    unsigned column_of(str.Str ours, str.Str c, const Said *s) {
+        if (s.col && s.col <= c.len) {
+            size_t at = s.col - 1;
+            str.Str word = c[at..word_end(c, at)];
+            size_t nth = 0;
+            for (size_t i = 0; i < at;) {
+                size_t end = word_end(c, i);
+                if (str.eq(c[i..end], word)) nth++;
+                i = end;
+            }
+            unsigned col = word.len && word[0] != ' ' ? find_name(ours, word, nth) : 0;
+            if (col) return col;
+        }
+        // the first name it quotes: 'x' (gcc's quotes are UTF-8)
+        str.Str rest = s.msg;
+        while (rest.len) {
+            size_t i = 0;
+            while (i < rest.len && rest[i] != '\'' && !str.starts_with(rest[i..], "\u2018")) i++;
+            if (i == rest.len) break;
+            i += rest[i] == '\'' ? 1 : 3;
+            size_t end = i;
+            while (end < rest.len && is_word(rest[end])) end++;
+            unsigned col = end > i ? find_name(ours, rest[i..end], 0) : 0;
+            if (col) return col;
+            rest = rest[end..];
+        }
+        return 0;
+    }
+
+    // msg with the names as they are written: cl_module_list_List__int is
+    // list.List.
+    void our_names(const program.Program *prog, str.Str msg, str.Buf *out) {
+        const str.Str start = "cl_module_";
+        for (size_t i = 0; i < msg.len;) {
+            if (!str.starts_with(msg[i..], start) || (i > 0 && is_word(msg[i - 1]))) {
+                out.push(msg[i++]);
+                continue;
+            }
+            i += start.len;
+            const program.File *best = NULL;
+            for (size_t k = 0; k < prog.files.len; k++) {
+                const program.File *f = prog.files[k];
+                size_t n = f.c_module.len;
+                if (!n || !str.starts_with(msg[i..], f.c_module)) continue;
+                if (i + n < msg.len && msg[i + n] == '_' && (!best || best.c_module.len < n)) best = f;
+            }
+            if (!best) continue;
+            out.add(best.module);
+            out.push('.');
+            i += best.c_module.len + 1;
+            while (i < msg.len && is_word(msg[i]) && !str.starts_with(msg[i..], "__")) out.push(msg[i++]);
+            while (i < msg.len && is_word(msg[i])) i++;          // (its version: __int)
+        }
+    }
+
+    // gcc's own lines that say nothing about the program.
+    bool says_nothing(str.Str msg) {
+        return str.starts_with(msg, "each undeclared identifier") || str.starts_with(msg, "in expansion of") ||
+               str.starts_with(msg, "expanded from") || str.starts_with(msg, "this is the location");
+    }
+
+    void add_flag(str.Buf *cmd, const char *flag, str.Str dir) {
+        cmd.add(str.from_c(flag));
+        os.quote(cmd, dir);
+    }
+
+    // The command that checks the C at c_path, its messages into `into`.
+    void check_command(Job *j, str.Str c_path, str.Str into, str.Buf *cmd) {
+        const char *cc = getenv("CC");
+        cmd.add(str.from_c(cc && *cc ? cc : "cc"));
+        bool msvc = platform.facts().msvc;
+        if (msvc) {
+            cmd.add(" /nologo /Zs /utf-8 /std:c11");
+        } else {
+            cmd.add(" -fsyntax-only -Werror=implicit-function-declaration -fno-diagnostics-show-option");
+            cmd.add(" -fdiagnostics-color=never");
+        }
+        const char *dir = msvc ? " /I" : " -I";
+        add_flag(cmd, dir, j.prog.root_real);
+        for (size_t i = 0; i < emit.own_include_dirs(); i++) add_flag(cmd, dir, emit.own_include_dir(i));
+        if (j.c_flags) cmd.add(str.from_c(j.c_flags));
+        cmd.push(' ');
+        os.quote(cmd, c_path);
+        os.output_to(cmd, into);
+    }
+
+    // The program's C, given to the C compiler; what it says is written as
+    // the answer's notes.
+    void ask_c_compiler(Job *j) {
+        str.Buf code = {}, c_path = {}, into = {}, cmd = {};
+        CText c = {};
+        defer {
+            code.free();
+            c_path.free();
+            into.free();
+            cmd.free();
+            c.text.free();
+            c.files.free();
+            c.from.free();
+        }
+        program.File *root = NULL;
+        for (size_t i = 0; i < j.prog.files.len && !root; i++) {
+            if (!j.prog.files[i].is_header) root = j.prog.files[i];
+        }
+        bool ok = emit.program_c(j.prog, root, false, &code);
+        write_diags(j, j.prog.d);
+        if (!ok || j.prog.d.errors) return;
+        platform.put_spirv(&code);
+        read_c(&c, code);
+        c_path.add(j.job_path);                      // (the server removes them if this
+        c_path.add(".c");                            // process is ended)
+        into.add(j.job_path);
+        into.add(".said");
+        defer {
+            remove(str.c(&c_path));
+            remove(str.c(&into));
+        }
+        if (!file.write_all(c_path, c.text)) return;
+        check_command(j, c_path, into, &cmd);
+        os.system_status(cmd);
+        char said[..] = file.read_all(into);
+        defer mem.free(said.ptr);
+        write_said(j, &c, said, c_path);
+    }
+
+    void write_said(Job *j, const CText *c, str.Str said, str.Str c_path) {
+        [str.Buf]list.List had = {};                 // (a generic's copies say the same)
+        str.Str rest = said, line;
+        str.Buf path = {};
+        bool after = false;                          // a note belongs to the one before it
+        while (str.next(&rest, "\n", &line)) {
+            Said s;
+            if (!read_said(str.trim_end(line), c_path, &s) || says_nothing(s.msg)) continue;
+            if (s.line > c.from.len) continue;
+            From from = c.from[s.line - 1];
+            bool note = str.eq(str.from_c(s.level), "note");
+            if (!c.files[from.file].len || (note && !after)) continue;
+            full_path(j, c.files[from.file], &path);
+            char src[..] = program.written_text(path);
+            unsigned col = column_of(line_of(src, from.line), line_of(c.text, s.line), &s);
+            mem.free(src.ptr);
+            str.Buf msg = {}, key = {};
+            our_names(j.prog, s.msg, &msg);
+            key.add(path);
+            key.push(':');
+            key.add_uint(from.line);
+            key.push(':');
+            key.add(msg);
+            bool again = false;
+            for (size_t i = 0; i < had.len && !again; i++) again = str.eq(had[i], key);
+            if (!note) after = !again;
+            if (again) continue;
+            had.push(key);
+            write_note(j, path, from.line, col, s.level, msg, true);
+        }
+    }
+
+}

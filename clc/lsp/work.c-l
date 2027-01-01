@@ -1,0 +1,417 @@
+// One question about a program, answered by a clc of its own: clc keeps
+// what it knows in globals and ends with the process, so the server
+// (server.c-l) starts a fresh one for each.
+//
+//     clc -lsp-work JOB       JOB: a file, {"kind": "hover", "path": "/a/b.c-l",
+//                             "line": 3, "col": 7, "unsaved": [{"path", "text"}]}
+//
+// The answer is JSON on the output. Lines and columns are clc's: from 1,
+// in bytes. The kinds:
+//     names     the errors clc finds by reading (fast)
+//     check     all others: types, and the C compiler's
+//     hover, definition, references, complete, symbols
+#module lsp
+
+#import std/str
+#import std/list
+#import std/json
+#import std/file
+#import std/mem
+#import diag
+#import text
+#import ast
+#import names
+#import program
+#import types
+#import load
+#import os
+#include <stdio.h>
+
+struct Job {
+    str.Str kind, path;
+    unsigned line, col;
+    const char *c_flags;         // the user's, for the C compiler
+    str.Str job_path;
+    program.Program *prog;
+    program.File *file;          // the one asked about
+    str.Buf out;
+    json.Writer w;
+};
+
+static {
+
+    // The name after "#module " in text, if its first line of code is one.
+    str.Str module_name(str.Str text) {
+        str.Str rest = text, line;
+        while (str.next(&rest, "\n", &line)) {
+            if (str.starts_with(line, "#module ")) {
+                str.Str name = str.trim(line[8..]);
+                return name[0..word_end(name, 0)];
+            }
+        }
+        return "";
+    }
+
+    str.Str module_of_file(str.Str path, str.Buf *name) {
+        name.clear();
+        char src[..] = program.written_text(path);
+        if (!src.ptr) return "";
+        name.add(module_name(src));
+        mem.free(src.ptr);
+        return *name;
+    }
+
+    // What clc is given to look at path: its folder, if it is one of a
+    // folder module's files, else the file. true: a module.
+    bool find_target(str.Str path, str.Buf *out) {
+        out.clear();
+        out.add(path);
+        str.Buf name = {}, other = {};
+        defer {
+            name.free();
+            other.free();
+        }
+        if (!module_of_file(path, &name).len) return false;
+        size_t slash = path.len;
+        while (slash > 0 && path[slash - 1] != '/') slash--;
+        if (slash < 2) return true;
+        str.Str dir = path[0..slash - 1];
+        if (!str.ends_with(dir, name) || dir[dir.len - name.len - 1] != '/') return true;
+        [str.Buf]list.List leaves = {};
+        defer {
+            for (size_t i = 0; i < leaves.len; i++) leaves[i].free();
+            leaves.free();
+        }
+        os.folder_files(dir, str.from_c(program.EXT), &leaves);
+        str.Buf p = {};
+        defer p.free();
+        for (size_t i = 0; i < leaves.len; i++) {
+            p.clear();
+            p.add(dir);
+            p.push('/');
+            p.add(leaves[i]);
+            if (!str.eq(module_of_file(p, &other), name)) return true;
+        }
+        out.clear();
+        out.add(dir);
+        return true;
+    }
+
+    // Loads the program around the file asked about.
+    bool load_it(Job *j) {
+        str.Buf target = {}, real = {};
+        defer {
+            target.free();
+            real.free();
+        }
+        j.prog.look_up = find_target(j.path, &target);
+        bool ok = load.load_program(j.prog, target);
+        if (os.real_path(j.path, &real)) j.file = program.file_at(j.prog, real);
+        return ok;
+    }
+
+    // --- errors ---
+
+    const char *level_name(diag.Level level) {
+        return level == diag.NOTE ? "note" : level == diag.WARNING ? "warning" : "error";
+    }
+
+    void write_note(Job *j, str.Str path, unsigned line, unsigned col, const char *level, str.Str msg, bool c = false) {
+        j.w.object();
+        j.w.key("path");
+        j.w.string(path);
+        j.w.key("line");
+        j.w.number(line);
+        j.w.key("col");
+        j.w.number(col);
+        j.w.key("level");
+        j.w.string(str.from_c(level));
+        j.w.key("msg");
+        j.w.string(msg);
+        if (c) {                                     // (the C compiler's)
+            j.w.key("c");
+            j.w.boolean(true);
+        }
+        j.w.end();
+    }
+
+    // The path in an error, as the full one.
+    void full_path(Job *j, str.Str path, str.Buf *out) {
+        out.clear();
+        if (!path.len || !os.real_path(path, out)) {
+            out.clear();
+            out.add(j.path);
+        }
+    }
+
+    void write_diags(Job *j, const diag.Diags *d) {
+        str.Buf path = {};
+        defer path.free();
+        const diag.Note *last = NULL;
+        for (size_t i = 0; i < d.all.len; i++) {
+            const diag.Note *n = &d.all[i];
+            bool again = false;                      // (names are looked at twice: after macros)
+            for (size_t k = 0; k < i && !again; k++) {
+                const diag.Note *b = &d.all[k];
+                again = b.line == n.line && b.col == n.col && str.eq(b.msg, n.msg) && str.eq(b.path, n.path);
+            }
+            if (again) continue;
+            // on the line of an error, or the next one: comes from that one
+            bool error = n.level == diag.ERROR;
+            bool follows = last && n.level != diag.WARNING && str.eq(last.path, n.path) && n.line >= last.line &&
+                           n.line <= last.line + 1;
+            if (j.prog.d.keep_going && follows) continue;
+            if (error && n.line) last = n;
+            full_path(j, n.path, &path);
+            write_note(j, path, n.line, n.col, level_name(n.level), n.msg);
+        }
+    }
+
+    // The files (not std's) the answer comes from: when one is saved, the
+    // question is asked again.
+    void write_files(Job *j) {
+        j.w.key("files");
+        j.w.array();
+        for (size_t i = 0; i < j.prog.files.len; i++) {
+            program.File *f = j.prog.files[i];
+            if (!f.in_std && !f.is_header && f.real_path.len) j.w.string(f.real_path);
+        }
+        j.w.end();
+    }
+
+    void do_errors(Job *j, bool full) {
+        bool ok = load_it(j);
+        j.w.object();
+        j.w.key("notes");
+        j.w.array();
+        bool c = full && ok && j.file && !j.prog.d.errors;
+        if (c) ask_c_compiler(j);
+        else write_diags(j, j.prog.d);
+        j.w.end();
+        write_files(j);
+        j.w.end();
+    }
+
+    // --- the place asked about ---
+
+    // The name at the place asked about.
+    struct At {
+        bool found;
+        types.Use use;
+        unsigned line, col;      // where it starts
+    };
+
+    // What the name at line:col of the file is.
+    At name_at(Job *j, const types.Looked *l) {
+        At at = {};
+        for (size_t i = 0; i < l.uses.len; i++) {
+            const types.Use *u = &l.uses[i];
+            const text.Token *t = &j.file.tokens[u.tok];
+            if (t.line != j.line) continue;
+            unsigned col = t.col + (unsigned)u.from;
+            if (j.col < col || j.col > col + u.name.len) continue;
+            if (!is_written(j.file, j.line, col, u.name)) continue;
+            // (between a and b of a.b: b)
+            if (at.found && at.col > col) continue;
+            at = {true, *u, j.line, col};
+        }
+        if (at.found) return at;
+        // a macro, or a name in its ( ): they are gone from the tokens
+        char src[..] = program.written_text(j.file.path);
+        defer mem.free(src.ptr);
+        str.Str line = line_of(src, j.line);
+        size_t start = j.col - 1 < line.len ? j.col - 1 : line.len, end;
+        while (start > 0 && is_word(line[start - 1])) start--;
+        end = start;
+        while (end < line.len && is_word(line[end])) end++;
+        if (start == end) return at;
+        size_t p = start;
+        if (p > 1 && line[p - 1] == '.') {
+            p--;
+            while (p > 0 && is_word(line[p - 1])) p--;
+        }
+        str.Str prefix = p < start ? line[p..start - 1] : "";
+        if (types.look_macro(j.file, prefix, line[start..end], &at.use)) {
+            at.found = true;
+            at.line = j.line;
+            at.col = (unsigned)start + 1;
+            at.use.name = keep(line[start..end]);
+        }
+        return at;
+    }
+
+    str.Str keep(str.Str s) {
+        str.Buf b = {};
+        b.add(s);
+        return b;
+    }
+
+    // Is name written at line:col of f (not made there by a macro)?
+    bool is_written(program.File *f, unsigned line, unsigned col, str.Str name) {
+        static program.File *of;                     // (its text, kept)
+        static char src[..];
+        static [size_t]list.List starts;
+        if (of != f) {
+            if (src.ptr) mem.free(src.ptr);
+            of = f;
+            src = program.written_text(f.path);
+            starts.clear();
+            starts.push(0);
+            for (size_t i = 0; i < src.len; i++) {
+                if (src[i] == '\n') starts.push(i + 1);
+            }
+        }
+        if (line == 0 || line > starts.len || col == 0) return false;
+        size_t at = starts[line - 1] + col - 1;
+        return at + name.len <= src.len && str.eq(src[at..at + name.len], name);
+    }
+
+    // Where the name a Use says is declared: the file's line and column.
+    // false if it isn't in a text (made by a macro, a built-in name).
+    bool declared_at(const types.Use *u, unsigned *line, unsigned *col) {
+        if (!u.file) return false;
+        *line = *col = 1;
+        if (u.def == ast.NO_TOKEN) return true;              // (a module: its start)
+        const text.Token *t = &u.file.tokens[u.def];
+        *line = t.line;
+        *col = t.col;
+        if (u.what != types.LOOK_MACRO) return is_written(u.file, t.line, t.col, u.name);
+        for (unsigned c = t.col; c < t.col + 200; c++) {     // (#define NAME)
+            if (is_written(u.file, t.line, c, u.name)) {
+                *col = c;
+                return true;
+            }
+        }
+        return true;
+    }
+
+    void write_place(Job *j, program.File *f, unsigned line, unsigned col, size_t len) {
+        j.w.key("path");
+        j.w.string(f.real_path.len ? f.real_path : f.path);
+        j.w.key("line");
+        j.w.number(line);
+        j.w.key("col");
+        j.w.number(col);
+        j.w.key("len");
+        j.w.number(len);
+    }
+
+    void do_definition(Job *j, const types.Looked *l) {
+        At at = name_at(j, l);
+        unsigned line, col;
+        j.w.object();
+        if (at.found && declared_at(&at.use, &line, &col)) {
+            write_place(j, at.use.file, line, col, at.use.def == ast.NO_TOKEN ? 0 : at.use.name.len);
+        }
+        j.w.end();
+    }
+
+    // Every place of the program (not in std, unless it is std's own) where
+    // the name asked about is.
+    void do_references(Job *j, const types.Looked *l) {
+        At at = name_at(j, l);
+        j.w.object();
+        j.w.key("places");
+        j.w.array();
+        for (size_t i = 0; at.found && i < j.prog.files.len; i++) {
+            program.File *f = j.prog.files[i];
+            if (f.is_header || !f.tree || (f.in_std && !j.file.in_std)) continue;
+            types.Looked here = f == j.file ? *l : types.look(f);
+            unsigned last_line = 0, last_col = 0;
+            for (size_t k = 0; k < here.uses.len; k++) {
+                const types.Use *u = &here.uses[k];
+                if (u.file != at.use.file || u.def != at.use.def) continue;
+                const text.Token *t = &f.tokens[u.tok];
+                unsigned col = t.col + (unsigned)u.from;
+                if (!is_written(f, t.line, col, u.name) || (t.line == last_line && col == last_col)) continue;
+                last_line = t.line;
+                last_col = col;
+                j.w.object();
+                write_place(j, f, t.line, col, u.name.len);
+                j.w.end();
+            }
+        }
+        j.w.end();
+        j.w.end();
+    }
+
+    void do_hover(Job *j, const types.Looked *l) {
+        At at = name_at(j, l);
+        j.w.object();
+        if (at.found) {
+            str.Buf code = {}, comment = {};
+            defer {
+                code.free();
+                comment.free();
+            }
+            describe(&at.use, true, &code);
+            comment_of(&at.use, &comment);
+            j.w.key("line");
+            j.w.number(at.line);
+            j.w.key("col");
+            j.w.number(at.col);
+            j.w.key("len");
+            j.w.number(at.use.name.len);
+            j.w.key("code");
+            j.w.string(code);
+            j.w.key("comment");
+            j.w.string(comment);
+        }
+        j.w.end();
+    }
+
+    void do_look(Job *j) {
+        load_it(j);
+        if (!j.file || !j.file.tokens.len) {
+            j.w.object();
+            j.w.end();
+            return;
+        }
+        types.Looked l = types.look(j.file);
+        if (str.eq(j.kind, "hover")) do_hover(j, &l);
+        else if (str.eq(j.kind, "definition")) do_definition(j, &l);
+        else do_references(j, &l);
+    }
+
+    bool read_job(Job *j, str.Str path, json.Doc *doc) {
+        char src[..] = file.read_all(path);
+        if (!src.ptr) return false;
+        *doc = json.parse(src);
+        mem.free(src.ptr);
+        if (!doc.ok) return false;
+        j.kind = doc.root.get("kind").string("");
+        j.path = doc.root.get("path").string("");
+        j.line = (unsigned)doc.root.get("line").integer(1);
+        j.col = (unsigned)doc.root.get("col").integer(1);
+        json.Value *texts = doc.root.get("unsaved");
+        for (size_t i = 0; i < texts.count(); i++) {
+            program.Unsaved u = {};
+            u.path.add(texts.at(i).get("path").string(""));
+            u.text.add(texts.at(i).get("text").string(""));
+            program.unsaved.push(u);
+        }
+        return j.path.len > 0;
+    }
+
+}
+
+// Answers the question in the file at job_path, on the output. prog:
+// started (program.init). The exit code.
+int work(program.Program *prog, str.Str job_path, const char *c_flags) {
+    Job j = {.prog = prog, .job_path = job_path, .c_flags = c_flags};
+    json.Doc doc;
+    if (!read_job(&j, job_path, &doc)) {
+        fprintf(stderr, "clc: cannot read the question in %.*s\n", (int)job_path.len, job_path.ptr);
+        return 1;
+    }
+    j.w = json.writer(&j.out);
+    bool full = str.eq(j.kind, "check");
+    prog.methods = full;
+    prog.d.keep_going = !full;
+    if (full || str.eq(j.kind, "names")) do_errors(&j, full);
+    else if (str.eq(j.kind, "complete")) do_complete(&j);
+    else if (str.eq(j.kind, "symbols")) do_symbols(&j);
+    else do_look(&j);
+    j.out.push('\n');
+    return str.write(stdout, j.out) ? 0 : 1;
+}

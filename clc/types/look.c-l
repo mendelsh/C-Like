@@ -1,0 +1,653 @@
+// What an editor asks about a file: what each name in it is, and what can
+// be written at a place (clc -lsp: lsp/). Found on the same walk that types
+// every expression (type_visit, with print: nothing is changed).
+//
+// A file looked at may have errors (diag's keep_going): what was read of it
+// is answered for.
+#module types
+
+#import std/str
+#import std/list
+#import text
+#import ast
+#import names
+#import program
+#import platform
+
+enum Look {
+    LOOK_VARIABLE,       // also a parameter
+    LOOK_FUNCTION,
+    LOOK_TYPE,
+    LOOK_FIELD,
+    LOOK_CONSTANT,       // an enum's
+    LOOK_MACRO,
+    LOOK_MODULE,         // an import's prefix, its name in the #import
+    LOOK_TYPE_NAME,      // a generic's T
+};
+
+// A name: what it is and where it is declared.
+struct Use {
+    size_t tok;          // the file's token (Looked.file's)
+    size_t from;         // where the name starts in it (list.List: 0 is list)
+    str.Str name;
+    Look what;
+    program.File *file;  // the file that declares it, or NULL (x.len)
+    size_t def;          // its name there, or NO_TOKEN (a module: the file)
+    const Type *type;    // a variable's, a field's (NULL: not known)
+};
+
+// A place asked about: the name MARKER stands there in the text.
+struct Here {
+    bool found;
+    bool member;         // after a . : of is the type before it (NULL: not known)
+    const Type *of;
+    [Use]list.List vars; // the variables in scope, the innermost first
+};
+
+// (a name no program has)
+#define MARKER "clc_marker_here_7183906254"
+
+// What look found in a file.
+struct Looked {
+    program.File *file;
+    [Use]list.List uses;     // of its tokens, in no order
+    Here here;
+};
+
+static {
+
+    void add_use(Typer *w, size_t tok, Look what, program.File *file, size_t def, const Type *type) {
+        w.looked.uses.push({tok, 0, w.toks[tok].text, what, file, def, type});
+    }
+
+    bool is_marker(const text.Token *t) {
+        return t.kind == text.NAME && str.ends_with(t.text, MARKER);
+    }
+
+    // Where field name of struct type t is declared.
+    bool field_place(const Type *t, str.Str name, program.File **file, size_t *tok) {
+        program.File *g;
+        size_t open, close;
+        if (!struct_body(t, &g, &open, &close)) return false;
+        size_t pos = open + 1, first, end;
+        while (next_field(g, &pos, &first, &end)) {
+            TyDecl d;
+            if (!read_decl_resolved(g, first, end, &d)) continue;
+            for (size_t k = 0; k < d.names.len; k++) {
+                size_t at = d.names[k].name;
+                if (at == NO_TOKEN || !str.eq(g.tokens[at].text, name)) continue;
+                *file = g;
+                *tok = at;
+                return true;
+            }
+            if (d.names.len || !d.base) continue;
+            Type inner = *d.base;                    // (an anonymous one: its fields are t's)
+            if (!inner.def_file) inner.def_file = g;
+            if (field_place(&inner, name, file, tok)) return true;
+        }
+        return false;
+    }
+
+    // Token tok is field x.name of a value of type x.
+    void look_field(Typer *w, const Type *x, size_t tok, const Type *type) {
+        program.File *g = NULL;
+        size_t at = NO_TOKEN;
+        if (field_place(x, w.toks[tok].text, &g, &at) && g == the_prog.slices) g = NULL;   // (s.len)
+        if (!g && !type) return;
+        add_use(w, tok, LOOK_FIELD, g, g ? at : NO_TOKEN, type);
+    }
+
+    // The fields named in items, a { } list of type t: {.x = 1}.
+    void look_list(Typer *w, ast.Node *items, const Type *t) {
+        while (items.kind == ast.PAREN && items.kids.len) items = items.kids[0];
+        if (items.kind != ast.INIT_LIST) return;
+        Type *rt = real(t);
+        if (!rt || depth(rt) > (rt.kind == TY_ARRAY ? 1 : 0)) return;
+        bool many = rt.kind == TY_ARRAY || rt.kind == TY_SLICE;
+        size_t next = 0;
+        for (size_t k = 0; k < items.kids.len; k++) {
+            ast.Node *item = items.kids[k];
+            Type *it = many ? rt.elem : NULL;
+            if (item.kind == ast.DESIGNATED) {
+                size_t name = item.first + 1;
+                if (!many && text.is_punct(&w.toks[item.first], ".") && w.toks[name].kind == text.NAME) {
+                    if (is_marker(&w.toks[name])) {
+                        look_here(w, rt);
+                        continue;
+                    }
+                    it = field_type(rt, w.toks[name].text);
+                    look_field(w, rt, name, it);
+                    size_t at = field_number(rt, w.toks[name].text);
+                    if (at != str.NONE) next = at + 1;
+                }
+                if (!item.kids.len) continue;
+                item = item.kids[0];
+            } else if (!many) {
+                str.Str field;
+                if (field_name_at(rt, next++, &field)) it = field_type(rt, field);
+            }
+            if (it) look_list(w, item, it);
+        }
+    }
+
+    // The marker is here: after a . of a value of type of, or (NULL) where
+    // a name can be.
+    void look_here(Typer *w, const Type *of) {
+        Here *h = &w.looked.here;
+        h.found = true;
+        h.of = of;
+        h.member = of != NULL;
+        h.vars.clear();
+        for (size_t i = w.vars.len; i > 0; i--) {
+            const Var *v = &w.vars[i - 1];
+            str.Str name = w.toks[v.tok].text;
+            bool hidden = is_marker(&w.toks[v.tok]);
+            for (size_t k = 0; k < h.vars.len && !hidden; k++) hidden = str.eq(h.vars[k].name, name);
+            if (hidden) continue;
+            h.vars.push({v.tok, 0, name, v.nested ? LOOK_FUNCTION : LOOK_VARIABLE, w.f, v.tok, v.type});
+        }
+    }
+
+    // The function x.name or a $name b calls, if it is a module's.
+    void look_function(Typer *w, size_t tok, size_t from, ast.Node *func, program.File *owner) {
+        if (!func || func.name == NO_TOKEN) return;
+        add_use(w, tok, LOOK_FUNCTION, owner, func.name, NULL);
+        Use *u = w.looked.uses.last();
+        u.from = from;
+        u.name = u.name[from..];
+    }
+
+    // What the names of node n are (its kids come by themselves).
+    void look_node(Typer *w, ast.Node *n) {
+        if (n.first >= w.toks.len) return;
+        switch (n.kind) {
+        case ast.NAME: {
+            if (is_marker(&w.toks[n.first]) && str.find_char(w.toks[n.first].text, '.') == str.NONE) {
+                look_here(w, NULL);
+                return;
+            }
+            Var *v = find_var(w, w.toks[n.first].text);
+            if (v) add_use(w, n.first, v.nested ? LOOK_FUNCTION : LOOK_VARIABLE, w.f, v.tok, v.type);
+            return;                                  // (else look_rest: a top-level name)
+        }
+        case ast.MEMBER: {
+            Type *x = expr_type(w, n.kids[0]);
+            if (is_marker(&w.toks[n.name])) {
+                look_here(w, x);
+                w.looked.here.member = true;
+                return;
+            }
+            const Type *of = depth(x) && !is_array(x) ? with_depth(x, 0) : x;
+            look_field(w, of, n.name, expr_type(w, n));
+            return;
+        }
+        case ast.CALL: {
+            ast.Node *callee = n.kids[0], *gdef = NULL, *func = NULL;
+            program.File *owner = NULL;
+            Type *xt;
+            size_t skip = 0;                         // (x.f(a): a is parameter 1)
+            func = method_of(w, callee, &xt, &gdef, &owner);
+            if (func) {
+                look_function(w, callee.name, 0, func, owner);
+                skip = 1;
+            } else if (callee.kind == ast.NAME && !find_var(w, w.toks[callee.first].text)) {
+                size_t name;
+                if (!module_item(w.f, callee.first, &owner, &func, &name) &&
+                    !plain_item(w.f, callee.first, &owner, &func, &name)) {
+                    return;
+                }
+                if (func.kind != ast.FUNC) return;
+            }
+            for (size_t k = 1; func && !gdef && k < n.kids.len; k++) {
+                if (n.kids[k].kind == ast.INIT_LIST) look_list(w, n.kids[k], param_at(owner, func.name, k - 1 + skip));
+            }
+            return;
+        }
+        case ast.UNARY:
+        case ast.BINARY: {
+            const text.Token *op = &w.toks[n.op];
+            if (op.kind == text.OPNAME) {            // a $with b
+                Type *xt;
+                ast.Node *gdef;
+                program.File *owner;
+                ast.Node *func = op_function(w, n, &xt, &gdef, &owner);
+                look_function(w, n.op, 1, func, owner);
+            } else if (n.kind == ast.BINARY && text.is_punct(op, "=") && n.kids[1].kind == ast.INIT_LIST) {
+                look_list(w, n.kids[1], expr_type(w, n.kids[0]));
+            }
+            return;
+        }
+        case ast.COMPOUND:
+            if (n.kids.len == 2) look_list(w, n.kids[1], type_at(w, n.kids[0]));
+            return;
+        case ast.DECL:
+            for (size_t k = 0; k < n.kids.len; k++) {
+                ast.Node *v = n.kids[k];
+                size_t name = v.kind == ast.INIT_LIST ? value_name(w, n, v) : NO_TOKEN;
+                if (name != NO_TOKEN) look_list(w, v, declared_type(w, n, name));
+            }
+            return;
+        case ast.RETURN: {
+            ast.Node *func = w.nested ? w.nested : w.f.tree.kids[w.item];
+            if (func.kind == ast.GENERIC_DEF) func = func.kids[0];
+            if (n.kids.len == 1 && n.kids[0].kind == ast.INIT_LIST && func.kind == ast.FUNC) {
+                look_list(w, n.kids[0], item_type(w.f, func, func.name, true));
+            }
+            return;
+        }
+        default:
+            return;
+        }
+    }
+
+    // --- the names outside expressions: types, top-level names ---
+
+    // The type called t in g (a tag, a typedef, a generic's).
+    bool type_in(program.File *g, str.Str t, Use *u) {
+        if (!g.tree) return false;
+        Index *x = index_of(g);
+        size_t *at = x.typedefs.get_ptr(&t);
+        if (!at) at = x.tags.get_ptr(&t);
+        if (at) {
+            *u = {.what = LOOK_TYPE, .file = g, .def = *at};
+            return true;
+        }
+        ast.Node **def = x.generic_structs.get_ptr(&t);
+        if (!def) return false;
+        *u = {.what = LOOK_TYPE, .file = g, .def = generic_name_token(g, *def)};
+        return true;
+    }
+
+    bool macro_in(program.File *g, str.Str t, Use *u) {
+        for (size_t i = 0; i < g.macros.len; i++) {
+            if (!str.eq(g.macros[i].name.text, t)) continue;
+            *u = {.what = LOOK_MACRO, .file = g, .def = g.macros[i].line_tok};
+            return true;
+        }
+        // a C header's #define (its lines are its tokens; a system header's: none)
+        for (size_t i = 0; g.is_header && i < g.tokens.len; i++) {
+            str.Str rest;
+            if (g.tokens[i].kind != text.DIRECTIVE || !names.directive_word(&g.tokens[i], "define", &rest)) continue;
+            if (!str.starts_with(rest, t) || (rest.len > t.len && is_word_char(rest[t.len]))) continue;
+            *u = {.what = LOOK_MACRO, .file = g, .def = i};
+            return true;
+        }
+        return false;
+    }
+
+    // Any top-level name of g called t (not its functions' versions).
+    bool any_in(program.File *g, str.Str t, Use *u) {
+        ast.Node *item;
+        size_t name, open;
+        if (!g.tree) return false;
+        if (find_item(g, t, &item, &name) && !is_typedef_item(g, item)) {
+            bool func = item.kind == ast.FUNC || text.is_punct(&g.tokens[name + 1], "(");
+            *u = {.what = func ? LOOK_FUNCTION : LOOK_VARIABLE, .file = g, .def = name};
+            if (!func) u.type = type_of_item(g, item, name);
+            return true;
+        }
+        if (enum_at(g, t, &item, &open, &name)) {
+            *u = {.what = LOOK_CONSTANT, .file = g, .def = name};
+            return true;
+        }
+        if (type_in(g, t, u)) return true;
+        ast.Node **def = index_of(g).generic_funcs.get_ptr(&t);
+        if (def) {
+            *u = {.what = LOOK_FUNCTION, .file = g, .def = generic_name_token(g, *def)};
+            return true;
+        }
+        for (size_t i = 0; i < g.renamed.len; i++) {     // (one with versions: the first)
+            if (!str.eq(g.renamed[i].text, t)) continue;
+            *u = {.what = LOOK_FUNCTION, .file = g, .def = g.renamed[i].tok};
+            return true;
+        }
+        return macro_in(g, t, u);
+    }
+
+    bool is_typedef_item(program.File *g, ast.Node *item) {
+        return item.kind == ast.DECL && text.is_name(&g.tokens[item.first], "typedef");
+    }
+
+    bool in_module(program.File *m, str.Str t, Use *u) {
+        for (size_t p = 0; p < program.part_count(m); p++) {
+            if (any_in(program.part_of(m, p), t, u)) return true;
+        }
+        return false;
+    }
+
+    // What the name t, at token i of f, is: a generic's T, a name of f or
+    // its module, one of an open import, of a C header.
+    bool plain_name(program.File *f, size_t i, str.Str t, Use *u) {
+        ast.Node *def = f.tree && i != NO_TOKEN ? generic_def_of(f, i) : NULL;
+        for (size_t k = 0; def && k < def.names.len; k++) {
+            if (!str.eq(f.tokens[def.names[k]].text, t)) continue;
+            *u = {.what = LOOK_TYPE_NAME, .file = f, .def = def.names[k]};
+            return true;
+        }
+        if (in_module(f, t, u)) return true;
+        for (size_t k = 0; k < f.imports.len; k++) {
+            program.Import *im = &f.imports[k];
+            if (!im.open || im.hidden || names.module_is_private(im.module, t)) continue;
+            if (in_module(im.module, t, u)) return true;
+        }
+        for (size_t k = 0; k < f.headers.len; k++) {
+            if (any_in(f.headers[k], t, u)) return true;
+        }
+        return false;
+    }
+
+    // The fields declared in the struct bodies between tokens first and
+    // last: each is where it is declared.
+    void look_fields(Typer *w, size_t first, size_t last, [bool]list.List *done) {
+        for (size_t i = first; i + 1 < last; i++) {
+            if (!text.is_name(&w.toks[i], "struct") && !text.is_name(&w.toks[i], "union")) continue;
+            size_t open = w.toks[i + 1].kind == text.NAME ? i + 2 : i + 1;
+            if (!text.is_punct(&w.toks[open], "{")) continue;
+            size_t pos = open + 1, from, end;
+            while (next_field(w.f, &pos, &from, &end)) {
+                TyDecl d;
+                if (!read_decl_resolved(w.f, from, end, &d)) continue;
+                for (size_t k = 0; k < d.names.len; k++) {
+                    size_t name = d.names[k].name;
+                    if (name == NO_TOKEN || (*done)[name]) continue;
+                    (*done)[name] = true;
+                    add_use(w, name, LOOK_FIELD, w.f, name, d.names[k].type);
+                }
+            }
+        }
+    }
+
+    // The tokens the walk said nothing about.
+    void look_rest(Typer *w) {
+        program.File *f = w.f;
+        [bool]list.List done = {};
+        defer done.free();
+        done.resize(w.toks.len);                     // (all false)
+        for (size_t i = 0; i < w.looked.uses.len; i++) done[w.looked.uses[i].tok] = true;
+        for (size_t i = 0; f.tree && i < f.tree.kids.len; i++) {
+            ast.Node *item = f.tree.kids[i];
+            if (item.kind == ast.GENERIC_DEF && item.kids.len) item = item.kids[0];
+            if (item.kind == ast.DECL) look_fields(w, item.first, item.last, &done);
+        }
+        look_imports(w, &done);
+        for (size_t i = 0; i < w.toks.len; i++) {
+            const text.Token *t = &w.toks[i];
+            if (done[i] || t.kind != text.NAME || ast.is_type_word(t)) continue;
+            Use u;
+            size_t dot = str.find_char(t.text, '.');
+            if (dot != str.NONE) {                   // list.List
+                program.File *m = names.module_for_prefix(f, t.text[0..dot]);
+                if (!m) continue;
+                w.looked.uses.push({i, 0, t.text[0..dot], LOOK_MODULE, program.part_of(m, 0), NO_TOKEN, NULL});
+                str.Str name = t.text[dot + 1..];
+                if (!in_module(m, name, &u)) continue;
+                u.tok = i;
+                u.from = dot + 1;
+                u.name = name;
+                w.looked.uses.push(u);
+                continue;
+            }
+            // (x.y of an x not known)
+            if (i > 0 && (text.is_punct(&w.toks[i - 1], ".") || text.is_punct(&w.toks[i - 1], "->"))) continue;
+            if (!plain_name(f, i, t.text, &u)) continue;
+            u.tok = i;
+            u.from = 0;
+            u.name = t.text;
+            w.looked.uses.push(u);
+        }
+    }
+
+    // #import std/list as l: list and l are the module.
+    void look_imports(Typer *w, [bool]list.List *done) {
+        program.File *f = w.f;
+        [names.ImportLine]list.List lines = {};
+        defer lines.free();
+        names.find_imports(f.tokens, &lines);
+        for (size_t i = 0; i < lines.len; i++) {
+            names.ImportLine line = lines[i];
+            str.Str name = f.tokens[line.name].text;
+            for (size_t t = line.first; t <= line.name; t++) (*done)[t] = true;
+            if (line.alias != NO_TOKEN) (*done)[line.alias] = true;
+            for (size_t k = 0; k < f.imports.len; k++) {
+                program.Import *im = &f.imports[k];
+                str.Str as = line.alias != NO_TOKEN ? f.tokens[line.alias].text : name;
+                bool open = str.eq(as, "_");
+                if (im.hidden || im.open != open || !str.eq(im.module.module, name) ||
+                    (!open && !str.eq(im.prefix, as))) {
+                    continue;
+                }
+                program.File *m = program.part_of(im.module, 0);
+                add_use(w, line.name, LOOK_MODULE, m, NO_TOKEN, NULL);
+                if (line.alias != NO_TOKEN && !open) add_use(w, line.alias, LOOK_MODULE, m, NO_TOKEN, NULL);
+                break;
+            }
+        }
+    }
+
+}
+
+// What the names of f are, and the place MARKER stands at (.here), if it
+// is in f. f's tokens stay as they are.
+Looked look(program.File *f) {
+    Looked l = {.file = f};
+    Typer w = {};
+    defer {
+        w.vars.free();
+        w.want_node.free();
+        w.want_type.free();
+        w.tables.free();
+        w.tables_text.free();
+    }
+    w.f = f;
+    w.toks = f.tokens;
+    w.print = true;
+    w.looked = &l;
+    if (f.tree) type_visit(&w, f.tree);
+    look_rest(&w);
+    return l;
+}
+
+void free_looked(Looked *l) {
+    l.uses.free();
+    l.here.vars.free();
+}
+
+// The macro a name of f (as it was written: NAME, or list.NAME) is, if it
+// is one (macros are gone from f's tokens).
+bool look_macro(program.File *f, str.Str prefix, str.Str name, Use *u) {
+    if (prefix.len) {
+        program.File *m = names.module_for_prefix(f, prefix);
+        for (size_t p = 0; m && p < program.part_count(m); p++) {
+            if (macro_in(program.part_of(m, p), name, u)) return true;
+        }
+        return false;
+    }
+    for (size_t p = 0; p < program.part_count(f); p++) {
+        if (macro_in(program.part_of(f, p), name, u)) return true;
+    }
+    for (size_t k = 0; k < f.imports.len; k++) {
+        program.Import *im = &f.imports[k];
+        if (!im.open || im.hidden) continue;
+        for (size_t p = 0; p < program.part_count(im.module); p++) {
+            if (macro_in(program.part_of(im.module, p), name, u)) return true;
+        }
+    }
+    for (size_t k = 0; k < f.headers.len; k++) {
+        if (macro_in(f.headers[k], name, u)) return true;
+    }
+    return false;
+}
+
+// --- what can be written at a place ---
+
+static {
+
+    void offer([Use]list.List *out, program.File *g, size_t tok, Look what, const Type *type) {
+        str.Str name = g.tokens[tok].text;
+        for (size_t i = 0; i < g.renamed.len; i++) {         // (a function's version: its own name)
+            if (g.renamed[i].tok == tok) name = g.renamed[i].text;
+        }
+        if (is_marker(&g.tokens[tok])) return;
+        if (g.dead.len > tok && g.dead[tok]) return;         // (another system's: #if)
+        out.push({tok, 0, name, what, g, tok, type});
+    }
+
+    void offer_fields([Use]list.List *out, const Type *t) {
+        program.File *g;
+        size_t open, close;
+        if (!struct_body(t, &g, &open, &close)) return;
+        size_t pos = open + 1, first, end;
+        while (next_field(g, &pos, &first, &end)) {
+            TyDecl d;
+            if (!read_decl_resolved(g, first, end, &d)) continue;
+            for (size_t k = 0; k < d.names.len; k++) {
+                size_t name = d.names[k].name;
+                if (name != NO_TOKEN) offer(out, g, name, LOOK_FIELD, field_type(t, g.tokens[name].text));
+            }
+            if (d.names.len || !d.base) continue;
+            Type inner = *d.base;
+            if (!inner.def_file) inner.def_file = g;
+            offer_fields(out, &inner);
+        }
+    }
+
+    // Is func (of g) called on a value of type t: is its first parameter
+    // one?
+    bool takes(program.File *g, ast.Node *func, const Type *t) {
+        if (func.name == NO_TOKEN || !func.names.len) return false;
+        Type *p = param_at(g, func.name, 0);
+        return p && same_named(p, t);
+    }
+
+    // The functions of t's module that x.name() can call, x a t (and the
+    // ones of the types its typedefs stand for).
+    void offer_methods([Use]list.List *out, program.File *f, const Type *t) {
+        Type *at = (Type *)t;
+        for (int step = 0; at && step < 8; step++) {
+            if (is_module_type(at)) {
+                program.File *m = under(at).def_file;
+                bool ours = program.same_module(m, f);
+                for (size_t p = 0; p < program.part_count(m); p++) {
+                    program.File *g = program.part_of(m, p);
+                    for (size_t k = 0; g.tree && k < g.tree.kids.len; k++) {
+                        ast.Node *func = g.tree.kids[k];
+                        if (func.kind == ast.GENERIC_DEF && func.kids.len) func = func.kids[0];
+                        if (func.kind != ast.FUNC || !takes(g, func, at)) continue;
+                        if (!ours && is_private_at(g, func.name)) continue;
+                        offer(out, g, func.name, LOOK_FUNCTION, NULL);
+                    }
+                }
+            }
+            at = typedef_step(at);
+        }
+    }
+
+    bool is_private_at(program.File *g, size_t tok) {
+        for (size_t i = 0; i < g.top.len; i++) {
+            if (g.top[i].tok == tok) return g.top[i].is_private;
+        }
+        return false;
+    }
+
+    // The top-level names of g (of a module's file: its public ones, or
+    // all of them).
+    void offer_top([Use]list.List *out, program.File *g, bool all) {
+        for (size_t i = 0; g.tree && i < g.tree.kids.len; i++) {
+            ast.Node *n = g.tree.kids[i];
+            if (n.kind == ast.GENERIC_DEF && n.kids.len) {
+                size_t name = generic_name_token(g, n);
+                if (name == NO_TOKEN || (!all && is_private_at(g, name))) continue;
+                offer(out, g, name, n.kids[0].kind == ast.FUNC ? LOOK_FUNCTION : LOOK_TYPE, NULL);
+            } else if (n.kind == ast.FUNC && n.name != NO_TOKEN) {
+                if (all || !is_private_at(g, n.name)) offer(out, g, n.name, LOOK_FUNCTION, NULL);
+            } else if (n.kind == ast.DECL) {
+                bool is_type = is_typedef_item(g, n);
+                for (size_t k = 0; k < n.names.len; k++) {
+                    size_t name = n.names[k];
+                    if (!all && is_private_at(g, name)) continue;
+                    bool func = text.is_punct(&g.tokens[name + 1], "(");
+                    Look what = is_type ? LOOK_TYPE : func ? LOOK_FUNCTION : LOOK_VARIABLE;
+                    offer(out, g, name, what, what == LOOK_VARIABLE ? type_of_item(g, n, name) : NULL);
+                }
+                offer_tags(out, g, n, all);
+            }
+        }
+        for (size_t i = 0; i < g.macros.len; i++) {
+            if (!all && g.macros[i].is_private) continue;
+            out.push({g.macros[i].line_tok, 0, g.macros[i].name.text, LOOK_MACRO, g, g.macros[i].line_tok, NULL});
+        }
+    }
+
+    // The struct, union and enum names declaration d has, and its enums'
+    // constants.
+    void offer_tags([Use]list.List *out, program.File *g, ast.Node *d, bool all) {
+        text.Token toks[..] = g.tokens;
+        for (size_t j = d.first; j + 2 <= d.last; j++) {
+            bool is_enum = text.is_name(&toks[j], "enum");
+            if (!is_enum && !text.is_name(&toks[j], "struct") && !text.is_name(&toks[j], "union")) continue;
+            size_t open = toks[j + 1].kind == text.NAME ? j + 2 : j + 1;
+            if (!text.is_punct(&toks[open], "{")) continue;
+            if (open == j + 2 && (all || !is_private_at(g, j + 1))) offer(out, g, j + 1, LOOK_TYPE, NULL);
+            size_t close = text.match(toks, open);
+            for (size_t c = open + 1; is_enum && c < close; c++) {
+                bool starts = text.is_punct(&toks[c - 1], "{") || text.is_punct(&toks[c - 1], ",");
+                if (toks[c].kind != text.NAME || !starts) continue;
+                if (all || !is_private_at(g, c)) offer(out, g, c, LOOK_CONSTANT, NULL);
+            }
+        }
+    }
+
+}
+
+// What can follow  x.  with x a value of type `of`, in file f: its fields
+// and the functions called on it. Added to *out.
+void offer_members(program.File *f, const Type *of, [Use]list.List *out) {
+    if (unknown(of)) return;
+    const Type *t = depth(of) && !is_array(of) ? with_depth((Type *)of, 0) : of;
+    if (is_array(t)) {
+        out.push({NO_TOKEN, 0, "len", LOOK_FIELD, NULL, NO_TOKEN, from_ctype(std_type_of(platform.SIZE_T))});
+        return;
+    }
+    offer_fields(out, t);
+    offer_methods(out, f, of);
+    size_t count;
+    Type *elem;
+    const char *const letters[] = {"x", "y", "z", "w"};
+    if (!vec_loaded() || !vec_type(t, &count, &elem)) return;
+    for (size_t i = 0; i < count && i < 4; i++) {                // (std/vec's v.x)
+        out.push({NO_TOKEN, 0, str.from_c(letters[i]), LOOK_FIELD, NULL, NO_TOKEN, elem});
+    }
+}
+
+// The top-level names f itself declares.
+void offer_file(program.File *f, [Use]list.List *out) {
+    offer_top(out, f, true);
+}
+
+// The names file f may use of module m: after  list.
+void offer_module(program.File *f, program.File *m, [Use]list.List *out) {
+    for (size_t p = 0; p < program.part_count(m); p++) {
+        offer_top(out, program.part_of(m, p), program.same_module(f, m));
+    }
+}
+
+// The names f may use anywhere: its own, its module's, open imports',
+// its C headers', and its imports' prefixes.
+void offer_names(program.File *f, [Use]list.List *out) {
+    offer_module(f, f, out);
+    for (size_t k = 0; k < f.imports.len; k++) {
+        program.Import *im = &f.imports[k];
+        if (im.hidden) continue;
+        if (im.open) offer_module(f, im.module, out);
+        else out.push({NO_TOKEN, 0, im.prefix, LOOK_MODULE, program.part_of(im.module, 0), NO_TOKEN, NULL});
+    }
+    for (size_t k = 0; k < f.headers.len; k++) {
+        size_t had = out.len;
+        offer_top(out, f.headers[k], true);
+        size_t n = had;                              // (not the system's own: __x, _IO_y)
+        for (size_t i = had; i < out.len; i++) {
+            if (!str.starts_with((*out)[i].name, "_")) (*out)[n++] = (*out)[i];
+        }
+        out.len = n;
+    }
+}

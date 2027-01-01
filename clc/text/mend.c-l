@@ -1,0 +1,242 @@
+// Brackets that don't match, made to: for an editor, where the text is half
+// written most of the time (diag's keep_going). Without this one missing )
+// would leave the whole file without a tree.
+//
+//     foo(a,                      foo(a,);
+//     int x = 1;          ->      int x = 1;
+//
+// The error is said once, where the compiler says it. Then the brackets
+// that are missing are put in (by where the lines start: code is indented)
+// and the ones too many are taken out, in the text too. Lines stay the
+// same, and so do the tokens' places (line and column).
+#module text
+
+#import std/str
+#import std/list
+#import diag
+#include <stdio.h>
+
+static {
+
+    // An open bracket.
+    struct Open {
+        size_t at;               // its place in the new tokens
+        unsigned line;
+        unsigned indent;         // where the statement it is in starts
+    };
+
+    struct Mender {
+        [Token]list.List out;
+        [Open]list.List open;
+    };
+
+    char closes(char open) {
+        return open == '(' ? ')' : open == '[' ? ']' : '}';
+    }
+
+    char last_open(Mender *m) {
+        return m.open.len ? m.out[m.open.last().at].text[0] : '\0';
+    }
+
+    // Says what is wrong with the brackets, as the parser would. false:
+    // nothing.
+    bool bracket_error(str.Str path, const Token toks[..], diag.Diags *d) {
+        [size_t]list.List open = {};
+        defer open.free();
+        char msg[96];
+        for (size_t i = 0; i < toks.len && toks[i].kind != END; i++) {
+            const Token *t = &toks[i];
+            if (is_open(t)) open.push(i);
+            if (!is_close(t)) continue;
+            if (!open.len) {
+                snprintf(msg, sizeof msg, "this '%c' closes nothing", t.text[0]);
+                d.error(path, t.line, t.col, str.from_c(msg));
+                return true;
+            }
+            const Token *o = &toks[*open.last()];
+            if (closes(o.text[0]) != t.text[0]) {
+                // (an open ( or [ is the one that was forgotten)
+                if (o.text[0] != '{') {
+                    snprintf(msg, sizeof msg, "this '%c' is never closed", o.text[0]);
+                    t = o;
+                } else {
+                    snprintf(msg, sizeof msg, "'%c' does not match the '%c' on line %u", t.text[0],
+                             o.text[0], o.line);
+                }
+                d.error(path, t.line, t.col, str.from_c(msg));
+                return true;
+            }
+            open.pop();
+        }
+        if (!open.len) return false;
+        const Token *o = &toks[*open.last()];
+        snprintf(msg, sizeof msg, "this '%c' is never closed", o.text[0]);
+        d.error(path, o.line, o.col, str.from_c(msg));
+        return true;
+    }
+
+    // A token that isn't in the text, after the one at `after`.
+    Token made_token(Mender *m, size_t after, str.Str s) {
+        const Token *t = &m.out[after];
+        return {PUNCT, t.line, t.col + (unsigned)t.text.len, s, NULL};
+    }
+
+    // Can a statement go on with t (so no ; before it)?
+    bool goes_on(const Token *t) {
+        if (t.kind == END) return false;
+        if (t.kind != PUNCT) return false;
+        char c = t.text[0];
+        return c != '*' && c != '(' && c != '[' && c != '~' && c != '!' &&
+               !str.eq(t.text, "++") && !str.eq(t.text, "--");
+    }
+
+    // Closes the ( or [ that is open last, at the end of its line. next:
+    // the token that showed it is missing.
+    void close_paren(Mender *m, const Token *next) {
+        Open o = *m.open.last();
+        m.open.pop();
+        size_t at = o.at + 1;
+        while (at < m.out.len && m.out[at].line == o.line) at++;
+        str.Str close = m.out[o.at].text[0] == '(' ? ")" : "]";
+        Token t = made_token(m, at - 1, close);
+        m.out.insert(at, t);
+        // (the statement's end, unless more on the line is open or it has one)
+        bool more = m.open.len && last_open(m) != '{' && m.open.last().line == o.line;
+        const Token *after = at + 1 < m.out.len ? &m.out[at + 1] : next;
+        if (!more && after.line != o.line && !goes_on(after)) {
+            m.out.insert(at + 1, made_token(m, at, ";"));
+        }
+    }
+
+    void close_brace(Mender *m) {
+        m.open.pop();
+        m.out.push(made_token(m, m.out.len - 1, "}"));
+    }
+
+    // Writes the tokens that were put in into code.
+    void write_mended(str.Buf *code, Token toks[..]) {
+        str.Buf out = {};
+        [size_t]list.List at = {};               // each token's place in out
+        defer at.free();
+        const char *copied = code.ptr, *end = code.ptr + code.len;
+        for (size_t i = 0; i < toks.len; i++) {
+            str.Str s = toks[i].text;
+            bool written = s.ptr >= copied && s.ptr <= end;
+            if (written) {
+                out.add(copied[0..(size_t)(s.ptr - copied)]);
+                copied = s.ptr + s.len;
+            }
+            at.push(out.len);
+            out.add(s);
+        }
+        out.add(copied[0..(size_t)(end - copied)]);
+        out.push('\0');                          // (read_all's too: not in len)
+        out.len--;
+        for (size_t i = 0; i < toks.len; i++) toks[i].text = out[at[i]..at[i] + toks[i].text.len];
+        code.free();
+        *code = out;
+    }
+
+    // Is toks[i], the first of its line, a label or a case?
+    bool is_label(const Token toks[..], size_t i) {
+        if (is_name(&toks[i], "case") || is_name(&toks[i], "default")) return true;
+        return toks[i].kind == NAME && is_punct(&toks[i + 1], ":");
+    }
+
+    // Does a statement start with toks[i] (so no ( can be open)?
+    bool starts_statement(const Token *t) {
+        static const str.Str words[] = {
+            "if", "for", "while", "do", "switch", "return", "break", "continue", "goto", "defer",
+            "case", "default", "typedef",
+        };
+        for (size_t i = 0; t.kind == NAME && i < words.len; i++) {
+            if (str.eq(t.text, words[i])) return true;
+        }
+        return false;
+    }
+
+}
+
+// The tokens toks, and the text they are in, code (of file path), with
+// brackets that match. If they did already, nothing changes and nothing is
+// said.
+void mend_brackets(str.Str path, str.Buf *code, [Token]list.List *toks, diag.Diags *d) {
+    // (after an error of the lexer's they don't match because of that)
+    bool had = d.errors > 0;
+    if (had) d.quiet++;
+    bool wrong = bracket_error(path, *toks, d);
+    if (had) d.quiet--;
+    if (!wrong) return;
+    Mender m = {};
+    defer m.open.free();
+    unsigned indent = 1;                         // the line's start
+    unsigned closed_indent = 0;                  // ... of the line where the ( of the
+                                                 // ) before this token is; 0: none
+    for (size_t i = 0; i < toks.len; i++) {
+        Token t = (*toks)[i];
+        if (t.kind == END) {
+            while (m.open.len) {
+                if (last_open(&m) == '{') close_brace(&m);
+                else close_paren(&m, &t);
+            }
+            m.out.push(t);
+            break;
+        }
+        if (t.kind == DIRECTIVE) {
+            m.out.push(t);
+            continue;
+        }
+        bool first = i == 0 || (*toks)[i - 1].line != t.line;
+        if (first) indent = t.col;
+        if (first && m.open.len) {
+            char c = last_open(&m);
+            if (c != '{' && starts_statement(&t)) {
+                while (m.open.len && last_open(&m) != '{') close_paren(&m, &t);
+            }
+            // less indented than what is open: it ended before this line
+            while (last_open(&m) == '{' && t.col <= m.open.last().indent && !is_punct(&t, "}") &&
+                   !is_punct(&t, "{") && !is_label(*toks, i)) {
+                close_brace(&m);
+            }
+        }
+        unsigned at_paren = closed_indent;
+        closed_indent = 0;
+        if (is_punct(&t, ";")) {                 // (only a for's ( has one in it)
+            while (m.open.len && last_open(&m) != '{') {
+                size_t o = m.open.last().at;
+                if (last_open(&m) == '(' && o > 0 && is_name(&m.out[o - 1], "for")) break;
+                close_paren(&m, &t);
+            }
+        } else if (is_open(&t)) {
+            // if (x {: a { in ( ) comes after one of  ( [ { , = ) ] } :
+            const Token *before = m.out.last();
+            while (is_punct(&t, "{") && m.open.len && last_open(&m) != '{' && before.kind != PUNCT) {
+                m.open.pop();
+                m.out.push(made_token(&m, m.out.len - 1, ")"));
+            }
+            Open o = {m.out.len, t.line, at_paren && is_punct(&t, "{") ? at_paren : indent};
+            m.open.push(o);
+        } else if (is_close(&t)) {
+            bool there = false;
+            for (size_t k = 0; k < m.open.len && !there; k++) {
+                there = closes(m.out[m.open[k].at].text[0]) == t.text[0];
+            }
+            // ( [ inside what it closes: forgotten ones; a { is not closed
+            // by a ) or ]
+            while (there && m.open.len && closes(last_open(&m)) != t.text[0]) {
+                if (last_open(&m) == '{') there = false;
+                else close_paren(&m, &t);
+            }
+            if (!there || !m.open.len) {         // one too many
+                (*code)[(size_t)(t.text.ptr - code.ptr)] = ' ';
+                continue;
+            }
+            closed_indent = t.text[0] == ')' ? m.open.last().indent : 0;
+            m.open.pop();
+        }
+        m.out.push(t);
+    }
+    toks.free();
+    *toks = m.out;
+    write_mended(code, *toks);
+}

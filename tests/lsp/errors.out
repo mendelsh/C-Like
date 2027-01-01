@@ -1,0 +1,40 @@
+started, columns in utf-16
+errors page.c-l none
+errors page.c-l
+  27:5-8 error: unexpected 'all' (is a ';' missing at the end of line 26?)
+errors page.c-l
+  26:19-22 error: (the C compiler's)
+  26:9-13 error: (the C compiler's)
+errors page.c-l none
+errors page.c-l none
+errors page.c-l
+  32:15-16 error: this '(' is never closed
+errors page.c-l none
+errors page.c-l
+  37:19-24 error: module shapes has no 'totel'
+errors page.c-l none
+errors page.c-l
+  18:14-15 error: expected a value before ';'
+errors page.c-l
+  18:14-15 error: expected a value before ';'
+  29:18-19 error: expected a value before ';'
+errors page.c-l
+  29:18-19 error: expected a value before ';'
+errors page.c-l none
+errors page.c-l
+  25:68-71 error: (the C compiler's)
+errors page.c-l none
+errors shapes.c-l none
+errors shapes.c-l
+  25:15-16 error: (the C compiler's)
+errors page.c-l none
+errors shapes.c-l
+  25:15-16 error: (the C compiler's)
+errors shapes.c-l none
+errors page.c-l none
+errors page.c-l
+  4:1-2 error: can't find shape: no shape.c-l or folder shape/ next to this file, in the project root, or in a -M folder
+errors page.c-l none
+request what/ever
+  error -32601
+ended

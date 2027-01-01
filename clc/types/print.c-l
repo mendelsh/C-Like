@@ -32,6 +32,8 @@ enum {
     TY_OWN = 8192,  // with TY_MEANT: type.name's: no module nor struct
                     // before a name, a struct's name where it was declared,
                     // a generic's types only where they aren't its defaults
+    TY_SHORT = 16384,   // as written, without a generic's types that are its
+                    // defaults: [int]list.List
 };
 
 // Writing C (TY_EMIT), the printer copies some tokens: an array's size.
@@ -385,7 +387,10 @@ static {
             add_quals(b, t.quals);
             if (b.len) b.push(' ');
             b.push('[');
-            for (size_t k = 0; k < t.args.len; k++) {
+            program.File *owner;
+            ast.Node *def = flags & TY_SHORT ? generic_lookup(t.file, t.name, true, &owner) : NULL;
+            size_t given = def ? args_given(t, def) : t.args.len;
+            for (size_t k = 0; k < given; k++) {
                 if (k) b.add(", ");
                 print_type(t.args[k], "", flags & ~TY_IN_PREFIX, b);
             }
@@ -557,7 +562,7 @@ static {
     }
 
     int print_flags(int flags) {
-        flags &= TY_C | TY_FULL | TY_MEANT | TY_QUALS | TY_EMIT | TY_OWN;
+        flags &= TY_C | TY_FULL | TY_MEANT | TY_QUALS | TY_EMIT | TY_OWN | TY_SHORT;
         if (flags & TY_EMIT) flags = TY_EMIT | TY_C | TY_MEANT | TY_QUALS;
         return flags;
     }

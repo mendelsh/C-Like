@@ -277,7 +277,9 @@ static {
             text.Skip s = { at + 1, end, b.end_line, b.end_col };
             skips.push(s);
         }
-        return program.lex_file(f, skips[0..], prog.d);
+        if (!program.lex_file(f, skips[0..], prog.d)) return false;
+        if (prog.d.keep_going) text.mend_brackets(f.path, &f.code, &f.tokens, prog.d);
+        return true;
     }
 
 }

@@ -303,39 +303,6 @@ static {
         return ok;
     }
 
-    // clc's folder with std/ in it: CLC_HOME, else next to the clc
-    // program, one folder up (build/clc in clc's own folder), or
-    // ../lib/clc (an installed bin/clc). Into prog.home (empty: none).
-    void find_home(program.Program *prog) {
-        prog.home.clear();
-        const char *env = getenv("CLC_HOME");
-        if (env && *env) {
-            if (!os.real_path(str.from_c(env), &prog.home)) prog.home.add(str.from_c(env));
-            return;
-        }
-        str.Buf exe = {}, dir = {}, b = {};
-        defer {
-            exe.free();
-            dir.free();
-            b.free();
-        }
-        if (!os.exe_path(prog.argv0, &exe)) return;
-        dir_of(exe, &dir);
-        const char *const tries[] = {"", "/..", "/../lib/clc"};
-        for (size_t k = 0; k < 3; k++) {
-            b.clear();
-            b.add(dir);
-            b.add(str.from_c(tries[k]));
-            size_t base_len = b.len;
-            b.add("/std");
-            if (os.is_dir(b)) {
-                b.len = base_len;
-                os.real_path(b, &prog.home);
-                break;
-            }
-        }
-    }
-
     // Two modules can't have the same C names (cl_module_list_...): a
     // module at another path giving the same c_module. false (an error).
     bool check_c_module(program.Program *prog, program.File *f) {
@@ -422,6 +389,15 @@ static {
         for (size_t k = 0; k < f.tree.kids.len; k++) hide_defaults_of(f, f.tree.kids[k], deep);
     }
 
+    // dir, one folder up (a/b: a; /a: /). false if there is none.
+    bool folder_up(str.Str *dir) {
+        size_t n = dir.len;
+        while (n > 0 && (*dir)[n - 1] != '/') n--;
+        if (n == 0 || dir.len == 1) return false;
+        *dir = (*dir)[0..(n > 1 ? n - 1 : 1)];
+        return true;
+    }
+
     // #import path in f (tokens first .. name: net/http): loads path.c-l
     // or the folder path/, looking next to f, then in the project root,
     // then in each -M folder (and CLC_PATH). std/...: only clc's own.
@@ -449,9 +425,11 @@ static {
             return NULL;
         }
         size_t base_count = is_std ? 1 : 2 + prog.lib_dirs.len;
-        for (size_t b = 0; b < base_count && !found; b++) {
+        str.Str up = here;                       // (prog.look_up)
+        for (size_t b = 0; !found; b++) {
+            if (b >= base_count && (is_std || !prog.look_up || !folder_up(&up))) break;
             str.Str base = is_std ? prog.home : b == 0 ? here : b == 1 ? prog.root_dir
-                                                                       : prog.lib_dirs[b - 2];
+                           : b < base_count ? prog.lib_dirs[b - 2] : up;
             if (!is_std && b == 1 && str.eq(base, here)) continue;    // the same folder
             p.clear();
             if (base.len) {
@@ -511,6 +489,8 @@ static {
     bool load_group(program.Program *prog, program.File *files[..], bool root) {
         bool ok = true;
         diag.Diags *d = prog.d;
+        bool on = d.keep_going;                  // (an editor: each step does what it can)
+        bool missing = false;                    // ... without an import
 
         // 0. their C headers, only to learn their types; 1. the imports
         // first: these files need their names and types
@@ -527,12 +507,16 @@ static {
             for (size_t i = 0; ok && i < imports.len; i++) {
                 names.ImportLine line = imports[i];
                 if (line.first == line.name && str.eq(f.tokens[line.name].text, "c")) {
-                    ok = import_c(prog, f, line);            // #import c: C's names
+                    ok = import_c(prog, f, line) || on;      // #import c: C's names
                     continue;
                 }
                 program.File *m = load_import(prog, f, line.first, line.name);
                 ok = m && names.add_import(f, m, line, d);
-                if (!ok) continue;
+                if (!ok) {
+                    ok = on;
+                    missing = true;
+                    continue;
+                }
                 keys.add((m.parts ? (*m.parts)[0] : m).src_key);
                 keys.push(' ');
             }
@@ -543,8 +527,8 @@ static {
         phase_start();
         // 2. bs . set -> one name token, 3. parse (knowing bs.t is a
         // type), 4. module line and renames
-        for (size_t k = 0; ok && k < files.len; k++) ok = names.merge_module_names(files[k], d);
-        if (ok) ok = macro.expand_macros(prog, files, d, root);   // c-like inside them
+        for (size_t k = 0; ok && k < files.len; k++) ok = names.merge_module_names(files[k], d) || on;
+        if (ok) ok = macro.expand_macros(prog, files, d, root) || on;   // c-like inside them
         phase_end(MACROS);
         if (ok && root && prog.expand_only) return true;      // (-expand)
         for (size_t k = 0; ok && k < files.len; k++) {
@@ -554,10 +538,12 @@ static {
             names.import_type_names(prog, f, &type_names);
             program.header_type_names(f, &type_names);
             part_type_names(f, &type_names);
+            size_t said = d.all.len;
             f.tree = ast.parse(f.path, f.tokens, type_names, d, &prog.mem);
             ok = f.tree != NULL;
+            if (missing) d.forget(said);         // (its types' names make no sense)
             // (a function's own structs go to the top: parsed again)
-            if (ok && names.move_local_types(prog, f, d, &ok)) {
+            if (ok && !on && names.move_local_types(prog, f, d, &ok)) {
                 f.tree = ast.parse(f.path, f.tokens, type_names, d, &prog.mem);
                 ok = f.tree != NULL;
             }
@@ -568,7 +554,7 @@ static {
         phase_end(PARSE);
         for (size_t k = 0; ok && k < files.len; k++) {
             program.File *f = files[k];
-            ok = names.read_module_line(f, d);
+            ok = names.read_module_line(f, d) || on;
             if (ok && f.parts && !f.module.len) {
                 // the folder's name: .../fnoline/b.c-l -> fnoline
                 size_t end = f.path.len;
@@ -581,16 +567,16 @@ static {
                 msg.add("every file in a module folder starts with  #module ");
                 msg.add(f.path[start..end]);
                 d.error(f.path, 0, 0, msg);
-                ok = false;
+                ok = on;
             }
         }
         // a function with versions for several types: NAME__TYPE each
-        for (size_t k = 0; ok && k < files.len; k++) ok = names.overloads(prog, files[k], d);
-        for (size_t k = 0; ok && k < files.len; k++) ok = names.check_open_imports(files[k], d);
-        for (size_t k = 0; ok && k < files.len; k++) ok = names.check_twice(files[k], d);
+        for (size_t k = 0; ok && k < files.len; k++) ok = names.overloads(prog, files[k], d) || on;
+        for (size_t k = 0; ok && k < files.len; k++) ok = names.check_open_imports(files[k], d) || on;
+        for (size_t k = 0; ok && k < files.len; k++) ok = names.check_twice(files[k], d) || on;
         for (size_t k = 0; ok && k < files.len; k++) {
-            ok = names.module_renames(prog, files[k], d);
-            if (ok) ok = names.nested_functions(prog, files[k], d);
+            ok = names.module_renames(prog, files[k], d) || on;
+            if (ok) ok = names.nested_functions(prog, files[k], d) || on;
             if (!ok) break;
             names.shadowed_by_locals(prog, files[k]);   // (int n after defer f(n))
             names.static_blocks(prog, files[k]);      // static { ... }: static in C
@@ -598,7 +584,7 @@ static {
         }
         phase_end(NAMES);
         for (size_t k = 0; ok && !prog.names_only && k < files.len; k++) {
-            ok = types.generic_versions(files[k]);           // [int]max
+            ok = types.generic_versions(files[k]) || on;     // [int]max
         }
         phase_end(VERSIONS);
         for (size_t k = 0; ok && prog.methods && k < files.len; k++) {
@@ -785,6 +771,39 @@ void print_phases() {
     for (int i = 0; i < PHASES; i++) fprintf(stderr, "clc:   %-26s %8.1f ms\n", names[i], clock.spent[i]);
 }
 
+// clc's folder with std/ in it: CLC_HOME, else next to the clc
+// program, one folder up (build/clc in clc's own folder), or
+// ../lib/clc (an installed bin/clc). Into prog.home (empty: none).
+void find_home(program.Program *prog) {
+    prog.home.clear();
+    const char *env = getenv("CLC_HOME");
+    if (env && *env) {
+        if (!os.real_path(str.from_c(env), &prog.home)) prog.home.add(str.from_c(env));
+        return;
+    }
+    str.Buf exe = {}, dir = {}, b = {};
+    defer {
+        exe.free();
+        dir.free();
+        b.free();
+    }
+    if (!os.exe_path(prog.argv0, &exe)) return;
+    dir_of(exe, &dir);
+    const char *const tries[] = {"", "/..", "/../lib/clc"};
+    for (size_t k = 0; k < 3; k++) {
+        b.clear();
+        b.add(dir);
+        b.add(str.from_c(tries[k]));
+        size_t base_len = b.len;
+        b.add("/std");
+        if (os.is_dir(b)) {
+            b.len = base_len;
+            os.real_path(b, &prog.home);
+            break;
+        }
+    }
+}
+
 // Loads path and everything it imports (and they import ...): reads,
 // lexes and parses each file, and works out the module names. path can
 // also be a module folder (all its files). prog.files[...] has them all.
@@ -841,6 +860,6 @@ bool load_program(program.Program *prog, str.Str path) {
     if (ok) ok = names_apart(prog);
     if (ok) warn_names(prog);
     // overloaded functions' tokens: their own text again (for the C writer)
-    for (size_t k = 0; k < prog.order.len; k++) names.restore_versions(prog.order[k]);
+    for (size_t k = 0; !prog.d.keep_going && k < prog.order.len; k++) names.restore_versions(prog.order[k]);
     return ok;
 }

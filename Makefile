@@ -37,7 +37,7 @@ build build/stage1:
 	mkdir -p $@
 
 # the test runner (tests/runner/): built by clc, runs everything at once
-build/runtests: tests/runner/runner.c-l tests/runner/proc.c-l $(BIN)
+build/runtests: tests/runner/runner.c-l tests/runner/proc.c-l tests/runner/lsp.c-l $(BIN)
 	CLC_HOME=. $(BIN) -O2 -pthread -o $@ tests/runner/runner.c-l
 
 test: build/runtests

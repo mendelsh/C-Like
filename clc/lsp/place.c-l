@@ -1,0 +1,123 @@
+// Places in a text, as clc says them (line and column from 1, the column
+// in bytes) and as the protocol does (from 0, the column in UTF-16 units,
+// or in bytes if the editor can), and paths as the protocol writes them
+// (file:///home/a%20b.c-l).
+#module lsp
+
+#import std/str
+
+static {
+
+    // Line n (from 1) of text, without its end; empty if there is none.
+    str.Str line_of(str.Str text, unsigned n) {
+        size_t at = 0;
+        for (unsigned k = 1; k < n; k++) {
+            size_t end = str.find_char(text[at..], '\n');
+            if (end == str.NONE) return "";
+            at += end + 1;
+        }
+        size_t len = str.find_char(text[at..], '\n');
+        str.Str line = text[at..len == str.NONE ? text.len : at + len];
+        if (line.len && line[line.len - 1] == '\r') line = line[0..line.len - 1];
+        return line;
+    }
+
+    // Where line n (from 1) starts in text (past the last: text.len).
+    size_t line_start(str.Str text, unsigned n) {
+        size_t at = 0;
+        for (unsigned k = 1; k < n; k++) {
+            size_t end = str.find_char(text[at..], '\n');
+            if (end == str.NONE) return text.len;
+            at += end + 1;
+        }
+        return at;
+    }
+
+    // How many bytes the UTF-8 char at s[i] has (a wrong one: 1).
+    size_t char_size(str.Str s, size_t i) {
+        unsigned char c = (unsigned char)s[i];
+        size_t n = c >= 0xf0 ? 4 : c >= 0xe0 ? 3 : c >= 0xc0 ? 2 : 1;
+        return i + n <= s.len ? n : 1;
+    }
+
+    // The first `bytes` bytes of line, in the protocol's units.
+    size_t units_of(str.Str line, size_t bytes, bool utf8) {
+        if (bytes > line.len) bytes = line.len;
+        if (utf8) return bytes;
+        size_t units = 0;
+        for (size_t i = 0; i < bytes;) {
+            size_t n = char_size(line, i);
+            units += n == 4 ? 2 : 1;
+            i += n;
+        }
+        return units;
+    }
+
+    size_t bytes_of(str.Str line, size_t units, bool utf8) {
+        if (utf8) return units < line.len ? units : line.len;
+        size_t i = 0;
+        while (i < line.len && units > 0) {
+            size_t n = char_size(line, i);
+            size_t u = n == 4 ? 2 : 1;
+            units -= u < units ? u : units;
+            i += n;
+        }
+        return i;
+    }
+
+    bool is_word(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+    }
+
+    // The name (or one sign) at line[at..]: where it ends.
+    size_t word_end(str.Str line, size_t at) {
+        size_t i = at;
+        while (i < line.len && is_word(line[i])) i++;
+        return i > at ? i : at < line.len ? at + char_size(line, at) : line.len;
+    }
+
+    int hex_digit(char c) {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    }
+
+    // file:///c%3A/a%20b.c-l  ->  c:/a b.c-l. false: not a file's.
+    bool path_of_uri(str.Str uri, str.Buf *out) {
+        out.clear();
+        if (!str.starts_with(uri, "file://")) return false;
+        str.Str s = uri[7..];
+        for (size_t i = 0; i < s.len; i++) {
+            int hi = s[i] == '%' && i + 2 < s.len ? hex_digit(s[i + 1]) : -1;
+            int lo = hi >= 0 ? hex_digit(s[i + 2]) : -1;
+            if (lo >= 0) {
+                out.push((char)(hi * 16 + lo));
+                i += 2;
+            } else {
+                out.push(s[i]);
+            }
+        }
+    #if defined(_WIN32)
+        if (out.len > 2 && (*out)[0] == '/' && (*out)[2] == ':') out.remove(0);
+    #endif
+        return out.len > 0;
+    }
+
+    void uri_of_path(str.Str path, str.Buf *out) {
+        out.add("file://");
+        if (path.len && path[0] != '/') out.push('/');       // (c:/x)
+        for (size_t i = 0; i < path.len; i++) {
+            char c = path[i];
+            if (is_word(c) || c == '/' || c == '-' || c == '.' || c == '~') {
+                out.push(c);
+                continue;
+            }
+            static const char digits[] = "0123456789ABCDEF";
+            out.push('%');
+            out.push(digits[(unsigned char)c >> 4]);
+            out.push(digits[(unsigned char)c & 15]);
+        }
+    }
+
+}

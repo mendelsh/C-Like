@@ -1,0 +1,852 @@
+// The language server: what an editor asks about .c-l files (errors, where
+// a name is declared, what can be written here), over the input and output
+// (clc -lsp): JSON messages, as the Language Server Protocol has them.
+//
+// The server only talks and keeps the texts of the open files. For each
+// question it starts a clc (work.c-l) with them, and gives its answer on;
+// so an error in there can't end the server, and an old question can be
+// dropped at once. One request is our own, for tests: clc/idle is answered
+// (null) when there is nothing left to do, and what comes after it waits
+// till then. At most two run: one that checks the texts, one for
+// what the user waits for.
+#module lsp
+
+#import std/str
+#import std/list
+#import std/json
+#import std/file
+#import std/mem
+#import std/process
+#import std/thread
+#import os
+#import platform
+#include <stdio.h>
+#include <stdlib.h>
+
+static {
+
+    #define WAIT_MS 150          // no check while the user is typing
+
+    // The protocol's numbers.
+    enum { ERROR_PARSE = -32700, ERROR_METHOD = -32601, ERROR_CANCELLED = -32800 };
+
+    // An open file.
+    struct Document {
+        str.Buf uri, path, text;
+        long long version;
+        bool names_due;          // to be read for errors, at time due
+        bool check_due;          // ... and then checked by the C compiler
+        double due;
+        [str.Buf]list.List files;    // what it was made of when last checked
+        [str.Buf]list.List shown;    // other files its check found errors in
+    };
+
+    // A question of the editor's.
+    struct Request {
+        str.Buf id;              // as JSON
+        str.Buf method, path;
+        unsigned line, col;
+        bool declaration;        // (references: with where it is declared)
+    };
+
+    // A clc that is answering.
+    struct Worker {
+        process.Process p;
+        str.Buf job, out;
+        Request request;         // (ask)
+        str.Buf path;            // (check)
+        bool full;
+    };
+
+    struct Server {
+        str.Buf in;
+        str.Buf exe;
+        str.Str args[..];        // the user's options (-I, -D, -M)
+        [Document]list.List docs;
+        [Request]list.List asked;
+        Worker check, ask;
+        unsigned jobs;
+        bool utf8;
+        str.Buf idle;            // clc/idle's id, as JSON, while it waits
+        bool shut, over;
+    };
+
+    // --- messages out ---
+
+    void send(str.Str message) {
+        printf("Content-Length: %zu\r\n\r\n", message.len);
+        str.write(stdout, message);
+        fflush(stdout);
+    }
+
+    // The answer to question id: result, JSON.
+    void answer(str.Str id, str.Str result) {
+        str.Buf b = {};
+        defer b.free();
+        b.add("{\"jsonrpc\":\"2.0\",\"id\":");
+        b.add(id);
+        b.add(",\"result\":");
+        b.add(result);
+        b.push('}');
+        send(b);
+    }
+
+    void answer_error(str.Str id, int code, str.Str msg) {
+        str.Buf b = {};
+        defer b.free();
+        b.add("{\"jsonrpc\":\"2.0\",\"id\":");
+        b.add(id);
+        b.add(",\"error\":{\"code\":");
+        b.add_int(code);
+        b.add(",\"message\":");
+        json.add_text(&b, msg);
+        b.add("}}");
+        send(b);
+    }
+
+    // --- documents ---
+
+    Document *document_at(Server *s, str.Str path) {
+        for (size_t i = 0; i < s.docs.len; i++) {
+            if (str.eq(s.docs[i].path, path)) return &s.docs[i];
+        }
+        return NULL;
+    }
+
+    void free_all([str.Buf]list.List *l) {
+        for (size_t i = 0; i < l.len; i++) (*l)[i].free();
+        l.clear();
+    }
+
+    void free_document(Document *d) {
+        d.uri.free();
+        d.path.free();
+        d.text.free();
+        free_all(&d.files);
+        free_all(&d.shown);
+        d.files.free();
+        d.shown.free();
+    }
+
+    void look_soon(Document *d, double ms) {
+        d.names_due = true;
+        d.check_due = true;
+        d.due = os.now_ms() + ms;
+    }
+
+    // The text of the file at path: as it is open, or on the disk. Into
+    // *own if it had to be read.
+    str.Str text_at(Server *s, str.Str path, str.Buf *own) {
+        Document *d = document_at(s, path);
+        if (d) return d.text;
+        char src[..] = file.read_all(path);
+        own.clear();
+        own.add(src);
+        mem.free(src.ptr);
+        return *own;
+    }
+
+    // A file's path as clc has it: links followed.
+    bool real_path_of_uri(str.Str uri, str.Buf *out) {
+        str.Buf path = {};
+        defer path.free();
+        if (!path_of_uri(uri, &path)) return false;
+        if (!os.real_path(path, out)) {              // (not saved yet)
+            out.clear();
+            out.add(path);
+        }
+        return true;
+    }
+
+    // --- places, as the protocol writes them ---
+
+    void write_position(json.Writer *w, unsigned line, size_t units) {
+        w.object();
+        w.key("line");
+        w.number(line);
+        w.key("character");
+        w.number(units);
+        w.end();
+    }
+
+    // line, col: clc's (from 1); len in bytes, 0: the name there; col 0:
+    // the whole line.
+    void write_range(Server *s, json.Writer *w, str.Str src, unsigned line, unsigned col, size_t len) {
+        str.Str l = line_of(src, line);
+        size_t from, to;
+        if (!line) line = 1;
+        if (!col) {
+            from = l.len - str.trim_start(l).len;
+            to = str.trim_end(l).len;
+        } else {
+            from = col - 1 < l.len ? col - 1 : l.len;
+            to = len ? from + len : word_end(l, from);
+        }
+        if (to < from) to = from;
+        w.object();
+        w.key("start");
+        write_position(w, line - 1, units_of(l, from, s.utf8));
+        w.key("end");
+        write_position(w, line - 1, units_of(l, to, s.utf8));
+        w.end();
+    }
+
+    // v: an answer's {path, line, col, len}.
+    void write_location(Server *s, json.Writer *w, const json.Value *v) {
+        str.Buf uri = {}, own = {};
+        defer {
+            uri.free();
+            own.free();
+        }
+        str.Str path = v.get("path").string("");
+        str.Str src = text_at(s, path, &own);
+        add_uri(s, path, &uri);
+        w.object();
+        w.key("uri");
+        w.string(uri);
+        w.key("range");
+        write_range(s, w, src, (unsigned)v.get("line").integer(1), (unsigned)v.get("col").integer(1),
+                    (size_t)v.get("len").integer(0));
+        w.end();
+    }
+
+    // path's URI: the editor's own for an open file.
+    void add_uri(Server *s, str.Str path, str.Buf *out) {
+        Document *d = document_at(s, path);
+        if (d) out.add(d.uri);
+        else uri_of_path(path, out);
+    }
+
+    // --- errors ---
+
+    bool is_note(const json.Value *n) {
+        return str.eq(n.get("level").string(""), "note");
+    }
+
+    // The errors in notes that are in the file at path, to the editor.
+    void publish(Server *s, str.Str path, const json.Value *notes) {
+        str.Buf b = {}, uri = {}, own = {};
+        defer {
+            b.free();
+            uri.free();
+            own.free();
+        }
+        str.Str src = text_at(s, path, &own);
+        add_uri(s, path, &uri);
+        json.Writer w = json.writer(&b);
+        w.object();
+        w.key("jsonrpc");
+        w.string("2.0");
+        w.key("method");
+        w.string("textDocument/publishDiagnostics");
+        w.key("params");
+        w.object();
+        w.key("uri");
+        w.string(uri);
+        Document *d = document_at(s, path);
+        if (d) {
+            w.key("version");
+            w.number(d.version);
+        }
+        w.key("diagnostics");
+        w.array();
+        for (size_t i = 0; i < notes.count(); i++) {
+            json.Value *n = notes.at(i);
+            if (is_note(n) || !str.eq(n.get("path").string(""), path)) continue;
+            w.object();
+            w.key("range");
+            write_range(s, &w, src, (unsigned)n.get("line").integer(0), (unsigned)n.get("col").integer(0), 0);
+            w.key("severity");
+            w.number(str.eq(n.get("level").string(""), "warning") ? 2 : 1);
+            w.key("source");
+            w.string(n.get("c").boolean(false) ? "cc" : "clc");
+            w.key("message");
+            w.string(n.get("msg").string(""));
+            if (is_note(notes.at(i + 1))) {
+                w.key("relatedInformation");
+                w.array();
+                for (size_t k = i + 1; is_note(notes.at(k)); k++) {
+                    w.object();
+                    w.key("location");
+                    write_location(s, &w, notes.at(k));
+                    w.key("message");
+                    w.string(notes.at(k).get("msg").string(""));
+                    w.end();
+                }
+                w.end();
+            }
+            w.end();
+        }
+        w.end();
+        w.end();
+        w.end();
+        send(b);
+    }
+
+    // What the check of the file at path says.
+    void show_errors(Server *s, Document *d, const json.Value *root) {
+        json.Value *notes = root.get("notes");
+        publish(s, d.path, notes);
+        // other files with errors that are not open (an open one is checked
+        // itself)
+        [str.Buf]list.List others = {};
+        for (size_t i = 0; i < notes.count(); i++) {
+            str.Str path = notes.at(i).get("path").string("");
+            bool had = is_note(notes.at(i)) || document_at(s, path) != NULL;
+            for (size_t k = 0; k < others.len && !had; k++) had = str.eq(others[k], path);
+            if (had) continue;
+            str.Buf b = {};
+            b.add(path);
+            others.push(b);
+            publish(s, path, notes);
+        }
+        for (size_t i = 0; i < d.shown.len; i++) {       // (no errors there any more)
+            bool still = document_at(s, d.shown[i]) != NULL;
+            for (size_t k = 0; k < others.len && !still; k++) still = str.eq(others[k], d.shown[i]);
+            if (!still) publish(s, d.shown[i], NULL);
+        }
+        free_all(&d.shown);
+        d.shown.free();
+        d.shown = others;
+        free_all(&d.files);
+        json.Value *files = root.get("files");
+        for (size_t i = 0; i < files.count(); i++) {
+            str.Buf b = {};
+            b.add(files.at(i).string(""));
+            d.files.push(b);
+        }
+    }
+
+    bool has_errors(const json.Value *root) {
+        json.Value *notes = root.get("notes");
+        for (size_t i = 0; i < notes.count(); i++) {
+            if (str.eq(notes.at(i).get("level").string(""), "error")) return true;
+        }
+        return false;
+    }
+
+    // --- the clc that answers ---
+
+    // Starts one: kind (see work.c-l) about path.
+    void start(Server *s, Worker *w, const char *kind, str.Str path, unsigned line, unsigned col) {
+        str.Buf b = {};
+        defer b.free();
+        json.Writer j = json.writer(&b);
+        j.object();
+        j.key("kind");
+        j.string(str.from_c(kind));
+        j.key("path");
+        j.string(path);
+        j.key("line");
+        j.number(line);
+        j.key("col");
+        j.number(col);
+        j.key("unsaved");
+        j.array();
+        for (size_t i = 0; i < s.docs.len; i++) {
+            j.object();
+            j.key("path");
+            j.string(s.docs[i].path);
+            j.key("text");
+            j.string(s.docs[i].text);
+            j.end();
+        }
+        j.end();
+        j.end();
+        if (!platform.cache_dir(&w.job)) os.temp_dir(&w.job);
+        w.job.add("/lsp-");
+        w.job.add_int(os.pid());
+        w.job.push('-');
+        w.job.add_uint(s.jobs++);
+        file.write_all(w.job, b);
+        [str.Str]list.List args = {};
+        defer args.free();
+        args.push(s.exe);
+        args.append(s.args);
+        str.Str option = "-lsp-work";
+        args.push(option);
+        args.push(w.job);
+        w.out.clear();
+        w.p = process.start(args, {.errors = process.NOWHERE});
+    }
+
+    // Ends w (if it runs) and removes its files.
+    void stop(Worker *w) {
+        if (!w.p.on) return;
+        w.p.close();
+        static const str.Str ends[] = {"", ".c", ".said"};
+        size_t len = w.job.len;
+        for (size_t i = 0; i < ends.len; i++) {
+            w.job.len = len;
+            w.job.add(ends[i]);
+            remove(str.c(&w.job));
+        }
+        w.job.clear();
+    }
+
+    // Has w ended? Its answer is then in w.out.
+    bool ended(Worker *w) {
+        bool done = w.p.ended();
+        char buf[16384], part[..];
+        while ((part = w.p.read(buf)).len) w.out.add(part);
+        return done;
+    }
+
+    void check_ended(Server *s) {
+        Worker *w = &s.check;
+        stop(w);
+        Document *d = document_at(s, w.path);
+        json.Doc doc = json.parse(w.out);
+        defer doc.free();
+        if (!d) return;
+        if (!w.full) d.names_due = false;
+        else d.check_due = false;
+        if (!doc.ok) return;                         // (that clc crashed: what was shown stays)
+        bool errors = has_errors(doc.root);
+        if (!w.full) {
+            if (!errors) return;                     // (the C compiler's stay till its check)
+            d.check_due = false;
+        }
+        show_errors(s, d, doc.root);
+    }
+
+    // The next document to check, or NULL.
+    Document *next_due(Server *s) {
+        Document *best = NULL;
+        for (size_t i = 0; i < s.docs.len; i++) {
+            Document *d = &s.docs[i];
+            if ((d.names_due || d.check_due) && (!best || d.due < best.due)) best = d;
+        }
+        return best;
+    }
+
+    // --- answers ---
+
+    void free_request(Request *r) {
+        r.id.free();
+        r.method.free();
+        r.path.free();
+        *r = {};
+    }
+
+    const char *kind_of(str.Str method) {
+        static const struct { str.Str method; const char *kind; } kinds[] = {
+            {"textDocument/hover", "hover"},
+            {"textDocument/definition", "definition"},
+            {"textDocument/references", "references"},
+            {"textDocument/completion", "complete"},
+            {"textDocument/documentSymbol", "symbols"},
+        };
+        for (size_t i = 0; i < kinds.len; i++) {
+            if (str.eq(kinds[i].method, method)) return kinds[i].kind;
+        }
+        return NULL;
+    }
+
+    void ask_ended(Server *s) {
+        Worker *w = &s.ask;
+        stop(w);
+        json.Doc doc = json.parse(w.out);
+        defer doc.free();
+        str.Buf b = {};
+        defer b.free();
+        json.Writer j = json.writer(&b);
+        const json.Value *root = doc.ok ? doc.root : NULL;
+        str.Str method = w.request.method;
+        if (str.eq(method, "textDocument/hover")) write_hover(s, &j, &w.request, root);
+        else if (str.eq(method, "textDocument/completion")) write_completion(&j, root);
+        else if (str.eq(method, "textDocument/documentSymbol")) write_symbols(s, &j, &w.request, root);
+        else if (str.eq(method, "textDocument/references")) write_references(s, &j, root);
+        else if (root.get("path")) write_location(s, &j, root);
+        else j.null();
+        answer(w.request.id, b);
+        free_request(&w.request);
+    }
+
+    void write_hover(Server *s, json.Writer *w, const Request *r, const json.Value *root) {
+        str.Str code = root.get("code").string(""), comment = root.get("comment").string("");
+        if (!code.len && !comment.len) {
+            w.null();
+            return;
+        }
+        str.Buf b = {}, own = {};
+        defer {
+            b.free();
+            own.free();
+        }
+        if (code.len) {
+            b.add("```c-like\n");
+            b.add(code);
+            b.add("\n```\n");
+        }
+        if (comment.len) {                           // (as it is written: its columns count)
+            if (code.len) b.add("\n");
+            b.add("```text\n");
+            b.add(comment);
+            b.add("\n```\n");
+        }
+        w.object();
+        w.key("contents");
+        w.object();
+        w.key("kind");
+        w.string("markdown");
+        w.key("value");
+        w.string(b);
+        w.end();
+        w.key("range");
+        write_range(s, w, text_at(s, r.path, &own), (unsigned)root.get("line").integer(1),
+                    (unsigned)root.get("col").integer(1), (size_t)root.get("len").integer(0));
+        w.end();
+    }
+
+    void write_references(Server *s, json.Writer *w, const json.Value *root) {
+        json.Value *places = root.get("places");
+        w.array();
+        for (size_t i = 0; i < places.count(); i++) write_location(s, w, places.at(i));
+        w.end();
+    }
+
+    // The protocol's numbers of our kinds: as a completion, as a symbol.
+    void kind_numbers(str.Str kind, int *item, int *symbol) {
+        static const struct { str.Str kind; int item, symbol; } numbers[] = {
+            {"variable", 6, 13}, {"function", 3, 12}, {"type", 22, 23}, {"field", 5, 8}, {"constant", 20, 22},
+            {"macro", 21, 14}, {"module", 9, 2}, {"folder", 19, 4}, {"keyword", 14, 13},
+        };
+        *item = 1;
+        *symbol = 13;
+        for (size_t i = 0; i < numbers.len; i++) {
+            if (!str.eq(numbers[i].kind, kind)) continue;
+            *item = numbers[i].item;
+            *symbol = numbers[i].symbol;
+        }
+    }
+
+    void write_completion(json.Writer *w, const json.Value *root) {
+        json.Value *items = root.get("items");
+        str.Buf sort = {};
+        defer sort.free();
+        w.object();
+        w.key("isIncomplete");
+        w.boolean(false);
+        w.key("items");
+        w.array();
+        for (size_t i = 0; i < items.count(); i++) {
+            json.Value *v = items.at(i);
+            int item, symbol;
+            kind_numbers(v.get("kind").string(""), &item, &symbol);
+            w.object();
+            w.key("label");
+            w.string(v.get("name").string(""));
+            w.key("kind");
+            w.number(item);
+            if (v.get("detail")) {
+                w.key("detail");
+                w.string(v.get("detail").string(""));
+            }
+            sort.clear();
+            sort.add_int(v.get("order").integer(0));
+            sort.add(v.get("name").string(""));
+            w.key("sortText");
+            w.string(sort);
+            w.end();
+        }
+        w.end();
+        w.end();
+    }
+
+    void write_symbols(Server *s, json.Writer *w, const Request *r, const json.Value *root) {
+        str.Buf own = {};
+        defer own.free();
+        str.Str src = text_at(s, r.path, &own);
+        json.Value *items = root.get("items");
+        w.array();
+        for (size_t i = 0; i < items.count(); i++) {
+            json.Value *v = items.at(i);
+            int item, symbol;
+            kind_numbers(v.get("kind").string(""), &item, &symbol);
+            unsigned last = (unsigned)v.get("last").integer(1);
+            str.Str end = line_of(src, last);
+            w.object();
+            w.key("name");
+            w.string(v.get("name").string(""));
+            w.key("detail");
+            w.string(v.get("detail").string(""));
+            w.key("kind");
+            w.number(symbol);
+            w.key("range");
+            w.object();
+            w.key("start");
+            write_position(w, (unsigned)v.get("first").integer(1) - 1, 0);
+            w.key("end");
+            write_position(w, last - 1, units_of(end, end.len, s.utf8));
+            w.end();
+            w.key("selectionRange");
+            write_range(s, w, src, (unsigned)v.get("line").integer(1), (unsigned)v.get("col").integer(1),
+                        v.get("name").string("").len);
+            w.end();
+        }
+        w.end();
+    }
+
+    // --- messages in ---
+
+    // v's id as JSON.
+    void id_of(const json.Value *v, str.Buf *out) {
+        json.Writer w = json.writer(out);
+        if (v.get("id")) w.value(v.get("id"));
+        else w.null();
+    }
+
+    void initialize(Server *s, str.Str id, const json.Value *params) {
+        json.Value *encodings = params.get("capabilities").get("general").get("positionEncodings");
+        for (size_t i = 0; i < encodings.count(); i++) {
+            if (str.eq(encodings.at(i).string(""), "utf-8")) s.utf8 = true;
+        }
+        str.Buf b = {};
+        defer b.free();
+        b.add("{\"capabilities\":{\"positionEncoding\":");
+        b.add(s.utf8 ? "\"utf-8\"" : "\"utf-16\"");
+        b.add(",\"textDocumentSync\":{\"openClose\":true,\"change\":1,\"save\":true}"
+              ",\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true"
+              ",\"documentSymbolProvider\":true"
+              ",\"completionProvider\":{\"triggerCharacters\":[\".\",\"/\"]}}"
+              ",\"serverInfo\":{\"name\":\"clc\"}}");
+        answer(id, b);
+    }
+
+    void opened(Server *s, const json.Value *doc) {
+        Document d = {};
+        d.uri.add(doc.get("uri").string(""));
+        if (!real_path_of_uri(d.uri, &d.path)) {
+            free_document(&d);
+            return;
+        }
+        d.text.add(doc.get("text").string(""));
+        d.version = doc.get("version").integer(0);
+        Document *old = document_at(s, d.path);
+        if (old) {
+            free_document(old);
+            *old = d;
+        } else {
+            s.docs.push(d);
+        }
+        look_soon(document_at(s, d.path), 0);
+    }
+
+    void changed(Server *s, Document *d, const json.Value *params) {
+        json.Value *changes = params.get("contentChanges");
+        if (!changes.count()) return;
+        d.text.clear();
+        d.text.add(changes.at(changes.count() - 1).get("text").string(""));
+        d.version = params.get("textDocument").get("version").integer(d.version);
+        look_soon(d, WAIT_MS);
+        if (s.check.p.on && str.eq(s.check.path, d.path)) stop(&s.check);
+    }
+
+    // The file at path was written: the open ones made with it are checked
+    // again.
+    void saved(Server *s, str.Str path) {
+        for (size_t i = 0; i < s.docs.len; i++) {
+            Document *d = &s.docs[i];
+            for (size_t k = 0; k < d.files.len; k++) {
+                if (!str.eq(d.files[k], path)) continue;
+                look_soon(d, 0);
+                if (s.check.p.on && str.eq(s.check.path, d.path)) stop(&s.check);
+                break;
+            }
+        }
+    }
+
+    void closed(Server *s, Document *d) {
+        if (s.check.p.on && str.eq(s.check.path, d.path)) stop(&s.check);
+        for (size_t i = 0; i < d.shown.len; i++) publish(s, d.shown[i], NULL);
+        publish(s, d.path, NULL);
+        size_t at = (size_t)(d - s.docs.ptr);
+        str.Buf path = {};
+        defer path.free();
+        path.add(d.path);
+        free_document(d);
+        s.docs.remove(at);
+        saved(s, path);                              // (what is on the disk counts now)
+    }
+
+    void cancel(Server *s, str.Str id) {
+        if (s.ask.p.on && str.eq(s.ask.request.id, id)) {
+            stop(&s.ask);
+            answer_error(id, ERROR_CANCELLED, "cancelled");
+            free_request(&s.ask.request);
+            return;
+        }
+        for (size_t i = 0; i < s.asked.len; i++) {
+            if (!str.eq(s.asked[i].id, id)) continue;
+            answer_error(id, ERROR_CANCELLED, "cancelled");
+            free_request(&s.asked[i]);
+            s.asked.remove(i);
+            return;
+        }
+    }
+
+    void ask(Server *s, str.Str id, str.Str method, const json.Value *params) {
+        Request r = {};
+        r.id.add(id);
+        r.method.add(method);
+        bool there = real_path_of_uri(params.get("textDocument").get("uri").string(""), &r.path);
+        Document *d = there ? document_at(s, r.path) : NULL;
+        if (!d) {
+            answer(id, "null");
+            free_request(&r);
+            return;
+        }
+        json.Value *at = params.get("position");
+        r.line = (unsigned)at.get("line").integer(0) + 1;
+        size_t units = (size_t)at.get("character").integer(0);
+        r.col = (unsigned)bytes_of(line_of(d.text, r.line), units, s.utf8) + 1;
+        s.asked.push(r);
+    }
+
+    void handle(Server *s, const json.Value *m) {
+        str.Str method = m.get("method").string("");
+        json.Value *params = m.get("params");
+        str.Buf id = {}, path = {};
+        defer {
+            id.free();
+            path.free();
+        }
+        id_of(m, &id);
+        bool request = m.get("id") != NULL;
+        if (!method.len) return;                     // (an answer: nothing was asked)
+        json.Value *doc = params.get("textDocument");
+        Document *d = NULL;
+        if (doc && real_path_of_uri(doc.get("uri").string(""), &path)) d = document_at(s, path);
+
+        if (str.eq(method, "initialize")) {
+            initialize(s, id, params);
+        } else if (str.eq(method, "shutdown")) {
+            s.shut = true;
+            answer(id, "null");
+        } else if (str.eq(method, "exit")) {
+            s.over = true;
+        } else if (str.eq(method, "textDocument/didOpen")) {
+            opened(s, doc);
+        } else if (str.eq(method, "textDocument/didChange")) {
+            if (d) changed(s, d, params);
+        } else if (str.eq(method, "textDocument/didSave")) {
+            saved(s, path);
+        } else if (str.eq(method, "textDocument/didClose")) {
+            if (d) closed(s, d);
+        } else if (str.eq(method, "$/cancelRequest")) {
+            cancel(s, id_text(params));
+        } else if (str.eq(method, "clc/idle")) {
+            s.idle.add(id);
+        } else if (kind_of(method)) {
+            ask(s, id, method, params);
+        } else if (request) {
+            answer_error(id, ERROR_METHOD, "clc does not know this request");
+        }
+    }
+
+    str.Str id_text(const json.Value *params) {
+        static str.Buf b;
+        b.clear();
+        id_of(params, &b);
+        return b;
+    }
+
+    // The next whole message in s.in, taken out. false: none yet.
+    bool next_message(Server *s, str.Buf *out) {
+        size_t head = str.find(s.in, "\r\n\r\n");
+        if (head == str.NONE) return false;
+        str.Str rest = s.in[0..head], line;
+        size_t len = 0;
+        while (str.next(&rest, "\r\n", &line)) {
+            str.Str name, value;
+            uint64_t n;
+            if (str.cut(line, ":", &name, &value) && str.eq(name, "Content-Length") &&
+                str.to_uint(str.trim(value), &n)) {
+                len = (size_t)n;
+            }
+        }
+        size_t start = head + 4;
+        if (s.in.len - start < len) return false;
+        out.clear();
+        out.add(s.in[start..start + len]);
+        size_t left = s.in.len - start - len;
+        mem.move(s.in.ptr, s.in.ptr + start + len, left);
+        s.in.len = left;
+        return true;
+    }
+
+    void read_messages(Server *s, str.Buf *message) {
+        while (!s.over && !s.idle.len && next_message(s, message)) {
+            json.Doc doc = json.parse(*message);
+            if (doc.ok) handle(s, doc.root);
+            else answer_error("null", ERROR_PARSE, str.from_c(doc.why));
+            doc.free();
+        }
+    }
+
+    bool is_idle(Server *s) {
+        return !s.check.p.on && !s.ask.p.on && !s.asked.len && !next_due(s);
+    }
+
+    // Starts what there is to do and nobody does.
+    void start_work(Server *s) {
+        if (!s.ask.p.on && s.asked.len) {
+            Request r = s.asked[0];
+            s.asked.remove(0);
+            s.ask.request = r;
+            start(s, &s.ask, kind_of(r.method), r.path, r.line, r.col);
+            if (!s.ask.p.on) ask_ended(s);
+        }
+        Document *d = next_due(s);
+        if (!s.check.p.on && d && d.due <= os.now_ms()) {
+            s.check.full = !d.names_due;
+            s.check.path.clear();
+            s.check.path.add(d.path);
+            start(s, &s.check, s.check.full ? "check" : "names", d.path, 1, 1);
+            if (!s.check.p.on) d.names_due = d.check_due = false;
+        }
+    }
+
+    // How long nothing can happen but a message.
+    int idle_ms(Server *s) {
+        if (s.check.p.on || s.ask.p.on) return 5;
+        Document *d = next_due(s);
+        if (!d) return -1;
+        double left = d.due - os.now_ms();
+        return left > 0 ? (int)left + 1 : 0;
+    }
+
+}
+
+// Serves an editor till it says exit (or goes away). exe: this program;
+// args: options for every clc it starts. The exit code.
+int serve(str.Str exe, str.Str args[..]) {
+    Server s = {.args = args};
+    s.exe.add(exe);
+    os.plain_input_output();
+    str.Buf message = {};
+    static char buf[65536];
+    while (!s.over) {
+        start_work(&s);
+        if (s.idle.len) {
+            if (!is_idle(&s)) {
+                thread.sleep(0.005);
+            } else {
+                answer(s.idle, "null");
+                s.idle.clear();
+                read_messages(&s, &message);
+            }
+        } else if (os.wait_input(idle_ms(&s))) {
+            char part[..] = os.read_input(buf);
+            if (!part.len) break;
+            s.in.add(part);
+            read_messages(&s, &message);
+        }
+        if (s.check.p.on && ended(&s.check)) check_ended(&s);
+        if (s.ask.p.on && ended(&s.ask)) ask_ended(&s);
+    }
+    stop(&s.check);
+    stop(&s.ask);
+    return s.shut ? 0 : 1;
+}

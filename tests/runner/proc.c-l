@@ -159,13 +159,29 @@ static {
 
 }
 
+// The full path of the folder this program runs in, with / ("" if it
+// can't be known).
+void folder_here(str.Buf *out) {
+    char buf[4096];
+#if defined(_WIN32)
+    const char *p = _getcwd(buf, sizeof buf);
+#else
+    const char *p = getcwd(buf, sizeof buf);
+#endif
+    out.clear();
+    if (p) out.add(str.from_c(p));
+    for (size_t i = 0; i < out.len; i++) {
+        if ((*out)[i] == '\\') (*out)[i] = '/';
+    }
+}
+
 // Runs program argv[0] (looked for in PATH if it has no /) with the
 // arguments argv[1..], and env ("NAME=value" each) added to (or replacing
 // in) the environment. Its output goes into file out, its errors into
 // file err (the same path: both into one file; NULL: thrown away); it
-// reads nothing. Waits for it: its exit code (128 + the signal if a
+// reads file in_path (NULL: nothing). Waits for it: its exit code (128 + the signal if a
 // signal ended it, POSIX), or -1 if it couldn't start.
-int run(char *argv[..], char *env[..], const char *out, const char *err) {
+int run(char *argv[..], char *env[..], const char *out, const char *err, const char *in_path = NULL) {
     if (!argv.len) return -1;
     bool together = out && err && strcmp(out, err) == 0;
 #if defined(_WIN32)
@@ -177,7 +193,7 @@ int run(char *argv[..], char *env[..], const char *out, const char *err) {
     str.c(&cmd);
     str.Buf block = {};
     if (env.len) env_block(env, &block);
-    HANDLE in = open_for(NULL, false);
+    HANDLE in = open_for(in_path, false);
     HANDLE o = open_for(out, true);
     HANDLE e = together ? o : open_for(err, true);
     // The child gets exactly these handles: not every inheritable one this
@@ -230,7 +246,7 @@ int run(char *argv[..], char *env[..], const char *out, const char *err) {
 
     posix_spawn_file_actions_t fa;
     posix_spawn_file_actions_init(&fa);
-    posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
+    posix_spawn_file_actions_addopen(&fa, 0, in_path ? in_path : "/dev/null", O_RDONLY, 0);
     posix_spawn_file_actions_addopen(&fa, 1, out ? out : "/dev/null",
                                      O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (together) {

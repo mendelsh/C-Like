@@ -1155,6 +1155,33 @@ static {
         return n;
     }
 
+    // After an error the rest is read too? (For an editor; not a C header,
+    // which has its own way.)
+    bool goes_on(Parser *p) {
+        return p.d.keep_going && p.d.quiet == 0;
+    }
+
+    // Where to read on after an error in the statement or item that starts
+    // at first: after its ; or its { }, or at a line that starts as far
+    // left as it does. At most end.
+    size_t after_broken(Parser *p, size_t first, size_t end) {
+        for (size_t i = first; i < end; i++) {
+            const text.Token *t = &p.toks[i];
+            if (t.kind == text.END) return i;
+            bool new_line = i > first && p.toks[i - 1].line != t.line;
+            if (new_line && t.col <= p.toks[first].col && !is_punct(t, "{")) return i;
+            if (is_punct(t, ";")) return i + 1;
+            if (is_close(t) && i > first) return i;
+            if (!is_open(t)) continue;
+            bool block = is_punct(t, "{");
+            size_t close = simple_match(p.toks, i);
+            if (close >= end) return end;
+            i = close;
+            if (block) return is_punct(&p.toks[i + 1], ";") && i + 1 < end ? i + 2 : i + 1;
+        }
+        return end > first ? end : first + 1;
+    }
+
     Node *parse_block(Parser *p, size_t *pos) {
         size_t open = *pos;
         size_t close = match_group(p, open);
@@ -1167,8 +1194,13 @@ static {
                 i++;
                 continue;
             }
+            size_t start = i;
             Node *s = parse_statement(p, &i);
-            if (!s) return NULL;
+            if (!s) {
+                if (!goes_on(p)) return NULL;
+                i = after_broken(p, start, close);
+                s = new_node(p, EMPTY, start, i - 1);
+            }
             add_kid(p, block, s);
         }
         *pos = close + 1;
@@ -1598,7 +1630,7 @@ static {
             if (word(p, pos, "static") && punct(p, pos + 1, "{")) {
                 if (in_static) {
                     error_at(p, pos, "a static { } block can't be inside another one");
-                    return NULL;
+                    if (!goes_on(p)) return NULL;
                 }
                 add_kid(p, file, new_node(p, STATIC_MARK, pos, pos + 1));
                 in_static = true;
@@ -1622,12 +1654,15 @@ static {
                 continue;
             }
             Node *item;
+            size_t start = pos;
             const text.Token *t = &p.toks[pos];
             if (is_punct(t, "[") && !punct(p, pos + 1, "[") &&
                 (generic_header(p, pos) || !generic_struct_use(p, pos))) {
                 item = parse_generic(p, &pos);             // [T] ...  ([[ is C23)
             } else if (is_hash(t, "import") && punct(p, pos + 1, "(")) {
-                if (!parse_import_group(p, file, &pos)) return NULL;
+                if (parse_import_group(p, file, &pos)) continue;
+                if (!goes_on(p)) return NULL;
+                pos = after_broken(p, start, last);
                 continue;
             } else if (is_hash(t, "import")) {
                 item = parse_import(p, &pos, IMPORT);
@@ -1636,7 +1671,7 @@ static {
             } else if (is_hash(t, "module")) {
                 if (file.kids.len > 0) {
                     error_at(p, pos, "#module must come before everything else in the file");
-                    return NULL;
+                    if (!goes_on(p)) return NULL;
                 }
                 item = parse_import(p, &pos, MODULE);
             } else {
@@ -1650,18 +1685,22 @@ static {
                 pos = stop + 1;
                 continue;
             }
-            if (!item) return NULL;
+            if (!item) {
+                if (!goes_on(p)) return NULL;
+                pos = after_broken(p, start, last);
+                continue;
+            }
             item.static_block = in_static;
             add_kid(p, file, item);
         }
 
         if (in_static && p.d.quiet == 0) {
             error_at(p, static_at, "this static { block is never closed with }");
-            return NULL;
+            if (!goes_on(p)) return NULL;
         }
         // #generic Type: its functions and structs that use Type are generic
         if (file.kids.len > 1 && file.kids[1].kind == GENERIC_LINE &&
-            !wrap_generic_items(p, file, file.kids[1])) {
+            !wrap_generic_items(p, file, file.kids[1]) && !goes_on(p)) {
             return NULL;
         }
         if (p.nested) file.flags |= NESTED;    // (on the file too: it has some)

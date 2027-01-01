@@ -89,7 +89,7 @@ static {
                 }
                 if (lx.pos >= lx.src.len) {
                     lx.error_at(line, col, "/* comment is never closed");
-                    return false;
+                    return lx.d.keep_going;
                 }
                 lx.advance(2);
             } else {
@@ -111,7 +111,7 @@ static {
         if (lx.peek() != quote) {
             lx.error_at(line, col, quote == '"' ? "string is never closed"
                                                 : "char literal is never closed");
-            return false;
+            return lx.d.keep_going;
         }
         lx.advance();
         return true;
@@ -227,8 +227,16 @@ static {
         return 0;
     }
 
-    // One token here (spaces skipped). false on an error.
+    // Past a char that is no token's. false: stop at this error.
+    bool skip_char(Lexer *lx) {
+        if (lx.d.keep_going) lx.advance();
+        return lx.d.keep_going;
+    }
+
+    // One token here (spaces skipped; an empty one: nothing that can be
+    // read, only with keep_going). false on an error.
     bool read_token(Lexer *lx, Token *tok) {
+        *tok = (Token){};
         char c = lx.peek();
         unsigned line = lx.line, col = lx.col;
         size_t start = lx.pos;
@@ -237,7 +245,8 @@ static {
         if (cl < 0) {
             lx.error_at(line, col, "expected a name after #module / #import / "
                         "#generic (#import \"x.h\" is C's)");
-            return false;
+            if (!lx.d.keep_going) return false;
+            cl = 0;                                  // (a # line of no meaning)
         }
         if (cl > 0) {
             lx.advance();                            // #module: one token
@@ -286,7 +295,7 @@ static {
         } else if (c == '$') {
             if (!is_name_start(lx.peek(1))) {
                 lx.error_at(line, col, "$ must be followed by a name, like $set");
-                return false;
+                return lx.skip_char();
             }
             lx.advance();
             while (is_name_char(lx.peek())) lx.advance();
@@ -303,7 +312,7 @@ static {
                              (unsigned)(unsigned char)c);
                 }
                 lx.error_at(line, col, msg);
-                return false;
+                return lx.skip_char();
             }
             lx.advance(n);
             tok.kind = PUNCT;
@@ -348,7 +357,7 @@ bool lex_skipping(str.Str path, str.Str src, const Skip skips[..], [Token]list.L
         }
         Token tok;
         if (!lx.read_token(&tok)) return false;
-        out.push(tok);
+        if (tok.text.len) out.push(tok);
         while (next < skips.len && skips[next].at < lx.pos) next++;
         if (next < skips.len && skips[next].at == lx.pos && skips[next].end <= src.len) {
             lx.pos = skips[next].end;
@@ -380,6 +389,6 @@ static bool lex_all(Lexer *lx, [Token]list.List *out) {
         }
         Token tok;
         if (!lx.read_token(&tok)) return false;
-        out.push(tok);
+        if (tok.text.len) out.push(tok);
     }
 }

@@ -1,0 +1,49 @@
+// The whole C of a program, in one text.
+#module emit
+
+#import std/str
+#import program
+
+// The C of the program into *c. library: root is a module, for a C project
+// (of the modules it imports, only what it needs to be compiled). false on
+// an error.
+bool program_c(program.Program *prog, program.File *root, bool library, str.Buf *c) {
+    // _GNU_SOURCE and the like first: C needs them before any #include
+    str.Buf prelude = {};
+    defer prelude.free();
+    emit_prelude(prog.order, &prelude);
+    str.Buf body = {};
+    defer body.free();
+    bool uses_rotate = false;
+    bool ok = true;
+    for (size_t i = 0; ok && i < prog.order.len; i++) {
+        program.File *f = prog.order[i];
+        // a folder module: all its files together, at its first file
+        if (f.parts && f != (*f.parts)[0]) continue;
+        program.File *one[1] = {f};
+        program.File *group[..] = one[0..1];
+        if (f.parts) group = *f.parts;
+        // the modules a library imports: only their declarations
+        if (library && !program.same_module(f, root)) {
+            ok = emit_declarations(prog, group, &body, &uses_rotate);
+        } else {
+            ok = emit_files(prog, group, &body, &uses_rotate, library);
+        }
+    }
+    if (ok) {
+        c.add(prelude);
+        c.add(str.from_c(program.BUILTIN_INCLUDES));     // bool, int32_t, size_t, ...
+        if (prog.checks) {                               // their messages
+            c.add("#include <stdio.h>\n#include <stdlib.h>\n");
+            check_helpers(c);
+        }
+        if (wrote_unused_mark() || prog.unused_lead) {   // static copies of inline
+                                                 // functions, std's private ones
+            c.add(UNUSED_MARK);
+        }
+        if (uses_rotate) helpers(c);
+        if (wrote_pow() || prog.uses_pow) power_helpers(c, prog.checks);
+        c.add(body);
+    }
+    return ok;
+}

@@ -25,10 +25,12 @@
 #include <direct.h>
 #include <process.h>
 #include <io.h>
+#include <fcntl.h>
 #include <sys/utime.h>
 #else
 #include <dirent.h>
 #include <utime.h>
+#include <poll.h>
 #include <unistd.h>
 #include <sys/wait.h>
 #endif
@@ -591,6 +593,42 @@ bool errors_on_terminal() {
 #else
     return isatty(2) != 0;
 #endif
+}
+
+// The input and output as they are, no "\n" changed (Windows does).
+void plain_input_output() {
+#if defined(_WIN32)
+    _setmode(_fileno(stdin), _O_BINARY);
+    _setmode(_fileno(stdout), _O_BINARY);
+#endif
+}
+
+// Waits at most ms milliseconds (-1: for ever) till the input has
+// something, or has ended.
+bool wait_input(int ms) {
+#if defined(_WIN32)
+    HANDLE in = (HANDLE)_get_osfhandle(_fileno(stdin));
+    for (int waited = 0;; waited += 5) {
+        DWORD there = 0;
+        if (GetFileType(in) != FILE_TYPE_PIPE) return true;
+        if (!PeekNamedPipe(in, NULL, 0, NULL, &there, NULL) || there > 0) return true;
+        if (ms >= 0 && waited >= ms) return false;
+        Sleep(5);
+    }
+#else
+    struct pollfd p = {.fd = 0, .events = POLLIN};
+    return poll(&p, 1, ms) > 0;
+#endif
+}
+
+// What the input has now: a part of buf, empty at its end.
+char[..] read_input(char buf[..]) {
+#if defined(_WIN32)
+    int n = _read(_fileno(stdin), buf.ptr, (unsigned)buf.len);
+#else
+    ssize_t n = read(0, buf.ptr, buf.len);
+#endif
+    return buf[0..n > 0 ? (size_t)n : 0];
 }
 
 // Adds what sends a command's output and error output into file path:

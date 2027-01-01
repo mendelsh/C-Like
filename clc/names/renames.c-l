@@ -462,7 +462,8 @@ bool module_renames(program.Program *prog, program.File *f, diag.Diags *d) {
         if (!m) continue;
         if (i + 1 < f.tokens.len && text.is_punct(&f.tokens[i + 1], "(") && is_overloaded(m, t.text[dot + 1..])) {
             overloaded_call(f, i, m, t.text[dot + 1..], d);
-            return false;
+            if (!d.keep_going) return false;
+            continue;
         }
         f.replace[i] = c_name(prog, m.c_module, t.text[dot + 1..]);
     }

@@ -1,0 +1,29 @@
+started, columns in utf-16
+errors shapes.c-l none
+symbols shapes.c-l
+  7:1-11:3 Square: struct Square
+  13:1-31 Kind: enum Kind
+  13:1-31 SMALL: SMALL
+  13:1-31 BIG: BIG = 10
+  16:1-16 PAGE: #define PAGE 24
+  19:1-21:2 area: int area(const Square *s)
+  24:1-27:2 bigger: Square bigger(Square s, int n = 2)
+  30:1-32:2 most: [T] T most(T a, T b)
+  35:1-35 secret: int secret(void)
+  39:1-43:2 total: int total(const Square all[..])
+errors page.c-l none
+symbols page.c-l
+  8:1-10:3 Place: struct Place
+  12:1-27 Spot: typedef struct Place Spot
+  14:1-52 count: int count
+  17:1-20:2 next: int next(int by)
+  22:1-38:2 main: int main(void)
+errors page.c-l
+  18:14-15 error: this '(' is never closed
+symbols page.c-l
+  8:1-10:3 Place: struct Place
+  12:1-27 Spot: typedef struct Place Spot
+  14:1-52 count: int count
+  17:1-20:2 next: int next(int by)
+  22:1-38:2 main: int main(void)
+ended

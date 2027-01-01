@@ -15,6 +15,7 @@
 //   clc -decls foo.c-l       only print every declared name with its type
 //                            as a tree, in words (and check that each
 //                            declaration reads back as it was written)
+//   clc -lsp                 the language server, for an editor (lsp/)
 //   clc -facts               what clc knows about the platform
 //   clc -run foo.c-l a b     build foo with -O1, then run it with arguments
 //                            a b (clc's exit code is the program's)
@@ -60,6 +61,7 @@
 #import load
 #import types
 #import emit
+#import lsp
 #import std/sha256
 #import std/thread
 
@@ -240,6 +242,7 @@ void usage() {
         "  -print-spirv  only print the GPU's code (SPIR-V) for each gpu.run\n"
         "                and gpu.draw\n"
         "  -expand       only print the file with its macros expanded\n"
+        "  -lsp          the language server: an editor starts it\n"
         "  -facts        show what clc knows about the platform\n"
         "  -run          build with -O1 and run; arguments after file.c-l\n"
         "                go to the program\n"
@@ -452,6 +455,8 @@ struct Run {
     str.Buf unit_flags;          // a unit's compile command, up to its files
     str.Buf unit_flags_too;      // -run with no -O: a plain build's (-O2)
     str.Buf whole_key;           // this build's record (load/whole.c-l), or ""
+    bool lsp;                    // -lsp: the language server
+    const char *lsp_job;         // -lsp-work: a question of its (lsp/work.c-l)
     bool any_cflags;             // C flags were given (-lm too, if left out)
     str.Buf msvc_flags;          // the same for MSVC: " /W4 foo.lib"
     str.Buf msvc_link;           // and after its /link: " /LIBPATH:dir"
@@ -502,51 +507,6 @@ int print_loaded(Run *r, program.File *root) {
         r.d.print(stderr);
     }
     return status;
-}
-
-// The C of the program (or of a module, for a C project) into *c. false
-// on an error.
-bool make_c(Run *r, program.File *root, str.Buf *c) {
-    // _GNU_SOURCE and the like first: C needs them before any #include
-    str.Buf prelude = {};
-    defer prelude.free();
-    emit.emit_prelude(r.prog.order, &prelude);
-    str.Buf body = {};
-    defer body.free();
-    bool uses_rotate = false;
-    bool ok = true;
-    for (size_t i = 0; ok && i < r.prog.order.len; i++) {
-        program.File *f = r.prog.order[i];
-        // a folder module: all its files together, at its first file
-        if (f.parts && f != (*f.parts)[0]) continue;
-        program.File *one[1] = {f};
-        program.File *group[..] = one[0..1];
-        if (f.parts) group = *f.parts;
-        // -emit-c of a module: C code for a C project; the modules it
-        // imports: only their declarations
-        bool library = root.module.len > 0;
-        if (library && !program.same_module(f, root)) {
-            ok = emit.emit_declarations(&r.prog, group, &body, &uses_rotate);
-        } else {
-            ok = emit.emit_files(&r.prog, group, &body, &uses_rotate, library);
-        }
-    }
-    if (ok) {
-        c.add(prelude);
-        c.add(str.from_c(program.BUILTIN_INCLUDES));     // bool, int32_t, size_t, ...
-        if (r.prog.checks) {                         // their messages
-            c.add("#include <stdio.h>\n#include <stdlib.h>\n");
-            emit.check_helpers(c);
-        }
-        if (emit.wrote_unused_mark() || r.prog.unused_lead) {   // static copies of inline
-                                                 // functions, std's private ones
-            c.add(emit.UNUSED_MARK);
-        }
-        if (uses_rotate) emit.helpers(c);
-        if (emit.wrote_pow() || r.prog.uses_pow) emit.power_helpers(c, r.prog.checks);
-        c.add(body);
-    }
-    return ok;
 }
 
 // The first file of f's module (a folder module: its first file; else f).
@@ -1560,7 +1520,7 @@ int compile(Run *r, int argc, char **argv) {
 
     str.Buf c = {};                          // (the whole C program: not for a
     defer c.free();                          // build from units)
-    if (!units && !make_c(r, root, &c)) {
+    if (!units && !emit.program_c(&r.prog, root, root.module.len > 0, &c)) {
         r.d.print(stderr);
         return 1;
     }
@@ -1649,6 +1609,20 @@ int compile(Run *r, int argc, char **argv) {
     return status;
 }
 
+// clc -lsp: the language server; its other options go to each clc it
+// starts.
+int serve(int argc, char **argv) {
+    str.Buf exe = {};
+    defer exe.free();
+    if (!os.exe_path(argv[0], &exe)) exe.add(str.from_c(argv[0]));
+    [str.Str]list.List args = {};
+    defer args.free();
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "-lsp") != 0) args.push(str.from_c(argv[i]));
+    }
+    return lsp.serve(exe, args);
+}
+
 int main(int argc, char **argv) {
     Run r = {};
     r.mode = MODE_BUILD;
@@ -1669,7 +1643,11 @@ int main(int argc, char **argv) {
             r.release = true;
             continue;
         }
-        if (strcmp(arg, "-run") == 0) {
+        if (strcmp(arg, "-lsp") == 0) {
+            r.lsp = true;
+        } else if (strcmp(arg, "-lsp-work") == 0 && i + 1 < argc) {
+            r.lsp_job = argv[++i];
+        } else if (strcmp(arg, "-run") == 0) {
             r.mode = MODE_RUN;
         } else if (strcmp(arg, "-O0") == 0 || strcmp(arg, "-O1") == 0 || strcmp(arg, "-O2") == 0 ||
                    strcmp(arg, "-O3") == 0 || strcmp(arg, "-Os") == 0) {
@@ -1753,6 +1731,8 @@ int main(int argc, char **argv) {
             r.cl_path = argv[i];
         }
     }
+    if (r.lsp) return serve(argc, argv);
+    if (r.lsp_job) return lsp.work(&r.prog, str.from_c(r.lsp_job), str.c(&r.cflags));
     if (!r.cl_path) {
         usage();
         return 1;

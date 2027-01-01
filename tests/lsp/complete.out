@@ -1,0 +1,88 @@
+started, columns in utf-16
+errors page.c-l none
+errors page.c-l
+  29:14-15 error: (the C compiler's)
+  30:11-15 error: (the C compiler's)
+complete page.c-l /*x*/ one.|
+  side: int side
+  name: const char *name
+  area: int area(const Square *s)
+  bigger: Square bigger(Square s, int n = 2)
+errors page.c-l
+  29:14-15 error: (the C compiler's)
+  30:11-15 error: (the C compiler's)
+complete page.c-l /*x*/ all.| ? push len free side
+  push: inline List push(List l, T x)
+  len: size_t len
+  free: List free(List l)
+  no side
+errors page.c-l
+  29:17-18 error: write shapes.Spot without spaces: a module's name is one word
+complete page.c-l /*x*/ shapes.| ? Square area most BIG PAGE secret
+  Square: struct Square
+  area: int area(const Square *s)
+  most: [T] T most(T a, T b)
+  BIG: BIG = 10
+  PAGE: #define PAGE 24
+  no secret
+errors page.c-l
+  30:5-9 error: unexpected 'Spot' (is a ';' missing at the end of line 29?)
+complete page.c-l /*x*/ all[0].n|
+  side: int side
+  name: const char *name
+  area: int area(const Square *s)
+  bigger: Square bigger(Square s, int n = 2)
+errors page.c-l
+  29:14-15 error: this '(' is never closed
+complete page.c-l if (p.|
+  x: float x
+  y: float y
+errors page.c-l
+  22:16-17 error: this '{' is never closed
+  29:22-23 error: expected a value before '.'
+complete page.c-l Place z = {.|
+  x: float x
+  y: float y
+errors page.c-l
+  29:11-13 error: (the C compiler's)
+  30:10-11 error: (the C compiler's)
+  37:59-63 error: (the C compiler's)
+complete page.c-l /*x*/ ne| ? next p one all spot count shapes list main return Place printf
+  next: int next(int by)
+  p: Place p
+  one: shapes.Square one
+  all: [shapes.Square]list.List all
+  no spot
+  count: int count
+  shapes: #module shapes
+  list: #module list
+  main: int main(void)
+  return
+  Place: struct Place
+  no printf
+errors page.c-l
+  29:5-12 error: (the C compiler's)
+  37:59-63 error: (the C compiler's)
+complete page.c-l /*x*/ p| ? printf putchar
+  printf: extern int printf (const char *__restrict __format, ...)
+  putchar: extern int putchar (int __c)
+errors page.c-l none
+complete page.c-l // p.|
+  nothing
+errors page.c-l none
+complete page.c-l puts("p.|")
+  nothing
+errors page.c-l
+  3:12-13 error: expected a folder or module name after /
+complete page.c-l #import std/| ? list str physics nothing
+  list
+  str
+  physics
+  no nothing
+errors page.c-l
+  3:1-2 error: expected a name after #module / #import / #generic (#import "x.h" is C's)
+complete page.c-l #import |\n ? std shapes page
+  std
+  shapes
+  no page
+ended

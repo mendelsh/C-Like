@@ -207,6 +207,7 @@ static {
         bool all_there;          // GPU code of a function in an #if branch that is
                                  // skipped (maybe): its statements are taken as there
         str.Buf *out;            // (where they are printed)
+        Looked *looked;          // what an editor asks goes here (look.c-l), or NULL
         int indent;
         size_t item;             // the top-level item being walked
         bool in_generic;         // inside a [T] generic's body
@@ -307,6 +308,7 @@ static {
     void add_var(Typer *w, size_t tok, Type *type) {
         Var v = { tok, type, NULL };
         w.vars.push(v);
+        if (w.looked) add_use(w, tok, LOOK_VARIABLE, w.f, tok, type);
     }
 
     Var *find_var(Typer *w, str.Str name) {
